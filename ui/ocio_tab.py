@@ -16,7 +16,7 @@ import os
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from PySide6.QtCore import Qt, QTimer, Signal, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QPixmap
@@ -27,7 +27,6 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QHeaderView,
-    QInputDialog,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -43,7 +42,7 @@ from PySide6.QtWidgets import (
 )
 
 from core import media_manager as _media_manager_module
-from core.config import load_config, save_config
+from core.config import load_config, update_media_preferences
 from core.history_progress import (
     find_next_episode,
     movie_progress,
@@ -373,9 +372,33 @@ class OcioTab(QWidget):
       - Últimos Vistos: table with poster, title, type, date, progress, play button
     """
 
-    def __init__(self, config: dict[str, Any] | None = None, parent: QWidget | None = None):
+    def __init__(
+        self,
+        config: dict[str, Any] | None = None,
+        parent: QWidget | None = None,
+        tmdb_store: Any | None = None,
+        worker_registry: Any | None = None,
+        on_config_fresh: Callable[[dict[str, Any]], None] | None = None,
+    ):
         super().__init__(parent)
         self.config = config if isinstance(config, dict) else load_config()
+        # M-1a: callback de realineación inyectado por MainWindow. Tras
+        # cada persistencia (éxito o fallo con relectura), Ocio notifica
+        # el objeto vigente para que window/ocio/tasks compartan identidad
+        # y no quede ninguna copia obsoleta.
+        self._on_config_fresh = on_config_fresh
+        # Fase 2B/2C: referencias al store compartido y al registro de
+        # trabajadores. En esta fase el store es la única fuente TMDB.
+        # Se evita importar TmdbKeyStore aquí para no acoplar la UI al
+        # tipo en tiempo de importación; la identidad se verifica en tests.
+        self._tmdb_store = tmdb_store
+        self._tmdb_client_cache = None
+        # Fase 2D.2-c: disponibilidad online aplicada (None = aún sin
+        # calcular). Solo lectura local vía ``has_key()``; sin red.
+        self._tmdb_online_available: bool | None = None
+        self._worker_registry = worker_registry
+        # Diálogos de detalle abiertos (para cerrarlos en cleanup, C2).
+        self._open_detail_dialogs: list = []
         self._media_manager = MediaManager()
         self._scan_thread: MediaScanThread | None = None
         self._poster_thread: PosterDownloaderThread | None = None
@@ -400,6 +423,109 @@ class OcioTab(QWidget):
 
         self._build_ui()
         self._restore_folders()
+        # Fase 2D.2-c: estado inicial de indicadores (solo lectura local).
+        self.refresh_tmdb_state()
+
+    # ------------------------------------------------------------------
+    # TMDB store (Fase 2B: plumbing mínimo)
+    # ------------------------------------------------------------------
+    def set_tmdb_store(self, store: Any | None) -> None:
+        """Retiene el store compartido (o None). Suelta caché transitoria."""
+        self._tmdb_store = store
+        self._tmdb_client_cache = None
+        self.refresh_tmdb_state()
+
+    def set_worker_registry(self, registry: Any | None) -> None:
+        """Retiene el registro de trabajadores de aplicación (o None)."""
+        self._worker_registry = registry
+
+    def _notify_config_fresh(self, fresh: dict[str, Any]) -> None:
+        """M-1a: propaga el objeto vigente al propietario (best-effort)."""
+        cb = getattr(self, "_on_config_fresh", None)
+        if cb is None:
+            return
+        try:
+            cb(fresh)
+        except Exception:
+            pass
+
+    def on_vault_state_changed(self, unlocked: bool) -> None:
+        """Slot ante bloqueo/desbloqueo (Fase 2C).
+
+        Limpia referencias locales y pide cancelación cooperativa al
+        hilo de portadas vivo (sin esperar aquí: el `completed`
+        restaurará la UI). Nunca invalida el store compartido (nada de
+        clear_memory(), invalidate_app_generations(), lock() ni unlock()).
+        Fase 2D.2-c: además refresca los indicadores online (solo
+        lectura local, sin red ni workers).
+        """
+        self._tmdb_client_cache = None
+        if not unlocked:
+            thread = getattr(self, "_poster_thread", None)
+            if thread is not None:
+                try:
+                    thread.cancel()
+                except RuntimeError:
+                    pass
+        self.refresh_tmdb_state()
+
+    def on_tmdb_key_state_changed(self, has_key: bool) -> None:
+        """Slot ante guardar/sustituir/eliminar clave (Fase 2D.2-c).
+
+        Re-consulta el estado real con ``has_key()`` (el argumento es
+        solo informativo) y actualiza indicadores sin red, sin workers
+        y sin crear clientes. Idempotente: repetir el mismo estado no
+        crea conexiones, diálogos ni operaciones. Nunca invalida el
+        store compartido (nada de clear_memory(), lock() ni unlock()).
+        """
+        self.refresh_tmdb_state()
+
+    def refresh_tmdb_state(self) -> None:
+        """Actualiza indicadores online solo con ``has_key()`` (sin red).
+
+        Nunca llama a ``get_key()`` ni recupera snapshots ni crea el
+        cliente TMDB: solo presencia booleana. Con bóveda bloqueada o
+        sin store muestra modo local. No inicia peticiones ni workers.
+        """
+        store = getattr(self, "_tmdb_store", None)
+        available = False
+        locked = True
+        if store is not None:
+            try:
+                available = bool(store.has_key())
+                locked = False
+            except Exception:
+                try:
+                    locked = not bool(store.is_available)
+                except Exception:
+                    locked = True
+                available = False
+        self._tmdb_online_available = available
+        if available:
+            status_text = "● TMDB online"
+            tip = (
+                "Funciones online disponibles (TMDB). "
+                "Busca en TMDB las portadas que falten."
+            )
+        elif locked:
+            status_text = "○ TMDB local · bóveda bloqueada"
+            tip = (
+                "Bóveda bloqueada: desbloquéala en Bóveda para usar TMDB. "
+                "Ocio funciona en modo local."
+            )
+        else:
+            status_text = "○ TMDB local · sin clave"
+            tip = (
+                "Sin clave TMDB en la bóveda: configúrala en Bóveda. "
+                "Ocio funciona en modo local."
+            )
+        label = getattr(self, "tmdb_status_label", None)
+        if label is not None:
+            label.setText(status_text)
+            label.setToolTip("")
+        btn = getattr(self, "btn_posters", None)
+        if btn is not None:
+            btn.setToolTip(tip)
 
     # ------------------------------------------------------------------
     # UI construction
@@ -462,6 +588,12 @@ class OcioTab(QWidget):
         self.btn_posters.setToolTip("Busca en TMDB las portadas que falten")
         self.btn_posters.clicked.connect(self._download_missing_posters)
         btn_row.addWidget(self.btn_posters)
+
+        # Fase 2D.2-c: indicador online/local (solo lectura local).
+        self.tmdb_status_label = QLabel("")
+        self.tmdb_status_label.setObjectName("muted")
+        self.tmdb_status_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
+        btn_row.addWidget(self.tmdb_status_label)
 
         self.progress_bar = QProgressBar()
         self.progress_bar.setVisible(False)
@@ -628,8 +760,13 @@ class OcioTab(QWidget):
         if not folder:
             return
 
+        previous = self.movies_folder_label.text()
         self.movies_folder_label.setText(f"Películas: {folder}")
-        self._save_media_config("movies_folder", folder)
+        if not self._save_media_config("movies_folder", folder):
+            # M-1: fallo de persistencia: restaurar etiqueta y no escanear
+            # una ruta que no quedó guardada.
+            self.movies_folder_label.setText(previous)
+            return
         self._start_scan()
 
     def _select_series_folder(self) -> None:
@@ -644,17 +781,70 @@ class OcioTab(QWidget):
         if not folder:
             return
 
+        previous = self.series_folder_label.text()
         self.series_folder_label.setText(f"Series: {folder}")
-        self._save_media_config("series_folder", folder)
+        if not self._save_media_config("series_folder", folder):
+            self.series_folder_label.setText(previous)
+            return
         self._start_scan()
 
-    def _save_media_config(self, key: str, value: Any) -> None:
-        media_config = self.config.get("media", {})
-        if not isinstance(media_config, dict):
-            media_config = {}
-        media_config[key] = value
-        self.config["media"] = media_config
-        save_config(self.config)
+    def _save_media_config(self, key: str, value: Any) -> bool:
+        """Parcial vía update_media_preferences (sin dict obsoleto).
+
+        Retorna True si se persistió; False si falló (M-1: la etiqueta y
+        el escaneo los decide el llamante; aquí se realinea la memoria
+        al valor persistido y se avisa sin afirmar éxito).
+
+        M-1a: en ambos casos se notifica ``_on_config_fresh`` para que el
+        propietario (MainWindow) realinee window/ocio/tasks al mismo
+        objeto y no quede ninguna copia obsoleta.
+        """
+        try:
+            if key == "movies_folder":
+                _fresh, _res = update_media_preferences(
+                    movies_folder=value
+                )
+            elif key == "series_folder":
+                _fresh, _res = update_media_preferences(
+                    series_folder=value
+                )
+            else:
+                from core.config import update_config as _uc
+
+                def _mut(c: dict[str, Any], _k: str = key, _v: Any = value) -> None:
+                    # M-1b: mutador explícito, sin `or` secuencial.
+                    media = c.get("media")
+                    if not isinstance(media, dict):
+                        media = {}
+                        c["media"] = media
+                    media[_k] = _v
+
+                _fresh, _res = _uc(_mut)
+            self.config = _fresh
+            self._notify_config_fresh(_fresh)
+            return True
+        except Exception:
+            pass
+        # M-1: no fingir guardado; realinear al valor persistido.
+        try:
+            from core.config import load_config as _load
+
+            persisted = _load()
+            if isinstance(persisted, dict):
+                self.config = persisted
+                self._notify_config_fresh(persisted)
+        except Exception:
+            pass
+        try:
+            QMessageBox.warning(
+                self,
+                "Carpeta multimedia",
+                "No se pudo guardar la carpeta. "
+                "Se mantiene el último valor guardado.",
+            )
+        except Exception:
+            pass
+        return False
 
     # ------------------------------------------------------------------
     # Scanning
@@ -814,24 +1004,31 @@ class OcioTab(QWidget):
     # ------------------------------------------------------------------
     # Playback handling
     # ------------------------------------------------------------------
-    def _tmdb_client_or_none(self) -> tuple[Any | None, str]:
-        """Devuelve (cliente TMDB o None, api_key). No pregunta al usuario.
+    def _tmdb_context_or_none(self) -> tuple[Any | None, str]:
+        """Resuelve el contexto TMDB o None si degradado local (Fase 2C).
 
-        La ficha de detalle debe abrirse siempre con los datos locales
-        (temporadas/capítulos); la info de TMDB es opcional.
+        Fuente única: ``resolve_tmdb_client(self._tmdb_store)``. Nunca
+        consulta ``config["media"]["tmdb_api_key"]`` ni pregunta al
+        usuario. Devuelve (contexto|None, estado "ok"|"locked"|"missing").
+        No solicita la contraseña maestra: con bóveda bloqueada o sin
+        clave, la ficha funciona con datos locales.
         """
-        from core.tmdb_client import TMDBClient
+        from core.tmdb_provider import resolve_tmdb_client, resolve_tmdb_context
 
-        media_config = self.config.get("media", {})
-        if not isinstance(media_config, dict):
-            media_config = {}
-        key = str(media_config.get("tmdb_api_key", "") or "").strip()
-        if not key:
-            return None, ""
         try:
-            return TMDBClient(key), key
+            resolution = resolve_tmdb_client(self._tmdb_store)
         except Exception:
-            return None, key
+            return None, "locked"
+        status = resolution.status
+        if status != "ok":
+            return None, status
+        try:
+            ctx = resolve_tmdb_context(self._tmdb_store)
+        except Exception:
+            return None, status
+        if ctx is None:
+            return None, status
+        return ctx, "ok"
 
     def _on_card_clicked(self, item: dict[str, Any]) -> None:
         if "seasons" in item:
@@ -840,39 +1037,64 @@ class OcioTab(QWidget):
 
         from ui.media_detail_dialog import MediaDetailDialog
 
-        tmdb, api_key = self._tmdb_client_or_none()
+        # H-2C-03: durante el drenaje no se resuelve TMDB; la ficha abre
+        # en modo local sin crear workers.
+        registry = getattr(self, "_worker_registry", None)
+        if registry is not None and registry.is_draining:
+            tmdb, status = None, "locked"
+        else:
+            tmdb, status = self._tmdb_context_or_none()
 
         try:
             dialog = MediaDetailDialog(
                 item=item,
-                tmdb_client=tmdb,
-                api_key=api_key,
+                tmdb=tmdb,
+                tmdb_status=status,
                 parent=self,
+                worker_registry=getattr(self, "_worker_registry", None),
             )
             dialog.play_requested.connect(self._on_card_double_clicked)
             dialog.poster_redownload_requested.connect(self._on_redownload_poster)
-            dialog.exec()
+            self._open_detail_dialogs.append(dialog)
+            try:
+                dialog.exec()
+            finally:
+                try:
+                    self._open_detail_dialogs.remove(dialog)
+                except ValueError:
+                    pass
         except Exception as exc:
             QMessageBox.critical(self, "Error", f"No se pudo abrir la ficha: {exc}")
 
     def _open_series_dialog(self, show: dict[str, Any]) -> None:
         from ui.series_dialog import SeriesDetailDialog
 
-        tmdb, _api_key = self._tmdb_client_or_none()
+        # H-2C-03: durante el drenaje no se resuelve TMDB; la ficha abre
+        # en modo local sin crear workers.
+        registry = getattr(self, "_worker_registry", None)
+        if registry is not None and registry.is_draining:
+            tmdb, status = None, "locked"
+        else:
+            tmdb, status = self._tmdb_context_or_none()
 
         try:
             dialog = SeriesDetailDialog(
                 show=show,
-                tmdb_client=tmdb,
+                tmdb=tmdb,
+                tmdb_status=status,
                 watched_paths=self._watched_paths(),
                 parent=self,
+                worker_registry=getattr(self, "_worker_registry", None),
             )
             dialog.play_requested.connect(self._on_card_double_clicked)
             dialog.poster_redownload_requested.connect(self._on_redownload_poster)
             self._active_series_dialog = dialog
-            dialog.exec()
-            self._active_series_dialog = None
+            try:
+                dialog.exec()
+            finally:
+                self._active_series_dialog = None
         except Exception as exc:
+            self._active_series_dialog = None
             QMessageBox.critical(self, "Error", f"No se pudo abrir la ficha: {exc}")
 
     def _on_card_double_clicked(self, item: dict[str, Any]) -> None:
@@ -884,22 +1106,41 @@ class OcioTab(QWidget):
             return
         self._play_item(item)
 
+    def _tmdb_status_message(self, status: str) -> str:
+        if status == "missing":
+            return "No hay clave TMDB en la bóveda."
+        return "Bóveda bloqueada: desbloquéala para usar TMDB."
+
     def _on_redownload_poster(self, item: dict[str, Any]) -> None:
-        """Re-descarga el póster de un único elemento desde la ficha de detalle."""
+        """Re-descarga el póster de un único elemento desde la ficha de detalle.
+
+        Fase 2C: síncrono en el hilo GUI (decisión de alcance), protegido
+        por las mismas puertas que el lote. Sin clave disponible no hay
+        red ni escrituras.
+        """
         from core.poster_downloader import PosterDownloader
 
-        api_key = self._get_api_key()
-        if not api_key:
+        tmdb, status = self._tmdb_context_or_none()
+        if tmdb is None:
+            QMessageBox.information(
+                self, "Re-descargar póster", self._tmdb_status_message(status)
+            )
             return
 
         if "seasons" in item:
             result = PosterDownloader._download_show_poster(
                 str(item.get("show_key") or ""),
                 str(item.get("title") or ""),
-                api_key,
+                tmdb.snapshot,
+                tmdb.store,
             )
             if result.get("error"):
-                QMessageBox.warning(self, "Re-descargar póster", str(result["error"]))
+                if result.get("stale"):
+                    QMessageBox.information(
+                        self, "Re-descargar póster", str(result["error"])
+                    )
+                else:
+                    QMessageBox.warning(self, "Re-descargar póster", str(result["error"]))
                 return
             if result.get("downloaded"):
                 self._refresh_series_grid()
@@ -912,9 +1153,16 @@ class OcioTab(QWidget):
                 QMessageBox.information(self, "Re-descargar póster", "Póster actualizado correctamente.")
             return
 
-        result = PosterDownloader._download_single_poster(item, api_key)
+        result = PosterDownloader._download_single_poster(
+            item, tmdb.snapshot, tmdb.store
+        )
         if result.get("error"):
-            QMessageBox.warning(self, "Re-descargar póster", str(result["error"]))
+            if result.get("stale"):
+                QMessageBox.information(
+                    self, "Re-descargar póster", str(result["error"])
+                )
+            else:
+                QMessageBox.warning(self, "Re-descargar póster", str(result["error"]))
             return
         if result.get("downloaded"):
             # Refrescar la tarjeta en la cuadrícula correspondiente
@@ -1413,36 +1661,31 @@ class OcioTab(QWidget):
     # ------------------------------------------------------------------
     # Poster downloads
     # ------------------------------------------------------------------
-    def _get_api_key(self) -> str | None:
-        """Return the TMDB API key from config, or prompt via QInputDialog."""
-        media_config = self.config.get("media", {})
-        if not isinstance(media_config, dict):
-            media_config = {}
-        key = media_config.get("tmdb_api_key", "")
-        if key:
-            return str(key).strip()
-
-        text, ok = QInputDialog.getText(
-            self,
-            "API de TMDB",
-            "Introduce tu clave de API de TheMovieDB:",
-        )
-        if ok and text.strip():
-            self._save_media_config("tmdb_api_key", text.strip())
-            return text.strip()
-        return None
-
     def _download_missing_posters(self) -> None:
-        """Start downloading missing posters from TMDB, with user selection."""
+        """Start downloading missing posters from TMDB, with user selection.
+
+        Fase 2C: fuente única el store compartido. Sin contexto (bóveda
+        bloqueada o sin clave) no hay hilo, ni red, ni escrituras, ni
+        diálogos de clave. La antigua clave de ``config.json`` no se lee,
+        no se pide y no se migra aquí (Fase 2E). Durante el drenaje de
+        apagado (H-2C-03) no se inicia ningún worker: retorno silencioso.
+        """
         from ui.poster_dialog import PosterDownloadDialog
 
+        registry = getattr(self, "_worker_registry", None)
+        if registry is not None and registry.is_draining:
+            return
+
+        tmdb, status = self._tmdb_context_or_none()
+        if tmdb is None:
+            QMessageBox.information(
+                self, "Descarga de portadas", self._tmdb_status_message(status)
+            )
+            return
+
         media_config = self.config.get("media", {})
         if not isinstance(media_config, dict):
             media_config = {}
-
-        api_key = self._get_api_key()
-        if not api_key:
-            return
 
         # Determine scan target
         movies_folder = media_config.get("movies_folder", "")
@@ -1490,20 +1733,34 @@ class OcioTab(QWidget):
 
         poster_dir = Path(MEDIA_POSTERS_DIR)
 
-        # Only if user checked missing-only: we filter inside downloader already
-        # For force re-download, we still rely on downloader (which skips if local poster exists)
-        # But to force re-download, we should ignore local posters.
-        # We handle this by checking only_missing flag in progress logic.
+        # Solo si el usuario marcó missing-only: filtramos dentro del
+        # descargador (que omite pósteres locales existentes).
         only_missing = selections.get("only_missing", True)
 
         self._poster_thread = PosterDownloaderThread(
             self._media_manager,
             folders,
-            api_key=api_key,
+            snapshot=tmdb.snapshot,
+            store=tmdb.store,
             poster_dir=poster_dir,
             timeout=15.0,
             kinds=kinds,
         )
+        registry = getattr(self, "_worker_registry", None)
+        if registry is not None:
+            try:
+                accepted = registry.track(self._poster_thread)
+            except RuntimeError:
+                accepted = False
+            if not accepted:
+                # Registro en drenaje (H-2C-03): no iniciar el hilo.
+                # Se restaura la UI y la ficha sigue operativa en local.
+                self._poster_thread = None
+                self.btn_posters.setEnabled(True)
+                self.btn_posters.setText("🖼️ Descargar portadas")
+                self.progress_bar.setVisible(False)
+                self.progress_bar.setValue(0)
+                return
         self._poster_thread.progress.connect(self._on_poster_progress)
         self._poster_thread.completed.connect(self._on_poster_completed)
         self._poster_thread.start()
@@ -1529,16 +1786,23 @@ class OcioTab(QWidget):
             already_had = payload.get("already_had") or []
             errors = payload.get("errors") or []
             error = payload.get("error")
+            cancelled = bool(payload.get("cancelled"))
+            stale = bool(payload.get("stale"))
         else:
             downloaded_paths, error = [], str(payload) if payload else None
             already_had = []
             errors = []
             movies = []
             series = []
+            cancelled = False
+            stale = False
 
-        if error:
+        if error and not cancelled and not stale:
             QMessageBox.warning(self, "Descarga de portadas", str(error))
             return
+        # Fase 2C (H6): lote interrumpido u obsoleto: se conservan y
+        # recargan los elementos ya completados; el mensaje informa de
+        # que quedó incompleto, nunca éxito total ni error de red.
 
         # Contamos tipos de error para mostrar mensaje más útil
         movies_count = len(movies)
@@ -1559,6 +1823,8 @@ class OcioTab(QWidget):
         ]
         if errors_count:
             summary_parts.append(f"Errores: {errors_count}")
+        if error and (cancelled or stale):
+            summary_parts.insert(0, str(error))
 
         # Reload items with updated posters (series grouped per show)
         self.movies_grid.set_items(movies)
@@ -1605,9 +1871,41 @@ class OcioTab(QWidget):
                 player.shutdown()
             except Exception:
                 pass
+        # Fase 2C (C2/H-2C-02): cerrar fichas abiertas (sus closeEvent
+        # abortan los fetch threads) y pedir cancelación cooperativa
+        # antes de esperar (sin terminate, sin esperas indefinidas).
+        # Cadena de custodia de cada fetch thread: abort() → disconnect
+        # de slots UI → setParent(None) → ref fuerte en el diálogo y en
+        # el registro global hasta ``finished`` → ``deleteLater`` solo
+        # entonces. Durante el apagado diferido, el registro ya está
+        # vacío al llegar aquí (el quit esperó al drenaje).
+        for dialog in list(getattr(self, "_open_detail_dialogs", None) or []):
+            try:
+                dialog.close()
+            except Exception:
+                pass
+        active_series = getattr(self, "_active_series_dialog", None)
+        if active_series is not None:
+            try:
+                active_series.close()
+            except Exception:
+                pass
+        thread = getattr(self, "_poster_thread", None)
+        if thread is not None:
+            try:
+                thread.cancel()
+            except RuntimeError:
+                pass
         if self._scan_thread and self._scan_thread.isRunning():
             self._scan_thread.quit()
             self._scan_thread.wait(2000)
         if self._poster_thread and self._poster_thread.isRunning():
             self._poster_thread.quit()
             self._poster_thread.wait(3000)
+        # Fase 2B: soltar referencias transitorias locales sin invalidar
+        # el store compartido (prohibido: clear_memory(),
+        # invalidate_app_generations(), lock()).
+        try:
+            self._tmdb_client_cache = None
+        except Exception:
+            pass

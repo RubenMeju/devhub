@@ -49,7 +49,14 @@ def main() -> int:
         return 0
 
     try:
-        window = MainWindow(config)
+        from core.tmdb_worker_registry import TmdbWorkerRegistry
+
+        worker_registry = TmdbWorkerRegistry(app)
+    except Exception:
+        worker_registry = None
+    try:
+        window = MainWindow(config, vault=None, tmdb_store=None,
+                            worker_registry=worker_registry)
     except Exception as exc:  # pragma: no cover - startup guard
         QMessageBox.critical(
             None,

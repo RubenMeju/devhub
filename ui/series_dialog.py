@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.media_manager import show_search_title
+from core.tmdb_provider import TmdbContext
 from ui.media_detail_dialog import MediaDetailFetchThread
 from ui.theme import ACCENT, ACCENT_HOVER, BG, BORDER, SURFACE, SURFACE_ALT, SURFACE_HOVER, TEXT, TEXT_MUTED
 
@@ -42,16 +43,21 @@ class SeriesDetailDialog(QDialog):
     def __init__(
         self,
         show: dict[str, Any],
-        tmdb_client,
+        tmdb: TmdbContext | None,
+        tmdb_status: str = "ok",
         watched_paths: set[str] | None = None,
         parent: QWidget | None = None,
+        worker_registry=None,
     ):
         super().__init__(parent)
         self._show = show
-        self._client = tmdb_client
+        self._tmdb = tmdb
+        self._tmdb_status = tmdb_status
+        self._worker_registry = worker_registry
         self._watched_paths: set[str] = set(watched_paths or set())
         self._title = str(show.get("title") or "")
         self._local_poster = show.get("poster")
+        self._fetch_thread: MediaDetailFetchThread | None = None
 
         self.setWindowTitle(self._title)
         self.setModal(True)
@@ -348,20 +354,101 @@ class SeriesDetailDialog(QDialog):
         total = sum(len(eps) for eps in seasons.values())
         self.meta_label.setText(f"📺 {len(seasons)} temporadas · {total} episodios")
 
-        if self._client is None:
-            self.overview_label.setText(
-                "Sin sinopsis disponible (configura la clave de TMDB para ver la información online)."
-            )
+        if self._tmdb is None:
+            if self._tmdb_status == "missing":
+                self.overview_label.setText(
+                    "Sin sinopsis disponible (no hay clave TMDB en la bóveda)."
+                )
+            else:
+                self.overview_label.setText(
+                    "Sin sinopsis disponible (desbloquea la Bóveda para ver la información online)."
+                )
             return
 
         self.overview_label.setText("Cargando información de TMDB…")
 
-        self._fetch_thread = MediaDetailFetchThread(
-            self._client, "series", show_search_title(self._title), None, self
+        thread = MediaDetailFetchThread(
+            self._tmdb, "series", show_search_title(self._title), None, self
         )
-        self._fetch_thread.ready.connect(self._on_details_ready)
-        self._fetch_thread.error.connect(self._on_details_error)
-        self._fetch_thread.start()
+        thread.ready.connect(self._on_details_ready)
+        thread.error.connect(self._on_details_error)
+        thread.stale.connect(self._on_details_stale)
+        if self._worker_registry is not None:
+            try:
+                if not self._worker_registry.track(thread):
+                    # Registro en drenaje: no iniciar el hilo (H-2C-03).
+                    thread.deleteLater()
+                    self.overview_label.setText(
+                        "Sesión de bóveda cambiada; esta ficha usa contenido local."
+                    )
+                    return
+            except RuntimeError:
+                pass
+        # Retención fuerte local hasta finished (vale también sin registro).
+        self._retain_fetch_thread(thread)
+        thread.start()
+
+    def _retain_fetch_thread(self, thread) -> None:
+        """Conserva la referencia fuerte hasta ``finished`` (H-2C-02).
+
+        Garantiza la supervivencia del objeto Python incluso con
+        ``worker_registry=None``. Al terminar, se libera la referencia
+        y se programa ``deleteLater``.
+        """
+        if thread is None:
+            return
+        self._fetch_thread = thread
+        try:
+            thread.finished.connect(self._on_fetch_finished)
+        except RuntimeError:
+            pass
+        try:
+            thread.finished.connect(thread.deleteLater)
+        except RuntimeError:
+            pass
+
+    def _on_fetch_finished(self) -> None:
+        """Libera la referencia fuerte retenida hasta la finalización."""
+        thread = self.sender()
+        if thread is None or thread is self._fetch_thread:
+            self._fetch_thread = None
+
+    def _abort_fetch(self) -> None:
+        """Cancela el fetch y desvincula el hilo (Fase 2C, C2). Idempotente.
+
+        Desvincula con ``setParent(None)`` para que la destrucción del
+        diálogo no destruya el QThread en marcha; la referencia fuerte
+        se conserva hasta ``finished`` y ``deleteLater`` solo se programa
+        entonces. Sin esperas en GUI.
+        """
+        thread = self._fetch_thread
+        if thread is None:
+            return
+        try:
+            thread.abort()
+        except RuntimeError:
+            pass
+        for signal, slot in (
+            (thread.ready, self._on_details_ready),
+            (thread.error, self._on_details_error),
+            (thread.stale, self._on_details_stale),
+        ):
+            try:
+                signal.disconnect(slot)
+            except (RuntimeError, TypeError):
+                pass
+        try:
+            thread.setParent(None)
+        except RuntimeError:
+            pass
+
+    def closeEvent(self, event) -> None:  # noqa: N802 - Qt API
+        self._abort_fetch()
+        super().closeEvent(event)
+
+    def reject(self) -> None:  # noqa: N802 - Qt API
+        self._abort_fetch()
+        super().reject()
 
     def _on_details_ready(self, details: dict[str, Any], poster: QPixmap | None, backdrop: QPixmap | None) -> None:
         if details.get("error"):
@@ -401,6 +488,13 @@ class SeriesDetailDialog(QDialog):
 
     def _on_details_error(self, msg: str) -> None:
         self.overview_label.setText(f"Error al cargar detalles: {msg}")
+
+    def _on_details_stale(self, reason: str) -> None:
+        if reason == "interrupted":
+            return
+        self.overview_label.setText(
+            "Sesión de bóveda cambiada; vuelve a abrir la ficha para ver la información online."
+        )
 
     def _on_folder(self) -> None:
         ordered = self._ordered_episodes()

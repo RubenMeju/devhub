@@ -92,6 +92,16 @@ class DevHubTray:
 
     # -- slots ---------------------------------------------------------
     def toggle_window(self) -> None:
+        # H-2C-03: durante el drenaje no se reabre la ventana (show ya lo
+        # impide); el ocultado normal sigue intacto fuera del drenaje.
+        workers = getattr(self.window, "tmdb_workers", None)
+        if (
+            not self.window.isVisible()
+            and workers is not None
+            and workers.is_draining
+        ):
+            self._sync_toggle_label()
+            return
         if self.window.isVisible():
             self.window.hide()
         else:
@@ -99,11 +109,16 @@ class DevHubTray:
         self._sync_toggle_label()
 
     def quit_application(self) -> None:
+        # Fase 2C (C3): salida diferida; el quit() definitivo llega cuando
+        # el registro de trabajadores queda vacío. Ocultar el icono ya,
+        # para no aceptar más interacciones durante el drenaje.
         try:
-            self.window.shutdown()
+            self.window.request_quit()
         finally:
-            self.hide()
-            self.app.quit()
+            try:
+                self.hide()
+            except RuntimeError:
+                pass
 
     def show_about(self) -> None:
         try:
@@ -118,14 +133,72 @@ class DevHubTray:
     def refresh_autostart(self) -> None:
         self.autostart_action.setChecked(autostart.is_enabled())
 
-    def _on_close_to_tray_toggled(self, checked: bool) -> None:
-        self.window.config["close_to_tray"] = bool(checked)
-        try:
-            from core.config import save_config
+    def _restore_persisted_config(self, key: str, fallback: bool) -> bool:
+        """M-1: realinea refs al valor persistido; retorna valor restaurado.
 
-            save_config(self.window.config)
+        Si la lectura del disco falla, se restaura el visual desde el
+        valor disponible en memoria (sin afirmar persistencia) y el
+        llamante muestra el aviso correspondiente.
+        """
+        restored = fallback
+        try:
+            from core.config import load_config as _load
+
+            persisted = _load()
+            if isinstance(persisted, dict):
+                restored = bool(persisted.get(key, fallback))
+                try:
+                    self.window.config = persisted
+                except Exception:
+                    pass
+                for _tab in ("ocio_tab", "tasks_tab"):
+                    try:
+                        getattr(self.window, _tab).config = persisted
+                    except Exception:
+                        pass
+            else:
+                raise ValueError("configuración no válida")
+        except Exception:
+            # Fallo de lectura: no hay objeto persistido fiable; usar la
+            # memoria vigente para no mostrar un estado inventado.
+            try:
+                mem = getattr(self.window, "config", None)
+                if isinstance(mem, dict) and key in mem:
+                    restored = bool(mem.get(key, fallback))
+            except Exception:
+                pass
+        try:
+            self.close_to_tray_action.setChecked(restored)
         except Exception:
             pass
+        return restored
+
+    def _on_close_to_tray_toggled(self, checked: bool) -> None:
+        try:
+            from core.config import update_config
+
+            fresh, _res = update_config(
+                lambda c: c.__setitem__("close_to_tray", bool(checked))
+            )
+            self.window.config = fresh
+            try:
+                self.window.ocio_tab.config = fresh
+            except Exception:
+                pass
+            try:
+                self.window.tasks_tab.config = fresh
+            except Exception:
+                pass
+        except Exception:
+            # M-1: no fingir guardado; restaurar visual + refs al valor
+            # persistido y avisar de forma discreta.
+            self._restore_persisted_config("close_to_tray", not checked)
+            QMessageBox.warning(
+                self.window,
+                "Minimizar a la bandeja",
+                "No se pudo guardar la preferencia. "
+                "Se mantiene el último valor guardado.",
+            )
         self._sync_toggle_label()
 
     def notify(self, title: str, body: str, urgency: str = "normal") -> bool:
@@ -159,7 +232,20 @@ class DevHubTray:
                 f"Método: {autostart.get_status()['method']}",
             )
             return
-        self.window.save_autostart_state(checked)
+        # M-1: si el espejo en config falla, revertir el visual y avisar;
+        # el estado del SO ya quedó aplicado y se resincroniza al arrancar.
+        try:
+            saved = bool(self.window.save_autostart_state(checked))
+        except Exception:
+            saved = False
+        if not saved:
+            self.autostart_action.setChecked(not checked)
+            QMessageBox.warning(
+                self.window,
+                "Inicio automático",
+                "El inicio automático se aplicó, pero no se pudo guardar "
+                "la preferencia. Se mantiene el último valor guardado.",
+            )
         self._sync_toggle_label()
 
     def _sync_toggle_label(self) -> None:

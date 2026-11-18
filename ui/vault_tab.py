@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QCheckBox,
     QDialog,
+    QDialogButtonBox,
+    QFormLayout,
     QFrame,
     QHBoxLayout,
     QHeaderView,
@@ -26,6 +28,7 @@ from PySide6.QtWidgets import (
 from core.vault_manager import (
     VaultCorruptedError,
     VaultError,
+    VaultLockedError,
     VaultManager,
     WrongMasterPasswordError,
 )
@@ -35,19 +38,168 @@ from ui.vault_dialogs import CredentialDialog, MasterPasswordDialog
 MASKED_PASSWORD = "\u2022" * 10
 HEADERS = ["Servicio / Sitio", "Usuario / Email", "Contraseña"]
 
+# Fase 2D.2-a: textos fijos de la tarjeta TMDB (solo consulta, sin clave).
+TMDB_STATUS_LOCKED = "Gestión TMDB no disponible: desbloquea la bóveda."
+TMDB_STATUS_OK = (
+    "Clave TMDB configurada. Las funciones online de Ocio están disponibles."
+)
+TMDB_STATUS_MISSING = (
+    "No hay una clave TMDB configurada. Ocio seguirá funcionando en modo local."
+)
+TMDB_STATUS_ERROR = "No se pudo consultar el estado de TMDB. Inténtalo de nuevo."
+TMDB_COMPAT_WARNING = (
+    "Importante: las versiones antiguas de DevHub pueden no conservar "
+    "los datos TMDB al guardar la bóveda. Utiliza una versión actualizada."
+)
+# Fase 2E.3.7: migración voluntaria (sin mostrar ni pedir la clave).
+MIGRATION_AVAILABLE = (
+    "Existe una clave antigua en config.json pendiente de migrar a la bóveda."
+)
+MIGRATION_DONE = "Sin clave antigua en la configuración. Bóveda con clave TMDB."
+MIGRATION_CONFLICT = (
+    "Ya existe una clave TMDB diferente en la bóveda. "
+    "No se sobrescribirá ni se borrará el origen."
+)
+MIGRATION_NONE = "Sin clave antigua en la configuración."
+MIGRATION_HIDDEN_LOCKED = ""
+
+
+class TmdbKeyInputDialog(QDialog):
+    """Diálogo de entrada oculta para la clave TMDB (Fase 2D.2-b).
+
+    Texto siempre oculto por defecto (``QLineEdit.Password``) con opción
+    de mostrar temporalmente. Valida que la entrada no esté vacía ni
+    contenga solo espacios. Nunca muestra una clave preexistente.
+    """
+
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        title: str = "Configurar clave TMDB",
+    ):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.setModal(True)
+        self.setMinimumWidth(440)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 22, 24, 18)
+        layout.setSpacing(12)
+
+        heading = QLabel(title)
+        heading.setObjectName("heading")
+        layout.addWidget(heading)
+
+        info = QLabel(
+            "La clave se guarda solo en la bóveda cifrada. "
+            "No se muestra ni se envía a ningún servicio."
+        )
+        info.setWordWrap(True)
+        info.setObjectName("subheading")
+        layout.addWidget(info)
+
+        form = QFormLayout()
+        form.setSpacing(9)
+        self.key_edit = QLineEdit()
+        self.key_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.key_edit.setPlaceholderText("Pega aquí la clave TMDB")
+        self.key_edit.setClearButtonEnabled(True)
+        self.key_edit.setMaxLength(512)
+        form.addRow("Clave TMDB", self.key_edit)
+        layout.addLayout(form)
+
+        self.show_check = QCheckBox("Mostrar temporalmente")
+        self.show_check.toggled.connect(self._toggle_visibility)
+        layout.addWidget(self.show_check)
+
+        self.error_label = QLabel("")
+        self.error_label.setWordWrap(True)
+        self.error_label.setStyleSheet(f"color: {DANGER}; font-size: 12px;")
+        self.error_label.setVisible(False)
+        layout.addWidget(self.error_label)
+
+        self.key_edit.textChanged.connect(self._clear_error)
+
+        self.buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Save
+            | QDialogButtonBox.StandardButton.Cancel
+        )
+        save_button = self.buttons.button(QDialogButtonBox.StandardButton.Save)
+        save_button.setText("Guardar")
+        save_button.setObjectName("primaryButton")
+        save_button.setDefault(True)
+        self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(
+            "Cancelar"
+        )
+        self.buttons.accepted.connect(self._validate)
+        self.buttons.rejected.connect(self.reject)
+        layout.addWidget(self.buttons)
+
+        self.key_edit.setFocus()
+
+    def _toggle_visibility(self, visible: bool) -> None:
+        self.key_edit.setEchoMode(
+            QLineEdit.EchoMode.Normal if visible else QLineEdit.EchoMode.Password
+        )
+
+    def _clear_error(self) -> None:
+        if self.error_label.isVisible():
+            self.error_label.clear()
+            self.error_label.setVisible(False)
+
+    def _show_error(self, message: str) -> None:
+        self.error_label.setText(message)
+        self.error_label.setVisible(True)
+
+    def _validate(self) -> None:
+        if not self.key_edit.text().strip():
+            self._show_error("La clave no puede estar vacía.")
+            self.key_edit.setFocus()
+            return
+        self.accept()
+
+    def key(self) -> str:
+        """Devuelve la entrada saneada (sin espacios extremos)."""
+        return self.key_edit.text().strip()
+
 
 class VaultTab(QWidget):
     """Local encrypted password manager."""
+
+    vaultStateChanged = Signal(bool)
+    # Fase 2D.2-c: avisa de guardar/sustituir/eliminar clave TMDB con
+    # éxito. Solo comunica existencia (bool), nunca la clave ni datos
+    # sensibles. No se emite al cancelar, al fallar ni en consultas.
+    tmdbKeyStateChanged = Signal(bool)
 
     def __init__(
         self,
         vault: VaultManager | None = None,
         parent: QWidget | None = None,
+        tmdb_store: object | None = None,
     ):
         super().__init__(parent)
-        self.vault = vault or VaultManager()
+        # Fase 2D.2-a: inyección explícita sin truthiness. No se crea
+        # ningún TmdbKeyStore ni VaultManager adicional aquí.
+        if vault is None:
+            self.vault = VaultManager()
+        else:
+            self.vault = vault
+        self._tmdb_store: object | None = tmdb_store
+        if self._tmdb_store is not None:
+            store_vault = getattr(self._tmdb_store, "vault", None)
+            if store_vault is not self.vault:
+                raise ValueError(
+                    "El TmdbKeyStore inyectado no está asociado "
+                    "al VaultManager compartido."
+                )
         self._entries: dict[str, dict[str, str]] = {}
         self._startup_done = False
+        # Fase 2B: último estado emitido por vaultStateChanged (None = aún
+        # no emitido). Solo se emite ante transiciones reales.
+        self._vault_state_emitted: bool | None = None
+        # Fase 2D.2-c: último estado de clave comunicado (informativo).
+        self._tmdb_key_state_emitted: bool | None = None
 
         self._status_timer = QTimer(self)
         self._status_timer.setSingleShot(True)
@@ -192,6 +344,8 @@ class VaultTab(QWidget):
         )
         layout.addWidget(self.protection_banner)
 
+        layout.addWidget(self._build_tmdb_card())
+
         self.empty_label = QLabel("Aún no hay credenciales guardadas.")
         self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty_label.setStyleSheet(
@@ -235,6 +389,518 @@ class VaultTab(QWidget):
         layout.addLayout(footer)
 
         return page
+
+    # ------------------------------------------------------------------
+    # Tarjeta TMDB (Fase 2D.2-a: solo consulta y presentación)
+    # ------------------------------------------------------------------
+    def _build_tmdb_card(self) -> QWidget:
+        """Construye la tarjeta compacta de estado TMDB (página desbloqueada).
+
+        Etiqueta de estado, descripción breve, botón Reintentar, botones
+        de gestión (configurar/sustituir/eliminar) con entrada oculta y
+        aviso de compatibilidad. Reutiliza el estilo ``panel`` existente.
+        """
+        card = QFrame()
+        card.setObjectName("panel")
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(14, 12, 14, 12)
+        card_layout.setSpacing(6)
+
+        title = QLabel("Clave TMDB para Ocio")
+        title.setObjectName("heading")
+        card_layout.addWidget(title)
+
+        description = QLabel(
+            "Gestiona la disponibilidad de las funciones online "
+            "de películas y series."
+        )
+        description.setObjectName("subheading")
+        description.setWordWrap(True)
+        card_layout.addWidget(description)
+
+        row = QHBoxLayout()
+        row.setSpacing(8)
+
+        self.tmdb_status_label = QLabel(TMDB_STATUS_LOCKED)
+        self.tmdb_status_label.setObjectName("muted")
+        self.tmdb_status_label.setWordWrap(True)
+        row.addWidget(self.tmdb_status_label, 1)
+
+        self.btn_tmdb_retry = QPushButton("Reintentar")
+        self.btn_tmdb_retry.setToolTip(
+            "Vuelve a consultar si hay clave TMDB en la bóveda."
+        )
+        self.btn_tmdb_retry.clicked.connect(self.refresh_tmdb_status)
+        row.addWidget(self.btn_tmdb_retry)
+        card_layout.addLayout(row)
+
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
+
+        self.btn_tmdb_save = QPushButton("Configurar clave")
+        self.btn_tmdb_save.setObjectName("primaryButton")
+        self.btn_tmdb_save.setToolTip(
+            "Guarda una clave TMDB solo en la bóveda cifrada."
+        )
+        self.btn_tmdb_save.clicked.connect(self._on_tmdb_save)
+        actions.addWidget(self.btn_tmdb_save)
+
+        self.btn_tmdb_delete = QPushButton("Eliminar clave")
+        self.btn_tmdb_delete.setObjectName("dangerButton")
+        self.btn_tmdb_delete.setToolTip(
+            "Elimina la clave TMDB de la bóveda (no toca las credenciales)."
+        )
+        self.btn_tmdb_delete.clicked.connect(self._on_tmdb_delete)
+        actions.addWidget(self.btn_tmdb_delete)
+        actions.addStretch(1)
+        card_layout.addLayout(actions)
+
+        self.tmdb_compat_label = QLabel(TMDB_COMPAT_WARNING)
+        self.tmdb_compat_label.setObjectName("muted")
+        self.tmdb_compat_label.setWordWrap(True)
+        card_layout.addWidget(self.tmdb_compat_label)
+
+        # Fase 2E.3.7: migración voluntaria (solo oferta si desbloqueada).
+        self.migration_label = QLabel("")
+        self.migration_label.setObjectName("muted")
+        self.migration_label.setWordWrap(True)
+        self.migration_label.setVisible(False)
+        card_layout.addWidget(self.migration_label)
+
+        mig_row = QHBoxLayout()
+        mig_row.setSpacing(8)
+        self.btn_migrate = QPushButton("Migrar a la bóveda")
+        self.btn_migrate.setToolTip(
+            "Mueve la clave antigua de config.json a la bóveda cifrada."
+        )
+        self.btn_migrate.clicked.connect(self._on_migrate_legacy_key)
+        self.btn_migrate.setVisible(False)
+        self.btn_migrate.setEnabled(False)
+        mig_row.addWidget(self.btn_migrate)
+        mig_row.addStretch(1)
+        card_layout.addLayout(mig_row)
+
+        return card
+
+    def _update_tmdb_buttons(
+        self, state: str, has_key: bool | None = None
+    ) -> None:
+        """Habilita los botones TMDB según el estado (sin revelar la clave).
+
+        ``state``: "locked" | "ok" | "missing" | "error".
+        """
+        save_btn = getattr(self, "btn_tmdb_save", None)
+        del_btn = getattr(self, "btn_tmdb_delete", None)
+        if save_btn is None or del_btn is None:
+            return
+        if state == "ok":
+            save_btn.setEnabled(True)
+            save_btn.setText("Sustituir clave")
+            del_btn.setEnabled(True)
+        elif state == "missing":
+            save_btn.setEnabled(True)
+            save_btn.setText("Configurar clave")
+            del_btn.setEnabled(False)
+        else:
+            if state == "locked":
+                save_btn.setText("Configurar clave")
+            del_btn.setEnabled(False)
+            save_btn.setEnabled(False)
+
+    def refresh_tmdb_status(self) -> None:
+        """Actualiza la etiqueta TMDB usando solo ``has_key()`` (sin red).
+
+        Nunca llama a ``get_key()`` ni a ``acquire_snapshot()`` ni crea
+        clientes/workers: solo consulta booleana de presencia. Ante
+        bóveda bloqueada muestra el estado bloqueado sin consultar; ante
+        cualquier otro error muestra el estado de error seguro.
+        """
+        label = getattr(self, "tmdb_status_label", None)
+        if label is None:
+            return
+        store = self._tmdb_store
+        if store is None or not self.vault.is_unlocked:
+            label.setText(TMDB_STATUS_LOCKED)
+            label.setToolTip("")
+            self._update_tmdb_buttons("locked")
+            try:
+                self.refresh_migration_state(has_key=False)
+            except Exception:
+                pass
+            # refresh_migration_state oculta por desbloqueo; forzar oculto
+            try:
+                self.migration_label.setVisible(False)
+                self.btn_migrate.setVisible(False)
+                self.btn_migrate.setEnabled(False)
+            except Exception:
+                pass
+            return
+        try:
+            has_key = store.has_key()  # noqa: SLF001 - única consulta permitida
+        except VaultLockedError:
+            label.setText(TMDB_STATUS_LOCKED)
+            label.setToolTip("")
+            self._update_tmdb_buttons("locked")
+            try:
+                self.migration_label.setVisible(False)
+                self.btn_migrate.setVisible(False)
+                self.btn_migrate.setEnabled(False)
+            except Exception:
+                pass
+            return
+        except Exception:
+            label.setText(TMDB_STATUS_ERROR)
+            label.setToolTip("")
+            self._update_tmdb_buttons("error")
+            try:
+                self.refresh_migration_state(has_key=None)
+            except Exception:
+                pass
+            return
+        if has_key:
+            label.setText(TMDB_STATUS_OK)
+            self._update_tmdb_buttons("ok", True)
+        else:
+            label.setText(TMDB_STATUS_MISSING)
+            self._update_tmdb_buttons("missing", False)
+        label.setToolTip("")
+        try:
+            self.refresh_migration_state(has_key=has_key)
+        except Exception:
+            pass
+
+    def refresh_migration_state(self, has_key: bool | None = None) -> None:
+        """2E.3.7: oferta voluntaria según desbloqueo + detección + bóveda.
+
+        Solo booleanos: ``detect_legacy_key`` + ``has_key``. Nunca
+        ``get_key``/``acquire_snapshot``, nunca red, nunca auto-migra.
+        """
+        mig_label = getattr(self, "migration_label", None)
+        mig_btn = getattr(self, "btn_migrate", None)
+        if mig_label is None or mig_btn is None:
+            return
+        store = self._tmdb_store
+        if store is None or not self.vault.is_unlocked:
+            mig_label.setVisible(False)
+            mig_btn.setVisible(False)
+            mig_btn.setEnabled(False)
+            return
+        if has_key is None:
+            try:
+                has_key = bool(store.has_key())
+            except Exception:
+                mig_label.setText(TMDB_STATUS_ERROR)
+                mig_label.setVisible(True)
+                mig_btn.setVisible(False)
+                mig_btn.setEnabled(False)
+                return
+        try:
+            from core.config import CONFIG_FILE
+            from core.tmdb_legacy_migration import (
+                DetectionStatus,
+                detect_legacy_key,
+            )
+
+            detection = detect_legacy_key(CONFIG_FILE)
+        except Exception:
+            mig_label.setText(TMDB_STATUS_ERROR)
+            mig_label.setVisible(True)
+            mig_btn.setVisible(False)
+            mig_btn.setEnabled(False)
+            return
+        if detection.status is DetectionStatus.FOUND and not has_key:
+            mig_label.setText(MIGRATION_AVAILABLE)
+            mig_label.setVisible(True)
+            mig_btn.setVisible(True)
+            mig_btn.setEnabled(True)
+            mig_btn.setText("Migrar a la bóveda")
+        elif detection.status is DetectionStatus.FOUND and has_key:
+            mig_label.setText(MIGRATION_CONFLICT)
+            mig_label.setVisible(True)
+            mig_btn.setVisible(True)
+            mig_btn.setEnabled(False)
+            mig_btn.setText("Migrar a la bóveda")
+        elif has_key:
+            mig_label.setText(MIGRATION_DONE)
+            mig_label.setVisible(True)
+            mig_btn.setVisible(False)
+            mig_btn.setEnabled(False)
+        else:
+            mig_label.setText(MIGRATION_NONE)
+            mig_label.setVisible(True)
+            mig_btn.setVisible(False)
+            mig_btn.setEnabled(False)
+
+    def _purge_shared_config_memory(self) -> None:
+        """L2 best-effort: purga window/ocio/tasks si son accesibles."""
+        try:
+            from core.config import purge_legacy_key_from_memory
+        except Exception:
+            return
+        try:
+            win = self.window()
+            targets: list = []
+            if win is not None:
+                for attr in ("config",):
+                    try:
+                        targets.append(getattr(win, attr))
+                    except Exception:
+                        pass
+                for tab in ("ocio_tab", "tasks_tab"):
+                    try:
+                        tab_obj = getattr(win, tab, None)
+                        if tab_obj is not None:
+                            targets.append(getattr(tab_obj, "config", None))
+                    except Exception:
+                        pass
+            purge_legacy_key_from_memory(*targets)
+        except Exception:
+            pass
+
+    def _on_migrate_legacy_key(self) -> None:
+        """2E.3.7: migración voluntaria con confirmación explícita."""
+        store = self._tmdb_store
+        if store is None or not self.vault.is_unlocked:
+            self.refresh_tmdb_status()
+            return
+        try:
+            from core.config import CONFIG_FILE
+            from core.tmdb_legacy_migration import MigrationStatus
+        except Exception:
+            return
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("Migrar clave TMDB a la bóveda")
+        box.setText("¿Migrar la clave antigua a la bóveda cifrada?")
+        box.setInformativeText(
+            "Origen: config.json (texto en claro). Destino: vault.enc cifrado. "
+            "La clave dejará de guardarse en la configuración. "
+            "Se creará una copia de seguridad protegida que conserva la clave "
+            "en texto claro. Las versiones antiguas de DevHub pueden descartar "
+            "los datos TMDB al guardar la bóveda: usa una versión actualizada."
+        )
+        migrate_btn = box.addButton("Migrar", QMessageBox.ButtonRole.DestructiveRole)
+        cancel_btn = box.addButton("Cancelar", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(cancel_btn)
+        box.exec()
+        if box.clickedButton() is not migrate_btn:
+            self.refresh_migration_state()
+            return
+        try:
+            from core.tmdb_legacy_migration import migrate_legacy_key
+        except Exception:
+            QMessageBox.critical(self, "Migración", "No se pudo iniciar.")
+            return
+        try:
+            result = migrate_legacy_key(self.vault, store, CONFIG_FILE)
+        except Exception:
+            QMessageBox.critical(
+                self, "Migración", "No se pudo completar. No se ha modificado nada."
+            )
+            self.refresh_tmdb_status()
+            return
+        if result.status is MigrationStatus.COMPLETED:
+            self._purge_shared_config_memory()
+            self.refresh_tmdb_status()
+            try:
+                self._emit_tmdb_key_state(True)
+            except Exception:
+                pass
+            detail = ""
+            try:
+                if result.backup_path is not None:
+                    detail = f"\nCopia: {result.backup_path.name}"
+            except Exception:
+                pass
+            warn = ""
+            try:
+                if result.durability_warning:
+                    warn = f"\n{result.durability_warning}"
+                elif result.protection_warning:
+                    warn = f"\n{result.protection_warning}"
+            except Exception:
+                pass
+            resumed = ""
+            try:
+                if result.resumed:
+                    resumed = " (recuperación: la bóveda ya la contenía)"
+            except Exception:
+                pass
+            self._flash_status(f"Clave migrada a la bóveda.{resumed}")
+            QMessageBox.information(
+                self,
+                "Migración completada",
+                f"Clave migrada a la bóveda.{resumed}{detail}{warn}",
+            )
+            return
+        # Errores tipados sin secretos.
+        self.refresh_tmdb_status()
+        if result.status is MigrationStatus.ALREADY_IN_VAULT:
+            QMessageBox.warning(
+                self,
+                "Migración",
+                "Ya existe una clave TMDB diferente en la bóveda. "
+                "No se ha modificado nada.",
+            )
+        elif result.status is MigrationStatus.VAULT_LOCKED:
+            QMessageBox.critical(self, "Migración", "La bóveda está bloqueada.")
+        elif result.status is MigrationStatus.NO_LEGACY:
+            QMessageBox.information(
+                self, "Migración", "No existe clave antigua en la configuración."
+            )
+        elif result.status is MigrationStatus.CONCURRENCY_CONFLICT:
+            QMessageBox.warning(
+                self,
+                "Migración",
+                "Hay otra operación en curso o la configuración cambió. "
+                "No se ha modificado nada irreversible.",
+            )
+        else:
+            extra = ""
+            try:
+                if result.backup_path is not None:
+                    extra = f"\nCopia: {result.backup_path.name}"
+            except Exception:
+                pass
+            QMessageBox.critical(
+                self, "Migración", f"No se pudo completar.{extra}"
+            )
+        try:
+            self._flash_status("Migración no completada.", DANGER)
+        except Exception:
+            pass
+
+    def _prompt_tmdb_key(self, is_replace: bool = False) -> str | None:
+        """Pide la clave con entrada oculta. ``None`` si el usuario cancela."""
+        dialog = TmdbKeyInputDialog(
+            self,
+            title="Sustituir clave TMDB" if is_replace else "Configurar clave TMDB",
+        )
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return None
+        return dialog.key()
+
+    def _on_tmdb_save(self) -> None:
+        """Configura o sustituye la clave TMDB (solo bóveda cifrada)."""
+        store = self._tmdb_store
+        if store is None or not self.vault.is_unlocked:
+            self.refresh_tmdb_status()
+            return
+        try:
+            already = store.has_key()
+        except VaultLockedError:
+            self.refresh_tmdb_status()
+            return
+        except Exception:
+            self.refresh_tmdb_status()
+            QMessageBox.critical(
+                self,
+                "Clave TMDB",
+                "No se pudo consultar el estado de la bóveda.",
+            )
+            return
+        if already:
+            box = QMessageBox(self)
+            box.setIcon(QMessageBox.Icon.Warning)
+            box.setWindowTitle("Sustituir clave TMDB")
+            box.setText("¿Sustituir la clave TMDB almacenada?")
+            box.setInformativeText(
+                "La clave actual se reemplazará. Esta acción no se puede deshacer."
+            )
+            replace_button = box.addButton(
+                "Sustituir", QMessageBox.ButtonRole.DestructiveRole
+            )
+            cancel_button = box.addButton(
+                "Cancelar", QMessageBox.ButtonRole.RejectRole
+            )
+            box.setDefaultButton(cancel_button)
+            box.exec()
+            if box.clickedButton() is not replace_button:
+                self.refresh_tmdb_status()
+                return
+        new_key = self._prompt_tmdb_key(is_replace=already)
+        if new_key is None:
+            self.refresh_tmdb_status()
+            return
+        try:
+            store.set_key(new_key)
+        except VaultLockedError:
+            self.refresh_tmdb_status()
+            QMessageBox.critical(
+                self, "Clave TMDB", "La bóveda está bloqueada."
+            )
+            return
+        except Exception:
+            self.refresh_tmdb_status()
+            QMessageBox.critical(
+                self,
+                "Clave TMDB",
+                "No se pudo guardar la clave en la bóveda. "
+                "Se conserva la clave anterior.",
+            )
+            return
+        self.refresh_tmdb_status()
+        self._emit_tmdb_key_state(True)
+        self._flash_status("Clave TMDB guardada en la bóveda.")
+
+    def _on_tmdb_delete(self) -> None:
+        """Elimina la clave TMDB tras confirmación explícita."""
+        store = self._tmdb_store
+        if store is None or not self.vault.is_unlocked:
+            self.refresh_tmdb_status()
+            return
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("Eliminar clave TMDB")
+        box.setText("¿Eliminar la clave TMDB de la bóveda?")
+        box.setInformativeText(
+            "Se desactivarán las funciones online de Ocio. "
+            "No se elimina la bóveda ni las credenciales."
+        )
+        delete_button = box.addButton(
+            "Eliminar", QMessageBox.ButtonRole.DestructiveRole
+        )
+        cancel_button = box.addButton(
+            "Cancelar", QMessageBox.ButtonRole.RejectRole
+        )
+        box.setDefaultButton(cancel_button)
+        box.exec()
+        if box.clickedButton() is not delete_button:
+            self.refresh_tmdb_status()
+            return
+        try:
+            deleted = store.delete_key()
+        except VaultLockedError:
+            self.refresh_tmdb_status()
+            QMessageBox.critical(
+                self, "Clave TMDB", "La bóveda está bloqueada."
+            )
+            return
+        except Exception:
+            self.refresh_tmdb_status()
+            QMessageBox.critical(
+                self,
+                "Clave TMDB",
+                "No se pudo eliminar la clave de la bóveda.",
+            )
+            return
+        self.refresh_tmdb_status()
+        self._emit_tmdb_key_state(False)
+        if deleted:
+            self._flash_status(
+                "Clave TMDB eliminada. Ocio funciona en modo local."
+            )
+        else:
+            self._flash_status("La clave ya no existía.", DANGER)
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().showEvent(event)
+        # Al volver a la pestaña Bóveda se refresca el estado TMDB sin
+        # diálogos ni red. Seguro si la UI aún no construyó la tarjeta.
+        try:
+            self.refresh_tmdb_status()
+        except Exception:
+            pass
 
     # ------------------------------------------------------------------
     # Startup / lock state
@@ -303,6 +969,27 @@ class VaultTab(QWidget):
             QMessageBox.critical(self, "No se pudo crear la bóveda", str(exc))
             return False
 
+    def _emit_vault_state(self, unlocked: bool) -> None:
+        """Emite vaultStateChanged solo ante una transición real.
+
+        Fase 2B: la señal comunica estado, no realiza operaciones de red.
+        No ejecuta migraciones ni toca tmdb_api_key.
+        """
+        if self._vault_state_emitted is unlocked:
+            return
+        self._vault_state_emitted = unlocked
+        self.vaultStateChanged.emit(unlocked)
+
+    def _emit_tmdb_key_state(self, has_key: bool) -> None:
+        """Emite tmdbKeyStateChanged tras una operación de clave con éxito.
+
+        Fase 2D.2-c: se llama solo tras guardar/sustituir/eliminar
+        correctos (nunca al cancelar, fallar o consultar). El argumento
+        es solo existencia; la clave jamás viaja en señales.
+        """
+        self._tmdb_key_state_emitted = has_key
+        self.tmdbKeyStateChanged.emit(has_key)
+
     def _show_locked(self) -> None:
         self.stack.setCurrentIndex(0)
         self.btn_lock.setEnabled(False)
@@ -319,6 +1006,8 @@ class VaultTab(QWidget):
         self._set_status("")
         self._refresh_locked_state()
         self._update_buttons()
+        self.refresh_tmdb_status()
+        self._emit_vault_state(False)
 
     def refresh_protection_banner(self) -> None:
         """Muestra advertencia si la protección del fichero no está verificada.
@@ -338,7 +1027,9 @@ class VaultTab(QWidget):
         self.btn_lock.setEnabled(True)
         self._rebuild_table()
         self.refresh_protection_banner()
+        self.refresh_tmdb_status()
         self._flash_status("Bóveda desbloqueada.")
+        self._emit_vault_state(True)
 
     def _refresh_locked_state(self) -> None:
         path = self.vault.vault_path
@@ -360,6 +1051,7 @@ class VaultTab(QWidget):
         self._status_timer.stop()
         self._copy_timer.stop()
         self.vault.lock()
+        self._emit_vault_state(False)
 
     # ------------------------------------------------------------------
     # Table population

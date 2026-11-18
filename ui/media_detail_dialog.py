@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from core.tmdb_client import TMDBClient, TMDBRequestAbortedError
+from core.tmdb_provider import TmdbContext, make_tmdb_guard
 from ui.theme import ACCENT, ACCENT_HOVER, BG, BORDER, SURFACE, SURFACE_ALT, SURFACE_HOVER, TEXT, TEXT_MUTED
 
 
@@ -28,39 +31,102 @@ class MediaDetailFetchThread(QThread):
 
     ready = Signal(object, object, object)  # details dict, poster pixmap, backdrop pixmap
     error = Signal(str)
+    stale = Signal(str)  # abort reason: "interrupted" | "locked" | "stale"
 
     def __init__(
         self,
-        tmdb_client,
+        tmdb: TmdbContext | None,
         kind: str,
         title: str,
         year: int | None = None,
         parent=None,
     ):
         super().__init__(parent)
-        self._client = tmdb_client
+        self._tmdb = tmdb
         self._kind = kind
         self._title = title
         self._year = year
+        self._stop_event = threading.Event()
+        self._aborted = False
+
+    def abort(self) -> None:
+        """Solicita cancelación cooperativa (Fase 2C, C1/C2). Idempotente."""
+        self._aborted = True
+        self._stop_event.set()
+
+    def is_aborted(self) -> bool:
+        return self._aborted
+
+    def _abort_reason(self) -> str:
+        if self._aborted:
+            return "interrupted"
+        tmdb = self._tmdb
+        if tmdb is None or not tmdb.store.is_available:
+            return "locked"
+        if not tmdb.store.is_fresh(tmdb.snapshot.generation):
+            return "stale"
+        return "interrupted"
 
     def run(self) -> None:  # noqa: D401
+        tmdb = self._tmdb
+        if tmdb is None:
+            self.error.emit("Sin cliente TMDB")
+            return
+        # Re-armar el cliente con guarda ligada a este hilo (H1/H5): cada
+        # petición HTTP comprueba interrupción, bloqueo y vigencia.
+        guard = make_tmdb_guard(
+            tmdb.store, tmdb.snapshot.generation, self.is_aborted
+        )
+        client = TMDBClient(tmdb.snapshot.key, on_request=guard)
         try:
-            details = self._client.find_details(self._kind, self._title, self._year)
-            if details.get("error"):
-                self.error.emit(details["error"])
-                return
-
-            poster_pix = self._download_image(details.get("poster_url"), (300, 450))
-            backdrop_pix = self._download_image(details.get("backdrop_url"), (640, 360))
-
-            self.ready.emit(details, poster_pix, backdrop_pix)
+            details = client.find_details(self._kind, self._title, self._year)
+        except TMDBRequestAbortedError as exc:
+            self.stale.emit(exc.reason)
+            return
         except Exception as exc:
             self.error.emit(str(exc))
+            return
+        if self._aborted or not tmdb.store.is_fresh(tmdb.snapshot.generation):
+            self.stale.emit(self._abort_reason())
+            return
+        if details.get("error"):
+            self.error.emit(details["error"])
+            return
 
-    def _download_image(self, url: str | None, max_size: tuple[int, int]) -> QPixmap | None:
+        try:
+            poster_pix = self._download_image(details.get("poster_url"), (300, 450), guard)
+            if self._aborted or not tmdb.store.is_fresh(tmdb.snapshot.generation):
+                self.stale.emit(self._abort_reason())
+                return
+            backdrop_pix = self._download_image(details.get("backdrop_url"), (640, 360), guard)
+        except TMDBRequestAbortedError as exc:
+            self.stale.emit(exc.reason)
+            return
+        except Exception as exc:
+            self.error.emit(str(exc))
+            return
+        if self._aborted or not tmdb.store.is_fresh(tmdb.snapshot.generation):
+            self.stale.emit(self._abort_reason())
+            return
+
+        self.ready.emit(details, poster_pix, backdrop_pix)
+
+    def _download_image(
+        self,
+        url: str | None,
+        max_size: tuple[int, int],
+        on_request=None,
+    ) -> QPixmap | None:
+        """Descarga una imagen con guarda cooperativa (Fase 2C, H3).
+
+        ``on_request`` se ejecuta antes de la petición y puede lanzar
+        ``TMDBRequestAbortedError`` (se propaga al llamante).
+        """
         if not url:
             return None
         try:
+            if on_request is not None:
+                on_request()
             req = urllib.request.Request(url, headers={"User-Agent": "devhub/1.0"})
             with urllib.request.urlopen(req, timeout=10) as resp:
                 if resp.status != 200:
@@ -85,19 +151,22 @@ class MediaDetailDialog(QDialog):
     def __init__(
         self,
         item: dict[str, Any],
-        tmdb_client,
-        api_key: str,
+        tmdb: TmdbContext | None,
+        tmdb_status: str = "ok",
         parent: QWidget | None = None,
+        worker_registry=None,
     ):
         super().__init__(parent)
         self._item = item
-        self._client = tmdb_client
-        self._api_key = api_key
+        self._tmdb = tmdb
+        self._tmdb_status = tmdb_status
+        self._worker_registry = worker_registry
         self._title = item.get("title", "")
         self._kind = item.get("kind", "movie")
         self._year = item.get("year")
         self._local_poster = item.get("poster")
         self._trailer_url: str | None = None
+        self._fetch_thread: MediaDetailFetchThread | None = None
 
         self.setWindowTitle(self._title)
         self.setModal(True)
@@ -269,25 +338,111 @@ class MediaDetailDialog(QDialog):
                 pix = pix.scaled(320, 480, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
                 self.poster_label.setPixmap(pix)
 
-        if self._client is None:
+        if self._tmdb is None:
             kind_text = "Serie" if self._kind == "series" else "Película"
             meta_parts = [kind_text]
             if self._year:
                 meta_parts.append(str(self._year))
             self.meta_label.setText(" · ".join(meta_parts))
-            self.overview_label.setText(
-                "Sin sinopsis disponible (configura la clave de TMDB para ver la información online)."
-            )
+            if self._tmdb_status == "missing":
+                self.overview_label.setText(
+                    "Sin sinopsis disponible (no hay clave TMDB en la bóveda)."
+                )
+            else:
+                self.overview_label.setText(
+                    "Sin sinopsis disponible (desbloquea la Bóveda para ver la información online)."
+                )
             self.btn_trailer.setEnabled(False)
             self.btn_trailer.setToolTip("Configura la clave de TMDB para ver el tráiler")
             return
 
         self.overview_label.setText("Cargando información de TMDB…")
 
-        self._fetch_thread = MediaDetailFetchThread(self._client, self._kind, self._title, self._year, self)
-        self._fetch_thread.ready.connect(self._on_details_ready)
-        self._fetch_thread.error.connect(self._on_details_error)
-        self._fetch_thread.start()
+        thread = MediaDetailFetchThread(self._tmdb, self._kind, self._title, self._year, self)
+        thread.ready.connect(self._on_details_ready)
+        thread.error.connect(self._on_details_error)
+        thread.stale.connect(self._on_details_stale)
+        if self._worker_registry is not None:
+            try:
+                if not self._worker_registry.track(thread):
+                    # Registro en drenaje: no iniciar el hilo (H-2C-03).
+                    # La ficha sigue operativa con contenido local.
+                    thread.deleteLater()
+                    self.overview_label.setText(
+                        "Sesión de bóveda cambiada; esta ficha usa contenido local."
+                    )
+                    return
+            except RuntimeError:
+                pass
+        # Retención fuerte local hasta finished (vale también sin registro).
+        self._retain_fetch_thread(thread)
+        thread.start()
+
+    def _retain_fetch_thread(self, thread: MediaDetailFetchThread | None) -> None:
+        """Conserva la referencia fuerte hasta ``finished`` (H-2C-02).
+
+        Garantiza la supervivencia del objeto Python incluso con
+        ``worker_registry=None``: sin esta retención, soltar la última
+        referencia destruiría el QThread en marcha. Al terminar, se
+        libera la referencia y se programa ``deleteLater``.
+        """
+        if thread is None:
+            return
+        self._fetch_thread = thread
+        try:
+            thread.finished.connect(self._on_fetch_finished)
+        except RuntimeError:
+            pass
+        try:
+            thread.finished.connect(thread.deleteLater)
+        except RuntimeError:
+            pass
+
+    def _on_fetch_finished(self) -> None:
+        """Libera la referencia fuerte retenida hasta la finalización."""
+        thread = self.sender()
+        if thread is None or thread is self._fetch_thread:
+            self._fetch_thread = None
+
+    def _abort_fetch(self) -> None:
+        """Cancela el fetch y desvincula el hilo del diálogo (Fase 2C, C2).
+
+        Cierre inmediato sin esperas: el hilo termina solo (guarda o
+        timeout). El QThread se desvincula del diálogo con
+        ``setParent(None)`` para que la destrucción del diálogo no lo
+        destruya en marcha; la referencia fuerte se conserva hasta
+        ``finished`` (vía ``_retain_fetch_thread``) y la destrucción se
+        programa solo entonces con ``deleteLater``. Nunca se actualizan
+        widgets destruidos. Idempotente.
+        """
+        thread = self._fetch_thread
+        if thread is None:
+            return
+        try:
+            thread.abort()
+        except RuntimeError:
+            pass
+        for signal, slot in (
+            (thread.ready, self._on_details_ready),
+            (thread.error, self._on_details_error),
+            (thread.stale, self._on_details_stale),
+        ):
+            try:
+                signal.disconnect(slot)
+            except (RuntimeError, TypeError):
+                pass
+        try:
+            thread.setParent(None)
+        except RuntimeError:
+            pass
+
+    def closeEvent(self, event) -> None:  # noqa: N802 - Qt API
+        self._abort_fetch()
+        super().closeEvent(event)
+
+    def reject(self) -> None:  # noqa: N802 - Qt API
+        self._abort_fetch()
+        super().reject()
 
     def _on_details_ready(self, details: dict[str, Any], poster: QPixmap | None, backdrop: QPixmap | None) -> None:
         if details.get("error"):
@@ -348,6 +503,13 @@ class MediaDetailDialog(QDialog):
 
     def _on_details_error(self, msg: str) -> None:
         self.overview_label.setText(f"Error al cargar detalles: {msg}")
+
+    def _on_details_stale(self, reason: str) -> None:
+        if reason == "interrupted":
+            return  # cierre en curso: los slots ya están desvinculados
+        self.overview_label.setText(
+            "Sesión de bóveda cambiada; vuelve a abrir la ficha para ver la información online."
+        )
 
     def _on_play(self) -> None:
         self.play_requested.emit(self._item)

@@ -87,16 +87,37 @@ class TrayMenuTests(unittest.TestCase):
         return instance
 
     def test_close_to_tray_toggle_persists(self) -> None:
+        # 2E.3.6: escritores parciales usan update_config (sin dict obsoleto).
         from ui import tray
 
         config = {"close_to_tray": True}
         instance = self._make_tray(config)
-        with mock.patch("core.config.save_config") as save:
+        import copy as _copy
+
+        from core.config import WriteResult as _WR
+
+        def _fake_update(mutator):
+            fresh = _copy.deepcopy(instance.window.config)
+            mutator(fresh)
+            from core.config import _strip_legacy_secret as _strip
+
+            _strip(fresh)
+            return fresh, _WR(
+                state="REPLACED_VERIFIED",
+                verified=True,
+                durability_confirmed=True,
+                needs_verify=False,
+                warning=None,
+            )
+
+        with mock.patch(
+            "core.config.update_config", side_effect=_fake_update
+        ) as upd:
             tray.DevHubTray._on_close_to_tray_toggled(instance, False)
-            self.assertFalse(config["close_to_tray"])
-            save.assert_called_once_with(config)
+            self.assertFalse(instance.window.config["close_to_tray"])
+            self.assertEqual(upd.call_count, 1)
             tray.DevHubTray._on_close_to_tray_toggled(instance, True)
-            self.assertTrue(config["close_to_tray"])
+            self.assertTrue(instance.window.config["close_to_tray"])
 
 
 class SingleInstanceTests(unittest.TestCase):
