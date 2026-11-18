@@ -13,6 +13,7 @@ Features:
 from __future__ import annotations
 
 import os
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -33,6 +34,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
@@ -54,6 +56,7 @@ from core.media_manager import MediaManager, MediaScanThread, build_series_group
 from core.poster_downloader import PosterDownloaderThread
 from ui.history_card import HistoryListWidget, format_history_date
 from ui.media_card import MediaCard
+from ui.player_widget import PlayerWidget, has_multimedia
 from ui.theme import (
     ACCENT,
     ACCENT_HOVER,
@@ -385,6 +388,15 @@ class OcioTab(QWidget):
         self._history_lib_by_path: dict[str, dict[str, Any]] = {}
         self._history_lib_by_show: dict[str, list[dict[str, Any]]] = {}
         self._history_poster_cache: dict[str, str | None] = {}
+        # Reproducción integrada (Fase 14): un solo player activo.
+        self._player_widget: PlayerWidget | None = None
+        self._player_item: dict[str, Any] | None = None
+        # H6: rutas detenidas expresamente (Detener = reiniciar): la
+        # siguiente reproducción empieza desde cero (solo en memoria).
+        self._restart_paths: set[str] = set()
+        # H5: último refresco visual del historial (el guardado persiste
+        # siempre; la reconstrucción de tarjetas se limita en el tiempo).
+        self._history_ui_last_ms: float | None = None
 
         self._build_ui()
         self._restore_folders()
@@ -486,10 +498,21 @@ class OcioTab(QWidget):
 
         outer.addLayout(btn_row)
 
+        # Vista conmutada (Fase 14): 0 = biblioteca/historial, 1 = reproductor.
+        # El reproductor vive dentro de Ocio: no hay ventana externa ni
+        # selector de aplicaciones del sistema en la ruta integrada.
+        self.view_stack = QStackedWidget()
+        outer.addWidget(self.view_stack, 1)
+
+        self.library_page = QWidget()
+        library_page_layout = QVBoxLayout(self.library_page)
+        library_page_layout.setContentsMargins(0, 0, 0, 0)
+        library_page_layout.setSpacing(0)
+
         # Main tab widget: Biblioteca | Últimos Vistos
         self.main_tabs = QTabWidget()
         self.main_tabs.setDocumentMode(True)
-        outer.addWidget(self.main_tabs, 1)
+        library_page_layout.addWidget(self.main_tabs, 1)
 
         # ---- Sub-tab 1: Biblioteca ----
         self.library_widget = QWidget()
@@ -548,6 +571,23 @@ class OcioTab(QWidget):
         history_layout.addLayout(history_toolbar)
 
         self.main_tabs.addTab(self.history_widget, "Últimos Vistos")
+
+        self.view_stack.addWidget(self.library_page)
+
+        # ---- Vista 2: Reproductor integrado ----
+        self.player_page = QWidget()
+        player_page_layout = QVBoxLayout(self.player_page)
+        player_page_layout.setContentsMargins(0, 0, 0, 0)
+        player_page_layout.setSpacing(0)
+        self._player_widget = PlayerWidget(parent=self.player_page)
+        self._player_widget.back_requested.connect(self._hide_player)
+        self._player_widget.save_progress.connect(self._on_player_save)
+        self._player_widget.error_message.connect(self._on_player_error)
+        self._player_widget.next_requested.connect(self._on_player_next)
+        self._player_widget.stopped.connect(self._on_player_stopped)
+        player_page_layout.addWidget(self._player_widget, 1)
+        self.view_stack.addWidget(self.player_page)
+        self.view_stack.setCurrentWidget(self.library_page)
 
         # Load initial history
         self._load_history()
@@ -924,6 +964,37 @@ class OcioTab(QWidget):
             return
         file_path = Path(path)
         if not file_path.is_file():
+            try:
+                QMessageBox.information(
+                    self,
+                    "Reproducir",
+                    "El archivo ya no existe o fue eliminado de la biblioteca.",
+                )
+            except Exception:
+                pass
+            return
+
+        # Ruta integrada (Fase 14.1/H3): reproductor dentro de DevHub.
+        # Solo para reproducciones con registro; la vista previa sin
+        # registro (record_watched=False) y los entornos sin Qt Multimedia
+        # conservan la apertura externa histórica.
+        # Con Multimedia disponible NO hay fallback externo: si el player
+        # no abre el archivo, el error ya fue mostrado al usuario y se
+        # vuelve a la biblioteca sin registros espurios ni diálogos dobles.
+        player = getattr(self, "_player_widget", None)
+        if record_watched and player is not None and has_multimedia():
+            try:
+                handled = self._open_in_player(item)
+            except Exception:
+                try:
+                    QMessageBox.warning(
+                        self, "Reproductor", "No se pudo abrir el archivo."
+                    )
+                except Exception:
+                    pass
+                return
+            if handled:
+                return
             return
 
         self._open_media_file(str(file_path))
@@ -949,6 +1020,211 @@ class OcioTab(QWidget):
                 self._active_series_dialog.refresh_watched(self._watched_paths())
             except Exception:
                 pass
+
+    # ------------------------------------------------------------------
+    # Reproducción integrada (Fase 14)
+    # ------------------------------------------------------------------
+    def _open_in_player(self, item: dict[str, Any]) -> bool:
+        """Cede el item al reproductor integrado.
+
+        Devuelve ``True`` cuando el player se encarga (abierto con éxito
+        o error ya notificado al usuario): el llamante no debe abrir
+        nada externamente. Solo devuelve ``False`` sin player o sin
+        Qt Multimedia, único caso con fallback externo permitido (H3).
+        """
+        player = getattr(self, "_player_widget", None)
+        if player is None or not has_multimedia():
+            return False
+        # H4: guardar el contenido actual antes de cambiar, sin ceros
+        # espurios, y drenar sus señales pendientes mientras están
+        # suprimidas por _stopping.
+        try:
+            if getattr(player, "_item", None):
+                player.stop_and_save()
+                try:
+                    from PySide6.QtCore import QCoreApplication
+
+                    QCoreApplication.sendPostedEvents(player, 0)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        resume_ms = self._resume_position_ms(item)
+        known_ms = self._known_duration_ms(item)
+        next_item = self._next_for_player(item)
+        try:
+            opened = bool(
+                player.open_item(
+                    item,
+                    resume_ms=resume_ms,
+                    next_item=next_item,
+                    known_duration_ms=known_ms,
+                )
+            )
+        except Exception as exc:
+            try:
+                QMessageBox.warning(
+                    self, "Reproductor", f"No se pudo abrir el archivo: {exc}"
+                )
+            except Exception:
+                pass
+            return True
+        if not opened:
+            # open_item ya emitió error_message (diálogo único): no fallback.
+            return True
+        self._player_item = dict(item)
+        try:
+            self.view_stack.setCurrentWidget(self.player_page)
+        except Exception:
+            pass
+        return True
+
+    def _history_record_for(self, path: str) -> dict[str, Any] | None:
+        """Registro previo del historial para ``path`` (o ``None``)."""
+        if not path:
+            return None
+        try:
+            for record in self._media_manager.get_history(limit=5000):
+                if str(record.get("path") or "") == path:
+                    return dict(record)
+        except Exception:
+            return None
+        return None
+
+    def _resume_position_ms(self, item: dict[str, Any]) -> int | None:
+        """Posición anterior guardada, o ``None`` para empezar de cero."""
+        path = str(item.get("path") or "")
+        if not path:
+            return None
+        # H6: tras Detener expreso, la siguiente vez empieza desde cero.
+        try:
+            if path in getattr(self, "_restart_paths", ()):
+                return None
+        except Exception:
+            pass
+        record = self._history_record_for(path)
+        if record is None:
+            return None
+        try:
+            progress = int(record.get("progress_ms") or 0)
+        except (TypeError, ValueError):
+            return None
+        if progress <= 0:
+            return None
+        try:
+            duration = record.get("duration_ms")
+            duration_n = int(duration) if duration is not None else None
+        except (TypeError, ValueError):
+            duration_n = None
+        if duration_n and duration_n > 0 and progress / duration_n >= 0.95:
+            return None  # ya vista: reiniciar desde el principio
+        return progress
+
+    def _known_duration_ms(self, item: dict[str, Any]) -> int | None:
+        """Duración válida anterior (H1: no destruirla al reabrir)."""
+        record = self._history_record_for(str(item.get("path") or ""))
+        if record is None:
+            return None
+        try:
+            duration = record.get("duration_ms")
+            duration_n = int(duration) if duration is not None else None
+        except (TypeError, ValueError):
+            return None
+        return duration_n if duration_n and duration_n > 0 else None
+
+    def _next_for_player(self, item: dict[str, Any]) -> dict[str, Any] | None:
+        """Siguiente episodio para el botón manual del reproductor."""
+        if item.get("kind") != "series":
+            return None
+        try:
+            record = {
+                "path": str(item.get("path") or ""),
+                "title": str(item.get("title") or ""),
+                "subtitle": str(item.get("episode_label") or item.get("subtitle") or ""),
+            }
+            nxt, _known = self._find_next_episode(record)
+            return dict(nxt) if nxt else None
+        except Exception:
+            return None
+
+    def _on_player_save(self, payload: dict[str, Any]) -> None:
+        """Persiste el progreso notificado por el reproductor (con throttling).
+
+        Nunca corrompe el historial: cualquier fallo se ignora y se
+        conserva el contenido anterior de ``media_history.json``.
+        H5: el guardado persiste siempre, pero la reconstrucción visual
+        de Últimos vistos se limita en el tiempo (al volver se refresca).
+        """
+        try:
+            self._media_manager.mark_watched(
+                path=str(payload.get("path") or ""),
+                title=str(payload.get("title") or ""),
+                kind=str(payload.get("kind") or "movie"),
+                progress_ms=payload.get("progress_ms", 0),
+                duration_ms=payload.get("duration_ms"),
+                year=payload.get("year"),
+                subtitle=payload.get("subtitle"),
+            )
+        except Exception:
+            return
+        now = time.monotonic()
+        last = getattr(self, "_history_ui_last_ms", None)
+        try:
+            if last is not None and (now - float(last)) < 30.0:
+                return  # solo persistido; la vista ya está al día o al volver
+        except (TypeError, ValueError):
+            pass
+        self._history_ui_last_ms = now
+        try:
+            self._load_history()
+        except Exception:
+            pass
+        try:
+            if self._active_series_dialog is not None:
+                self._active_series_dialog.refresh_watched(self._watched_paths())
+        except Exception:
+            pass
+
+    def _on_player_stopped(self, item: dict[str, Any]) -> None:
+        """Detener expreso (H6): la próxima vez ese contenido reinicia."""
+        try:
+            path = str(item.get("path") or "")
+            if path:
+                self._restart_paths.add(path)
+        except Exception:
+            pass
+
+    def _on_player_error(self, message: str) -> None:
+        try:
+            QMessageBox.warning(self, "Reproductor", str(message))
+        except Exception:
+            pass
+        try:
+            self._hide_player()
+        except Exception:
+            pass
+
+    def _on_player_next(self, next_item: dict[str, Any]) -> None:
+        """El usuario pulsa «Reproducir siguiente»: decisión manual explícita."""
+        self._play_item(dict(next_item))
+
+    def _hide_player(self) -> None:
+        """Detiene, guarda y vuelve a la vista de biblioteca/historial."""
+        player = getattr(self, "_player_widget", None)
+        if player is not None:
+            try:
+                player.stop_and_save()
+            except Exception:
+                pass
+        self._player_item = None
+        try:
+            self.view_stack.setCurrentWidget(self.library_page)
+        except Exception:
+            pass
+        try:
+            self._load_history()
+        except Exception:
+            pass
 
     def _on_next_requested(self, next_item: dict[str, Any]) -> None:
         """Open the next episode WITHOUT recording a visionado.
@@ -1322,6 +1598,13 @@ class OcioTab(QWidget):
     # Cleanup
     # ------------------------------------------------------------------
     def cleanup(self) -> None:
+        # Guardar el progreso y liberar el reproductor antes que los hilos.
+        player = getattr(self, "_player_widget", None)
+        if player is not None:
+            try:
+                player.shutdown()
+            except Exception:
+                pass
         if self._scan_thread and self._scan_thread.isRunning():
             self._scan_thread.quit()
             self._scan_thread.wait(2000)
