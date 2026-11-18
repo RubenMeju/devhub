@@ -27,14 +27,14 @@ DevHub es un proyecto personal abierto a la colaboración de quien quiera formar
 ## Sistemas operativos
 
 - **Linux**: entorno principal de desarrollo y pruebas (Linux Mint con AppImage basado en Ubuntu 22.04).
-- **Windows 10 / 11**: soporte previsto mediante PyInstaller + instalador Inno Setup (`packaging/windows/`). Los instaladores y rutas de Windows están implementados en el código, pero **aún no validados en un equipo Windows real**: si lo pruebas, agradeceré que reportes el resultado.
+- **Windows 10 / 11**: empaquetado y adaptación preliminar implementados, pero **no probados ni validados en Windows real. La compatibilidad no está garantizada.** Las recetas (`packaging/windows/`) y las rutas están implementadas en el código, pero pendientes de validación: si lo pruebas, agradeceré que reportes el resultado. Ver [`docs/VALIDACION-WINDOWS.md`](docs/VALIDACION-WINDOWS.md).
 
 No se promete compatibilidad con macOS ni con otras arquitecturas distintas de `x86_64`.
 
 ## Requisitos
 
 - Python 3.10+ (desarrollo actual con Python 3.12).
-- Dependencias Python (`requirements.txt`): `PySide6>=6.5`, `psutil>=5.9`, `cryptography>=41.0`.
+- Dependencias Python fijadas en `requirements.txt` para distribución (`PySide6_Essentials==6.12.0`, `shiboken6==6.12.0`, `psutil==7.2.2`, `cryptography==50.0.2`, `cffi==2.1.1`, `pycparser==3.11`; ver `docs/BUILDING.md` §1 y `docs/DEPENDENCY-MANIFEST.md`). `pyproject.toml` declara solo pisos mínimos.
 - En Linux, bibliotecas del sistema para Qt6 (habitualmente ya presentes en Mint/Ubuntu: `libgl1`, `libegl1`, `libxkbcommon0`, `libdbus-1-3`, `libfontconfig1`).
 - Opcional: `docker` (pestaña Docker), reproductor de vídeo externo para abrir medios, `notify-send` (notificaciones en Linux).
 
@@ -63,7 +63,7 @@ Ver detalles en [`docs/INSTALAR.md`](docs/INSTALAR.md).
 
 ## Instalación en Windows
 
-> Estado: recetas preparadas, **pendientes de validación en un Windows real**.
+> **Windows 10/11: empaquetado y adaptación preliminar implementados, pero no probados ni validados en Windows real. La compatibilidad no está garantizada.** Las recetas son preliminares: no se afirma que el instalador funcione, ni que la bandeja, el autostart, la instancia única o las ACL NTFS funcionen.
 
 1. Construye en Windows con PyInstaller instalado:
    `pyinstaller packaging/windows/devhub.spec` → `dist/devhub/devhub.exe` (+ `devhub-task.exe`).
@@ -137,7 +137,8 @@ devhub/
 ├── packaging/
 │   ├── linux/           # AppImageBuilder.yml, AppRun.sh, launcher, .desktop
 │   └── windows/         # devhub.spec (PyInstaller), installer.iss (Inno Setup)
-├── docs/                # INSTALAR / ACTUALIZAR / DESINSTALAR
+├── docs/                # INSTALAR / ACTUALIZAR / DESINSTALAR / BUILDING /
+│                       # VALIDACION-WINDOWS / DEPENDENCY-MANIFEST
 ├── assets/              # iconos propios (SVG/PNG/ICO)
 ├── tests/
 ├── requirements.txt pyproject.toml
