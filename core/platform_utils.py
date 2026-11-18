@@ -1,0 +1,325 @@
+"""Plataforma: detección de SO, rutas, shell y terminal.
+
+Este módulo es la única fuente de verdad sobre diferencias Linux/Windows.
+El resto del código debe preguntar aquí en lugar de dispersar
+``os.name`` / rutas hardcodeadas.
+
+Fase 1: solo utilidades + filelock. La migración de datos (%APPDATA%)
+se implementa en una etapa posterior y documentada aparte.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+APP_NAME = "devhub"
+WIN_APP_DIR_NAME = "DevHub"
+
+_ENV_CONFIG_OVERRIDE = "DEVHUB_CONFIG_DIR"
+_ENV_DATA_OVERRIDE = "DEVHUB_DATA_DIR"
+
+
+def _os_name() -> str:
+    """Nombre del SO (indirección para poder simular Windows en tests).
+
+    No parchear ``os.name`` directamente: pathlib elige el flavour de
+    Path según ``os.name`` real y rompería en Linux.
+    """
+    return os.name
+
+
+def is_windows() -> bool:
+    """Return True on Windows (os.name == 'nt')."""
+    return _os_name() == "nt"
+
+
+def is_linux() -> bool:
+    """Return True on Linux."""
+    return not is_windows()
+
+
+def config_dir() -> Path:
+    """Directorio de configuración según SO.
+
+    - Windows: %APPDATA%\\DevHub (override DEVHUB_CONFIG_DIR para tests).
+    - Linux: $XDG_CONFIG_HOME/devhub o ~/.config/devhub (sin cambios).
+    """
+    override = os.environ.get(_ENV_CONFIG_OVERRIDE)
+    if override:
+        return Path(override).expanduser()
+    if is_windows():
+        base = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
+        return Path(base) / WIN_APP_DIR_NAME
+    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    return Path(base) / APP_NAME
+
+
+def data_dir() -> Path:
+    """Directorio de datos según SO.
+
+    - Windows: %LOCALAPPDATA%\\DevHub (override DEVHUB_DATA_DIR para tests).
+    - Linux: $XDG_DATA_HOME/devhub o ~/.local/share/devhub (sin cambios).
+    """
+    override = os.environ.get(_ENV_DATA_OVERRIDE)
+    if override:
+        return Path(override).expanduser()
+    if is_windows():
+        base = os.environ.get("LOCALAPPDATA") or str(
+            Path.home() / "AppData" / "Local"
+        )
+        return Path(base) / WIN_APP_DIR_NAME
+    base = os.environ.get("XDG_DATA_HOME") or str(
+        Path.home() / ".local" / "share"
+    )
+    return Path(base) / APP_NAME
+
+
+def legacy_linux_data_dir() -> Path:
+    """Ruta de datos usada históricamente en Linux (origen de migración)."""
+    base = os.environ.get("XDG_DATA_HOME") or str(
+        Path.home() / ".local" / "share"
+    )
+    return Path(base) / APP_NAME
+
+
+def legacy_linux_config_dir() -> Path:
+    """Ruta de config usada históricamente en Linux (origen de migración)."""
+    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    return Path(base) / APP_NAME
+
+
+def ensure_private_dir(path: Path) -> None:
+    """Crea un directorio con permisos privados (best-effort en Windows)."""
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        if not is_windows():
+            path.chmod(0o700)
+    except OSError:
+        pass
+
+
+def chmod_private(path: Path) -> None:
+    """Aplica 0o600 en POSIX; en Windows no-op (la ACL real va aparte)."""
+    try:
+        if not is_windows():
+            path.chmod(0o600)
+    except OSError:
+        pass
+
+
+def default_shell_command(command_text: str, prefer: str = "auto") -> list[str]:
+    """Construye el comando shell según SO.
+
+    - Linux: siempre ``["bash", "-lc", command_text]``.
+    - Windows: ``powershell -NoProfile -Command`` por defecto,
+      ``cmd /c`` si ``prefer == "cmd"``.
+    """
+    if not is_windows():
+        return ["bash", "-lc", command_text]
+    if prefer == "cmd":
+        return ["cmd", "/c", command_text]
+    return [
+        "powershell",
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        command_text,
+    ]
+
+
+def find_terminal() -> str | None:
+    """Localiza una terminal disponible según SO."""
+    if is_windows():
+        # Orden aprobado: Windows Terminal -> CMD -> PowerShell.
+        for candidate in ("wt.exe", "cmd.exe", "powershell.exe"):
+            found = shutil.which(candidate)
+            if found:
+                return found
+        return None
+    for candidate in ("x-terminal-emulator", "gnome-terminal"):
+        found = shutil.which(candidate)
+        if found:
+            return found
+    return None
+
+
+def build_terminal_command(
+    terminal: str, launcher: str, args: list[str]
+) -> list[str]:
+    """Construye el argv para abrir una terminal nueva con un comando."""
+    name = Path(terminal).name.lower()
+    if is_windows():
+        if name in {"wt.exe", "wt"}:
+            # `wt -w 0 new-tab -- <cmd>` abre pestaña nueva sin asumir perfil.
+            return [terminal, "-w", "0", "new-tab", "--"] + [launcher] + args
+        if name in {"powershell.exe", "powershell"}:
+            joined = " ".join(f'"{a}"' if " " in a else a for a in [launcher, *args])
+            return [terminal, "-NoExit", "-Command", joined]
+        # cmd.exe (y fallback genérico Windows): `start "title" cmd...`.
+        joined = " ".join(f'"{a}"' if " " in a else a for a in [launcher, *args])
+        return [terminal, "/c", "start", '"devhub"', joined]
+    # Linux: gnome-terminal / x-terminal-emulator usan `-e`.
+    return [terminal, "-e", launcher, *args]
+
+
+def launch_detached(argv: list[str], cwd: str | None = None) -> None:
+    """Lanza un proceso separado sin bloquear ni heredar consola."""
+    kwargs: dict = {
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+        "close_fds": False if is_windows() else True,
+    }
+    if cwd:
+        kwargs["cwd"] = cwd
+    if is_windows():
+        # DETACHED_PROCESS evita heredar la consola del padre.
+        kwargs["creationflags"] = getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+    else:
+        kwargs["start_new_session"] = True
+    subprocess.Popen(argv, **kwargs)  # noqa: S603 - argv interno controlado
+
+
+def set_windows_app_id(app_id: str = "devhub.devhub") -> None:
+    """Fija AppUserModelID en Windows para agrupar la taskbar.
+
+    No-op en Linux. Nunca lanza excepción.
+    """
+    if not is_windows():
+        return
+    try:
+        import ctypes
+
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(app_id)
+    except Exception:
+        pass
+
+
+def secure_vault_file(path: Path) -> tuple[bool, str]:
+    """Restringe ``vault.enc`` al usuario actual.
+
+    - Linux: ``chmod 0o600`` (comportamiento histórico).
+    - Windows: ACL NTFS solo-usuario vía ctypes/Advapi32 (sin pywin32).
+
+    Returns (protegido, mensaje). Si Windows falla, protegido=False y el
+    llamante DEBE mostrar advertencia visible (decisión aprobada).
+    """
+    if not is_windows():
+        try:
+            path.chmod(0o600)
+            return True, "chmod 0600 aplicado"
+        except OSError as exc:
+            return False, f"No se pudo aplicar chmod 0600: {exc}"
+    return _secure_file_windows_acl(path)
+
+
+def _secure_file_windows_acl(path: Path) -> tuple[bool, str]:
+    """Aplica ACL NTFS: solo SYSTEM + Administradores + usuario actual."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+    except Exception as exc:  # pragma: no cover - import siempre existe en Win
+        return False, f"ctypes no disponible: {exc}"
+
+    try:
+        advapi32 = ctypes.windll.advapi32
+
+        # --- SID del usuario actual: proceso -> token -> GetTokenInformation.
+        GetCurrentProcess = ctypes.windll.kernel32.GetCurrentProcess
+        GetCurrentProcess.restype = wintypes.HANDLE
+        OpenProcessToken = ctypes.windll.advapi32.OpenProcessToken
+        OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD,
+                                     ctypes.POINTER(wintypes.HANDLE)]
+        OpenProcessToken.restype = wintypes.BOOL
+
+        TOKEN_QUERY = 0x0008
+        TokenUser = 1
+
+        token = wintypes.HANDLE()
+        if not OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY,
+                                ctypes.byref(token)):
+            return False, "No se pudo abrir el token del proceso"
+
+        try:
+            # 1ª llamada: tamaño necesario.
+            needed = wintypes.DWORD(0)
+            advapi32.GetTokenInformation(token, TokenUser, None, 0,
+                                         ctypes.byref(needed))
+            buf = ctypes.create_string_buffer(needed.value or 512)
+            if not advapi32.GetTokenInformation(token, TokenUser, buf,
+                                               needed, ctypes.byref(needed)):
+                return False, "GetTokenInformation falló"
+            # TOKEN_USER = { SID_AND_ATTRIBUTES User }. El SID empieza en
+            # el segundo puntero del buffer (tras el struct anidado).
+            user_sid = ctypes.cast(
+                ctypes.addressof(buf) + ctypes.sizeof(ctypes.c_void_p),
+                ctypes.POINTER(ctypes.c_void_p),
+            ).contents
+            # user_sid es PVOID al SID; lo usamos tal cual.
+            user_sid_ptr = ctypes.c_void_p(user_sid.value)
+
+            # --- EXPLICIT_ACCESS para el usuario: GENERIC_ALL, GRANT, archivo.
+            class EXPLICIT_ACCESS(ctypes.Structure):
+                _fields_ = [
+                    ("grfAccessPermissions", wintypes.DWORD),
+                    ("grfAccessMode", ctypes.c_int),  # 1 = GRANT_ACCESS
+                    ("grfInheritance", wintypes.DWORD),  # 0 = sin herencia
+                    ("Trustee", ctypes.c_byte * 48),  # TRUSTEE_A genérico
+                ]
+
+            # Construir TRUSTEE manualmente: pMultipleTrustee=NULL,
+            # TrusteeForm=TRUSTEE_IS_SID (0), TrusteeType=TRUSTEE_IS_USER (1).
+            Trustee = (ctypes.c_byte * 48)()
+            ctypes.memset(Trustee, 0, 48)
+            # Offsets en TRUSTEE_A (x64): pMultipleTrustee 0, TrusteeForm 8,
+            # TrusteeType 12, ptstrName 16.
+            ctypes.c_int.from_buffer(Trustee, 8).value = 0  # TRUSTEE_IS_SID
+            ctypes.c_int.from_buffer(Trustee, 12).value = 1  # TRUSTEE_IS_USER
+            ctypes.c_void_p.from_buffer(Trustee, 16).value = (
+                user_sid_ptr.value or 0
+            )
+
+            ea = EXPLICIT_ACCESS()
+            ea.grfAccessPermissions = 0x10000000  # GENERIC_ALL
+            ea.grfAccessMode = 1  # GRANT_ACCESS
+            ea.grfInheritance = 0
+            ctypes.memmove(ea.Trustee, Trustee, 48)
+
+            new_dacl = ctypes.c_void_p()
+            res = advapi32.SetEntriesInAclA(
+                1, ctypes.byref(ea), None, ctypes.byref(new_dacl)
+            )
+            if res != 0:
+                return False, f"SetEntriesInAclA falló (código {res})"
+
+            try:
+                SE_FILE_OBJECT = 1
+                DACL_SECURITY_INFORMATION = 0x00000004
+                PROTECTED_DACL = 0x80000000
+                res = advapi32.SetNamedSecurityInfoA(
+                    str(path).encode("utf-8"),
+                    SE_FILE_OBJECT,
+                    DACL_SECURITY_INFORMATION | PROTECTED_DACL,
+                    None,
+                    None,
+                    new_dacl,
+                    None,
+                )
+            finally:
+                try:
+                    ctypes.windll.kernel32.LocalFree(new_dacl)
+                except Exception:
+                    pass
+            if res != 0:
+                return False, f"SetNamedSecurityInfoA falló (código {res})"
+            return True, "ACL NTFS aplicada (solo usuario actual)"
+        finally:
+            try:
+                ctypes.windll.kernel32.CloseHandle(token)
+            except Exception:
+                pass
+    except Exception as exc:
+        return False, f"No se pudo aplicar ACL NTFS: {exc}"

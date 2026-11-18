@@ -15,6 +15,11 @@ if str(PROJECT_ROOT) not in sys.path:
 from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
 from core.config import ensure_directories, load_config  # noqa: E402
+from core.platform_utils import (  # noqa: E402
+    is_windows,
+    set_windows_app_id,
+)
+from core.singleinstance import SingleInstance, SingleInstanceBusy  # noqa: E402
 from ui.main_window import MainWindow  # noqa: E402
 from ui.theme import apply_theme  # noqa: E402
 
@@ -27,9 +32,21 @@ def main() -> int:
     app.setApplicationName("devhub")
     app.setApplicationDisplayName("devhub")
     app.setOrganizationName("devhub")
-    app.setDesktopFileName("devhub")
+    if is_windows():
+        set_windows_app_id("devhub.devhub")
+    else:
+        app.setDesktopFileName("devhub")
     app.setQuitOnLastWindowClosed(False)
     apply_theme(app)
+
+    minimized = "--minimized" in sys.argv
+
+    # Instancia única antes de crear la ventana: la segunda instancia avisa
+    # a la primera (mensaje "show") y termina sin mostrar nada.
+    try:
+        single = SingleInstance()
+    except SingleInstanceBusy:
+        return 0
 
     try:
         window = MainWindow(config)
@@ -40,9 +57,14 @@ def main() -> int:
             f"No se pudo iniciar la aplicación:\n{exc}",
         )
         return 1
+    single.set_on_show(window.show_from_external)
 
     app.aboutToQuit.connect(window.shutdown)
-    window.show()
+    app.aboutToQuit.connect(single.release)
+    if minimized:
+        window.start_minimized()
+    else:
+        window.show()
     return app.exec()
 
 

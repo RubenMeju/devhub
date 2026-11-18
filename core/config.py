@@ -8,15 +8,26 @@ from __future__ import annotations
 
 import copy
 import json
-import os
 from pathlib import Path
 from typing import Any
 
+from core import platform_utils as _platform
+
 APP_NAME = "devhub"
 
-_HOME = Path.home()
-DATA_DIR = Path(os.environ.get("XDG_DATA_HOME", _HOME / ".local" / "share")) / APP_NAME
-CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", _HOME / ".config")) / APP_NAME
+
+def get_data_dir() -> Path:
+    """Directorio de datos según SO (Windows: %LOCALAPPDATA%\\DevHub)."""
+    return _platform.data_dir()
+
+
+def get_config_dir() -> Path:
+    """Directorio de configuración según SO (Windows: %APPDATA%\\DevHub)."""
+    return _platform.config_dir()
+
+
+DATA_DIR = _platform.data_dir()
+CONFIG_DIR = _platform.config_dir()
 CONFIG_FILE = CONFIG_DIR / "config.json"
 VAULT_FILE = DATA_DIR / "vault.enc"
 TASKS_FILE = DATA_DIR / "tasks.json"
@@ -28,6 +39,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "monitor_interval_ms": 1500,
     "task_poll_interval_ms": 1000,
     "task_history_limit": 500,
+    "close_to_tray": True,
+    "tray_hint_shown": False,
+    "start_on_boot": False,
     "notifications": {
         "enabled": True,
         "expire_ms": 8000,
@@ -61,13 +75,22 @@ def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any
 
 
 def ensure_directories() -> None:
-    """Create the application data/config directories with private permissions."""
-    for directory in (DATA_DIR, CONFIG_DIR):
-        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-        try:
-            directory.chmod(0o700)
-        except OSError:
-            pass
+    """Create dirs (private perms best-effort) + safe legacy migration.
+
+    La migración solo actúa cuando las rutas legacy difieren de las
+    actuales (Windows con restos de rutas antiguas). En Linux es no-op.
+    Nunca mueve, sobrescribe ni elimina: ver core/migration.py.
+    """
+    try:
+        from core.migration import run_legacy_migration_if_needed
+
+        run_legacy_migration_if_needed(
+            new_data_dir=get_data_dir(), new_config_dir=get_config_dir()
+        )
+    except Exception:
+        pass
+    for directory in (get_data_dir(), get_config_dir()):
+        _platform.ensure_private_dir(directory)
 
 
 def load_config() -> dict[str, Any]:
