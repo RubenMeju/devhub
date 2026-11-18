@@ -1344,12 +1344,25 @@ def downloaded_show_poster(show_key: str, base: str | Path | None = None) -> str
 # ------------------------------------------------------------------
 _TMDB_CACHE_LOCK = threading.Lock()
 
+# In-memory TMDB cache (Paso 1): the JSON file is parsed at most once and
+# then reused while the process runs. Guarded by _TMDB_CACHE_LOCK together
+# with a file signature (path + mtime + size) so external changes are
+# picked up and no stale data survives a save.
+_TMDB_MEMORY_CACHE: dict[str, Any] | None = None
+_TMDB_MEMORY_STAT: tuple[int, int] | None = None
+_TMDB_MEMORY_PATH: str | None = None
+
 
 def _tmdb_cache_file() -> Path:
     return Path(MEDIA_TMDB_CACHE_FILE)
 
 
 def _load_tmdb_cache_unlocked() -> dict[str, Any]:
+    """Fresh read of the TMDB cache file (one read + one JSON parse).
+
+    Does not consult the in-memory cache. Callers must hold
+    ``_TMDB_CACHE_LOCK``.
+    """
     path = _tmdb_cache_file()
     try:
         raw = path.read_text(encoding="utf-8")
@@ -1362,15 +1375,69 @@ def _load_tmdb_cache_unlocked() -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
-def get_tmdb_record(item_id: str) -> dict[str, Any] | None:
-    """Return the cached TMDB record for a library item, if any."""
+def _tmdb_cache_signature(path: Path) -> tuple[int, int] | None:
+    """Cheap file identity check (no reads). ``None`` when stat fails."""
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    return (stat.st_mtime_ns, stat.st_size)
+
+
+def _get_tmdb_cache_shared() -> dict[str, Any]:
+    """Return the shared in-memory TMDB data, reloading only when needed.
+
+    The file is re-read and re-parsed only when there is no usable memory
+    copy (cold start, cleared cache, different file, changed file, or a
+    file that appeared/disappeared). Callers must hold ``_TMDB_CACHE_LOCK``.
+    """
+    global _TMDB_MEMORY_CACHE, _TMDB_MEMORY_STAT, _TMDB_MEMORY_PATH
+    path = _tmdb_cache_file()
+    key = str(path)
+    signature = _tmdb_cache_signature(path)
+    if (
+        _TMDB_MEMORY_CACHE is not None
+        and _TMDB_MEMORY_PATH == key
+        and _TMDB_MEMORY_STAT == signature
+    ):
+        return _TMDB_MEMORY_CACHE
+    data = _load_tmdb_cache_unlocked()
+    _TMDB_MEMORY_CACHE = data
+    _TMDB_MEMORY_STAT = signature
+    _TMDB_MEMORY_PATH = key
+    return data
+
+
+def _clear_tmdb_memory_cache() -> None:
+    """Forget the in-memory TMDB data (test hook).
+
+    The next query reloads from disk. Never touches the cache file.
+    """
+    global _TMDB_MEMORY_CACHE, _TMDB_MEMORY_STAT, _TMDB_MEMORY_PATH
     with _TMDB_CACHE_LOCK:
-        record = _load_tmdb_cache_unlocked().get(item_id)
+        _TMDB_MEMORY_CACHE = None
+        _TMDB_MEMORY_STAT = None
+        _TMDB_MEMORY_PATH = None
+
+
+def get_tmdb_record(item_id: str) -> dict[str, Any] | None:
+    """Return the cached TMDB record for a library item, if any.
+
+    Reuses the in-memory cache; at most a cheap ``stat`` per call, no
+    file reads or JSON parses while the file is unchanged.
+    """
+    with _TMDB_CACHE_LOCK:
+        record = _get_tmdb_cache_shared().get(item_id)
     return dict(record) if isinstance(record, dict) else None
 
 
 def save_tmdb_record(item_id: str, record: dict[str, Any]) -> None:
-    """Persist a TMDB record for a library item (atomic write)."""
+    """Persist a TMDB record for a library item (atomic write).
+
+    Copy-on-write: the shared memory is only replaced after the file has
+    been written successfully, so a failed write never corrupts or diverges
+    the in-memory data and queries keep seeing the previous content.
+    """
     if not item_id or not isinstance(record, dict):
         return
     payload = dict(record)
@@ -1381,10 +1448,11 @@ def save_tmdb_record(item_id: str, record: dict[str, Any]) -> None:
             path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         except OSError:
             pass
-        cache = _load_tmdb_cache_unlocked()
-        cache[item_id] = payload
+        cache = _get_tmdb_cache_shared()
+        updated = dict(cache)
+        updated[item_id] = payload
         try:
-            text = json.dumps(cache, indent=2, ensure_ascii=False) + "\n"
+            text = json.dumps(updated, indent=2, ensure_ascii=False) + "\n"
         except (TypeError, ValueError):
             return
         try:
@@ -1404,7 +1472,11 @@ def save_tmdb_record(item_id: str, record: dict[str, Any]) -> None:
                 except OSError:
                     pass
         except OSError:
-            pass
+            return
+        global _TMDB_MEMORY_CACHE, _TMDB_MEMORY_STAT, _TMDB_MEMORY_PATH
+        _TMDB_MEMORY_CACHE = updated
+        _TMDB_MEMORY_STAT = _tmdb_cache_signature(path)
+        _TMDB_MEMORY_PATH = str(path)
 
 
 def apply_tmdb_record(item: dict[str, Any], record: dict[str, Any]) -> bool:
