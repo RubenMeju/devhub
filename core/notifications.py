@@ -1,22 +1,44 @@
-"""Desktop notifications through ``notify-send``.
+"""Desktop notifications (Linux ``notify-send`` / Windows tray).
 
-The calls are fire-and-forget so the Qt event loop is never blocked by a
-slow DBus session.  Every failure is reported as ``False`` and callers can
-decide whether to retry later.
+Backend dual sin cambiar la firma pública: en Linux se conserva el
+comportamiento histórico (``notify-send`` fire-and-forget). En Windows se
+delega en el notificador de la bandeja (``QSystemTrayIcon.showMessage``,
+registrado por ``ui/tray.py`` vía :func:`set_tray_notifier`); sin bandeja
+disponible se retorna ``False`` de forma documentada y los llamadores ya
+toleran ese caso.
+
+The calls are fire-and-forget so the Qt event loop is never blocked.
+Every failure is reported as ``False`` and callers can decide later.
 """
 
 from __future__ import annotations
 
 import shutil
 import subprocess
+from collections.abc import Callable
 from typing import Any
 
+from core.platform_utils import _os_name
 from core.task_manager import (
     STATUS_CANCELLED,
     STATUS_ERROR,
     STATUS_SUCCESS,
     format_duration,
 )
+
+_TrayNotifier = Callable[[str, str, str], bool]
+_tray_notifier: _TrayNotifier | None = None
+
+
+def set_tray_notifier(notifier: _TrayNotifier | None) -> None:
+    """Registra el notificador de la bandeja (ui/tray). Solo Windows lo usa."""
+    global _tray_notifier
+    _tray_notifier = notifier
+
+
+def get_tray_notifier() -> _TrayNotifier | None:
+    """Notificador registrado (o None). Útil en tests."""
+    return _tray_notifier
 
 APP_NAME = "devhub"
 DEFAULT_ICON = "utilities-terminal"
@@ -47,6 +69,22 @@ def send(
     app_name: str = APP_NAME,
 ) -> bool:
     """Send a desktop notification, returning ``True`` if it was launched."""
+    if _os_name() == "nt":
+        # Windows: delegar en la bandeja; sin ella no hay canal nativo.
+        notifier = _tray_notifier
+        if notifier is None:
+            return False
+        try:
+            return bool(
+                notifier(
+                    _shorten(title, _MAX_TITLE) or APP_NAME,
+                    _shorten(body, _MAX_BODY),
+                    urgency if urgency in {"low", "normal", "critical"} else "normal",
+                )
+            )
+        except Exception:
+            return False
+
     executable = shutil.which("notify-send")
     if executable is None:
         return False
@@ -71,6 +109,8 @@ def send(
     ]
 
     try:
+        if _os_name() == "nt":  # defensa: send() ya derivó arriba
+            return False
         subprocess.Popen(
             arguments,
             stdin=subprocess.DEVNULL,

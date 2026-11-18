@@ -15,6 +15,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from core.notifications import notify_task_finished  # noqa: E402
+from core.platform_utils import default_shell_command, is_windows  # noqa: E402
 from core.task_manager import (  # noqa: E402
     STATUS_CANCELLED,
     STATUS_ERROR,
@@ -70,7 +71,13 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument(
         "--shell",
         action="store_true",
-        help="Ejecuta el comando con bash -lc (permite tuberías y &&).",
+        help="Ejecuta el comando con shell (bash -lc en Linux, "
+        "PowerShell en Windows; permite tuberías y &&).",
+    )
+    run_parser.add_argument(
+        "--cmd",
+        action="store_true",
+        help="En Windows usa CMD en lugar de PowerShell con --shell.",
     )
     run_parser.add_argument(
         "command",
@@ -137,7 +144,7 @@ def _notification(task: dict, args: argparse.Namespace) -> bool:
     notified = notify_task_finished(task, expire_ms=args.expire_ms)
     if not notified:
         print(
-            "devhub-task: no se pudo lanzar notify-send; "
+            "devhub-task: no se pudo mostrar la notificación nativa; "
             "la app reintentará el aviso si está abierta.",
             file=sys.stderr,
         )
@@ -163,9 +170,13 @@ def _run(args: argparse.Namespace) -> int:
 
     if args.shell:
         command_text = " ".join(parts)
-        executable = ["bash", "-lc", command_text]
+        prefer = "cmd" if getattr(args, "cmd", False) else "auto"
+        executable = default_shell_command(command_text, prefer=prefer)
     else:
-        command_text = shlex.join(parts)
+        if is_windows():
+            command_text = subprocess.list2cmdline(parts)
+        else:
+            command_text = shlex.join(parts)
         executable = parts
 
     project = _project_name(args, cwd)

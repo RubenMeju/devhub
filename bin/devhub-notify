@@ -105,7 +105,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         if not notified:
             print(
-                "devhub-notify: no se pudo lanzar notify-send; "
+                "devhub-notify: no se pudo mostrar la notificación nativa; "
                 "la entrada quedará pendiente en la app.",
                 file=sys.stderr,
             )

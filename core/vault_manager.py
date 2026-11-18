@@ -27,6 +27,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
 from core.config import VAULT_FILE
+from core.platform_utils import is_windows as _is_windows
 
 KDF_ITERATIONS = 390_000
 MIN_ITERATIONS = 10_000
@@ -83,6 +84,32 @@ class VaultManager:
         self._credentials: list[dict[str, str]] = []
         self._salt: bytes | None = None
         self._iterations = KDF_ITERATIONS
+        # Protección del fichero tras el último guardado:
+        # (True, mensaje) si chmod/ACL aplicado; (False, motivo) si no.
+        # En Windows, SIEMPRE consultar antes de afirmar protección.
+        self._protection_ok: bool | None = None
+        self._protection_message: str = "Aún no guardada."
+
+    @property
+    def protection_ok(self) -> bool | None:
+        """True si el último guardado aplicó protección, False si falló."""
+        return self._protection_ok
+
+    @property
+    def protection_message(self) -> str:
+        """Detalle legible del estado de protección del fichero."""
+        return self._protection_message
+
+    @property
+    def protection_warning(self) -> str | None:
+        """Mensaje de advertencia visible si la protección NO está garantizada."""
+        if self._protection_ok is False:
+            return (
+                "Advertencia: no se pudo restringir el acceso a vault.enc "
+                f"({self._protection_message}). Cualquier usuario del equipo "
+                "podría leer el archivo cifrado."
+            )
+        return None
 
     # ------------------------------------------------------------------
     # State
@@ -192,10 +219,11 @@ class VaultManager:
 
         parent = self.vault_path.parent
         parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        try:
-            parent.chmod(0o700)
-        except OSError:
-            pass
+        if not _is_windows():
+            try:
+                parent.chmod(0o700)
+            except OSError:
+                pass
 
         temp_path: Path | None = None
         try:
@@ -207,12 +235,27 @@ class VaultManager:
                 json.dump(envelope, handle, ensure_ascii=False)
                 handle.flush()
                 os.fsync(handle.fileno())
-            os.chmod(temp_path, 0o600)
+            try:
+                if not _is_windows():
+                    os.chmod(temp_path, 0o600)
+            except OSError:
+                pass
             os.replace(temp_path, self.vault_path)
         except OSError as exc:
             if temp_path is not None:
                 temp_path.unlink(missing_ok=True)
             raise VaultError(f"No se pudo guardar la bóveda: {exc}") from exc
+
+        # Protección post-escritura: chmod (Linux) o ACL NTFS (Windows).
+        # Nunca se afirma protección si secure_vault_file() falla.
+        try:
+            from core.platform_utils import secure_vault_file
+
+            protected, message = secure_vault_file(self.vault_path)
+        except Exception as exc:  # defensa: el guardado YA fue correcto
+            protected, message = False, f"Error al proteger vault.enc: {exc}"
+        self._protection_ok = protected
+        self._protection_message = message
 
     # ------------------------------------------------------------------
     # Create / unlock

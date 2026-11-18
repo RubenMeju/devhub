@@ -9,12 +9,14 @@ cycle happens under a file lock and the final file is replaced atomically.
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import json
 import os
 import tempfile
 import threading
 import uuid
+
+from core.filelock import file_lock
+from core.platform_utils import is_windows
 from collections.abc import Callable, Iterable
 from collections import Counter
 from datetime import datetime, timezone
@@ -140,25 +142,15 @@ class TaskManager:
     @contextlib.contextmanager
     def _locked(self):
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        try:
-            self.path.parent.chmod(0o700)
-        except OSError:
-            pass
+        if not is_windows():
+            try:
+                self.path.parent.chmod(0o700)
+            except OSError:
+                pass
 
         with self._thread_lock:
-            descriptor = os.open(
-                str(self.lock_path),
-                os.O_CREAT | os.O_RDWR,
-                0o600,
-            )
-            try:
-                fcntl.flock(descriptor, fcntl.LOCK_EX)
+            with file_lock(self.lock_path):
                 yield
-            finally:
-                try:
-                    fcntl.flock(descriptor, fcntl.LOCK_UN)
-                finally:
-                    os.close(descriptor)
 
     @staticmethod
     def _empty_document() -> dict[str, Any]:
@@ -169,10 +161,11 @@ class TaskManager:
         backup = self.path.with_name(f"{self.path.name}.corrupt-{stamp}")
         try:
             os.replace(self.path, backup)
-            try:
-                backup.chmod(0o600)
-            except OSError:
-                pass
+            if not is_windows():
+                try:
+                    backup.chmod(0o600)
+                except OSError:
+                    pass
             return backup
         except OSError as exc:
             raise TaskFileError(f"No se pudo respaldar tasks.json: {exc}") from exc
@@ -249,20 +242,26 @@ class TaskManager:
                 handle.write(payload)
                 handle.flush()
                 os.fsync(handle.fileno())
-            os.chmod(temporary, 0o600)
-            os.replace(temporary, self.path)
-            try:
-                self.path.chmod(0o600)
-            except OSError:
-                pass
-            try:
-                directory = os.open(str(self.path.parent), os.O_RDONLY)
+            if not is_windows():
                 try:
-                    os.fsync(directory)
-                finally:
-                    os.close(directory)
-            except OSError:
-                pass
+                    os.chmod(temporary, 0o600)
+                except OSError:
+                    pass
+            os.replace(temporary, self.path)
+            if not is_windows():
+                try:
+                    self.path.chmod(0o600)
+                except OSError:
+                    pass
+            if not is_windows():
+                try:
+                    directory = os.open(str(self.path.parent), os.O_RDONLY)
+                    try:
+                        os.fsync(directory)
+                    finally:
+                        os.close(directory)
+                except OSError:
+                    pass
         finally:
             try:
                 if os.path.exists(temporary):

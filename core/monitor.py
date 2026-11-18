@@ -147,7 +147,12 @@ class MetricsCollector:
         }
 
     def _get_gpu_sysfs(self) -> dict[str, Any] | None:
-        """Best-effort GPU data for AMD/Intel via /sys/class/drm."""
+        """Best-effort GPU data for AMD/Intel via /sys/class/drm (Linux only)."""
+        from core.platform_utils import is_windows
+
+        if is_windows():
+            # Sin equivalente implementado en Windows (fase 2): N/A elegante.
+            return None
         try:
             devices = sorted(Path("/sys/class/drm").glob("card[0-9]*/device"))
         except OSError:
@@ -276,6 +281,12 @@ class MetricsCollector:
             return processes[: self.process_limit]
 
         # Fallback for drivers where --query-compute-apps is empty.
+        # NOTE: `nvidia-smi pmon` solo existe en Linux; en Windows el
+        # comando falla y _run_command retorna None -> lista vacía (N/A).
+        from core.platform_utils import is_windows
+
+        if is_windows():
+            return []
         pmon = self._run_command(["nvidia-smi", "pmon", "-c", "1"])
         if pmon is None or pmon.returncode != 0:
             return []

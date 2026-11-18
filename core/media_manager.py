@@ -12,13 +12,14 @@ results without freezing or leaving the "Scanning..." button stuck.
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import hashlib
 import json
 import os
 import re
 import tempfile
 import threading
+
+from core.filelock import file_lock
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -457,7 +458,14 @@ def _load_spanish_wordset() -> frozenset[str]:
     Used to avoid splitting genuine single words ("eternamente",
     "medianoche") when segmenting glued runs. Missing dictionary ->
     empty set (segmentation falls back to its structural guards).
+
+    Linux only: en Windows no hay /usr/share/hunspell (fase 2: diccionario
+    embebido opcional). Retorna vacío sin tocar disco.
     """
+    from core.platform_utils import is_windows
+
+    if is_windows():
+        return frozenset()
     for candidate in (
         "/usr/share/hunspell/es_ES.dic",
         "/usr/share/hunspell/es_MX.dic",
@@ -1433,26 +1441,18 @@ class MediaManager:
     # ------------------------------------------------------------------
     @contextlib.contextmanager
     def _locked(self):
+        from core.platform_utils import is_windows as _is_win
+
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        try:
-            self.path.parent.chmod(0o700)
-        except OSError:
-            pass
+        if not _is_win():
+            try:
+                self.path.parent.chmod(0o700)
+            except OSError:
+                pass
 
         with self._thread_lock:
-            descriptor = os.open(
-                str(self.path.with_name(self.path.stem + ".lock")),
-                os.O_CREAT | os.O_RDWR,
-                0o600,
-            )
-            try:
-                fcntl.flock(descriptor, fcntl.LOCK_EX)
+            with file_lock(self.path.with_name(self.path.stem + ".lock")):
                 yield
-            finally:
-                try:
-                    fcntl.flock(descriptor, fcntl.LOCK_UN)
-                finally:
-                    os.close(descriptor)
 
     def _read_unlocked(self, repair: bool = False) -> dict[str, Any]:
         if not self.path.exists():
@@ -1508,12 +1508,19 @@ class MediaManager:
                 handle.write(payload)
                 handle.flush()
                 os.fsync(handle.fileno())
-            os.chmod(temporary, 0o600)
+            from core.platform_utils import is_windows as _is_win2
+
+            if not _is_win2():
+                try:
+                    os.chmod(temporary, 0o600)
+                except OSError:
+                    pass
             os.replace(temporary, self.path)
-            try:
-                self.path.chmod(0o600)
-            except OSError:
-                pass
+            if not _is_win2():
+                try:
+                    self.path.chmod(0o600)
+                except OSError:
+                    pass
         finally:
             try:
                 if os.path.exists(temporary):
@@ -1526,10 +1533,13 @@ class MediaManager:
         backup = self.path.with_name(f"{self.path.stem}.corrupt-{stamp}")
         try:
             os.replace(self.path, backup)
-            try:
-                backup.chmod(0o600)
-            except OSError:
-                pass
+            from core.platform_utils import is_windows as _is_win3
+
+            if not _is_win3():
+                try:
+                    backup.chmod(0o600)
+                except OSError:
+                    pass
             return backup
         except OSError as exc:
             raise MediaHistoryError(f"No se pudo respaldar media_history.json: {exc}") from exc
