@@ -1,0 +1,26 @@
+[project]
+name = "devhub"
+dynamic = ["version"]
+description = "Developer Hub: monitor del sistema, tareas, bóveda y centro multimedia."
+requires-python = ">=3.10"
+dependencies = [
+    "PySide6>=6.5",
+    "psutil>=5.9",
+    "cryptography>=41.0",
+]
+
+# Sin [project.scripts]: los CLI viven en bin/ (scripts standalone sin
+# extensión, estilo Unix). El empaquetado los distribuye así:
+# - Linux AppImage: AppDir/usr/bin/{devhub,devhub-task,devhub-notify}.
+# - Windows: PyInstaller genera devhub.exe + devhub-task.exe (ver spec).
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["core*", "ui*"]
+
+[tool.setuptools.dynamic]
+version = {attr = "core.version.__version__"}

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=DevHub
+GenericName=Developer Hub
+Comment=Monitor del sistema, tareas, bóveda y centro multimedia
+Exec=devhub %U
+Icon=devhub
+Terminal=false
+Categories=Development;Utility;
+Keywords=dev;monitor;tasks;vault;media;
+StartupWMClass=devhub

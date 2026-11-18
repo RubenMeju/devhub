@@ -1,0 +1,133 @@
+# Receta AppImage de DevHub (primera opción para Linux Mint).
+#
+# Base: Ubuntu 22.04 Jammy (glibc 2.35) para máxima compatibilidad:
+# Mint 21.x / Ubuntu 22.04 (nativo) y Mint 22.x / Ubuntu 24.04 (hacia atrás).
+# Python del bundle: 3.10 (versión nativa de Jammy; Jammy no distribuye 3.12).
+#
+# Construir:
+#   1. appimage-builder --recipe packaging/linux/AppImageBuilder.yml --skip-test
+#   2. El .AppImage resultante se puede ejecutar desde cualquier ubicación.
+#
+# Datos personales: ~/.config/devhub y ~/.local/share/devhub (fuera del bundle).
+# Limitaciones conocidas (ver docs/INSTALAR.md):
+# - Requiere bibliotecas base del sistema (glibc, libGL, fontconfig, xkbcommon).
+# - Los plugins de plataforma Qt6 (xcb, wayland) vienen con los wheels de
+#   PySide6 (pip) y se exponen vía runtime.env (QT_PLUGIN_PATH,
+#   LD_LIBRARY_PATH) + symlink de compatibilidad usr/lib/qt6/plugins.
+#   No se mezcla Qt del sistema.
+# - `pip --target` por sí solo NO basta sin cablear QT_PLUGIN_PATH y
+#   LD_LIBRARY_PATH hacia PySide6/Qt; eso lo hace la sección runtime.env.
+
+version: 1
+AppDir:
+  path: ./AppDir
+  app_info:
+    id: devhub
+    name: DevHub
+    icon: devhub
+    version: 0.1.0
+    # El entry point es el intérprete (ELF requerido por el runtime AppRun v2);
+    # el script de la app se pasa como argumento. Los lanzadores
+    # usr/bin/{devhub,devhub-task,devhub-notify} quedan para uso vía AppDir.
+    exec: usr/bin/python3.10
+    exec_args: $APPDIR/usr/src/devhub/main.py $@
+
+  apt:
+    arch: amd64
+    allow_unauthenticated: false
+    sources:
+      - sourceline: 'deb http://archive.ubuntu.com/ubuntu/ jammy main restricted universe multiverse'
+        key_url: 'http://keyserver.ubuntu.com/pks/lookup?op=get&search=0x871920D1991BC93C'
+      - sourceline: 'deb http://archive.ubuntu.com/ubuntu/ jammy-updates main restricted universe multiverse'
+        key_url: 'http://keyserver.ubuntu.com/pks/lookup?op=get&search=0x871920D1991BC93C'
+    include:
+      - python3.10
+      - python3.10-venv
+      - libgl1
+      - libegl1
+      - libxkbcommon0
+      - libxkbcommon-x11-0
+      - libdbus-1-3
+      - libfontconfig1
+      - libfreetype6
+      - fontconfig
+      - fonts-dejavu-core
+    exclude: []
+
+  files:
+    include:
+      - packaging/linux/devhub.desktop
+      - assets/devhub.svg
+    exclude: []
+
+  runtime:
+    env:
+      PATH: '${APPDIR}/usr/bin:${PATH}'
+      # Python del bundle (3.10 de Jammy).
+      PYTHONHOME: '${APPDIR}/usr'
+      PYTHONPATH: '${APPDIR}/usr/lib/python3.10/site-packages'
+      # Qt empaquetado vía wheels PySide6 (sin mezclar con el Qt del sistema).
+      LD_LIBRARY_PATH: '${APPDIR}/usr/lib/python3.10/site-packages/PySide6/Qt/lib:${APPDIR}/usr/lib/python3.10/site-packages/PySide6:${APPDIR}/usr/lib:${LD_LIBRARY_PATH}'
+      QT_PLUGIN_PATH: '${APPDIR}/usr/lib/python3.10/site-packages/PySide6/Qt/plugins:${APPDIR}/usr/lib/qt6/plugins:${QT_PLUGIN_PATH}'
+      QT_QPA_PLATFORM_PLUGIN_PATH: '${APPDIR}/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/platforms'
+      QML2_IMPORT_PATH: '${APPDIR}/usr/lib/python3.10/site-packages/PySide6/Qt/qml:${QML2_IMPORT_PATH}'
+      # Sin QT_QPA_PLATFORMTHEME forzado: Qt elige wayland/xcb según sesión.
+
+  test:
+    fedora-30:
+      image: appimagecrafters/tests-env:fedora-30
+      command: ./AppRun --help
+      use_host_x: true
+    debian-stable:
+      image: appimagecrafters/tests-env:debian-stable
+      command: ./AppRun --help
+      use_host_x: true
+    arch:
+      image: appimagecrafters/tests-env:arch
+      command: ./AppRun --help
+      use_host_x: true
+
+  after_bundle:
+    # Instala dependencias Python dentro del AppDir para el Python del
+    # bundle (3.10 de Jammy). El pip del host es 3.12, así que se le
+    # constriñe a wheels compatibles con cp310/multi-plataforma manylinux
+    # (los wheels abi3/cp310 sirven en 3.10; Jammy = glibc 2.35).
+    - "pip3 install --target AppDir/usr/lib/python3.10/site-packages --python-version 3.10 --implementation cp --abi cp310 --platform manylinux_2_35_x86_64 --platform manylinux_2_28_x86_64 --platform manylinux2014_x86_64 --platform linux_x86_64 --platform any --platform none --only-binary=:all: -r requirements.txt"
+    # Copia el código y assets (sin venv, sin .git, sin datos personales).
+    # NOTE: assets/ es necesario en el bundle: ui/tray.py resuelve el icono
+    # como <src>/assets/devhub.svg (con fallback al tema si falta).
+    - mkdir -p AppDir/usr/src/devhub
+    - cp -r main.py core ui bin assets AppDir/usr/src/devhub/
+    - mkdir -p AppDir/usr/share/applications
+    - cp packaging/linux/devhub.desktop AppDir/usr/share/applications/devhub.desktop
+    # El generador de appimage-builder carga este fichero, conserva sus claves,
+    # añade X-AppImage-* y escribe la copia enriquecida en AppDir/devhub.desktop.
+    - cp packaging/linux/devhub.desktop AppDir/devhub.desktop
+    - cp assets/devhub.svg AppDir/devhub.svg
+    # NOTA: no se copia AppRun.sh a AppDir/AppRun; appimage-builder despliega
+    # su propio AppRun v2 (usa runtime.env de arriba). AppRun.sh queda como
+    # referencia/documentación del entorno equivalente.
+    - mkdir -p AppDir/usr/bin
+    # AppRun y el lanzador invocan usr/bin/python3; el paquete apt instala
+    # python3.10 (nativo de Jammy), así que se crea el enlace esperado.
+    - ln -sf python3.10 AppDir/usr/bin/python3
+    - cp packaging/linux/devhub-launcher.sh AppDir/usr/bin/devhub
+    - ln -sf devhub AppDir/usr/bin/devhub-task
+    - ln -sf devhub AppDir/usr/bin/devhub-notify
+    - chmod +x AppDir/usr/bin/devhub AppDir/usr/src/devhub/bin/devhub-task AppDir/usr/src/devhub/bin/devhub-notify
+    # Compatibilidad Qt: expone los plugins del wheel PySide6 bajo la ruta
+    # clásica usr/lib/qt6/plugins (además de QT_PLUGIN_PATH en runtime.env).
+    # Evita mezclar bibliotecas Qt del sistema con las empaquetadas.
+    - mkdir -p AppDir/usr/lib/qt6
+    - ln -sfn ../python3.10/site-packages/PySide6/Qt/plugins AppDir/usr/lib/qt6/plugins
+
+  after_runtime:
+    # El primer de iconos (AppImagePrimer) puede sustituir AppDir/devhub.svg
+    # por un icono del tema del host con el mismo nombre; restaurar el
+    # icono oficial del repo tras el setup del runtime.
+    - cp assets/devhub.svg AppDir/devhub.svg
+
+AppImage:
+  arch: x86_64
+  file_name: DevHub-0.1.0-x86_64.AppImage
+  update-information: guess
