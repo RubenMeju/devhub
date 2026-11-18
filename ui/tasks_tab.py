@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import shutil
-import subprocess
+import sys
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
@@ -760,28 +760,41 @@ class TasksTab(QWidget):
             )
             return
 
+        from core.platform_utils import (
+            build_terminal_command,
+            find_terminal,
+            is_windows,
+            launch_detached,
+        )
+
         launcher = shutil.which("devhub-task")
         if launcher is None:
             candidate = PROJECT_ROOT / "bin" / "devhub-task"
             if candidate.exists():
                 launcher = str(candidate)
+        if launcher is None and is_windows():
+            # Instalación Windows: devhub-task.exe junto al ejecutable.
+            candidate_exe = Path(sys.executable).with_name("devhub-task.exe")
+            if candidate_exe.is_file():
+                launcher = str(candidate_exe)
         if launcher is None:
             QMessageBox.critical(
                 self,
                 "devhub-task no encontrado",
                 "No se encontró el ejecutable «devhub-task». "
-                "Vuelve a crear el enlace en ~/.local/bin.",
+                "En Linux: crea el enlace en ~/.local/bin. "
+                "En Windows: reinstala DevHub.",
             )
             return
 
-        terminal = shutil.which("x-terminal-emulator")
-        if terminal is None:
-            terminal = shutil.which("gnome-terminal")
+        terminal = find_terminal()
         if terminal is None:
             QMessageBox.critical(
                 self,
                 "Terminal no disponible",
-                "No se encontró «x-terminal-emulator» ni «gnome-terminal».",
+                "No se encontró ninguna terminal compatible "
+                "(Linux: x-terminal-emulator o gnome-terminal; "
+                "Windows: Windows Terminal, CMD o PowerShell).",
             )
             return
 
@@ -799,28 +812,13 @@ class TasksTab(QWidget):
         if box.clickedButton() is not retry_button:
             return
 
-        arguments = [
+        arguments = build_terminal_command(
             terminal,
-            "-e",
             launcher,
-            "run",
-            "--project",
-            project,
-            "--cwd",
-            cwd,
-            "--shell",
-            command,
-        ]
+            ["run", "--project", project, "--cwd", cwd, "--shell", command],
+        )
         try:
-            subprocess.Popen(
-                arguments,
-                cwd=cwd,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                start_new_session=True,
-                close_fds=True,
-            )
+            launch_detached(arguments, cwd=cwd)
         except OSError as exc:
             QMessageBox.critical(
                 self,

@@ -1,0 +1,169 @@
+"""Bandeja del sistema (QSystemTrayIcon) para Linux y Windows.
+
+Menú: Mostrar / Ocultar DevHub · Iniciar con el sistema (checkable,
+refleja ``core.autostart``) · Salir completamente.
+
+Sin bandeja disponible (``QSystemTrayIcon.isSystemTrayAvailable()`` falso)
+retorna None y la app funciona en modo ventana clásico.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from PySide6.QtGui import QAction, QIcon
+from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
+
+from core import autostart
+from core.notifications import set_tray_notifier
+
+_PROJECT_ROOT = Path(__file__).resolve().parents[1]
+_ICON_CANDIDATES = (
+    _PROJECT_ROOT / "assets" / "devhub.svg",
+    _PROJECT_ROOT / "assets" / "devhub-256.png",
+    _PROJECT_ROOT / "assets" / "devhub.png",
+)
+
+
+def find_app_icon() -> QIcon:
+    """Icono de la app (SVG maestro, PNG generado o fallback del tema)."""
+    for candidate in _ICON_CANDIDATES:
+        if candidate.is_file():
+            icon = QIcon(str(candidate))
+            if not icon.isNull():
+                return icon
+    return QIcon.fromTheme("utilities-terminal")
+
+
+class DevHubTray:
+    """Bandeja ligada a la ventana principal (sin herencia Qt)."""
+
+    def __init__(self, window: Any, app: QApplication):
+        self.window = window
+        self.app = app
+        self.tray = QSystemTrayIcon(find_app_icon(), app)
+        self.tray.setToolTip("DevHub — Developer Hub")
+
+        menu = QMenu()
+
+        self.toggle_action = QAction("Mostrar DevHub", menu)
+        self.toggle_action.triggered.connect(self.toggle_window)
+        menu.addAction(self.toggle_action)
+
+        self.autostart_action = QAction("Iniciar con el sistema", menu)
+        self.autostart_action.setCheckable(True)
+        self.autostart_action.setChecked(autostart.is_enabled())
+        self.autostart_action.triggered.connect(self._on_autostart_toggled)
+        menu.addAction(self.autostart_action)
+
+        self.close_to_tray_action = QAction("Minimizar a la bandeja al cerrar", menu)
+        self.close_to_tray_action.setCheckable(True)
+        self.close_to_tray_action.setChecked(
+            bool(window.config.get("close_to_tray", True))
+        )
+        self.close_to_tray_action.triggered.connect(self._on_close_to_tray_toggled)
+        menu.addAction(self.close_to_tray_action)
+
+        menu.addSeparator()
+
+        quit_action = QAction("Salir completamente", menu)
+        quit_action.triggered.connect(self.quit_application)
+        menu.addAction(quit_action)
+
+        self.tray.setContextMenu(menu)
+        self.tray.activated.connect(self._on_activated)
+        set_tray_notifier(self.notify)
+
+    def show(self) -> None:
+        self.tray.show()
+        self._sync_toggle_label()
+
+    def hide(self) -> None:
+        set_tray_notifier(None)
+        self.tray.hide()
+
+    def is_visible(self) -> bool:
+        return self.tray.isVisible()
+
+    # -- slots ---------------------------------------------------------
+    def toggle_window(self) -> None:
+        if self.window.isVisible():
+            self.window.hide()
+        else:
+            self.window.show_from_external()
+        self._sync_toggle_label()
+
+    def quit_application(self) -> None:
+        try:
+            self.window.shutdown()
+        finally:
+            self.hide()
+            self.app.quit()
+
+    def refresh_autostart(self) -> None:
+        self.autostart_action.setChecked(autostart.is_enabled())
+
+    def _on_close_to_tray_toggled(self, checked: bool) -> None:
+        self.window.config["close_to_tray"] = bool(checked)
+        try:
+            from core.config import save_config
+
+            save_config(self.window.config)
+        except Exception:
+            pass
+        self._sync_toggle_label()
+
+    def notify(self, title: str, body: str, urgency: str = "normal") -> bool:
+        """Canal de notificaciones Windows (QSystemTrayIcon.showMessage)."""
+        if not self.tray.isVisible():
+            return False
+        icon = (
+            QSystemTrayIcon.MessageIcon.Critical
+            if urgency == "critical"
+            else QSystemTrayIcon.MessageIcon.Information
+        )
+        try:
+            self.tray.showMessage(title, body, icon, 8000)
+        except Exception:
+            return False
+        return True
+
+    # -- internos ------------------------------------------------------
+    def _on_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
+        if reason == QSystemTrayIcon.ActivationReason.Trigger:
+            self.toggle_window()
+
+    def _on_autostart_toggled(self, checked: bool) -> None:
+        ok = autostart.set_enabled(checked)
+        if not ok:
+            self.autostart_action.setChecked(not checked)
+            QMessageBox.warning(
+                self.window,
+                "Inicio automático",
+                "No se pudo cambiar el inicio automático.\n"
+                f"Método: {autostart.get_status()['method']}",
+            )
+            return
+        self.window.save_autostart_state(checked)
+        self._sync_toggle_label()
+
+    def _sync_toggle_label(self) -> None:
+        self.toggle_action.setText(
+            "Ocultar DevHub" if self.window.isVisible() else "Mostrar DevHub"
+        )
+
+
+def attach_tray(window: Any, app: QApplication) -> DevHubTray | None:
+    """Crea y muestra la bandeja, o None si el sistema no ofrece bandeja."""
+    try:
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            return None
+    except Exception:
+        return None
+    try:
+        tray = DevHubTray(window, app)
+        tray.show()
+        return tray
+    except Exception:
+        return None

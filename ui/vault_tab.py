@@ -182,6 +182,15 @@ class VaultTab(QWidget):
 
         layout.addLayout(toolbar)
 
+        self.protection_banner = QLabel("")
+        self.protection_banner.setWordWrap(True)
+        self.protection_banner.setVisible(False)
+        self.protection_banner.setStyleSheet(
+            "background: #3a2b00; color: #ffd479; font-size: 12px; "
+            "padding: 8px 10px; border: 1px solid #7a5b00;"
+        )
+        layout.addWidget(self.protection_banner)
+
         self.empty_label = QLabel("Aún no hay credenciales guardadas.")
         self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty_label.setStyleSheet(
@@ -297,10 +306,24 @@ class VaultTab(QWidget):
         self._refresh_locked_state()
         self._update_buttons()
 
+    def refresh_protection_banner(self) -> None:
+        """Muestra advertencia si la protección del fichero no está verificada.
+
+        Nunca afirma protección: solo aparece cuando ``protection_ok`` es
+        False (p. ej. ACL NTFS no aplicable en Windows).
+        """
+        warning = self.vault.protection_warning
+        if warning:
+            self.protection_banner.setText(f"⚠️ {warning}")
+            self.protection_banner.setVisible(True)
+        else:
+            self.protection_banner.setVisible(False)
+
     def _show_unlocked(self) -> None:
         self.stack.setCurrentIndex(1)
         self.btn_lock.setEnabled(True)
         self._rebuild_table()
+        self.refresh_protection_banner()
         self._flash_status("Bóveda desbloqueada.")
 
     def _refresh_locked_state(self) -> None:
@@ -366,6 +389,7 @@ class VaultTab(QWidget):
         if select_id:
             self._select_entry(select_id)
         self._update_buttons()
+        self.refresh_protection_banner()
 
     def _update_password_column(self) -> None:
         show = self.show_check.isChecked()

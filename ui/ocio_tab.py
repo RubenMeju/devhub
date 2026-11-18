@@ -12,7 +12,7 @@ Features:
 
 from __future__ import annotations
 
-import subprocess
+import os
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -869,12 +869,22 @@ class OcioTab(QWidget):
         if not file_path.is_file():
             return
 
-        # Open with system default (xdg-open on Linux)
+        # Open with the system default app (multiplataforma Qt).
         try:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(file_path)))
+            opened = QDesktopServices.openUrl(QUrl.fromLocalFile(str(file_path)))
         except Exception:
-            # Fallback to subprocess
-            subprocess.Popen(["xdg-open", str(file_path)], start_new_session=True)
+            opened = False
+        if not opened:
+            # Fallback por SO: os.startfile (Windows) / xdg-open (Linux).
+            try:
+                from core.platform_utils import is_windows, launch_detached
+
+                if is_windows():
+                    os.startfile(str(file_path))  # noqa: S606
+                else:
+                    launch_detached(["xdg-open", str(file_path)])
+            except Exception:
+                pass
 
         # Record in history (episodes keep their SxxExx label as subtitle;
         # item["title"] already holds the show name, official one if known).

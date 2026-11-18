@@ -29,7 +29,11 @@ class MainWindow(QMainWindow):
     def __init__(self, config: dict[str, Any] | None = None):
         super().__init__()
         self.config = config if isinstance(config, dict) else load_config()
+        if not isinstance(self.config.get("close_to_tray"), bool):
+            self.config["close_to_tray"] = True
         self._shutting_down = False
+        self._tray = None
+        self._tray_hint_shown = bool(self.config.get("tray_hint_shown", False))
 
         window_config = self.config.get("window")
         if not isinstance(window_config, dict):
@@ -83,6 +87,7 @@ class MainWindow(QMainWindow):
         self._size_grip.setStyleSheet("background: transparent;")
 
         self._center_on_screen()
+        self.setup_tray()
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
         super().resizeEvent(event)
@@ -115,6 +120,69 @@ class MainWindow(QMainWindow):
         if index == self._tasks_tab_index:
             self.tasks_tab.mark_seen()
 
+    # ------------------------------------------------------------------
+    # Bandeja / visibilidad
+    # ------------------------------------------------------------------
+    def setup_tray(self) -> None:
+        """Crea la bandeja si el sistema la ofrece (llamar tras app exec)."""
+        from ui.tray import attach_tray
+
+        from PySide6.QtWidgets import QApplication
+
+        app = QApplication.instance()
+        if app is None:
+            return
+        self._tray = attach_tray(self, app)
+
+    @property
+    def tray(self):  # type: ignore[no-untyped-def]
+        return self._tray
+
+    def start_minimized(self) -> None:
+        """Arranque con --minimized: solo bandeja si existe, si no ventana."""
+        if self._tray is not None and self._tray.is_visible():
+            return  # quedarse en bandeja, sin mostrar ventana
+        self.show()
+
+    def show_from_external(self) -> None:
+        """Mostrar y traer al frente (segunda instancia, clic en bandeja)."""
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def save_autostart_state(self, enabled: bool) -> None:
+        """Persiste el estado de autostart en config.json (best-effort)."""
+        try:
+            from core.config import save_config
+
+            self.config["start_on_boot"] = bool(enabled)
+            save_config(self.config)
+        except Exception:
+            pass
+
+    def _maybe_tray_hint(self) -> None:
+        if self._tray is None or self._tray_hint_shown:
+            return
+        self._tray_hint_shown = True
+        try:
+            from core.config import save_config
+
+            self.config["tray_hint_shown"] = True
+            save_config(self.config)
+        except Exception:
+            pass
+        from PySide6.QtWidgets import QMessageBox
+
+        QMessageBox.information(
+            self,
+            "DevHub en segundo plano",
+            "Cerrar la ventana minimiza DevHub a la bandeja del sistema.\n"
+            "La aplicación sigue funcionando y puedes recuperarla desde el icono.\n\n"
+            "Puedes cambiarlo en el menú de la bandeja "
+            "(«Minimizar a la bandeja al cerrar») "
+            "o salir del todo con «Salir completamente».",
+        )
+
     def shutdown(self) -> None:
         """Stop background work and wipe plaintext secrets from memory."""
         if self._shutting_down:
@@ -138,5 +206,16 @@ class MainWindow(QMainWindow):
             pass
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API
+        if (
+            not self._shutting_down
+            and self.config.get("close_to_tray", True)
+            and self._tray is not None
+            and self._tray.is_visible()
+        ):
+            event.ignore()
+            self.hide()
+            self._tray._sync_toggle_label()
+            self._maybe_tray_hint()
+            return
         self.shutdown()
         super().closeEvent(event)
