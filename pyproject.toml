@@ -3,8 +3,11 @@ name = "devhub"
 dynamic = ["version"]
 description = "Developer Hub: monitor del sistema, tareas, bóveda y centro multimedia."
 requires-python = ">=3.10"
+# Pisos mínimos de compatibilidad. La DISTRIBUCIÓN (AppImage/Windows) no
+# usa estos rangos: instala versiones exactas desde requirements.txt
+# (PySide6_Essentials==6.12.0, etc.). Ver docs/BUILDING.md §1.
 dependencies = [
-    "PySide6>=6.5",
+    "PySide6_Essentials>=6.5",
     "psutil>=5.9",
     "cryptography>=41.0",
 ]

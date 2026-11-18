@@ -92,12 +92,20 @@ AppDir:
     # bundle (3.10 de Jammy). El pip del host es 3.12, así que se le
     # constriñe a wheels compatibles con cp310/multi-plataforma manylinux
     # (los wheels abi3/cp310 sirven en 3.10; Jammy = glibc 2.35).
-    - "pip3 install --target AppDir/usr/lib/python3.10/site-packages --python-version 3.10 --implementation cp --abi cp310 --platform manylinux_2_35_x86_64 --platform manylinux_2_28_x86_64 --platform manylinux2014_x86_64 --platform linux_x86_64 --platform any --platform none --only-binary=:all: -r requirements.txt"
+    # requirements.txt fija versiones exactas con PySide6_Essentials
+    # (sin Addons/WebEngine/Pdf): no usar rangos ni el metapaquete PySide6.
+    - "pip3 install --target AppDir/usr/lib/python3.10/site-packages --python-version 3.10 --implementation cp --abi cp310 --platform manylinux_2_35_x86_64 --platform manylinux_2_34_x86_64 --platform manylinux_2_28_x86_64 --platform manylinux2014_x86_64 --platform linux_x86_64 --platform any --platform none --only-binary=:all: -r requirements.txt"
     # Copia el código y assets (sin venv, sin .git, sin datos personales).
     # NOTE: assets/ es necesario en el bundle: ui/tray.py resuelve el icono
     # como <src>/assets/devhub.svg (con fallback al tema si falta).
     - mkdir -p AppDir/usr/src/devhub
     - cp -r main.py core ui bin assets AppDir/usr/src/devhub/
+    # Higiene: no empaquetar bytecode del árbol de trabajo. Solo se limpia
+    # usr/src/devhub (código propio); los __pycache__/.pyc que traigan los
+    # wheels oficiales dentro de site-packages se dejan intactos.
+    - find AppDir/usr/src/devhub -name __pycache__ -type d -prune -exec rm -rf {} +
+    - find AppDir/usr/src/devhub -name "*.pyc" -delete
+    - test -z "$(find AppDir/usr/src/devhub \( -name __pycache__ -o -name '*.pyc' \) -print -quit)"
     - mkdir -p AppDir/usr/share/applications
     - cp packaging/linux/devhub.desktop AppDir/usr/share/applications/devhub.desktop
     # El generador de appimage-builder carga este fichero, conserva sus claves,
@@ -120,6 +128,59 @@ AppDir:
     # Evita mezclar bibliotecas Qt del sistema con las empaquetadas.
     - mkdir -p AppDir/usr/lib/qt6
     - ln -sfn ../python3.10/site-packages/PySide6/Qt/plugins AppDir/usr/lib/qt6/plugins
+    # Guarda LGPL: requirements.txt fija PySide6_Essentials (sin Addons,
+    # WebEngine ni Pdf). Si algún día vuelve el metapaquete PySide6 completo,
+    # los bindings solo-GPL/innecesarios volverían a colarse: fallar aquí.
+    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtCharts.abi3.so
+    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtGraphs.abi3.so
+    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtDataVisualization.abi3.so
+    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtVirtualKeyboard.abi3.so
+    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtHttpServer.abi3.so
+    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtNetworkAuth.abi3.so
+    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtWebEngineCore.abi3.so
+    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtPdf.abi3.so
+    # Poda LGPL (Fase 3): el wheel oficial de Essentials incluye 4 módulos
+    # solo-GPL que DevHub jamás carga (verificado: sin bindings, sin imports,
+    # sin NEEDED inverso, sin plugins activos; DevHub es app widgets sin QML,
+    # cliente Wayland —nunca compositor— y solo abre SVG/PNG vía qsvg):
+    #  - Lottie: 3 .so + plugin vectorimageformats/libqlottievectorimage.so
+    #    (solo se cargaría al abrir un fichero .lottie).
+    #  - WaylandCompositor: 2 .so + 8 plugins wayland-graphics-integration-
+    #    server + qml/QtWayland/Compositor (solo al actuar como compositor;
+    #    se conserva qml/QtWayland/Client para sesiones Wayland).
+    #  - QmlCompiler: 1 .so (nada lo referencia; DevHub no usa QML).
+    #  - QuickTimeline: 2 .so (solo referenciado por el generador Lottie,
+    #    también retirado; DevHub no usa QtQuick).
+    # Se conservan libQt6QuickVectorImage* y libQt6WaylandClient (LGPL,
+    # necesarios para QtQuick/sesiones Wayland).
+    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6Lottie.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6LottieVectorImageGenerator.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6LottieVectorImageHelpers.so.6
+    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6WaylandCompositor.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6WaylandEglCompositorHwIntegration.so.6
+    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6QmlCompiler.so.6
+    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6QuickTimeline.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6QuickTimelineBlendTrees.so.6
+    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/vectorimageformats/libqlottievectorimage.so
+    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/wayland-graphics-integration-server/libqt-wayland-compositor-shm-emulation-server.so AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/wayland-graphics-integration-server/libqt-wayland-compositor-wayland-eglstream-controller.so AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/wayland-graphics-integration-server/libqt-wayland-compositor-drm-egl-server-buffer.so AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/wayland-graphics-integration-server/libqt-wayland-compositor-wayland-egl.so AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/wayland-graphics-integration-server/libqt-wayland-compositor-linux-dmabuf-v1.so AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/wayland-graphics-integration-server/libqt-wayland-compositor-vulkan-server.so AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/wayland-graphics-integration-server/libqt-wayland-compositor-linux-dmabuf-unstable-v1.so AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/wayland-graphics-integration-server/libqt-wayland-compositor-dmabuf-server-buffer.so
+    - rm -rf AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtWayland/Compositor
+    # Guardas: fallar si reaparece cualquier fichero podado.
+    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6Lottie.so.6
+    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6WaylandCompositor.so.6
+    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6QmlCompiler.so.6
+    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6QuickTimeline.so.6
+    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/vectorimageformats/libqlottievectorimage.so
+    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtWayland/Compositor
+    # Materiales legales LGPL (Qt/PySide6): accesibles dentro del paquete.
+    # El código no lee estas rutas; son para el usuario (Acerca de → licencias).
+    # docs/BUILDING.md viaja DENTRO del paquete para que THIRD-PARTY-NOTICES.md
+    # y el diálogo Acerca de no apunten a un documento ausente.
+    - mkdir -p AppDir/usr/src/devhub/licenses AppDir/usr/src/devhub/docs
+    - cp LICENSE AppDir/usr/src/devhub/LICENSE
+    - cp THIRD-PARTY-NOTICES.md AppDir/usr/src/devhub/THIRD-PARTY-NOTICES.md
+    - cp docs/BUILDING.md AppDir/usr/src/devhub/docs/BUILDING.md
+    - cp licenses/LGPL-3.0-only.txt licenses/GPL-3.0-only.txt AppDir/usr/src/devhub/licenses/
+    - mkdir -p AppDir/usr/share/doc/devhub
+    - cp LICENSE AppDir/usr/share/doc/devhub/LICENSE
+    - cp THIRD-PARTY-NOTICES.md AppDir/usr/share/doc/devhub/THIRD-PARTY-NOTICES.md
+    - cp docs/BUILDING.md AppDir/usr/share/doc/devhub/BUILDING.md
+    - cp licenses/LGPL-3.0-only.txt licenses/GPL-3.0-only.txt AppDir/usr/share/doc/devhub/
 
   after_runtime:
     # El primer de iconos (AppImagePrimer) puede sustituir AppDir/devhub.svg

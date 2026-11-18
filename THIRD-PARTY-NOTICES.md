@@ -1,0 +1,183 @@
+# Avisos de terceros — DevHub
+
+Este documento acompaña a las distribuciones binarias de DevHub
+(AppImage Linux, instalador Windows) y al código fuente.
+
+## 1. DevHub
+
+DevHub — Developer Hub, versión 0.1.0.
+
+Copyright (c) 2026 RubenMeju.
+
+Licencia: MIT. Ver `LICENSE` en la raíz del proyecto.
+
+La licencia MIT de DevHub cubre únicamente el código propio de DevHub
+(`main.py`, `core/`, `ui/`, `bin/`).
+No se aplica a las dependencias de terceros listadas abajo, que
+conservan sus propias licencias.
+
+## 2. Qt y PySide6 (LGPL-3.0-only, a elección GPL)
+
+Componentes **redistribuidos** (dentro del AppImage / carpeta onedir):
+
+- PySide6_Essentials 6.12.0 — bindings oficiales de Qt ("Qt for Python",
+  parte Essentials). Origen binario:
+  `pip install PySide6_Essentials==6.12.0` (wheels de PyPI, proyecto Qt).
+  Documentación: https://doc.qt.io/qtforpython/
+  Repositorio: https://code.qt.io/cgit/pyside/pyside-setup.git/
+- Shiboken6 6.12.0 — generador de bindings, parte de Qt for Python.
+  Llega como dependencia de PySide6_Essentials, con la misma licencia.
+- Qt 6.12.0 — framework C++ subyacente incluido en el wheel de Essentials
+  (`PySide6/Qt/lib`, plugins en `PySide6/Qt/plugins`).
+  Verificado con `QtCore.qVersion() == "6.12.0"`.
+
+Licencia declarada (METADATA de `pyside6_essentials-6.12.0.dist-info`):
+
+> `License: LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only`
+
+DevHub distribuye Qt/PySide6 **bajo LGPL-3.0-only** (opción LGPL,
+válida para enlace dinámico sin publicar el código propio).
+
+**No** se distribuyen el metapaquete `PySide6` completo ni
+`PySide6_Addons`, `PySide6_WebEngine` o `PySide6_Pdf`: la receta instala
+solo Essentials para excluir los módulos que DevHub no necesita
+(QtCharts, QtGraphs, QtDataVisualization, QtVirtualKeyboard,
+QtHttpServer, QtNetworkAuth, etc.) y los motores Chromium/PDF.
+La receta del AppImage falla si detecta esos bindings en el bundle,
+y el spec de Windows los lista en `excludes`.
+El wheel de Essentials aún arrastra 4 bibliotecas de módulos
+solo-GPL sin bindings (Lottie, WaylandCompositor, QmlCompiler,
+QuickTimeline); la receta AppImage las poda con sus plugins
+exclusivos tras verificar que DevHub no las usa (ver
+`docs/BUILDING.md` §1).
+
+Módulos Qt utilizados por DevHub (todos del grupo *Qt Essentials*,
+disponibles bajo LGPL): QtCore, QtGui, QtWidgets, QtNetwork, QtSvg
+(QtSvg es necesario para renderizar el icono `assets/devhub.svg`;
+verificado por imports en `main.py`, `core/` y `ui/`).
+DevHub **no** importa ningún módulo solo-GPL.
+Si en el futuro se usara alguno, la distribución pasaría a requerir
+GPL y este documento deberá actualizarse.
+
+### Obligaciones LGPL que debe cumplir esta distribución
+
+Según https://www.qt.io/development/open-source-lgpl-obligations
+(resumen informativo; el texto vinculante es `licenses/LGPL-3.0-only.txt`
+y `licenses/GPL-3.0-only.txt`):
+
+1. Aviso prominente de que se usa la biblioteca LGPL (este fichero
+   y el diálogo "Acerca de" en la app).
+2. Copia íntegra de LGPL-3.0 y GPL-3.0 junto al programa
+   (`licenses/` dentro del paquete y del repositorio).
+3. Acceso al código fuente correspondiente de la biblioteca usada
+   (incluso sin modificaciones): ver `docs/BUILDING.md` para
+   versiones exactas y fuentes oficiales.
+4. Posibilidad de sustituir / volver a enlazar la biblioteca por el
+   usuario (enlace dinámico, bibliotecas como ficheros separados):
+   ver `docs/BUILDING.md`, secciones AppImage y Windows onedir.
+   **Pendiente de validación experimental**: el procedimiento está
+   documentado pero aún no se ha probado la sustitución en un
+   AppImage extraído ni en un Windows real. No se afirma el
+   cumplimiento de LGPL §4(d)(1) hasta entonces.
+5. Sin restricciones adicionales a los derechos LGPL; sin tivoización.
+6. Si no se puede cumplir todo, no distribuir.
+
+### Código fuente correspondiente
+
+- PySide6/Shiboken6 6.12.0: https://code.qt.io/cgit/pyside/pyside-setup.git/
+  (etiqueta correspondiente a 6.12.0) y https://pypi.org/project/PySide6-Essentials/6.12.0/
+- Qt 6.12.0: https://code.qt.io/cgit/qt/qt5.git/ (supermódulo) y
+  https://download.qt.io/official_releases/qt/6.12/
+- Instrucciones de reconstrucción y sustitución: `docs/BUILDING.md`
+  (**incluido dentro de cada paquete**, ver §7).
+
+## 3. psutil (BSD-3-Clause, redistribuida)
+
+- psutil 7.2.2 — monitorización de sistema y procesos.
+  Autor: Giampaolo Rodola y colaboradores.
+  Copyright (c) 2009, Jay Loden, Dave Daeschler, Giampaolo Rodola.
+  Licencia: BSD-3-Clause.
+  Origen binario: `pip install psutil==7.2.2`.
+  Origen fuente: https://github.com/giampaolo/psutil
+  PyPI: https://pypi.org/project/psutil/
+
+Requiere conservar el aviso de copyright y la renuncia de garantía
+en la documentación del binario (este fichero cumple ese requisito).
+
+## 4. cryptography (Apache-2.0 OR BSD-3-Clause, redistribuida)
+
+- cryptography 50.0.2 — primitivas criptográficas (Fernet para la bóveda).
+  Autor: The Python Cryptographic Authority and individual contributors.
+  Licencia: Apache-2.0 OR BSD-3-Clause (a elección).
+  Origen binario: `pip install cryptography==50.0.2`.
+  Origen fuente: https://github.com/pyca/cryptography
+  PyPI: https://pypi.org/project/cryptography/
+  Textos: ver `licenses/` del paquete `cryptography` instalado o
+  https://github.com/pyca/cryptography/blob/main/LICENSE
+  (LICENSE, LICENSE.APACHE, LICENSE.BSD).
+
+## 5. Dependencias transitivas incluidas en los paquetes
+
+Proceden de los wheels de `cryptography` / `cffi` y se distribuyen
+porque `pip install -r requirements.txt` (fijado) las incluye:
+
+- cffi 2.1.1 — interfaz C para Python. Licencia: MIT-0 (ver LICENSE
+  del paquete). Origen: https://github.com/python-cffi/cffi
+- pycparser 3.11 — analizador C usado por cffi.
+  Licencia: BSD-3-Clause. Origen: https://github.com/eliben/pycparser
+  (la distribución fija 3.11 porque el bundle AppImage usa Python 3.10
+  y pycparser>=3.12 exige Python>=3.11; el venv de desarrollo lleva 3.12).
+
+## 6. Dependencias SOLO de desarrollo (NO redistribuidas)
+
+No entran en el AppImage ni en la carpeta onedir de Windows:
+
+- Python 3.12 (desarrollo) / Python 3.10 de Jammy (bundle AppImage, vía apt).
+- `pip`, `venv` (instalación de dependencias).
+- PyInstaller (construcción Windows, `pip install pyinstaller`).
+- appimage-builder / appimagetool (construcción AppImage).
+- Inno Setup 6 (instalador Windows).
+- pytest / unittest (batería `tests/`, 75 tests; excluidos del spec).
+- tkinter (excluido del spec).
+
+## 7. TMDB (sin licencia de código; atribución de datos)
+
+Los pósters y metadatos de películas/series se descargan opcionalmente
+desde The Movie Database (TMDB), solo si el usuario activa la opción
+y aporta su propia API key.
+
+> Este producto utiliza la API de TMDB pero no está respaldado
+> ni certificado por TMDB. Los pósters y metadatos pertenecen a
+> sus respectivos propietarios.
+
+Ver https://www.themoviedb.org/ y sección "Configuración de TMDB"
+en `README.md`.
+
+## 8. Dónde encontrar estos textos en los paquetes
+
+- AppImage: `usr/src/devhub/licenses/` (LGPL-3.0-only.txt,
+  GPL-3.0-only.txt), `usr/src/devhub/THIRD-PARTY-NOTICES.md`,
+  `usr/src/devhub/LICENSE`, `usr/src/devhub/docs/BUILDING.md`,
+  y copia en `usr/share/doc/devhub/` para acceso directo del usuario
+  (LICENSE, THIRD-PARTY-NOTICES.md, BUILDING.md, licencias).
+- Windows (PyInstaller onedir + Inno Setup): carpeta de instalación,
+  `LICENSE` y `THIRD-PARTY-NOTICES.md` junto al ejecutable,
+  subcarpetas `licenses\` (LGPL/GPL) y `docs\` (BUILDING.md).
+- En la app: diálogo "Acerca de" (bandeja → "Acerca de DevHub")
+  con versión, licencia MIT, aviso LGPL y ruta a estos ficheros
+  (resuelve la carpeta del .exe en Windows congelado).
+
+## 9. Fuentes consultadas
+
+- https://www.qt.io/development/open-source-lgpl-obligations
+- https://doc.qt.io/qtforpython/ (licencia LGPLv3/GPLv3 + comercial)
+- https://pypi.org/project/PySide6-Essentials/6.12.0/ (licencia declarada)
+- https://www.gnu.org/licenses/lgpl-3.0.html / gpl-3.0.html
+  (textos en `licenses/`, descargados de https://www.gnu.org/licenses/)
+- METADATA local de `pyside6_essentials-6.12.0`, `psutil-7.2.2`, `cryptography-50.0.2`
+  (venv de desarrollo)
+
+Nota: este documento es informativo y no constituye asesoramiento
+legal. Ante cualquier duda sobre la idoneidad de LGPL para un uso
+concreto, consultar asesoría legal independiente o valorar la
+licencia comercial de Qt.

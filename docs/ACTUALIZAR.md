@@ -28,11 +28,24 @@ hay una versión nueva. Es **exclusivamente informativo**
 3. Borra o archiva el AppImage antiguo. No hay migración: los datos se
    reutilizan tal cual.
 
+> Aviso LGPL: actualizar sustituye el paquete completo. Si habías
+> sustituido manualmente las bibliotecas Qt/PySide6 por una
+> compilación propia (ver `docs/BUILDING.md` §6), esa sustitución se
+> pierde al reemplazar el AppImage: repite la sustitución sobre el
+> paquete nuevo. Los datos personales no se ven afectados.
+
 ## Actualizar en Windows (instalador)
 
 1. Haz copia de `%APPDATA%\DevHub` y `%LOCALAPPDATA%\DevHub`.
 2. Ejecuta el nuevo `DevHub-Setup-<versión>.exe` (misma carpeta).
 3. Tus datos y el inicio automático se conservan.
+
+> Aviso LGPL: el instalador sobrescribe la carpeta del programa con
+> `ignoreversion recursesubdirs`. Si habías sustituido manualmente
+> las DLL de Qt/PySide6 por una compilación propia (ver
+> `docs/BUILDING.md` §6.2), guarda copia de esas DLL antes de
+> actualizar y vuelve a colocarlas después. Los datos personales
+> no se ven afectados.
 
 ## Si la migración entre rutas antiguas/nuevas se activa (Windows)
 

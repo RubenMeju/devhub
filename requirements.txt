@@ -1,3 +1,32 @@
-PySide6>=6.5
-psutil>=5.9
-cryptography>=41.0
+# Dependencias de DISTRIBUCIÓN de DevHub 0.1.0 (fijadas, reproducibles).
+#
+# Este fichero es la ÚNICA entrada de dependencias para los paquetes
+# distribuidos:
+# - Linux AppImage: packaging/linux/AppImageBuilder.yml (after_bundle, pip --target)
+# - Windows onedir: docs/BUILDING.md (pip install -r requirements.txt + pyinstaller)
+#
+# NO usar rangos (>=) aquí: la auditoría LGPL exige que el próximo paquete
+# contenga exactamente las versiones documentadas en docs/BUILDING.md y
+# THIRD-PARTY-NOTICES.md. Versiones verificadas en el venv de desarrollo
+# (venv/bin/python -c "from PySide6 import QtCore; print(QtCore.qVersion())"
+#  == 6.12.0; psutil 7.2.2; cryptography 50.0.2; cffi 2.1.1; pycparser 3.12).
+#
+# PySide6_Essentials (NO el metapaquete PySide6): contiene los 5 módulos Qt
+# que DevHub necesita (Core, Gui, Widgets, Network, Svg) bajo LGPL y evita
+# instalar PySide6_Addons (Charts, Graphs, DataVisualization,
+# VirtualKeyboard, HttpServer, NetworkAuth, ...: solo-GPL o innecesarios),
+# PySide6_WebEngine y PySide6_Pdf (Chromium/PDF, innecesarios).
+# shiboken6 llega como dependencia de Essentials; se fija explícito para
+# dejar constancia de la versión distribuida.
+
+PySide6_Essentials==6.12.0
+shiboken6==6.12.0
+psutil==7.2.2
+cryptography==50.0.2
+cffi==2.1.1
+# pycparser 3.11 (NO 3.12): pycparser>=3.12 exige Python>=3.11 y el bundle
+# AppImage usa Python 3.10 (Jammy). BSD-3-Clause en ambas; pycparser solo
+# actúa en tiempo de construcción FFI de cffi (cryptography viaja en wheel
+# precompilado), impacto nulo en runtime. El venv de desarrollo (3.12)
+# puede llevar 3.12; la distribución fija 3.11 por el bundle.
+pycparser==3.11

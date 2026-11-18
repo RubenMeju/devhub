@@ -21,7 +21,59 @@ common_hidden = [
     "PySide6.QtGui",
     "PySide6.QtWidgets",
     "PySide6.QtNetwork",
-    "PySide6.QtSvg",
+    "PySide6.QtSvg",  # QIcon(assets/devhub.svg) necesita el plugin qsvg
+]
+
+# Módulos Qt que DevHub NO usa. Se excluyen para que no entren en el
+# bundle onedir: varios son solo-GPL (Charts, Graphs, DataVisualization,
+# VirtualKeyboard, HttpServer, NetworkAuth, ...) o innecesarios
+# (WebEngine/Pdf = Chromium, 3D, Multimedia, ...). Verificación real
+# pendiente: tras compilar en Windows, comprobar que dist\devhub no
+# contiene Qt{Charts,Graphs,DataVisualization,VirtualKeyboard,HttpServer,
+# NetworkAuth,WebEngine,Pdf}* ni PySide6/QtCharts*.pyd. No afirmar la
+# exclusión hasta ver ese listado.
+excluded_qt = [
+    "PySide6.Qt3DAnimation",
+    "PySide6.Qt3DCore",
+    "PySide6.Qt3DExtras",
+    "PySide6.Qt3DInput",
+    "PySide6.Qt3DLogic",
+    "PySide6.Qt3DRender",
+    "PySide6.QtBluetooth",
+    "PySide6.QtCharts",
+    # QtConcurrent NO se excluye: es Essentials/LGPL y Qt puede cargarlo
+    # internamente; excluir su binding podría romper el arranque.
+    "PySide6.QtDataVisualization",
+    "PySide6.QtGraphs",
+    "PySide6.QtGraphsWidgets",
+    "PySide6.QtHttpServer",
+    "PySide6.QtLocation",
+    "PySide6.QtMultimedia",
+    "PySide6.QtMultimediaWidgets",
+    "PySide6.QtNetworkAuth",
+    "PySide6.QtNfc",
+    "PySide6.QtPdf",
+    "PySide6.QtPdfWidgets",
+    "PySide6.QtPositioning",
+    "PySide6.QtQuick",
+    "PySide6.QtQuick3D",
+    "PySide6.QtQuickControls2",
+    "PySide6.QtQuickWidgets",
+    "PySide6.QtRemoteObjects",
+    "PySide6.QtScxml",
+    "PySide6.QtSensors",
+    "PySide6.QtSerialBus",
+    "PySide6.QtSerialPort",
+    "PySide6.QtSpatialAudio",
+    "PySide6.QtStateMachine",
+    "PySide6.QtTextToSpeech",
+    "PySide6.QtVirtualKeyboard",
+    "PySide6.QtWebChannel",
+    "PySide6.QtWebEngineCore",
+    "PySide6.QtWebEngineQuick",
+    "PySide6.QtWebEngineWidgets",
+    "PySide6.QtWebSockets",
+    "PySide6.QtWebView",
 ]
 
 # App principal (GUI, sin consola).
@@ -32,11 +84,20 @@ main_analysis = Analysis(
     datas=[
         (str(PROJECT_ROOT / "assets" / "devhub.svg"), "assets"),
         (str(PROJECT_ROOT / "assets" / "devhub-256.png"), "assets"),
+        # Materiales legales LGPL: junto al .exe (onedir, ficheros separados).
+        # docs/BUILDING.md viaja DENTRO del paquete para que
+        # THIRD-PARTY-NOTICES.md y el diálogo Acerca de no apunten a un
+        # documento ausente.
+        (str(PROJECT_ROOT / "LICENSE"), "."),
+        (str(PROJECT_ROOT / "THIRD-PARTY-NOTICES.md"), "."),
+        (str(PROJECT_ROOT / "docs" / "BUILDING.md"), "docs"),
+        (str(PROJECT_ROOT / "licenses" / "LGPL-3.0-only.txt"), "licenses"),
+        (str(PROJECT_ROOT / "licenses" / "GPL-3.0-only.txt"), "licenses"),
     ],
     hiddenimports=common_hidden,
     hookspath=[],
     runtime_hooks=[],
-    excludes=["tkinter", "unittest", "pytest"],
+    excludes=["tkinter", "unittest", "pytest"] + excluded_qt,
     noarchive=False,
 )
 main_pyz = PYZ(main_analysis.pure, main_analysis.zipped_data)
