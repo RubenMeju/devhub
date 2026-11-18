@@ -13,8 +13,12 @@ ENV/
 # Distribución / build
 build/
 dist/
+dist-installer/
 *.egg-info/
 *.egg
+*.AppImage
+*.zsync
+AppDir/
 
 # Tests y coverage
 .pytest_cache/
@@ -39,11 +43,29 @@ Thumbs.db
 # Config y bóveda del usuario viven en ~/.config/devhub y ~/.local/share/devhub,
 # pero por si acaso se generan copias locales:
 vault.enc
+*.vault.enc
 config.json
 media_history.json
 media_tmdb_cache.json
 media_posters/
 tasks.json
+migration_backup/
+migration_report*.json
 
-# Logs
+# Secretos y configuración local
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+secrets.json
+credentials.json
+*_credentials.json
+
+# Logs y copias de seguridad
 *.log
+*.bak
+*.orig
+*.tmp
+*~
