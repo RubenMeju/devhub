@@ -1,0 +1,159 @@
+"""Tests de bandeja (modo headless) e instancia única.
+
+La entrega real del mensaje "show" entre procesos y el icono visible
+requieren SO real; aquí se valida el ciclo de vida sin colgarse.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+
+class TrayTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        from PySide6.QtWidgets import QApplication
+
+        cls._app = QApplication.instance() or QApplication([])
+
+    def test_attach_returns_none_without_system_tray(self) -> None:
+        from ui import tray
+
+        window = mock.Mock()
+        window.isVisible.return_value = False
+        with mock.patch.object(
+            tray.QSystemTrayIcon, "isSystemTrayAvailable", return_value=False
+        ):
+            self.assertIsNone(tray.attach_tray(window, self._app))
+
+    def test_find_app_icon_never_raises(self) -> None:
+        from ui import tray
+
+        icon = tray.find_app_icon()
+        self.assertIsNotNone(icon)
+
+    def test_notify_fails_gracefully_when_hidden(self) -> None:
+        from ui import tray
+
+        with mock.patch.object(
+            tray.QSystemTrayIcon, "isSystemTrayAvailable", return_value=True
+        ):
+            window = mock.Mock()
+            window.isVisible.return_value = False
+            instance = tray.DevHubTray.__new__(tray.DevHubTray)
+            # Construcción manual mínima sin mostrar nada.
+            instance.window = window
+            instance.app = self._app
+            from PySide6.QtWidgets import QSystemTrayIcon
+
+            instance.tray = QSystemTrayIcon(self._app)
+            result = tray.DevHubTray.notify(instance, "T", "B")
+            self.assertFalse(result)
+
+
+class TrayMenuTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        from PySide6.QtWidgets import QApplication
+
+        cls._app = QApplication.instance() or QApplication([])
+
+    def _make_tray(self, config: dict) -> object:
+        from ui import tray
+
+        window = mock.Mock()
+        window.config = config
+        window.isVisible.return_value = True
+        instance = tray.DevHubTray.__new__(tray.DevHubTray)
+        instance.window = window
+        instance.app = self._app
+        from PySide6.QtWidgets import QMenu, QSystemTrayIcon
+
+        instance.tray = QSystemTrayIcon(self._app)
+        instance._test_menu = QMenu()
+        instance.toggle_action = instance._test_menu.addAction("x")
+        instance.autostart_action = instance._test_menu.addAction("y")
+        instance.autostart_action.setCheckable(True)
+        return instance
+
+    def test_close_to_tray_toggle_persists(self) -> None:
+        from ui import tray
+
+        config = {"close_to_tray": True}
+        instance = self._make_tray(config)
+        with mock.patch("core.config.save_config") as save:
+            tray.DevHubTray._on_close_to_tray_toggled(instance, False)
+            self.assertFalse(config["close_to_tray"])
+            save.assert_called_once_with(config)
+            tray.DevHubTray._on_close_to_tray_toggled(instance, True)
+            self.assertTrue(config["close_to_tray"])
+
+
+class SingleInstanceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        from PySide6.QtWidgets import QApplication
+
+        cls._app = QApplication.instance() or QApplication([])
+
+    def test_second_instance_raises_busy_then_release_allows_new(self) -> None:
+        from core.singleinstance import SingleInstance, SingleInstanceBusy
+
+        first = SingleInstance()
+        try:
+            with self.assertRaises(SingleInstanceBusy):
+                SingleInstance()
+        finally:
+            first.release()
+        # Tras liberar, se puede crear otra.
+        third = SingleInstance()
+        third.release()
+
+    def test_set_on_show_registers_callback(self) -> None:
+        from PySide6.QtNetwork import QLocalSocket
+
+        from core.singleinstance import SERVER_NAME, SingleInstance
+
+        first = SingleInstance()
+        try:
+            called: list[str] = []
+            first.set_on_show(lambda: called.append("show"))
+            # Conexión real de loopback contra el servidor del test.
+            probe = QLocalSocket()
+            probe.connectToServer(SERVER_NAME)
+            self.assertTrue(probe.waitForConnected(2000))
+            probe.write(b"show\n")
+            probe.waitForBytesWritten(2000)
+            self._app.processEvents()
+            first._handle_connection()
+            self._app.processEvents()
+            self.assertEqual(called, ["show"])
+        finally:
+            first.release()
+
+
+class CloseToTrayConfigTests(unittest.TestCase):
+    def test_defaults_include_tray_and_autostart_keys(self) -> None:
+        from core.config import DEFAULT_CONFIG, load_config
+
+        self.assertTrue(DEFAULT_CONFIG["close_to_tray"])
+        self.assertIn("tray_hint_shown", DEFAULT_CONFIG)
+        self.assertIn("start_on_boot", DEFAULT_CONFIG)
+        # load_config sin fichero devuelve los defaults.
+        with mock.patch("core.config.CONFIG_FILE", Path("/no/existe/config.json")):
+            config = load_config()
+            self.assertTrue(config["close_to_tray"])
+
+
+if __name__ == "__main__":
+    unittest.main()
