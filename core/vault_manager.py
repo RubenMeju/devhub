@@ -17,6 +17,7 @@ import os
 import secrets
 import string
 import tempfile
+import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -76,14 +77,47 @@ def generate_password(length: int = 20, use_symbols: bool = True) -> str:
 
 
 class VaultManager:
-    """Read/write access to the encrypted credential vault."""
+    """Read/write access to the encrypted credential vault.
+
+    Advertencia de compatibilidad (Fase 1): el payload cifrado puede
+    incluir ``app_data`` (datos privados de aplicación, p. ej. la clave
+    TMDB). Una versión anterior de DevHub abre estas bóvedas sin error,
+    pero su ``_save()`` reescribe el payload solo con ``credentials`` y
+    **descarta ``app_data`` silenciosamente**. No abrir y guardar con una
+    versión anterior una bóveda que contenga datos privados ``app_data``.
+    """
 
     def __init__(self, vault_path: Path | str | None = None):
         self.vault_path = Path(vault_path) if vault_path is not None else VAULT_FILE
         self._fernet: Fernet | None = None
         self._credentials: list[dict[str, str]] = []
+        # Datos privados de aplicación (Fase 1: TMDB), separados de las
+        # credenciales de usuario. Solo viven descifrados en memoria
+        # cuando la bóveda está desbloqueada; en disco viajan dentro del
+        # mismo payload cifrado bajo ``payload["app_data"]``. Los métodos
+        # CRUD de credenciales nunca los leen ni los devuelven.
+        # Política conservadora (Fase 1.1-D): un ``app_data`` malformado
+        # (no-dict) se conserva tal cual en memoria y se reescribe
+        # verbatim en ``_save()``; los accesores lo tratan como ausente
+        # y las escrituras que lo descartarían se rechazan con error.
+        self._app_data: Any = {}
         self._salt: bytes | None = None
         self._iterations = KDF_ITERATIONS
+        # Autoridad única de generación para snapshots de app_data
+        # (Fase 1.1-B): la comparten todos los lectores asociados a esta
+        # bóveda. Se invalida en ``lock()``, escrituras TMDB y limpiezas;
+        # nunca retrocede (desbloquear no revalida generaciones viejas).
+        self._generation_lock = threading.Lock()
+        self._generation = 0
+        # Compuerta de persistencia condicional (Fase 2C, H4): hoja que
+        # ordena la comprobación de generación + persistencia local de
+        # resultados TMDB frente a TODAS las invalidaciones. Se toma en
+        # ``invalidate_app_generations()``, ``lock()`` y las escrituras
+        # TMDB, y en ``run_if_generation_current()``. Nunca se mantiene
+        # durante red; solo cubre memoria y disco local (rápido).
+        # Jerarquía de locks (acíclica): TmdbKeyStore._lock >
+        # _persist_gate > _generation_lock > (_TMDB_CACHE_LOCK, dir-locks).
+        self._persist_gate = threading.Lock()
         # Protección del fichero tras el último guardado:
         # (True, mensaje) si chmod/ACL aplicado; (False, motivo) si no.
         # En Windows, SIEMPRE consultar antes de afirmar protección.
@@ -192,11 +226,48 @@ class VaultManager:
             raise VaultLockedError("La bóveda está bloqueada.")
 
     def lock(self) -> None:
-        """Drop the derived key and all plaintext data from memory."""
+        """Drop the derived key and all plaintext data from memory.
+
+        Invalida credenciales, ``app_data`` (incluida la clave TMDB) y
+        cualquier snapshot derivado: las operaciones nuevas deberán
+        desbloquear de nuevo. También invalida todas las generaciones
+        entregadas por lectores asociados (ver ``app_generation``), sin
+        necesidad de que nadie llame a limpiarlos antes. Nota honesta:
+        esto elimina referencias; Python no garantiza borrado forense de
+        cadenas en memoria.
+        """
         self._fernet = None
         self._credentials = []
+        self._app_data = {}
         self._salt = None
         self._iterations = KDF_ITERATIONS
+        with self._persist_gate:
+            self._bump_locked()
+
+    def _bump_locked(self) -> None:
+        """Incrementa la generación; el llamante debe tener ``_persist_gate``."""
+        with self._generation_lock:
+            self._generation += 1
+
+    @property
+    def app_generation(self) -> int:
+        """Generación vigente de snapshots de ``app_data`` (solo crece)."""
+        with self._generation_lock:
+            return self._generation
+
+    def invalidate_app_generations(self) -> None:
+        """Declara obsoletas todas las generaciones anteriores.
+
+        No requiere bóveda desbloqueada y no toca ningún dato: solo
+        invalida. La llaman ``lock()``, las escrituras TMDB y las
+        limpiezas de memoria para que ``is_fresh()`` de los lectores
+        devuelva ``False`` sobre generaciones previas. Toma
+        ``_persist_gate`` para ordenarse frente a ``run_if_generation_current()``
+        (Fase 2C, H4): una persistencia condicional queda totalmente
+        antes del bump o totalmente después (y entonces se rechaza).
+        """
+        with self._persist_gate:
+            self._bump_locked()
 
     # ------------------------------------------------------------------
     # Cryptography helpers
@@ -269,10 +340,20 @@ class VaultManager:
         self._require_unlocked()
         assert self._fernet is not None and self._salt is not None
 
-        payload = json.dumps(
-            {"version": VAULT_VERSION, "credentials": self._credentials},
-            ensure_ascii=False,
-        ).encode("utf-8")
+        # El payload conserva ``credentials`` intacto y añade ``app_data``
+        # solo cuando está presente: las bóvedas sin datos privados
+        # mantienen el formato histórico, y el código anterior (que solo
+        # lee ``credentials``) ignora el campo adicional al leer (pero lo
+        # descartaría al escribir: ver advertencia en la clase).
+        # Un ``app_data`` malformado se reescribe verbatim: ningún guardado
+        # destruye silenciosamente datos desconocidos.
+        payload_obj: dict[str, Any] = {
+            "version": VAULT_VERSION,
+            "credentials": self._credentials,
+        }
+        if self._app_data:
+            payload_obj["app_data"] = self._app_data
+        payload = json.dumps(payload_obj, ensure_ascii=False).encode("utf-8")
         token = self._fernet.encrypt(payload).decode("ascii")
         envelope = {
             "version": VAULT_VERSION,
@@ -341,6 +422,7 @@ class VaultManager:
         self._salt = salt
         self._iterations = iterations
         self._credentials = []
+        self._app_data = {}
 
         try:
             self._save()
@@ -375,10 +457,18 @@ class VaultManager:
             if isinstance(entry, dict)
         ]
 
+        # ``app_data`` es opcional y opaco para el núcleo: las bóvedas
+        # antiguas (sin el campo) se abren con ``{}``. Un valor malformado
+        # (no-dict) se conserva tal cual en memoria y se reescribe
+        # verbatim en ``_save()``: abrir y operar no destruye datos
+        # desconocidos; los accesores lo tratan como ausente.
+        raw_app_data: Any = data.get("app_data", {}) if isinstance(data, dict) else {}
+
         self._fernet = fernet
         self._salt = salt
         self._iterations = iterations
         self._credentials = credentials
+        self._app_data = raw_app_data
 
     @staticmethod
     def _normalize_entry(raw: dict[str, Any]) -> dict[str, str]:
@@ -482,3 +572,146 @@ class VaultManager:
                 raise
             return True
         return False
+
+    # ------------------------------------------------------------------
+    # Datos privados de aplicación: TMDB (Fase 1)
+    # ------------------------------------------------------------------
+    # Viven en ``payload["app_data"]["tmdb"]["api_key"]``, separados de
+    # ``credentials``. Ningún método CRUD de credenciales los toca; los
+    # listados nunca los incluyen. Los mensajes de error jamás contienen
+    # el valor. Requieren bóveda desbloqueada.
+
+    TMDB_APP_SECTION = "tmdb"
+    TMDB_MAX_KEY_LENGTH = 512
+
+    def _tmdb_section(self) -> dict[str, Any] | None:
+        """Sección ``app_data["tmdb"]`` si es un dict, si no ``None``.
+
+        Un ``app_data`` o una sección no-dict se tratan como ausentes
+        sin destruirlos: la preservación ocurre en ``_save()``.
+        """
+        if not isinstance(self._app_data, dict):
+            return None
+        section = self._app_data.get(self.TMDB_APP_SECTION)
+        return section if isinstance(section, dict) else None
+
+    def has_tmdb_api_key(self) -> bool:
+        """True si hay una clave TMDB válida almacenada (requiere desbloqueo)."""
+        self._require_unlocked()
+        section = self._tmdb_section()
+        if section is None:
+            return False
+        return isinstance(section.get("api_key"), str) and bool(section["api_key"])
+
+    def get_tmdb_api_key(self) -> str | None:
+        """Devuelve la clave TMDB o ``None`` si no existe (requiere desbloqueo)."""
+        self._require_unlocked()
+        section = self._tmdb_section()
+        if section is None:
+            return None
+        key = section.get("api_key")
+        return key if isinstance(key, str) and key else None
+
+    def set_tmdb_api_key(self, key: str) -> None:
+        """Guarda la clave TMDB (requiere desbloqueo) preservando el resto.
+
+        Valida tipo/contenido sin incluir el valor en los errores. Las
+        claves hermanas de la sección y de ``app_data`` se conservan.
+        Si existe una estructura desconocida (``app_data`` o sección
+        ``tmdb`` no-dict), se rechaza con error en lugar de
+        sobrescribirla: hay que resolverla explícitamente fuera.
+        Si el guardado falla, restaura exactamente el estado anterior en
+        memoria y propaga la excepción: nunca queda una falsa indicación
+        de éxito.
+        """
+        self._require_unlocked()
+        if not isinstance(key, str):
+            raise VaultError("La clave TMDB debe ser una cadena de texto.")
+        cleaned = key.strip()
+        if not cleaned:
+            raise VaultError("La clave TMDB no puede estar vacía.")
+        if len(cleaned) > self.TMDB_MAX_KEY_LENGTH:
+            raise VaultError("La clave TMDB excede la longitud máxima.")
+        if not isinstance(self._app_data, dict):
+            raise VaultError(
+                "Los datos privados de la bóveda tienen un formato no válido;"
+                " no se puede guardar la clave sin descartarlos."
+            )
+        raw_section = self._app_data.get(self.TMDB_APP_SECTION)
+        if raw_section is not None and not isinstance(raw_section, dict):
+            raise VaultError(
+                "La sección TMDB de la bóveda tiene un formato no válido;"
+                " no se puede guardar la clave sin descartarla."
+            )
+        # Copia independiente: si ``_save()`` falla, la restauración no
+        # puede aliasar el dict mutado (Fase 1.1-A).
+        # Fase 2C (H4): mutación + guardado + bump bajo la misma
+        # compuerta, para que ninguna persistencia condicional
+        # (``run_if_generation_current``) intercale en medio: o queda
+        # totalmente antes, o ve la generación nueva y se rechaza.
+        # ``_save()`` solo hace I/O local (disco + backup), nunca red.
+        with self._persist_gate:
+            previous_copy: dict[str, Any] | None = (
+                dict(raw_section) if isinstance(raw_section, dict) else None
+            )
+            section: dict[str, Any] = (
+                self._app_data.setdefault(self.TMDB_APP_SECTION, {})
+            )
+            section["api_key"] = cleaned
+            section["updated_at"] = _now()
+            try:
+                self._save()
+            except Exception:
+                if previous_copy is None:
+                    self._app_data.pop(self.TMDB_APP_SECTION, None)
+                else:
+                    self._app_data[self.TMDB_APP_SECTION] = previous_copy
+                raise
+            self._bump_locked()
+
+    def delete_tmdb_api_key(self) -> bool:
+        """Elimina la clave TMDB. Retorna True si existía (requiere desbloqueo).
+
+        Fase 2C (H4): la invalidación vive aquí (bajo la misma compuerta
+        que mutación + guardado), siempre en éxito, exista o no clave
+        previa. Así ``TmdbKeyStore.delete_key`` ya no necesita bump propio
+        y ningún llamante directo puede eludir la invalidación.
+        """
+        self._require_unlocked()
+        with self._persist_gate:
+            section = self._tmdb_section()
+            if section is None or not isinstance(section.get("api_key"), str):
+                self._bump_locked()
+                return False
+            previous = dict(section)
+            existed = bool(section.get("api_key"))
+            section.pop("api_key", None)
+            section.pop("updated_at", None)
+            if not section:
+                self._app_data.pop(self.TMDB_APP_SECTION, None)
+            try:
+                self._save()
+            except Exception:
+                self._app_data[self.TMDB_APP_SECTION] = previous
+                raise
+            self._bump_locked()
+            return existed
+
+    def run_if_generation_current(self, generation: int, fn) -> bool:
+        """Ejecuta ``fn()`` solo si la bóveda sigue desbloqueada y con la generación dada.
+
+        Fase 2C (H4): comprobación + ejecución atómicas bajo
+        ``_persist_gate`` frente a ``lock()``, escrituras TMDB e
+        invalidaciones. ``fn`` debe ser rápido y local (memoria/disco);
+        nunca red. Devuelve True si se ejecutó, False si se descartó
+        (bóveda bloqueada o generación obsoleta). No lanza por descarte
+        y jamás expone secretos en errores (``fn`` es responsabilidad
+        del llamante).
+        """
+        with self._persist_gate:
+            if self._fernet is None:
+                return False
+            if generation != self._generation:
+                return False
+            fn()
+            return True

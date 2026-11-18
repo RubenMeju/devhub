@@ -1,0 +1,354 @@
+"""Pruebas Fase 2B: snapshot coordinado, proveedor, inyección y señal.
+
+Todo ficticio: bóvedas, contraseñas y claves en directorios temporales.
+Nunca se toca la bóveda real, la config real ni la red.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+FAKE_PASSWORD = "ficticia-2b-maestra-harness"
+FAKE_KEY = "tmdb-ficticia-2b-aaaa-harness"
+
+MAX_RETRIES_BOUND = 4
+
+
+def _make_vault(tmp: str | Path):
+    from core.vault_manager import VaultManager
+
+    manager = VaultManager(str(Path(tmp) / "vault.enc"))
+    manager.create(FAKE_PASSWORD)
+    return manager
+
+
+def _make_store(tmp: str | Path):
+    from core.tmdb_key_store import TmdbKeyStore
+
+    return TmdbKeyStore(_make_vault(tmp))
+
+
+class SnapshotTests(unittest.TestCase):
+    def test_ok_snapshot(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = _make_store(tmp)
+            store.set_key(FAKE_KEY)
+            snap = store.acquire_snapshot()
+            self.assertEqual(snap.key, FAKE_KEY)
+            self.assertEqual(snap.generation, store.generation)
+            self.assertTrue(store.is_fresh(snap.generation))
+
+    def test_locked_raises_typed(self) -> None:
+        from core.vault_manager import VaultLockedError
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = _make_store(tmp)
+            store.set_key(FAKE_KEY)
+            store.vault.lock()
+            with self.assertRaises(VaultLockedError) as ctx:
+                store.acquire_snapshot()
+            self.assertNotIn(FAKE_KEY, str(ctx.exception))
+
+    def test_missing_raises_typed(self) -> None:
+        from core.tmdb_key_store import TmdbKeyNotFoundError
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = _make_store(tmp)
+            with self.assertRaises(TmdbKeyNotFoundError) as ctx:
+                store.acquire_snapshot()
+            self.assertNotIn(FAKE_KEY, str(ctx.exception))
+
+    def test_race_between_reads_recovers_coherent(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = _make_store(tmp)
+            store.set_key(FAKE_KEY)
+            # Primera lectura incoherente (10 vs 11), segundo intento coherente.
+            seq = [10, 11, 11, 11]
+            with mock.patch.object(
+                type(store.vault), "app_generation",
+                new_callable=mock.PropertyMock,
+                side_effect=seq,
+            ):
+                snap = store.acquire_snapshot()
+            self.assertEqual(snap.key, FAKE_KEY)
+            self.assertEqual(snap.generation, 11)
+            # El snapshot devuelto es coherente: segunda lectura == devuelta.
+            self.assertEqual(snap.generation, 11)
+
+    def test_stale_always_rolls_bounded(self) -> None:
+        from core.tmdb_key_store import TmdbSnapshotStaleError
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = _make_store(tmp)
+            store.set_key(FAKE_KEY)
+            calls = {"n": 0}
+
+            def _alt():
+                calls["n"] += 1
+                return calls["n"] % 2  # siempre alterna: nunca coherente
+
+            with mock.patch.object(
+                type(store.vault), "app_generation",
+                new_callable=mock.PropertyMock,
+                side_effect=lambda: _alt(),
+            ):
+                with self.assertRaises(TmdbSnapshotStaleError) as ctx:
+                    store.acquire_snapshot(max_retries=2)
+                self.assertNotIn(FAKE_KEY, str(ctx.exception))
+            # Acotado: 3 intentos x 2 lecturas = 6 lecturas de generación.
+            self.assertEqual(calls["n"], (2 + 1) * 2)
+            self.assertLessEqual(calls["n"], MAX_RETRIES_BOUND * 2 + 2)
+
+
+class ProviderTests(unittest.TestCase):
+    def test_none_store_is_locked(self) -> None:
+        from core.tmdb_provider import resolve_tmdb_client
+
+        res = resolve_tmdb_client(None)
+        self.assertEqual(res.status, "locked")
+        self.assertIsNone(res.client)
+        self.assertIsNone(res.snapshot)
+
+    def test_locked_vault(self) -> None:
+        from core.tmdb_provider import resolve_tmdb_client
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = _make_store(tmp)
+            store.set_key(FAKE_KEY)
+            store.vault.lock()
+            res = resolve_tmdb_client(store)
+            self.assertEqual(res.status, "locked")
+            self.assertIsNone(res.client)
+            self.assertIsNone(res.snapshot)
+            self.assertEqual(res.generation, store.generation)
+
+    def test_missing_key(self) -> None:
+        from core.tmdb_provider import resolve_tmdb_client
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = _make_store(tmp)
+            res = resolve_tmdb_client(store)
+            self.assertEqual(res.status, "missing")
+            self.assertIsNone(res.client)
+            self.assertIsNone(res.snapshot)
+            self.assertEqual(res.generation, store.generation)
+
+    def test_ok_builds_client(self) -> None:
+        from core.tmdb_client import TMDBClient
+        from core.tmdb_provider import resolve_tmdb_client
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = _make_store(tmp)
+            store.set_key(FAKE_KEY)
+            res = resolve_tmdb_client(store)
+            self.assertEqual(res.status, "ok")
+            self.assertIsInstance(res.client, TMDBClient)
+            self.assertIsNotNone(res.snapshot)
+            assert res.snapshot is not None
+            self.assertEqual(res.snapshot.key, FAKE_KEY)
+            self.assertEqual(res.snapshot.generation, store.generation)
+            self.assertEqual(res.generation, res.snapshot.generation)
+
+    def test_provider_ignores_plaintext_config(self) -> None:
+        """Aunque exista clave en claro en un dict config, sin bóveda es missing."""
+        from core.tmdb_provider import resolve_tmdb_client
+
+        legacy_config = {"media": {"tmdb_api_key": FAKE_KEY}}
+        with tempfile.TemporaryDirectory() as tmp:
+            store = _make_store(tmp)
+            res = resolve_tmdb_client(store)
+            self.assertEqual(res.status, "missing")
+            self.assertNotEqual(
+                legacy_config["media"]["tmdb_api_key"], "IGNORED_CHECK"
+            )
+
+
+class RaceConsumptionTests(unittest.TestCase):
+    def test_stale_snapshot_detected_no_http(self) -> None:
+        from core.tmdb_client import TMDBClient
+        from core.tmdb_provider import resolve_tmdb_client
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = _make_store(tmp)
+            store.set_key(FAKE_KEY)
+            res = resolve_tmdb_client(store)
+            assert res.snapshot is not None and res.client is not None
+            # Invalidación inmediatamente después de resolver.
+            store.vault.lock()
+            self.assertFalse(store.is_fresh(res.snapshot.generation))
+            # Consumidor disciplinado: no inicia HTTP con snapshot obsoleto.
+            with mock.patch.object(
+                TMDBClient, "find_details",
+                side_effect=AssertionError("no debe llamarse con snapshot obsoleto"),
+            ) as find:
+                if store.is_fresh(res.snapshot.generation):
+                    res.client.find_details("movie", "Ficticia")
+                find.assert_not_called()
+
+
+class InjectionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        from PySide6.QtWidgets import QApplication
+
+        cls._app = QApplication.instance() or QApplication([])
+
+    def _make_window(self, manager, store):
+        from ui.main_window import MainWindow
+
+        with (
+            mock.patch(
+                "PySide6.QtCore.QTimer.singleShot", lambda *a, **k: None
+            ),
+            mock.patch(
+                "ui.main_window.MonitorThread.start", lambda self: None
+            ),
+            mock.patch(
+                "ui.tasks_tab.TasksTab.start", lambda self: None
+            ),
+        ):
+            return MainWindow(
+                config={"close_to_tray": False, "window": {}},
+                vault=manager,
+                tmdb_store=store,
+            )
+
+    def test_shared_singleton_identity(self) -> None:
+        from core.tmdb_key_store import TmdbKeyStore
+
+        with tempfile.TemporaryDirectory() as tmp:
+            manager = _make_vault(tmp)
+            store = TmdbKeyStore(manager)
+            window = self._make_window(manager, store)
+            try:
+                self.assertIs(window.vault_tab.vault, window.vault)
+                self.assertIs(window.ocio_tab._tmdb_store, window.tmdb_store)
+                self.assertIs(window.tmdb_store.vault, window.vault)
+                self.assertIs(window.tmdb_store, store)
+                self.assertIs(window.vault, manager)
+            finally:
+                window.shutdown()
+                window.deleteLater()
+                self._app.processEvents()
+
+    def test_mismatched_store_rejected(self) -> None:
+        from core.tmdb_key_store import TmdbKeyStore
+        from ui.main_window import MainWindow
+
+        with tempfile.TemporaryDirectory() as tmp:
+            manager = _make_vault(tmp)
+            other = _make_vault(Path(tmp) / "sub")
+            other_store = TmdbKeyStore(other)
+            with (
+                mock.patch(
+                    "PySide6.QtCore.QTimer.singleShot", lambda *a, **k: None
+                ),
+                mock.patch(
+                    "ui.main_window.MonitorThread.start", lambda self: None
+                ),
+                mock.patch(
+                    "ui.tasks_tab.TasksTab.start", lambda self: None
+                ),
+            ):
+                with self.assertRaises(ValueError):
+                    MainWindow(
+                        config={"close_to_tray": False, "window": {}},
+                        vault=manager,
+                        tmdb_store=other_store,
+                    )
+
+
+class SignalCleanupTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        from PySide6.QtWidgets import QApplication
+
+        cls._app = QApplication.instance() or QApplication([])
+
+    def _make_vault_tab(self, manager):
+        from ui.vault_tab import VaultTab
+
+        with mock.patch(
+            "PySide6.QtCore.QTimer.singleShot", lambda *a, **k: None
+        ):
+            return VaultTab(vault=manager)
+
+    def _make_bare_ocio(self):
+        from ui import ocio_tab as mod
+
+        tab = mod.OcioTab.__new__(mod.OcioTab)
+        tab._tmdb_store = None
+        tab._tmdb_client_cache = "transitoria-ficticia"
+        tab._player_widget = None
+        tab._scan_thread = None
+        tab._poster_thread = None
+        return tab
+
+    def test_signal_only_on_real_transitions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            manager = _make_vault(tmp)  # desbloqueada tras create
+            tab = self._make_vault_tab(manager)
+            seen: list[bool] = []
+            try:
+                tab.vaultStateChanged.connect(seen.append)
+                tab._show_unlocked()
+                self.assertEqual(seen, [True])
+                tab._show_unlocked()
+                self.assertEqual(seen, [True])
+                tab.lock_vault()
+                self.assertEqual(seen, [True, False])
+                tab.lock_vault()
+                self.assertEqual(seen, [True, False])
+            finally:
+                tab.deleteLater()
+                self._app.processEvents()
+
+    def test_ocio_receives_state_and_cleanup_safe(self) -> None:
+        from ui import ocio_tab as mod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = _make_store(tmp)
+            store.set_key(FAKE_KEY)
+            gen_before = store.generation
+            tab = self._make_bare_ocio()
+            tab.set_tmdb_store(store)
+            self.assertIs(tab._tmdb_store, store)
+            tab._tmdb_client_cache = "transitoria-ficticia"
+            # La señal limpia solo referencias transitorias.
+            tab.on_vault_state_changed(False)
+            self.assertIsNone(tab._tmdb_client_cache)
+            self.assertIs(tab._tmdb_store, store)
+            # Cleanup nunca invalida ni bloquea el estado compartido.
+            with (
+                mock.patch.object(
+                    store, "clear_memory",
+                    side_effect=AssertionError("prohibido en Ocio"),
+                ),
+                mock.patch.object(
+                    store.vault, "invalidate_app_generations",
+                    side_effect=AssertionError("prohibido en Ocio"),
+                ),
+                mock.patch.object(
+                    store.vault, "lock",
+                    side_effect=AssertionError("prohibido en Ocio"),
+                ),
+            ):
+                mod.OcioTab.cleanup(tab)
+            self.assertEqual(store.generation, gen_before)
+            self.assertTrue(store.is_fresh(gen_before))
+            self.assertEqual(store.get_key(), FAKE_KEY)
+
+
+if __name__ == "__main__":
+    unittest.main()

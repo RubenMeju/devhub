@@ -11,7 +11,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 
 class TMDBError(Exception):
@@ -38,6 +38,21 @@ class TMDBRateLimitError(TMDBError):
     pass
 
 
+class TMDBRequestAbortedError(TMDBError):
+    """Raised when a cooperative guard aborts a request before sending it.
+
+    Fase 2C: la guarda de vigencia (``on_request``) lanza esta excepción
+    con ``reason`` en {"interrupted", "locked", "stale"} en lugar de
+    permitir que la petición salga. Debe propagarse siempre: ningún
+    ``except TMDBError`` que envuelva trabajo guardado puede capturarla
+    (H1). No contiene la API key ni ningún secreto.
+    """
+
+    def __init__(self, reason: str = "stale"):
+        super().__init__("Petición TMDB abortada por la guarda cooperativa.")
+        self.reason = reason
+
+
 BASE_URL = "https://api.themoviedb.org/3"
 IMAGE_BASE_URL = "https://image.tmdb.org/t/p"
 DEFAULT_LANGUAGE = "es-ES"
@@ -58,12 +73,22 @@ def _extract_year(text: str) -> int | None:
 class TMDBClient:
     """Simple synchronous TMDB API client."""
 
-    def __init__(self, api_key: str, language: str = DEFAULT_LANGUAGE, timeout: float = 5.0):
+    def __init__(
+        self,
+        api_key: str,
+        language: str = DEFAULT_LANGUAGE,
+        timeout: float = 5.0,
+        on_request: Callable[[], None] | None = None,
+    ):
         if not api_key or not api_key.strip():
             raise TMDBError("API key is required")
         self._api_key = api_key.strip()
         self._language = language
         self._timeout = timeout
+        # Guarda cooperativa (Fase 2C, H1/H5): se invoca al inicio de cada
+        # petición HTTP y puede lanzar TMDBRequestAbortedError. Sin guarda
+        # el comportamiento es idéntico al histórico.
+        self._on_request = on_request
 
     def _build_url(self, endpoint: str, params: dict[str, Any] | None = None) -> str:
         if params is None:
@@ -74,6 +99,8 @@ class TMDBClient:
         return f"{BASE_URL}{endpoint}?{query}"
 
     def _request(self, url: str) -> dict[str, Any]:
+        if self._on_request is not None:
+            self._on_request()
         req = urllib.request.Request(
             url,
             headers={"User-Agent": "devhub/1.0"},
@@ -177,17 +204,27 @@ class TMDBClient:
         genres, poster_url, backdrop_url, trailer_url, tmdb_id, error.
         Pass ``include_videos=False`` to skip the trailer lookup (one less
         request per item, useful for bulk poster downloads).
+
+        Error dicts carry a machine-readable ``code`` ("auth", "rate",
+        "network", "empty"); ``TMDBRequestAbortedError`` always propagates
+        (H1) and is never converted into an error dict.
         """
         try:
             if kind == "series":
                 results = self.search_tv(title)
             else:
                 results = self.search_movie(title, year=year)
+        except TMDBRequestAbortedError:
+            raise
+        except TMDBInvalidAPIKeyError:
+            return {"error": "Clave TMDB rechazada por el servidor", "code": "auth"}
+        except TMDBRateLimitError:
+            return {"error": "Límite de tasa de TMDB excedido", "code": "rate"}
         except TMDBError:
-            return {"error": "Error de TMDB"}
+            return {"error": "Error de TMDB", "code": "network"}
 
         if not results:
-            return {"error": "No se encontraron resultados"}
+            return {"error": "No se encontraron resultados", "code": "empty"}
 
         # Prefer exact match, then first result
         chosen = results[0]
@@ -207,6 +244,12 @@ class TMDBClient:
             else:
                 details = self.get_movie_details(tmdb_id) or {}
                 videos = self.get_movie_videos(tmdb_id) if include_videos else []
+        except TMDBRequestAbortedError:
+            raise
+        except TMDBInvalidAPIKeyError:
+            return {"error": "Clave TMDB rechazada por el servidor", "code": "auth"}
+        except TMDBRateLimitError:
+            return {"error": "Límite de tasa de TMDB excedido", "code": "rate"}
         except TMDBError:
             details = {}
             videos = []

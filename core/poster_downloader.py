@@ -8,13 +8,12 @@ Runs in its own QThread so the UI never freezes while downloading.
 from __future__ import annotations
 
 import re
+import threading
 import urllib.request
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from PySide6.QtCore import QObject, Signal, QThread
-
-import time
 
 from core.config import MEDIA_POSTERS_DIR
 from core.media_manager import (
@@ -31,24 +30,56 @@ from core.tmdb_client import (
     TMDBInvalidAPIKeyError,
     TMDBRateLimitError,
     TMDBNoResultsError,
+    TMDBRequestAbortedError,
 )
+from core.tmdb_key_store import TmdbKeyStore, TmdbSnapshot
+from core.tmdb_provider import make_tmdb_guard
 
 # Pause between TMDB lookups so bulk downloads stay under the rate limit.
 _TMDB_PACING_SECONDS = 0.6
+# Backoff slices: waits are split so interruption/lock/rotation abort fast.
+_SLEEP_SLICE_SECONDS = 0.5
 
 
-def download_image(url: str, dest_path: Path, timeout: float = 15.0) -> bool:
+def _fetch_image_bytes(
+    url: str,
+    timeout: float = 15.0,
+    on_request: Callable[[], None] | None = None,
+) -> bytes | None:
+    """Download raw image bytes (Fase 2C, H3: red separada de persistencia).
+
+    La guarda ``on_request`` se ejecuta antes de la petición y puede
+    lanzar ``TMDBRequestAbortedError`` (se propaga). Devuelve None ante
+    cualquier fallo de red/datos. No escribe nada a disco.
+    """
+    if on_request is not None:
+        on_request()
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "devhub/1.0"})
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             if resp.status != 200:
-                return False
-            data = resp.read()
+                return None
+            return resp.read()
+    except Exception:
+        return None
+
+
+def _write_image_bytes(data: bytes, dest_path: Path) -> bool:
+    """Write image bytes atomically-ish to disk. Local only, no network."""
+    try:
         dest_path.parent.mkdir(parents=True, exist_ok=True)
         dest_path.write_bytes(data)
         return True
     except Exception:
         return False
+
+
+def download_image(url: str, dest_path: Path, timeout: float = 15.0) -> bool:
+    """Compatibilidad: descarga y guarda en una sola llamada (sin guarda)."""
+    data = _fetch_image_bytes(url, timeout)
+    if data is None:
+        return False
+    return _write_image_bytes(data, dest_path)
 
 
 class PosterDownloader(QObject):
@@ -68,7 +99,8 @@ class PosterDownloader(QObject):
         self,
         manager: MediaManager,
         folders: str | Path | list[str | Path],
-        api_key: str | None = None,
+        snapshot: TmdbSnapshot | None = None,
+        store: TmdbKeyStore | None = None,
         poster_dir: Path | str | None = None,
         timeout: float = 15.0,
         kinds: str | list[str | None] | None = None,
@@ -83,21 +115,90 @@ class PosterDownloader(QObject):
         elif isinstance(kinds, str):
             kinds = [kinds] * len(self._folders)
         self._kinds = list(kinds) + [None] * max(0, len(self._folders) - len(kinds))
-        self._api_key = api_key or ""
+        # Fase 2C: la key viaja solo dentro del snapshot coordinado; el
+        # cliente se construye al arrancar con la guarda instalada.
+        self._snapshot = snapshot
+        self._store = store
         self._poster_dir = Path(poster_dir).expanduser() if poster_dir else Path(MEDIA_POSTERS_DIR)
         self._poster_dir.mkdir(parents=True, exist_ok=True)
         self._timeout = timeout
         self._interrupted = False
+        self._wake = threading.Event()
+        self._stop_reason: str | None = None  # "interrupted" | "locked" | "stale"
 
     @property
     def poster_dir(self) -> Path:
         return self._poster_dir
 
-    def requestInterruption(self) -> None:
-        self._interrupted = True
+    def cancel(self) -> None:
+        """Solicita cancelación cooperativa (Fase 2C, C1).
 
-    def _cancelled_result(self, movies, series, downloaded_paths, already_had, errors):
-        return self._result(
+        Método propio (QObject no define requestInterruption): activa el
+        flag, despierta las esperas y es idempotente ante N llamadas.
+        """
+        self._interrupted = True
+        self._wake.set()
+
+    def requestInterruption(self) -> None:
+        """Alias de ``cancel()`` (no es un override Qt: QObject no lo define)."""
+        self.cancel()
+
+    def is_cancelled(self) -> bool:
+        return self._interrupted
+
+    def _diagnose_stop(self) -> str:
+        """Clasifica la causa de parada (Fase 2C, H5): interrupted > locked > stale."""
+        if self._interrupted:
+            return "interrupted"
+        if self._store is None or not self._store.is_available:
+            return "locked"
+        if (
+            self._snapshot is None
+            or not self._store.is_fresh(self._snapshot.generation)
+        ):
+            return "stale"
+        return "interrupted"
+
+    def _should_stop(self) -> bool:
+        """True si hay que abortar antes de la siguiente petición/trabajo."""
+        if self._interrupted:
+            return True
+        if self._snapshot is None or self._store is None:
+            return True
+        if not self._store.is_available:
+            return True
+        return not self._store.is_fresh(self._snapshot.generation)
+
+    def _note_stopped(self) -> str:
+        reason = self._diagnose_stop()
+        self._stop_reason = reason
+        return reason
+
+    def _sleep_interruptible(self, seconds: float) -> bool:
+        """Espera interrumpible (Fase 2C, H2): True si agotó el plazo.
+
+        Despierta al instante con ``cancel()`` y reacciona al bloqueo o
+        cambio de clave en cada tramo (sin esperar el backoff completo).
+        """
+        remaining = max(0.0, float(seconds))
+        while remaining > 0.0:
+            if self._wake.wait(min(_SLEEP_SLICE_SECONDS, remaining)):
+                return False
+            if self._should_stop():
+                return False
+            remaining -= _SLEEP_SLICE_SECONDS
+        return not self._should_stop()
+
+    def _client_guard(self) -> Callable[[], None]:
+        """Guarda H5 ligada a este trabajador (aborta por interrupted/locked/stale)."""
+        assert self._store is not None and self._snapshot is not None
+        return make_tmdb_guard(
+            self._store, self._snapshot.generation, self.is_cancelled
+        )
+
+    @staticmethod
+    def _cancelled_result(movies, series, downloaded_paths, already_had, errors):
+        return PosterDownloader._result(
             movies,
             series,
             downloaded_paths,
@@ -107,13 +208,50 @@ class PosterDownloader(QObject):
             cancelled=True,
         )
 
+    @staticmethod
+    def _stale_result(movies, series, downloaded_paths, already_had, errors):
+        """Lote interrumpido por bloqueo/rotación/eliminación (Fase 2C, H6).
+
+        Los elementos ya completados se conservan en el payload; nunca se
+        informa éxito total. No es un error de red ni de conexión.
+        """
+        return PosterDownloader._result(
+            movies,
+            series,
+            downloaded_paths,
+            already_had,
+            errors,
+            "Operación detenida: la bóveda cambió durante la descarga",
+            cancelled=True,
+            stale=True,
+        )
+
+    def _stop_result(self, movies, series, downloaded_paths, already_had, errors):
+        reason = self._stop_reason or self._diagnose_stop()
+        if reason == "interrupted":
+            return self._cancelled_result(
+                movies, series, downloaded_paths, already_had, errors
+            )
+        return self._stale_result(
+            movies, series, downloaded_paths, already_had, errors
+        )
+
     def _query_tmdb(self, client: TMDBClient, kind: str, title: str, year: int | None):
-        """find_details with one polite retry after rate limiting."""
-        try:
-            return client.find_details(kind, title, year=year, include_videos=False)
-        except TMDBRateLimitError:
-            time.sleep(12.0)
-            return client.find_details(kind, title, year=year, include_videos=False)
+        """find_details con un reintento cortés tras límite de tasa.
+
+        Fase 2C: el reintento usa espera interrumpible (H2) y
+        ``TMDBRequestAbortedError`` se propaga siempre (H1). Como
+        ``find_details`` devuelve ``code=="rate"`` en lugar de lanzar,
+        el reintento se decide por código.
+        """
+        details = client.find_details(kind, title, year=year, include_videos=False)
+        if not isinstance(details, dict) or details.get("code") != "rate":
+            return details
+        if not self._sleep_interruptible(12.0):
+            raise TMDBRequestAbortedError(self._diagnose_stop())
+        if self._should_stop():
+            raise TMDBRequestAbortedError(self._diagnose_stop())
+        return client.find_details(kind, title, year=year, include_videos=False)
 
     def _resolve_movie(
         self,
@@ -125,7 +263,9 @@ class PosterDownloader(QObject):
         already_had: list[str],
         errors: list[str],
     ) -> bool:
-        """Resolve one movie. Returns False when interrupted."""
+        """Resolve one movie. Returns False to stop the whole run (H6)."""
+        assert self._store is not None and self._snapshot is not None
+        generation = self._snapshot.generation
         title = item.get("title", "")
         year = item.get("year") or extract_year(item.get("path", ""))
         item_id = item.get("id", "")
@@ -143,9 +283,15 @@ class PosterDownloader(QObject):
         # Resolve via TMDB (official title + synopsis + poster), even when
         # a poster already exists on disk: metadata still gets corrected.
         if record is None:
-            time.sleep(_TMDB_PACING_SECONDS)
+            if not self._sleep_interruptible(_TMDB_PACING_SECONDS):
+                return False
+            if self._should_stop():
+                self._note_stopped()
+                return False
             try:
                 details = self._query_tmdb(client, "movie", title, year)
+            except TMDBRequestAbortedError:
+                raise
             except (TMDBError, TMDBInvalidAPIKeyError, TMDBRateLimitError, TMDBNoResultsError):
                 errors.append(f"{title}: error de TMDB")
                 self.progress.emit(index, total, title)
@@ -157,12 +303,20 @@ class PosterDownloader(QObject):
                 if len(trimmed) >= 3 and trimmed != title:
                     try:
                         retry = self._query_tmdb(client, "movie", trimmed, year)
+                    except TMDBRequestAbortedError:
+                        raise
                     except (TMDBError, TMDBInvalidAPIKeyError, TMDBRateLimitError, TMDBNoResultsError):
                         retry = {"error": True}
                     if not retry.get("error"):
                         details = retry
             if details.get("error"):
-                errors.append(f"{title}: sin resultados en TMDB")
+                code = details.get("code")
+                if code == "auth":
+                    errors.append(f"{title}: clave TMDB rechazada por el servidor")
+                elif code == "rate":
+                    errors.append(f"{title}: límite de tasa de TMDB excedido")
+                else:
+                    errors.append(f"{title}: sin resultados en TMDB")
                 self.progress.emit(index, total, title)
                 return True
 
@@ -175,9 +329,18 @@ class PosterDownloader(QObject):
                 "genres": details.get("genres"),
                 "poster_url": details.get("poster_url"),
             }
-            if item_id:
-                save_tmdb_record(item_id, record)
-            apply_tmdb_record(item, record)
+            # H4/H6: persistencia condicional atómica frente a invalidación.
+            # Si la clave se invalidó mientras se procesaba este elemento,
+            # se descarta sin persistir ni aplicar nada.
+            applied: dict[str, bool] = {}
+            def _persist_meta() -> None:
+                if item_id:
+                    save_tmdb_record(item_id, record)
+                apply_tmdb_record(item, record)
+                applied["ok"] = True
+            if not self._store.persist_if_fresh(generation, _persist_meta):
+                self._note_stopped()
+                return False
             title = item.get("title", title)
 
         # Posters already on disk are kept (metadata above is now correct).
@@ -198,11 +361,32 @@ class PosterDownloader(QObject):
             self.progress.emit(index, total, title)
             return True
 
-        if dest is not None and download_image(poster_url, dest, self._timeout):
-            downloaded_paths.append(str(dest))
-            item["poster"] = str(dest)
-            self.downloaded.emit(str(dest))
-        else:
+        # H3: fetch separado de persistencia; ambas puertas antes de guardar.
+        if self._should_stop():
+            self._note_stopped()
+            return False
+        try:
+            data = _fetch_image_bytes(
+                poster_url, self._timeout, self._client_guard()
+            )
+        except TMDBRequestAbortedError:
+            raise
+        if data is None:
+            errors.append(f"{title}: fallo al descargar la imagen")
+            self.progress.emit(index, total, title)
+            return True
+
+        written: dict[str, bool] = {}
+        def _persist_poster() -> None:
+            if dest is not None and _write_image_bytes(data, dest):
+                downloaded_paths.append(str(dest))
+                item["poster"] = str(dest)
+                self.downloaded.emit(str(dest))
+                written["ok"] = True
+        if not self._store.persist_if_fresh(generation, _persist_poster):
+            self._note_stopped()
+            return False
+        if not written.get("ok"):
             errors.append(f"{title}: fallo al descargar la imagen")
 
         self.progress.emit(index, total, title)
@@ -223,9 +407,12 @@ class PosterDownloader(QObject):
 
         The poster is downloaded once and shared by every episode; the
         official title/synopsis is saved per-episode and under the show key.
+        Returns False to stop the whole run (H6).
         """
         from core.media_manager import show_cache_key, show_poster_path, show_search_title
 
+        assert self._store is not None and self._snapshot is not None
+        generation = self._snapshot.generation
         display = str(episodes[0].get("show") or episodes[0].get("title") or show_key)
         cache_key = show_cache_key(show_key)
         record = get_tmdb_record(cache_key)
@@ -241,18 +428,30 @@ class PosterDownloader(QObject):
 
         # Resolve metadata first, even when the poster file already exists.
         if record is None:
-            time.sleep(_TMDB_PACING_SECONDS)
+            if not self._sleep_interruptible(_TMDB_PACING_SECONDS):
+                return False
+            if self._should_stop():
+                self._note_stopped()
+                return False
             try:
                 details = self._query_tmdb(
                     client, "series", show_search_title(display), None
                 )
+            except TMDBRequestAbortedError:
+                raise
             except (TMDBError, TMDBInvalidAPIKeyError, TMDBRateLimitError, TMDBNoResultsError):
                 errors.append(f"{display}: error de TMDB")
                 self.progress.emit(index, total, display)
                 return True
 
             if details.get("error"):
-                errors.append(f"{display}: sin resultados en TMDB")
+                code = details.get("code")
+                if code == "auth":
+                    errors.append(f"{display}: clave TMDB rechazada por el servidor")
+                elif code == "rate":
+                    errors.append(f"{display}: límite de tasa de TMDB excedido")
+                else:
+                    errors.append(f"{display}: sin resultados en TMDB")
                 self.progress.emit(index, total, display)
                 return True
 
@@ -265,12 +464,18 @@ class PosterDownloader(QObject):
                 "genres": details.get("genres"),
                 "poster_url": details.get("poster_url"),
             }
-            save_tmdb_record(cache_key, record)
-            for ep in episodes:
-                if ep.get("id"):
-                    save_tmdb_record(ep["id"], record)
-                apply_tmdb_record(ep, record)
-                ep["show"] = ep.get("title", ep.get("show"))
+            applied: dict[str, bool] = {}
+            def _persist_meta() -> None:
+                save_tmdb_record(cache_key, record)
+                for ep in episodes:
+                    if ep.get("id"):
+                        save_tmdb_record(ep["id"], record)
+                    apply_tmdb_record(ep, record)
+                    ep["show"] = ep.get("title", ep.get("show"))
+                applied["ok"] = True
+            if not self._store.persist_if_fresh(generation, _persist_meta):
+                self._note_stopped()
+                return False
             display = str(record.get("title") or display)
 
         # Shared poster already on disk: reuse it, metadata now corrected.
@@ -288,13 +493,33 @@ class PosterDownloader(QObject):
             self.progress.emit(index, total, display)
             return True
 
-        if download_image(poster_url, dest, self._timeout):
-            downloaded_paths.append(str(dest))
-            for ep in episodes:
-                if not ep.get("poster") or not Path(str(ep["poster"])).is_file():
-                    ep["poster"] = str(dest)
-            self.downloaded.emit(str(dest))
-        else:
+        if self._should_stop():
+            self._note_stopped()
+            return False
+        try:
+            data = _fetch_image_bytes(
+                poster_url, self._timeout, self._client_guard()
+            )
+        except TMDBRequestAbortedError:
+            raise
+        if data is None:
+            errors.append(f"{display}: fallo al descargar la imagen")
+            self.progress.emit(index, total, display)
+            return True
+
+        written: dict[str, bool] = {}
+        def _persist_poster() -> None:
+            if _write_image_bytes(data, dest):
+                downloaded_paths.append(str(dest))
+                for ep in episodes:
+                    if not ep.get("poster") or not Path(str(ep["poster"])).is_file():
+                        ep["poster"] = str(dest)
+                self.downloaded.emit(str(dest))
+                written["ok"] = True
+        if not self._store.persist_if_fresh(generation, _persist_poster):
+            self._note_stopped()
+            return False
+        if not written.get("ok"):
             errors.append(f"{display}: fallo al descargar la imagen")
 
         self.progress.emit(index, total, display)
@@ -329,37 +554,85 @@ class PosterDownloader(QObject):
             self.completed.emit(self._result(movies, series, [], [], [], "No hay archivos de vídeo encontrados"))
             return
 
-        if not self._api_key:
-            self.completed.emit(self._result(movies, series, [], [], [], "No hay clave de API de TMDB configurada"))
+        # Fase 2C: puerta de entrada. Sin snapshot/store (bóveda bloqueada
+        # o sin clave) no sale ninguna petición; si ya caducó, stale.
+        if self._snapshot is None or self._store is None:
+            if self._store is not None and self._store.is_available:
+                msg = "No hay clave TMDB en la bóveda"
+            else:
+                msg = "Bóveda bloqueada: desbloquéala para descargar portadas"
+            self.completed.emit(self._result(movies, series, [], [], [], msg))
+            return
+        if self._should_stop():
+            self._note_stopped()
+            self.completed.emit(
+                self._stop_result(movies, series, [], [], [])
+            )
             return
 
-        client = TMDBClient(self._api_key)
+        generation = self._snapshot.generation
+        client = TMDBClient(
+            self._snapshot.key,
+            on_request=make_tmdb_guard(
+                self._store, generation, self.is_cancelled
+            ),
+        )
         downloaded_paths: list[str] = []
         already_had: list[str] = []
         errors: list[str] = []
 
         index = 0
         for item in movies:
-            if self._interrupted:
+            if self._interrupted or self._should_stop():
+                self._note_stopped()
                 self.completed.emit(
-                    self._cancelled_result(movies, series, downloaded_paths, already_had, errors)
+                    self._stop_result(movies, series, downloaded_paths, already_had, errors)
                 )
                 return
             index += 1
-            self._resolve_movie(
-                client, item, index, total, downloaded_paths, already_had, errors
-            )
+            try:
+                keep_going = self._resolve_movie(
+                    client, item, index, total, downloaded_paths, already_had, errors
+                )
+            except TMDBRequestAbortedError:
+                self._note_stopped()
+                self.completed.emit(
+                    self._stop_result(movies, series, downloaded_paths, already_had, errors)
+                )
+                return
+            if not keep_going:
+                if self._stop_reason is None:
+                    self._note_stopped()
+                self.completed.emit(
+                    self._stop_result(movies, series, downloaded_paths, already_had, errors)
+                )
+                return
 
         for show_key, episodes in shows.items():
-            if self._interrupted:
+            if self._interrupted or self._should_stop():
+                self._note_stopped()
                 self.completed.emit(
-                    self._cancelled_result(movies, series, downloaded_paths, already_had, errors)
+                    self._stop_result(movies, series, downloaded_paths, already_had, errors)
                 )
                 return
             index += 1
-            self._resolve_show(
-                client, show_key, episodes, index, total, downloaded_paths, already_had, errors
-            )
+            try:
+                keep_going = self._resolve_show(
+                    client, show_key, episodes, index, total, downloaded_paths, already_had, errors
+                )
+            except TMDBRequestAbortedError:
+                self._note_stopped()
+                self.completed.emit(
+                    self._stop_result(movies, series, downloaded_paths, already_had, errors)
+                )
+                return
+            if not keep_going:
+                if self._stop_reason is None:
+                    self._note_stopped()
+                self.completed.emit(
+                    self._stop_result(movies, series, downloaded_paths, already_had, errors)
+                )
+                return
 
         self.completed.emit(self._result(movies, series, downloaded_paths, already_had, errors, None))
 
@@ -373,6 +646,7 @@ class PosterDownloader(QObject):
         error: str | None,
         *,
         cancelled: bool = False,
+        stale: bool = False,
     ) -> dict[str, Any]:
         return {
             "movies": movies,
@@ -382,17 +656,25 @@ class PosterDownloader(QObject):
             "errors": errors,
             "error": error,
             "cancelled": cancelled,
+            "stale": stale,
         }
 
     @staticmethod
     def _download_show_poster(
         show_key: str,
         show_title: str,
-        api_key: str,
+        snapshot: TmdbSnapshot | None,
+        store: TmdbKeyStore | None,
         poster_dir: Path = Path(MEDIA_POSTERS_DIR),
         timeout: float = 15.0,
     ) -> dict[str, Any]:
-        """Download (or refresh) the shared poster of a whole series."""
+        """Download (or refresh) the shared poster of a whole series.
+
+        Fase 2C: síncrono en el hilo GUI (decisión de alcance); protegido
+        por las mismas puertas que el lote (pre-vuelo, guarda por
+        petición y persistencia condicional). Si la sesión caduca, el
+        resultado se descarta y se informa ``stale`` (nunca error de red).
+        """
         from core.media_manager import (
             apply_tmdb_record,
             get_tmdb_record,
@@ -401,15 +683,38 @@ class PosterDownloader(QObject):
             show_poster_path,
             show_search_title,
         )
-        from core.tmdb_client import TMDBClient, download_image
+        from core.tmdb_client import TMDBClient
 
-        client = TMDBClient(api_key)
+        def _abort_result(reason: str) -> dict[str, Any]:
+            if reason == "interrupted":
+                return {"error": "Descarga cancelada por el usuario",
+                        "downloaded": False, "cancelled": True, "stale": False}
+            return {"error": "Operación detenida: la bóveda cambió durante la descarga",
+                    "downloaded": False, "cancelled": True, "stale": True}
+
+        if snapshot is None or store is None:
+            return {"error": "Bóveda bloqueada: desbloquéala para descargar portadas",
+                    "downloaded": False}
+        generation = snapshot.generation
+        if not store.is_available:
+            return {"error": "Bóveda bloqueada: desbloquéala para descargar portadas",
+                    "downloaded": False}
+        if not store.is_fresh(generation):
+            return _abort_result("stale")
+
+        client = TMDBClient(
+            snapshot.key,
+            on_request=make_tmdb_guard(store, generation),
+        )
         cache_key = show_cache_key(show_key)
         record = get_tmdb_record(cache_key)
         if record is None:
-            details = client.find_details(
-                "series", show_search_title(show_title), None, include_videos=False
-            )
+            try:
+                details = client.find_details(
+                    "series", show_search_title(show_title), None, include_videos=False
+                )
+            except TMDBRequestAbortedError as exc:
+                return _abort_result(exc.reason)
             if details.get("error"):
                 return {"error": f"{show_title}: sin resultados en TMDB", "downloaded": False}
             record = {
@@ -421,38 +726,83 @@ class PosterDownloader(QObject):
                 "genres": details.get("genres"),
                 "poster_url": details.get("poster_url"),
             }
-            save_tmdb_record(cache_key, record)
+            saved: dict[str, bool] = {}
+            def _persist_meta() -> None:
+                save_tmdb_record(cache_key, record)
+                saved["ok"] = True
+            if not store.persist_if_fresh(generation, _persist_meta):
+                return _abort_result("stale")
 
         poster_url = (record or {}).get("poster_url")
         if not poster_url:
             return {"error": f"{show_title}: TMDB sin póster", "downloaded": False}
 
+        try:
+            data = _fetch_image_bytes(
+                poster_url, timeout, make_tmdb_guard(store, generation)
+            )
+        except TMDBRequestAbortedError as exc:
+            return _abort_result(exc.reason)
+        if data is None:
+            return {"error": f"{show_title}: error al descargar", "downloaded": False}
+
         dest = show_poster_path(show_key, poster_dir)
-        ok = download_image(poster_url, dest, timeout)
+        written: dict[str, bool] = {}
+        def _persist_poster() -> None:
+            if _write_image_bytes(data, dest):
+                written["ok"] = True
+        if not store.persist_if_fresh(generation, _persist_poster):
+            return _abort_result("stale")
+        ok = bool(written.get("ok"))
         return {"downloaded": ok, "error": None if ok else "error al descargar"}
 
     @staticmethod
     def _download_single_poster(
         item: dict[str, Any],
-        api_key: str,
+        snapshot: TmdbSnapshot | None,
+        store: TmdbKeyStore | None,
         poster_dir: Path = Path(MEDIA_POSTERS_DIR),
         timeout: float = 15.0,
     ) -> dict[str, Any]:
-        """Descarga póster para un solo item (película o episodio) usando TMDB."""
+        """Descarga póster para un solo item (película o episodio) usando TMDB.
+
+        Fase 2C: mismas puertas que el lote (ver ``_download_show_poster``).
+        """
         import urllib.request
-        from core.tmdb_client import TMDBClient, download_image
+        from core.tmdb_client import TMDBClient
+
+        def _abort_result(reason: str) -> dict[str, Any]:
+            if reason == "interrupted":
+                return {"error": "Descarga cancelada por el usuario",
+                        "downloaded": False, "cancelled": True, "stale": False}
+            return {"error": "Operación detenida: la bóveda cambió durante la descarga",
+                    "downloaded": False, "cancelled": True, "stale": True}
 
         # Series episodes share the show poster: delegate to the show flow.
         if item.get("kind") == "series" and item.get("show_key"):
             return PosterDownloader._download_show_poster(
                 str(item.get("show_key")),
                 str(item.get("show") or item.get("title") or ""),
-                api_key,
+                snapshot,
+                store,
                 poster_dir,
                 timeout,
             )
 
-        client = TMDBClient(api_key)
+        if snapshot is None or store is None:
+            return {"error": "Bóveda bloqueada: desbloquéala para descargar portadas",
+                    "downloaded": False}
+        generation = snapshot.generation
+        if not store.is_available:
+            return {"error": "Bóveda bloqueada: desbloquéala para descargar portadas",
+                    "downloaded": False}
+        if not store.is_fresh(generation):
+            return _abort_result("stale")
+
+        client = TMDBClient(
+            snapshot.key,
+            on_request=make_tmdb_guard(store, generation),
+        )
         kind = item.get("kind", "movie")
         title = item.get("title", "")
         year = item.get("year") or (
@@ -464,12 +814,15 @@ class PosterDownloader(QObject):
             apply_tmdb_record(item, record)
             title = item.get("title", title)
         else:
-            details = client.find_details(
-                kind,
-                title,
-                year=year if kind == "movie" else None,
-                include_videos=False,
-            )
+            try:
+                details = client.find_details(
+                    kind,
+                    title,
+                    year=year if kind == "movie" else None,
+                    include_videos=False,
+                )
+            except TMDBRequestAbortedError as exc:
+                return _abort_result(exc.reason)
             if details.get("error"):
                 return {"error": f"{title}: sin resultados en TMDB", "downloaded": False}
             record = {
@@ -481,21 +834,40 @@ class PosterDownloader(QObject):
                 "genres": details.get("genres"),
                 "poster_url": details.get("poster_url"),
             }
-            save_tmdb_record(item.get("id", ""), record)
-            apply_tmdb_record(item, record)
+            saved: dict[str, bool] = {}
+            def _persist_meta() -> None:
+                save_tmdb_record(item.get("id", ""), record)
+                apply_tmdb_record(item, record)
+                saved["ok"] = True
+            if not store.persist_if_fresh(generation, _persist_meta):
+                return _abort_result("stale")
             title = item.get("title", title)
 
         poster_url = (record or {}).get("poster_url")
         if not poster_url:
             return {"error": f"{title}: TMDB sin póster", "downloaded": False}
 
+        try:
+            data = _fetch_image_bytes(
+                poster_url, timeout, make_tmdb_guard(store, generation)
+            )
+        except TMDBRequestAbortedError as exc:
+            return _abort_result(exc.reason)
+        if data is None:
+            return {"error": f"{title}: error al descargar", "downloaded": False}
+
         dest = poster_dir / f"{item['id']}.jpg"
         if dest.is_file():
             item["poster"] = str(dest)
             return {"already_had": True, "downloaded": True}
-        ok = download_image(poster_url, dest, timeout)
-        if ok:
-            item["poster"] = str(dest)
+        written: dict[str, bool] = {}
+        def _persist_poster() -> None:
+            if _write_image_bytes(data, dest):
+                item["poster"] = str(dest)
+                written["ok"] = True
+        if not store.persist_if_fresh(generation, _persist_poster):
+            return _abort_result("stale")
+        ok = bool(written.get("ok"))
         return {"downloaded": ok, "error": None if ok else "error al descargar"}
 
 
@@ -510,17 +882,42 @@ class PosterDownloaderThread(QThread):
         self,
         manager: MediaManager,
         folders: str | Path | list[str | Path],
-        api_key: str | None = None,
+        snapshot: TmdbSnapshot | None = None,
+        store: TmdbKeyStore | None = None,
         poster_dir: Path | str | None = None,
         timeout: float = 15.0,
         kinds: str | list[str | None] | None = None,
         parent=None,
     ):
         super().__init__(parent)
-        self._downloader = PosterDownloader(manager, folders, api_key, poster_dir, timeout, kinds)
+        self._downloader = PosterDownloader(
+            manager, folders, snapshot, store, poster_dir, timeout, kinds
+        )
         self._downloader.progress.connect(self.progress)
         self._downloader.downloaded.connect(self.downloaded)
         self._downloader.completed.connect(self.completed)
+
+    def cancel(self) -> None:
+        """Cancelación cooperativa (Fase 2C, C1): no sombrea Qt.
+
+        Activa el estado propio del worker, despierta sus esperas y
+        marca la interrupción del QThread vía ``super()``. Idempotente.
+        """
+        try:
+            self._downloader.cancel()
+        except RuntimeError:
+            pass
+        try:
+            super().requestInterruption()
+        except RuntimeError:
+            pass
+
+    def is_cancelled(self) -> bool:
+        try:
+            worker_cancelled = self._downloader.is_cancelled()
+        except RuntimeError:
+            worker_cancelled = True
+        return bool(worker_cancelled or self.isInterruptionRequested())
 
     def run(self) -> None:  # noqa: D401 - QThread entry point
         self._downloader.run()
