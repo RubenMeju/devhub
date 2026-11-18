@@ -1,17 +1,68 @@
 """Application paths and persisted user configuration.
 
-Keeping paths and defaults in one place makes it easy to add new settings
-without scattering hard-coded values across the UI or the services.
+Fase 2E.3.3–2E.3.4: escritura atómica + lock compartido + sanitización L1
++ API update_config L5. L1 es la barrera contra la resurrección de
+``media.tmdb_api_key``: ningún escritor normal puede reintroducirla.
 """
 
 from __future__ import annotations
 
 import copy
 import json
+import os
+import stat
+import threading
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, Literal
 
 from core import platform_utils as _platform
+from core.config_lock import (
+    ConfigError,
+    ConfigLockTimeout,
+    ConfigMalformedError,
+    ConfigReadError,
+    ConfigUncertainError,
+    ConfigWriteError,
+    SymlinkRefusedError,
+    acquire_config_lock,
+    canonical_key,
+)
+
+__all__ = [
+    "APP_NAME",
+    "BACKUP_DEFAULT_COUNT",
+    "BACKUP_DEFAULT_ENABLED",
+    "BACKUP_MAX_COUNT",
+    "BACKUP_MIN_COUNT",
+    "CONFIG_FILE",
+    "CONFIG_DIR",
+    "DATA_DIR",
+    "DEFAULT_CONFIG",
+    "MEDIA_HISTORY_FILE",
+    "MEDIA_POSTERS_DIR",
+    "MEDIA_TMDB_CACHE_FILE",
+    "TASKS_FILE",
+    "VAULT_FILE",
+    "ConfigError",
+    "ConfigLockTimeout",
+    "ConfigMalformedError",
+    "ConfigReadError",
+    "ConfigUncertainError",
+    "ConfigWriteError",
+    "SymlinkRefusedError",
+    "WriteResult",
+    "WriteState",
+    "acquire_config_lock",
+    "canonical_key",
+    "ensure_directories",
+    "load_config",
+    "purge_legacy_key_from_memory",
+    "sanitize_vault_backup_settings",
+    "save_config",
+    "update_config",
+    "update_media_preferences",
+]
 
 APP_NAME = "devhub"
 
@@ -73,6 +124,28 @@ DEFAULT_CONFIG: dict[str, Any] = {
     },
 }
 
+WriteState = Literal[
+    "NOT_WRITTEN", "REPLACED_VERIFIED", "REPLACED_UNCONFIRMED", "UNCERTAIN"
+]
+
+
+@dataclass(frozen=True)
+class WriteResult:
+    """Contrato explícito de escritura (2E.3.2.3).
+
+    * REPLACED_VERIFIED: éxito normal (retorno).
+    * REPLACED_UNCONFIRMED: éxito verificado en lectura pero durabilidad
+      del directorio no confirmada (retorno con warning, no excepción).
+    * NOT_WRITTEN: lanza ConfigWriteError, original intacto.
+    * UNCERTAIN: lanza ConfigUncertainError, no afirmar nada definitivo.
+    """
+
+    state: WriteState
+    verified: bool
+    durability_confirmed: bool
+    needs_verify: bool
+    warning: str | None = None
+
 
 def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
     """Return a new dict with ``override`` applied on top of ``base``."""
@@ -86,12 +159,7 @@ def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any
 
 
 def ensure_directories() -> None:
-    """Create dirs (private perms best-effort) + safe legacy migration.
-
-    La migración solo actúa cuando las rutas legacy difieren de las
-    actuales (Windows con restos de rutas antiguas). En Linux es no-op.
-    Nunca mueve, sobrescribe ni elimina: ver core/migration.py.
-    """
+    """Create dirs (private perms best-effort) + safe legacy migration."""
     try:
         from core.migration import run_legacy_migration_if_needed
 
@@ -107,8 +175,8 @@ def ensure_directories() -> None:
 def load_config() -> dict[str, Any]:
     """Load ``config.json`` merged over the built-in defaults.
 
-    A missing, unreadable or malformed file never prevents the app from
-    starting: the defaults are used instead.
+    Lectura optimista sin locks (tolerante al arranque). Nunca se usa
+    dentro de ``_persist_gate`` con locks de escritura.
     """
     config = copy.deepcopy(DEFAULT_CONFIG)
     try:
@@ -123,25 +191,481 @@ def load_config() -> dict[str, Any]:
     return config
 
 
-def save_config(config: dict[str, Any]) -> None:
-    """Best-effort persistence of the user configuration."""
-    ensure_directories()
+# ----------------------------------------------------------------------
+# L1: sanitización + L2: purga + L3: escritura atómica
+# ----------------------------------------------------------------------
+def _strip_legacy_secret(cfg: dict[str, Any]) -> bool:
+    """Elimina ``media.tmdb_api_key`` (cualquier valor). Retorna si purgó."""
+    media = cfg.get("media")
+    if isinstance(media, dict) and "tmdb_api_key" in media:
+        media.pop("tmdb_api_key", None)
+        return True
+    return False
+
+
+def purge_legacy_key_from_memory(*configs: Any) -> bool:
+    """Purga L2 variádica (best-effort, nunca lanza).
+
+    Recorre las referencias reales (MainWindow/Ocio/Tasks) con dedup por
+    identidad y elimina la clave antigua de cada dict válido.
+    """
+    seen: set[int] = set()
+    purged = False
+    for cfg in configs:
+        if not isinstance(cfg, dict) or id(cfg) in seen:
+            continue
+        seen.add(id(cfg))
+        try:
+            media = cfg.get("media")
+        except Exception:
+            continue
+        if isinstance(media, dict) and "tmdb_api_key" in media:
+            try:
+                media.pop("tmdb_api_key", None)
+                purged = True
+            except Exception:
+                continue
+    return purged
+
+
+def _config_allowed_root(path: Path | str) -> Path | None:
+    """Directorio permitido para ``path`` o ``None`` si no aplica.
+
+    Cuando ``path`` está bajo el directorio de configuración global, el
+    destino real debe permanecer dentro de él (rechaza escapes). Para
+    rutas parcheadas en tests u otras ubicaciones no se impone contención
+    global: rigen final-no-symlink + estabilidad pre/post del padre.
+    """
     try:
-        CONFIG_FILE.write_text(
-            json.dumps(config, indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-        )
-    except OSError:
+        root = os.path.realpath(os.path.abspath(str(get_config_dir())))
+        ap = os.path.normcase(os.path.abspath(str(path)))
+        rq = os.path.normcase(root)
+        if ap == rq or ap.startswith(rq + os.sep):
+            return Path(root)
+    except Exception:
         pass
+    return None
+
+
+def _refuse_symlinks(path: Path | str) -> None:
+    """Rechaza el symlink final (incluido roto); permite padres estables.
+
+    Política coherente con migración (H-1): el destino real de un padre
+    enlazado debe estar dentro del directorio de configuración permitido;
+    los cambios de destino se detectan comparando el padre pre/post en
+    ``_atomic_write_config``.
+
+    Nota TOCTOU: la doble verificación pre/post mitiga pero no elimina la
+    ventana entre la última comprobación y ``os.replace`` (sin
+    ``openat2``/``RESOLVE_*`` en POSIX no puede hacerse atómica). Un
+    reemplazo desviado nunca se declara éxito: la verificación de
+    contenido posterior lo convierte en ``ConfigUncertainError``.
+    """
+    from core.config_lock import resolve_config_path as _resolve
+
+    allowed = _config_allowed_root(path)
+    _resolve(path, allowed_dir=allowed)
+
+
+def _write_all(fd: int, payload: bytes) -> None:
+    """Escribe todo el buffer; nunca asume escritura total de os.write."""
+    view = memoryview(payload)
+    total = len(view)
+    done = 0
+    attempts = 0
+    while done < total:
+        attempts += 1
+        if attempts > 1_000_000:
+            raise ConfigWriteError("Escritura incompleta del archivo.")
+        try:
+            n = os.write(fd, view[done:])
+        except BlockingIOError:
+            continue
+        except OSError as exc:
+            raise ConfigWriteError(
+                "No se pudo escribir el archivo de configuración."
+            ) from exc
+        if n is None:  # pragma: no cover - defensa
+            continue
+        if n == 0:
+            raise ConfigWriteError(
+                "Escritura incompleta del archivo de configuración."
+            )
+        done += n
+
+
+def _fsync_directory(directory: Path) -> None:
+    """Sincroniza el directorio; en Windows se omite (limitación documentada)."""
+    if _platform.is_windows():
+        return
+    try:
+        fd = os.open(str(directory), os.O_RDONLY)
+    except OSError as exc:
+        raise ConfigWriteError(
+            "No se pudo sincronizar el directorio."
+        ) from exc
+    try:
+        try:
+            os.fsync(fd)
+        except OSError as exc:
+            raise ConfigWriteError(
+                "No se pudo sincronizar el directorio."
+            ) from exc
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
+def _protect_file(path: Path) -> tuple[bool, str | None]:
+    """Aplica 0600 (POSIX verificado) o ACL Windows; retorna (ok, aviso)."""
+    try:
+        if not _platform.is_windows():
+            try:
+                path.chmod(0o600)
+            except OSError:
+                return False, "No se pudo restringir el acceso al archivo."
+            try:
+                mode = stat.S_IMODE(os.stat(str(path)).st_mode)
+            except OSError:
+                return False, "No se pudo verificar la protección del archivo."
+            if mode & 0o077:
+                return False, "El archivo no conserva permisos privados (0600)."
+            return True, None
+        try:
+            ok, message = _platform.secure_vault_file(path)
+        except Exception:
+            return False, "No se pudo aplicar la protección del archivo."
+        if not ok:
+            return False, message or "No se pudo aplicar la protección."
+        return True, None
+    except Exception:
+        return False, "No se pudo proteger el archivo."
+
+
+def _verify_content(path: Path, expected: dict[str, Any]) -> bool:
+    """Relee y verifica: JSON dict, sin clave antigua, igual a lo esperado."""
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return False
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    try:
+        media = data.get("media")
+    except Exception:
+        return False
+    if isinstance(media, dict) and "tmdb_api_key" in media:
+        return False
+    return data == expected
+
+
+def _atomic_write_config(path: Path, data: dict[str, Any]) -> WriteResult:
+    """Escritura atómica L3 con 4 estados (2E.3.2.3). Solo bajo config_lock.
+
+    Nota TOCTOU: el re-chequeo de symlink + padre estable justo antes de
+    ``os.replace`` mitiga pero no elimina la ventana entre la última
+    comprobación y el reemplazo. La verificación de contenido posterior
+    garantiza que un desvío nunca se declare éxito (va a
+    ``ConfigUncertainError``).
+    """
+    from core.config_lock import resolve_config_path as _resolve
+
+    allowed = _config_allowed_root(path)
+    try:
+        _real_file, parent_before = _resolve(path, allowed_dir=allowed)
+    except SymlinkRefusedError:
+        raise
+    except Exception as exc:
+        raise SymlinkRefusedError(
+            "La ruta de configuración no es válida."
+        ) from exc
+    payload = (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    directory = Path(path).parent
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise ConfigWriteError(
+            "No se pudo crear el directorio de configuración."
+        ) from exc
+    tmp_name = f"{Path(path).name}.tmp-{os.getpid()}-{threading.get_ident()}"
+    tmp_path = directory / tmp_name
+    try:
+        try:
+            tmp_path.unlink()
+        except OSError:
+            pass
+        flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
+        nofollow = getattr(os, "O_NOFOLLOW", 0)
+        if nofollow:
+            flags |= nofollow
+        try:
+            fd = os.open(str(tmp_path), flags, 0o600)
+        except OSError as exc:
+            # O_NOFOLLOW ante symlink final -> rechazo coherente.
+            if "symlink" in str(exc).lower():
+                raise SymlinkRefusedError(
+                    "La ruta de configuración es un enlace simbólico."
+                ) from exc
+            raise ConfigWriteError(
+                "No se pudo crear el archivo temporal."
+            ) from exc
+        try:
+            try:
+                _write_all(fd, payload)
+                try:
+                    os.fsync(fd)
+                except OSError as exc:
+                    raise ConfigWriteError(
+                        "No se pudo sincronizar el archivo."
+                    ) from exc
+            finally:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+        except (ConfigWriteError, SymlinkRefusedError):
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+            raise
+        protected, _warn = _protect_file(tmp_path)
+        if not protected:
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+            raise ConfigWriteError(
+                "No se pudo proteger el archivo de configuración."
+            )
+        # Re-check symlink + padre estable justo antes de reemplazar.
+        try:
+            _refuse_symlinks(path)
+        except SymlinkRefusedError:
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+            raise
+        try:
+            parent_after = os.path.realpath(
+                os.path.abspath(str(Path(path).parent))
+            )
+        except Exception:
+            parent_after = ""
+        if parent_before and parent_after and parent_before != parent_after:
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+            raise SymlinkRefusedError(
+                "La ruta de configuración cambió durante la escritura."
+            )
+        try:
+            os.replace(str(tmp_path), str(path))
+        except OSError as exc:
+            # No asumir original intacto: clasificar por relectura.
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+            try:
+                cur_raw = Path(path).read_bytes()
+            except OSError:
+                raise ConfigUncertainError(
+                    "Resultado indeterminado al reemplazar la configuración."
+                ) from exc
+            try:
+                cur_data = json.loads(cur_raw.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                raise ConfigUncertainError(
+                    "Resultado indeterminado al reemplazar la configuración."
+                ) from exc
+            if isinstance(cur_data, dict) and cur_data == data:
+                # El reemplazo sí se instaló pese a la excepción.
+                pass
+            else:
+                raise ConfigUncertainError(
+                    "Resultado indeterminado al reemplazar la configuración."
+                ) from exc
+        try:
+            _fsync_directory(directory)
+            durability_ok = True
+        except ConfigWriteError:
+            durability_ok = False
+        if _verify_content(path, data):
+            if durability_ok:
+                return WriteResult(
+                    state="REPLACED_VERIFIED",
+                    verified=True,
+                    durability_confirmed=True,
+                    needs_verify=False,
+                    warning=None,
+                )
+            return WriteResult(
+                state="REPLACED_UNCONFIRMED",
+                verified=True,
+                durability_confirmed=False,
+                needs_verify=True,
+                warning=(
+                    "Configuración verificada en lectura, pero la "
+                    "durabilidad del directorio no está confirmada. "
+                    "Verifica tras reiniciar."
+                ),
+            )
+        # Verificación falló tras replace -> indeterminado.
+        raise ConfigUncertainError(
+            "No se pudo verificar la configuración escrita."
+        )
+    except (ConfigWriteError, SymlinkRefusedError):
+        raise
+    except OSError as exc:
+        try:
+            tmp_path.unlink()
+        except OSError:
+            pass
+        raise ConfigWriteError(
+            "No se pudo escribir la configuración."
+        ) from exc
+
+
+def save_config(config: dict[str, Any]) -> WriteResult:
+    """Persistencia central con L1+L3+L4.
+
+    Compatibilidad: los llamantes que ignoran el retorno siguen funcionando;
+    el contrato de errores cambia (antes ``except OSError: pass``): ahora
+    propaga ``ConfigWriteError`` / ``ConfigUncertainError`` /
+    ``ConfigLockTimeout`` / ``SymlinkRefusedError``.
+
+    B-2: ``ensure_directories()`` corre fuera del lock a propósito (no
+    adquiere ni necesita ``config_lock``; orden de locks inalterado). La
+    carrera entre dos creadores concurrentes del directorio es benigna:
+    ``mkdir(parents=True, exist_ok=True)`` + ``chmod`` best-effort; la
+    exclusión real empieza en ``acquire_config_lock``.
+    """
+    if not isinstance(config, dict):
+        raise ConfigWriteError("La configuración no es válida.")
+    if getattr(_update_guard, "active", False):
+        raise ConfigWriteError(
+            "save_config() no puede invocarse desde un mutador "
+            "de update_config()."
+        )
+    ensure_directories()
+    snapshot = copy.deepcopy(config)
+    _strip_legacy_secret(snapshot)
+    with acquire_config_lock(CONFIG_FILE, blocking=True, timeout_s=5.0):
+        return _atomic_write_config(CONFIG_FILE, snapshot)
+
+
+# Guarda anti-reentrancia de mutadores (hilo-local).
+_update_guard = threading.local()
+
+
+def update_config(
+    mutator: Callable[[dict[str, Any]], None],
+) -> tuple[dict[str, Any], WriteResult]:
+    """Read-modify-write bajo lock. ``config, res = update_config(mut)``.
+
+    Mutador estrictamente local: recibe solo el dict recién leído, lo muta
+    en memoria, sin E/S, sin vault/store/red/Qt/locks/workers, sin retener
+    referencias, sin recursión. Si lanza, no se escribe.
+
+    B-2: como en ``save_config``, ``ensure_directories()`` no aplica aquí
+    (la creación del directorio vive en ``_atomic_write_config`` bajo lock
+    con ``exist_ok=True``; la carrera entre creadores es benigna).
+    """
+    if getattr(_update_guard, "active", False):
+        raise ConfigWriteError(
+            "Actualización de configuración reentrante no permitida."
+        )
+    with acquire_config_lock(CONFIG_FILE, blocking=True, timeout_s=5.0):
+        try:
+            raw = CONFIG_FILE.read_bytes()
+        except FileNotFoundError:
+            current = copy.deepcopy(DEFAULT_CONFIG)
+        except OSError as exc:
+            raise ConfigReadError(
+                "No se pudo leer la configuración."
+            ) from exc
+        else:
+            try:
+                data = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise ConfigMalformedError(
+                    "La configuración no es un JSON válido."
+                ) from exc
+            if not isinstance(data, dict):
+                raise ConfigMalformedError(
+                    "La configuración raíz no es un objeto."
+                )
+            current = _deep_merge(DEFAULT_CONFIG, data)
+        _update_guard.active = True
+        try:
+            mutator(current)
+        except ConfigError:
+            raise
+        except Exception as exc:
+            raise ConfigWriteError(
+                "La actualización de configuración falló."
+            ) from exc
+        finally:
+            _update_guard.active = False
+        _strip_legacy_secret(current)
+        result = _atomic_write_config(CONFIG_FILE, current)
+        return copy.deepcopy(current), result
+
+
+_KEEP: Any = object()
+
+
+def update_media_preferences(
+    movies_folder: Any = _KEEP,
+    series_folder: Any = _KEEP,
+    scan_on_startup: Any = _KEEP,
+    history_limit: Any = _KEEP,
+    download_posters: Any = _KEEP,
+) -> tuple[dict[str, Any], WriteResult]:
+    """Conveniencia sobre update_config para Ocio (W4)."""
+
+    def _mut(c: dict[str, Any]) -> None:
+        media = c.get("media")
+        if not isinstance(media, dict):
+            media = {}
+            c["media"] = media
+        if movies_folder is not _KEEP:
+            if not isinstance(movies_folder, str):
+                raise ConfigWriteError("Carpeta de películas no válida.")
+            media["movies_folder"] = movies_folder
+        if series_folder is not _KEEP:
+            if not isinstance(series_folder, str):
+                raise ConfigWriteError("Carpeta de series no válida.")
+            media["series_folder"] = series_folder
+        if scan_on_startup is not _KEEP:
+            if not isinstance(scan_on_startup, bool):
+                raise ConfigWriteError("Opción scan_on_startup no válida.")
+            media["scan_on_startup"] = scan_on_startup
+        if history_limit is not _KEEP:
+            try:
+                n = int(history_limit)
+            except (TypeError, ValueError):
+                raise ConfigWriteError("history_limit no válido.")
+            media["history_limit"] = n
+        if download_posters is not _KEEP:
+            if not isinstance(download_posters, bool):
+                raise ConfigWriteError("Opción download_posters no válida.")
+            media["download_posters"] = download_posters
+
+    return update_config(_mut)
 
 
 def sanitize_vault_backup_settings(raw: Any) -> tuple[bool, int]:
-    """Sanea la sección ``vault_backup`` con valores seguros.
-
-    Ausente o inválida → defaults (enabled=True, count=5). ``count`` se
-    limita al rango 1–20; cero copias nunca es una configuración efectiva.
-    No toca disco: solo valida el dict dado.
-    """
+    """Sanea la sección ``vault_backup`` con valores seguros."""
     enabled = BACKUP_DEFAULT_ENABLED
     count = BACKUP_DEFAULT_COUNT
     if isinstance(raw, dict):
@@ -149,7 +673,6 @@ def sanitize_vault_backup_settings(raw: Any) -> tuple[bool, int]:
         if isinstance(raw_enabled, bool):
             enabled = raw_enabled
         raw_count = raw.get("count", count)
-        # bool es subclase de int: excluirlo explícitamente.
         if isinstance(raw_count, bool):
             pass
         else:
