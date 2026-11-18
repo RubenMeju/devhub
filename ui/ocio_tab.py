@@ -40,9 +40,19 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from core import media_manager as _media_manager_module
 from core.config import load_config, save_config
-from core.media_manager import MediaManager, MediaScanThread, build_series_groups
+from core.history_progress import (
+    find_next_episode,
+    movie_progress,
+    next_label,
+    parse_history_episode,
+    series_line,
+    series_tracking,
+)
+from core.media_manager import MediaManager, MediaScanThread, build_series_groups, show_key
 from core.poster_downloader import PosterDownloaderThread
+from ui.history_card import HistoryListWidget, format_history_date
 from ui.media_card import MediaCard
 from ui.theme import (
     ACCENT,
@@ -175,7 +185,13 @@ class LibraryGridWidget(QWidget):
 
 
 class HistoryTableWidget(QTableWidget):
-    """Table showing recently watched items with play action."""
+    """Legacy table showing recently watched items (kept for compatibility).
+
+    Deprecated since Fase 8: :class:`OcioTab` now renders history with
+    :class:`ui.history_card.HistoryListWidget` (compact cards with posters,
+    real progress and a next-episode action). This class is no longer used
+    by the UI but is kept so external imports do not break.
+    """
 
     play_requested = Signal(dict)  # emits the item dict
 
@@ -364,6 +380,11 @@ class OcioTab(QWidget):
         # Raw series episodes (the series grid shows one card per show).
         self._series_episodes: list[dict[str, Any]] = []
         self._active_series_dialog = None
+        # Per-load indexes to resolve history posters / next episodes without
+        # extra scans, plus a poster-path cache to avoid repeated disk hits.
+        self._history_lib_by_path: dict[str, dict[str, Any]] = {}
+        self._history_lib_by_show: dict[str, list[dict[str, Any]]] = {}
+        self._history_poster_cache: dict[str, str | None] = {}
 
         self._build_ui()
         self._restore_folders()
@@ -506,14 +527,16 @@ class OcioTab(QWidget):
         self.main_tabs.addTab(self.library_widget, "Biblioteca")
 
         # ---- Sub-tab 2: Últimos Vistos ----
+        # Compact horizontal cards (poster, state, progress, next episode).
         self.history_widget = QWidget()
         history_layout = QVBoxLayout(self.history_widget)
         history_layout.setContentsMargins(0, 0, 0, 0)
         history_layout.setSpacing(10)
 
-        self.history_table = HistoryTableWidget()
-        self.history_table.play_requested.connect(self._on_play_requested)
-        history_layout.addWidget(self.history_table, 1)
+        self.history_list = HistoryListWidget()
+        self.history_list.play_requested.connect(self._on_play_requested)
+        self.history_list.next_requested.connect(self._on_next_requested)
+        history_layout.addWidget(self.history_list, 1)
 
         history_toolbar = QHBoxLayout()
         history_toolbar.setSpacing(8)
@@ -704,6 +727,12 @@ class OcioTab(QWidget):
         self.btn_scan.setEnabled(True)
         self.btn_scan.setText("🔄 Escanear bibliotecas")
         self._is_scanning = False
+        # The library is now known: refresh history cards so series can
+        # resolve posters and "next episode" actions.
+        try:
+            self._load_history()
+        except Exception:
+            pass
 
     # ------------------------------------------------------------------
     # Search
@@ -861,15 +890,16 @@ class OcioTab(QWidget):
     def _on_play_requested(self, item: dict[str, Any]) -> None:
         self._play_item(item)
 
-    def _play_item(self, item: dict[str, Any]) -> None:
-        path = item.get("path")
-        if not path:
-            return
+    def _open_media_file(self, path: str) -> bool:
+        """Open a media file with the system default app (multiplataforma Qt).
+
+        Shared by normal playback and the "next episode" button. It only
+        launches the external player; recording the visionado is a separate
+        step done by :meth:`_play_item`.
+        """
         file_path = Path(path)
         if not file_path.is_file():
-            return
-
-        # Open with the system default app (multiplataforma Qt).
+            return False
         try:
             opened = QDesktopServices.openUrl(QUrl.fromLocalFile(str(file_path)))
         except Exception:
@@ -883,8 +913,22 @@ class OcioTab(QWidget):
                     os.startfile(str(file_path))  # noqa: S606
                 else:
                     launch_detached(["xdg-open", str(file_path)])
+                opened = True
             except Exception:
-                pass
+                opened = False
+        return bool(opened)
+
+    def _play_item(self, item: dict[str, Any], *, record_watched: bool = True) -> None:
+        path = item.get("path")
+        if not path:
+            return
+        file_path = Path(path)
+        if not file_path.is_file():
+            return
+
+        self._open_media_file(str(file_path))
+        if not record_watched:
+            return
 
         # Record in history (episodes keep their SxxExx label as subtitle;
         # item["title"] already holds the show name, official one if known).
@@ -898,7 +942,7 @@ class OcioTab(QWidget):
             subtitle=item.get("episode_label") if item.get("kind") == "series" else None,
         )
 
-        # Refresh history table and any open series dialog marks
+        # Refresh history cards and any open series dialog marks
         self._load_history()
         if self._active_series_dialog is not None:
             try:
@@ -906,16 +950,184 @@ class OcioTab(QWidget):
             except Exception:
                 pass
 
+    def _on_next_requested(self, next_item: dict[str, Any]) -> None:
+        """Open the next episode WITHOUT recording a visionado.
+
+        Pulsar "Siguiente episodio" solo abre el archivo con el reproductor
+        externo: no llama a ``mark_watched()``, no modifica
+        ``media_history.json`` ni toca ``watched_at``.
+        """
+        path = str(next_item.get("path") or "")
+        if not path or not Path(path).is_file():
+            QMessageBox.information(
+                self,
+                "Siguiente episodio",
+                "El archivo del siguiente episodio ya no está disponible.",
+            )
+            self._load_history()
+            return
+        self._open_media_file(path)
+
     # ------------------------------------------------------------------
     # History
     # ------------------------------------------------------------------
+    def _rebuild_history_library_index(self) -> None:
+        """Index the scanned library by path and show for history enrichment."""
+        by_path: dict[str, dict[str, Any]] = {}
+        by_show: dict[str, list[dict[str, Any]]] = {}
+        for ep in self._series_episodes or []:
+            path = str(ep.get("path") or "")
+            if path:
+                by_path[path] = ep
+            key = str(ep.get("show_key") or "")
+            if key:
+                by_show.setdefault(key, []).append(ep)
+        for movie in getattr(self.movies_grid, "_all_items", []) or []:
+            path = str(movie.get("path") or "")
+            if path and path not in by_path:
+                by_path[path] = movie
+        self._history_lib_by_path = by_path
+        self._history_lib_by_show = by_show
+
+    def _resolve_history_poster(self, record: dict[str, Any]) -> str | None:
+        """Resolve a history poster using only existing on-disk caches.
+
+        Order: image next to the file (or its cached download) first,
+        then the library/show poster already in memory, then the
+        downloaded series poster. Read-only: never touches the network
+        (no ``TMDBClient``/``PosterDownloader`` calls here).
+        """
+        path = str(record.get("path") or "")
+        kind = record.get("kind", "movie")
+        if path and path in self._history_poster_cache:
+            return self._history_poster_cache[path]
+
+        poster: str | None = None
+        if path:
+            try:
+                if Path(path).is_file():
+                    poster = _media_manager_module._find_poster(Path(path))  # noqa: SLF001 - reuse existing lookup
+            except Exception:
+                poster = None
+        if poster is None:
+            known = self._history_lib_by_path.get(path) if path else None
+            if known and known.get("poster"):
+                poster = str(known["poster"])
+        if poster is None and kind == "series":
+            title = str(record.get("title") or "")
+            if title:
+                try:
+                    poster = _media_manager_module.downloaded_show_poster(show_key(title))
+                except Exception:
+                    poster = None
+        if path:
+            self._history_poster_cache[path] = poster
+        return poster
+
+    def _find_next_episode(self, record: dict[str, Any]) -> tuple[dict[str, Any] | None, bool]:
+        """Locate the real next episode for a series history record.
+
+        Returns ``(next_episode_or_None, library_known)``. Matching is
+        robust: by exact file path first, then by exact normalized show
+        key plus (season, episode) — similar titles never get mixed.
+        The next file must exist on disk, otherwise ``None`` is returned
+        (no skipping to a later episode, nothing invented).
+        """
+        episodes = self._series_episodes or []
+        if not episodes:
+            return None, False
+
+        rec_path = str(record.get("path") or "")
+        candidates: list[dict[str, Any]] = []
+        current: dict[str, Any] | None = None
+        library_known = False
+
+        if rec_path and rec_path in self._history_lib_by_path:
+            lib_ep = self._history_lib_by_path[rec_path]
+            key = str(lib_ep.get("show_key") or "")
+            if key and key in self._history_lib_by_show:
+                candidates = self._history_lib_by_show[key]
+                library_known = True
+                current = {
+                    "season": lib_ep.get("season"),
+                    "episode": lib_ep.get("episode"),
+                    "path": rec_path,
+                }
+        if not library_known:
+            try:
+                key = show_key(str(record.get("title") or ""))
+            except Exception:
+                key = ""
+            if key and key in self._history_lib_by_show:
+                candidates = self._history_lib_by_show[key]
+                library_known = True
+                parsed = parse_history_episode(record)
+                if parsed is not None:
+                    current = {
+                        "season": parsed["season"],
+                        "episode": parsed["episode"],
+                        "path": rec_path,
+                    }
+
+        if not library_known or current is None:
+            return None, library_known
+        nxt = find_next_episode(current, candidates)
+        if nxt is None:
+            return None, True
+        nxt_path = str(nxt.get("path") or "")
+        if not nxt_path or not Path(nxt_path).is_file():
+            return None, True
+        return nxt, True
+
+    def _history_display(self, record: dict[str, Any]) -> dict[str, Any]:
+        """Enrich a raw history record for :class:`HistoryCard` rendering."""
+        kind = str(record.get("kind") or "movie")
+        title = str(record.get("title") or "Sin título")
+        display: dict[str, Any] = {
+            "item": record,
+            "title": title,
+            "kind": kind,
+            "year": record.get("year"),
+            "date_text": format_history_date(record.get("watched_at")),
+            "poster": self._resolve_history_poster(record),
+            "progress": None,
+            "series": None,
+            "next_item": None,
+        }
+        if kind == "series":
+            parsed = parse_history_episode(record)
+            has_info = parsed is not None
+            next_ep, library_known = self._find_next_episode(record)
+            tracking = series_tracking(has_info, next_ep, library_known)
+            info: dict[str, Any] = {"tracking": tracking, "has_info": has_info}
+            if parsed is not None:
+                info["season"] = parsed["season"]
+                info["episode"] = parsed["episode"]
+                info["episode_title"] = parsed.get("episode_title")
+                info["line"] = series_line(parsed["season"], parsed["episode"])
+            if next_ep is not None:
+                try:
+                    info["next_text"] = next_label(int(next_ep.get("season")), int(next_ep.get("episode")))
+                except (TypeError, ValueError):
+                    info["next_text"] = None
+                display["next_item"] = next_ep
+            display["series"] = info
+        else:
+            display["progress"] = movie_progress(
+                record.get("progress_ms"),
+                record.get("duration_ms"),
+                record.get("watched_at"),
+            )
+        return display
+
     def _load_history(self) -> None:
         media_config = self.config.get("media", {})
         if not isinstance(media_config, dict):
             media_config = {}
         limit = int(media_config.get("history_limit", 200))
         history = self._media_manager.get_history(limit=limit)
-        self.history_table.set_items(history)
+        self._rebuild_history_library_index()
+        self.history_list.set_items([self._history_display(record) for record in history])
 
     def _clear_history(self) -> None:
         removed = self._media_manager.clear_history()
@@ -1076,6 +1288,10 @@ class OcioTab(QWidget):
         self.movies_grid.set_items(movies)
         self._series_episodes = series
         self._refresh_series_grid()
+        try:
+            self._load_history()
+        except Exception:
+            pass
 
         if downloaded_count > 0:
             QMessageBox.information(
