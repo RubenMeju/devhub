@@ -35,7 +35,18 @@ MEDIA_HISTORY_FILE = DATA_DIR / "media_history.json"
 MEDIA_POSTERS_DIR = DATA_DIR / "media_posters"
 MEDIA_TMDB_CACHE_FILE = DATA_DIR / "media_tmdb_cache.json"
 
+# Backups automáticos de la bóveda (Oleada 1): núcleo en vault_backup.py.
+# Directorio fijo DATA_DIR/vault_backups/, sin ruta configurable.
+BACKUP_DEFAULT_ENABLED = True
+BACKUP_DEFAULT_COUNT = 5
+BACKUP_MIN_COUNT = 1
+BACKUP_MAX_COUNT = 20
+
 DEFAULT_CONFIG: dict[str, Any] = {
+    "vault_backup": {
+        "enabled": BACKUP_DEFAULT_ENABLED,
+        "count": BACKUP_DEFAULT_COUNT,
+    },
     "monitor_interval_ms": 1500,
     "task_poll_interval_ms": 1000,
     "task_history_limit": 500,
@@ -122,3 +133,30 @@ def save_config(config: dict[str, Any]) -> None:
         )
     except OSError:
         pass
+
+
+def sanitize_vault_backup_settings(raw: Any) -> tuple[bool, int]:
+    """Sanea la sección ``vault_backup`` con valores seguros.
+
+    Ausente o inválida → defaults (enabled=True, count=5). ``count`` se
+    limita al rango 1–20; cero copias nunca es una configuración efectiva.
+    No toca disco: solo valida el dict dado.
+    """
+    enabled = BACKUP_DEFAULT_ENABLED
+    count = BACKUP_DEFAULT_COUNT
+    if isinstance(raw, dict):
+        raw_enabled = raw.get("enabled", enabled)
+        if isinstance(raw_enabled, bool):
+            enabled = raw_enabled
+        raw_count = raw.get("count", count)
+        # bool es subclase de int: excluirlo explícitamente.
+        if isinstance(raw_count, bool):
+            pass
+        else:
+            try:
+                count = int(raw_count)
+            except (TypeError, ValueError, OverflowError):
+                count = BACKUP_DEFAULT_COUNT
+    if count < BACKUP_MIN_COUNT or count > BACKUP_MAX_COUNT:
+        count = BACKUP_DEFAULT_COUNT
+    return enabled, count

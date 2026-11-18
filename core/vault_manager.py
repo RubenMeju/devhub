@@ -89,6 +89,9 @@ class VaultManager:
         # En Windows, SIEMPRE consultar antes de afirmar protección.
         self._protection_ok: bool | None = None
         self._protection_message: str = "Aún no guardada."
+        # Resultado del último backup automático (Oleada 1, solo memoria):
+        # None hasta el primer guardado. Nunca contiene secretos.
+        self._last_backup: Any | None = None
 
     @property
     def protection_ok(self) -> bool | None:
@@ -110,6 +113,68 @@ class VaultManager:
                 "podría leer el archivo cifrado."
             )
         return None
+
+    # ------------------------------------------------------------------
+    # Estado del backup automático (Oleada 1, solo lectura para futura UI)
+    # ------------------------------------------------------------------
+    @property
+    def last_backup_result(self) -> Any | None:
+        """Último :class:`BackupResult` (None hasta el primer guardado)."""
+        return self._last_backup
+
+    @property
+    def last_backup_ok(self) -> bool | None:
+        """True si el último backup se creó/dedupó, False si falló/omitió."""
+        result = self._last_backup
+        if result is None:
+            return None
+        return result.status in ("created", "identical")
+
+    @property
+    def last_backup_message(self) -> str:
+        """Resumen legible del último backup (sin secretos)."""
+        result = self._last_backup
+        if result is None:
+            return "Sin copias todavía."
+        status = getattr(result, "status", "?")
+        detail = getattr(result, "detail", "") or ""
+        reason = getattr(result, "reason", "") or ""
+        extra = f" ({reason})" if status in ("skipped", "failed") and reason else ""
+        return f"{status}{extra}: {detail}".strip(": ")
+
+    def _run_auto_backup_best_effort(self) -> None:
+        """Intenta el backup automático tras un guardado correcto.
+
+        Best-effort estricto: registra el resultado en ``_last_backup`` y
+        nunca lanza. El CRUD que llamó a ``_save()`` ya triunfó; un fallo
+        aquí no revierte memoria ni convierte el guardado en error.
+        """
+        try:
+            from core import vault_backup as _backup
+            from core.config import load_config
+        except Exception:
+            return
+        try:
+            try:
+                config = load_config()
+            except Exception:
+                config = None
+            enabled, count = _backup.get_backup_settings(config)
+            result = _backup.create_backup(
+                self.vault_path, count=count, enabled=enabled,
+                fernet=self._fernet,
+            )
+            self._last_backup = result
+        except Exception as exc:  # defensa en profundidad: jamás al CRUD
+            try:
+                from core.vault_backup import BackupResult as _BR
+
+                self._last_backup = _BR(
+                    status="failed", reason="hook",
+                    detail=f"error interno del backup: {type(exc).__name__}"[:300],
+                )
+            except Exception:
+                pass
 
     # ------------------------------------------------------------------
     # State
@@ -256,6 +321,10 @@ class VaultManager:
             protected, message = False, f"Error al proteger vault.enc: {exc}"
         self._protection_ok = protected
         self._protection_message = message
+
+        # Backup automático local (Oleada 1): posterior al os.replace()
+        # principal, best-effort. No altera el contrato de errores de _save().
+        self._run_auto_backup_best_effort()
 
     # ------------------------------------------------------------------
     # Create / unlock

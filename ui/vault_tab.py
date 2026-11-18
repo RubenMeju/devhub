@@ -47,6 +47,7 @@ class VaultTab(QWidget):
         super().__init__(parent)
         self.vault = vault or VaultManager()
         self._entries: dict[str, dict[str, str]] = {}
+        self._startup_done = False
 
         self._status_timer = QTimer(self)
         self._status_timer.setSingleShot(True)
@@ -239,6 +240,16 @@ class VaultTab(QWidget):
     # Startup / lock state
     # ------------------------------------------------------------------
     def _startup(self) -> None:
+        if self._startup_done:
+            # Callback programado duplicado: no re-preguntar. Solo
+            # sincronizar la vista si la bóveda ya está desbloqueada.
+            if self.vault.is_unlocked:
+                self._show_unlocked()
+            return
+        self._startup_done = True
+        if self.vault.is_unlocked:
+            self._show_unlocked()
+            return
         if self.vault.exists:
             unlocked = self._unlock_loop()
         else:
@@ -250,6 +261,9 @@ class VaultTab(QWidget):
             self._show_locked()
 
     def _unlock_or_create(self) -> None:
+        if self.vault.is_unlocked:
+            self._show_unlocked()
+            return
         if self.vault.exists:
             unlocked = self._unlock_loop()
         else:
