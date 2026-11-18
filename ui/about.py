@@ -1,0 +1,102 @@
+"""Diálogo «Acerca de» con información legal y de terceros.
+
+Muestra versión de DevHub, licencia MIT, dependencias y aviso LGPL
+de Qt/PySide6, con la ruta a los textos de licencia incluidos.
+Sin enlaces ficticios: solo versiones detectadas en runtime y
+ficheros reales del paquete o del repositorio.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from typing import Any
+
+_PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _candidate_roots() -> list[Path]:
+    """Raíces donde pueden estar los materiales legales.
+
+    1) Windows onedir congelado: junto al .exe (sys.executable), porque
+       __file__ apunta al temporal _MEI y NO al directorio instalado.
+    2) Repo / AppImage: junto al código (usr/src/devhub).
+    """
+    roots: list[Path] = []
+    if getattr(sys, "frozen", False):
+        roots.append(Path(sys.executable).resolve().parent)
+    roots.append(_PROJECT_ROOT)
+    return roots
+
+
+# Ficheros que el usuario debe poder leer en el paquete instalado.
+# Todos los incluye la receta AppImage (usr/share/doc/devhub/ y
+# usr/src/devhub/) y el spec Windows (junto al .exe, en licenses\ y docs\).
+_LICENSE_FILES = (
+    "LICENSE",
+    "THIRD-PARTY-NOTICES.md",
+    "licenses/LGPL-3.0-only.txt",
+    "docs/BUILDING.md",
+)
+
+
+def find_legal_dir() -> Path:
+    """Mejor candidata existente con los materiales legales."""
+    for root in _candidate_roots():
+        if (root / "LICENSE").is_file():
+            return root
+    return _candidate_roots()[-1]
+
+
+def missing_legal_files() -> list[str]:
+    """Ficheros legales ausentes en la mejor candidata (para diagnóstico)."""
+    root = find_legal_dir()
+    return [name for name in _LICENSE_FILES if not (root / name).is_file()]
+
+
+def build_about_text() -> str:
+    """Texto del Acerca de con versiones reales (sin HTML)."""
+    from PySide6 import QtCore
+
+    from core.version import __version__
+
+    try:
+        pyside_version: str = getattr(
+            __import__("PySide6"), "__version__", "desconocida"
+        )
+    except Exception:
+        pyside_version = "desconocida"
+    try:
+        qt_version: str = QtCore.qVersion()
+    except Exception:
+        qt_version = "desconocida"
+    legal_dir = find_legal_dir()
+    return (
+        f"DevHub {__version__} — Developer Hub\n"
+        "Licencia MIT (ver LICENSE).\n"
+        "\n"
+        "Terceros:\n"
+        f"- Qt {qt_version} / PySide6 {pyside_version} "
+        "(LGPL-3.0-only, a elección GPL).\n"
+        "- psutil (BSD-3-Clause), cryptography (Apache-2.0 o BSD-3-Clause).\n"
+        "\n"
+        "Aviso LGPL: este programa usa Qt/PySide6 bajo LGPL-3.0. "
+        "Tienes derecho a obtener el código fuente correspondiente, "
+        "sustituir la biblioteca y recibir copia de LGPL-3.0/GPL-3.0.\n"
+        f"Textos incluidos en: {legal_dir}\n"
+        "Detalle: THIRD-PARTY-NOTICES.md y docs/BUILDING.md "
+        "(incluidos junto al programa)."
+    )
+
+
+def show_about(parent: Any = None) -> None:
+    """Muestra el Acerca de (QMessageBox modal, sin side-effects)."""
+    from PySide6.QtWidgets import QMessageBox
+
+    from core.version import __version__
+
+    QMessageBox.about(
+        parent,
+        f"Acerca de DevHub {__version__}",
+        build_about_text(),
+    )

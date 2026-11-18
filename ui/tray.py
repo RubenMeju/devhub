@@ -65,6 +65,10 @@ class DevHubTray:
         self.close_to_tray_action.triggered.connect(self._on_close_to_tray_toggled)
         menu.addAction(self.close_to_tray_action)
 
+        about_action = QAction("Acerca de DevHub", menu)
+        about_action.triggered.connect(self.show_about)
+        menu.addAction(about_action)
+
         menu.addSeparator()
 
         quit_action = QAction("Salir completamente", menu)
@@ -100,6 +104,16 @@ class DevHubTray:
         finally:
             self.hide()
             self.app.quit()
+
+    def show_about(self) -> None:
+        try:
+            from ui.about import show_about
+        except Exception:
+            return
+        try:
+            show_about(self.window)
+        except Exception:
+            pass
 
     def refresh_autostart(self) -> None:
         self.autostart_action.setChecked(autostart.is_enabled())
