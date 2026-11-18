@@ -1,0 +1,1104 @@
+"""Ocio (Media Center) tab for devhub.
+
+Provides a visual library browser for local movies/series and a watch history.
+
+Features:
+- Separate folder selection for movies and series
+- Background scanning with live progress feedback
+- Grid display with posters, search, and double-click to play
+- History tab with recently watched items
+- Download missing posters from TMDB
+"""
+
+from __future__ import annotations
+
+import subprocess
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from PySide6.QtCore import Qt, QTimer, Signal, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QPixmap
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QFileDialog,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QHeaderView,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QProgressBar,
+    QPushButton,
+    QScrollArea,
+    QTableWidget,
+    QTableWidgetItem,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from core.config import load_config, save_config
+from core.media_manager import MediaManager, MediaScanThread, build_series_groups
+from core.poster_downloader import PosterDownloaderThread
+from ui.media_card import MediaCard
+from ui.theme import (
+    ACCENT,
+    ACCENT_HOVER,
+    BG,
+    BORDER,
+    DANGER,
+    SURFACE,
+    SURFACE_ALT,
+    SURFACE_HOVER,
+    SUCCESS,
+    TEXT,
+    TEXT_MUTED,
+)
+
+
+PLACEHOLDER = "—"
+
+
+class LibraryGridWidget(QWidget):
+    """A scrollable grid of MediaCard items with live filtering and loading state."""
+
+    clicked = Signal(dict)  # emits the item dict on single click
+    card_double_clicked = Signal(dict)  # emits the item dict on double click
+
+    def __init__(self, kind_filter: str | None = None, parent: QWidget | None = None):
+        super().__init__(parent)
+        self._kind_filter = kind_filter  # "movie", "series", or None
+        self._all_items: list[dict[str, Any]] = []
+        self._cards: list[MediaCard] = []
+        self._last_columns = 1
+
+        self._build_ui()
+
+    def _build_ui(self) -> None:
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+
+        self.container = QWidget()
+        self.container.setStyleSheet(f"background-color: {BG};")
+        self.grid = QGridLayout(self.container)
+        self.grid.setContentsMargins(16, 16, 16, 16)
+        self.grid.setHorizontalSpacing(20)
+        self.grid.setVerticalSpacing(20)
+        self.grid.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+
+        self.scroll.setWidget(self.container)
+        outer.addWidget(self.scroll, 1)
+
+    def set_items(self, items: list[dict[str, Any]]) -> None:
+        self._all_items = items
+        self._apply_filter("")
+
+    def add_items(self, items: list[dict[str, Any]]) -> None:
+        """Incrementally add items without clearing existing ones."""
+        for item in items:
+            if item not in self._all_items:
+                self._all_items.append(item)
+        self._apply_filter("")
+
+    def _apply_filter(self, term: str) -> None:
+        term = term.strip().lower()
+        filtered = [
+            item for item in self._all_items
+            if (self._kind_filter is None or item.get("kind") == self._kind_filter)
+            and (not term or term in item.get("title", "").lower())
+        ]
+
+        if not filtered:
+            self._clear_grid()
+            self._show_empty_state()
+            self._last_columns = 1
+            return
+
+        self._clear_grid()
+        self._hide_empty_state()
+
+        columns = max(1, self.scroll.width() // (MediaCard.POSTER_WIDTH + 20))
+        for index, item in enumerate(filtered):
+            row = index // columns
+            col = index % columns
+            card = MediaCard(
+                item_id=item["id"],
+                title=item["title"],
+                kind=item["kind"],
+                poster_path=item.get("poster"),
+                subtitle=item.get("subtitle"),
+            )
+            card.clicked.connect(lambda iid, it=item: self.clicked.emit(it))
+            card.double_clicked.connect(lambda iid, it=item: self.card_double_clicked.emit(it))
+            self._cards.append(card)
+            self.grid.addWidget(card, row, col)
+
+        self._last_columns = columns
+
+    def _clear_grid(self) -> None:
+        for card in self._cards:
+            self.grid.removeWidget(card)
+            card.deleteLater()
+        self._cards.clear()
+
+    def _show_empty_state(self) -> None:
+        if not hasattr(self, "_empty_label"):
+            self._empty_label = QLabel("No hay elementos que mostrar")
+            self._empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self._empty_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 14px; padding: 40px;")
+            self.grid.addWidget(self._empty_label, 0, 0, 1, 1)
+        self._empty_label.setVisible(True)
+
+    def _hide_empty_state(self) -> None:
+        if hasattr(self, "_empty_label"):
+            self._empty_label.setVisible(False)
+
+    def filter(self, term: str) -> None:
+        self._apply_filter(term)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().resizeEvent(event)
+        if self._all_items:
+            cols = max(1, self.scroll.width() // (MediaCard.POSTER_WIDTH + 20))
+            if cols != self._last_columns:
+                self._apply_filter("")
+                self._last_columns = cols
+
+
+class HistoryTableWidget(QTableWidget):
+    """Table showing recently watched items with play action."""
+
+    play_requested = Signal(dict)  # emits the item dict
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self._items: list[dict[str, Any]] = []
+
+        self.setColumnCount(6)
+        self.setHorizontalHeaderLabels(["", "Título", "Tipo", "Fecha", "Progreso", ""])
+        self.verticalHeader().setVisible(False)
+        self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.setShowGrid(False)
+        self.setAlternatingRowColors(True)
+        self.setWordWrap(False)
+        self.setTextElideMode(Qt.TextElideMode.ElideRight)
+
+        header = self.horizontalHeader()
+        header.setHighlightSections(False)
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
+        header.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
+        header.setSectionResizeMode(5, QHeaderView.ResizeMode.Fixed)
+        self.setColumnWidth(0, 64)
+        self.setColumnWidth(2, 80)
+        self.setColumnWidth(3, 150)
+        self.setColumnWidth(4, 160)
+        self.setColumnWidth(5, 100)
+
+        self.setStyleSheet(f"""
+            QTableWidget {{
+                background-color: {SURFACE};
+                alternate-background-color: {SURFACE_ALT};
+                color: {TEXT};
+                border: 1px solid {BORDER};
+                border-radius: 9px;
+                gridline-color: #33333a;
+            }}
+            QTableWidget::item {{
+                padding: 6px 8px;
+                border: none;
+            }}
+            QHeaderView::section {{
+                background-color: #2f2f34;
+                color: #b8b8c0;
+                padding: 7px 8px;
+                border: none;
+                border-bottom: 1px solid {BORDER};
+                font-weight: 600;
+            }}
+        """)
+
+    def set_items(self, items: list[dict[str, Any]]) -> None:
+        self._items = items
+        self._rebuild()
+
+    def _rebuild(self) -> None:
+        self.setUpdatesEnabled(False)
+        self.blockSignals(True)
+        try:
+            self.setRowCount(0)
+            for item in self._items:
+                self._append_row(item)
+        finally:
+            self.blockSignals(False)
+            self.setUpdatesEnabled(True)
+
+    def _append_row(self, item: dict[str, Any]) -> None:
+        row = self.rowCount()
+        self.insertRow(row)
+
+        # Poster thumbnail
+        thumb_label = QLabel()
+        thumb_label.setFixedSize(48, 72)
+        thumb_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        thumb_label.setStyleSheet(f"background-color: {SURFACE_ALT}; border-radius: 4px;")
+        poster_path = item.get("poster")
+        if poster_path:
+            pixmap = QPixmap(poster_path)
+            if not pixmap.isNull():
+                pixmap = pixmap.scaled(48, 72, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
+                thumb_label.setPixmap(pixmap)
+        else:
+            kind = item.get("kind", "movie")
+            thumb_label.setText("🎬" if kind == "movie" else "📺")
+            thumb_label.setStyleSheet(f"background-color: {SURFACE_ALT}; border-radius: 4px; font-size: 24px;")
+        self.setCellWidget(row, 0, thumb_label)
+
+        # Title (+ episode label for series, e.g. "Aida · S01E03 · ...")
+        title_text = str(item.get("title", ""))
+        subtitle = str(item.get("subtitle") or "").strip()
+        if subtitle:
+            title_text = f"{title_text} · {subtitle}"
+        title_item = QTableWidgetItem(title_text)
+        title_item.setToolTip(title_text)
+        self.setItem(row, 1, title_item)
+
+        # Kind
+        kind_text = "Película" if item.get("kind") == "movie" else "Serie"
+        kind_item = QTableWidgetItem(kind_text)
+        kind_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter | Qt.AlignmentFlag.AlignVCenter)
+        kind_item.setForeground(QColor(TEXT_MUTED))
+        self.setItem(row, 2, kind_item)
+
+        # Date
+        watched_at = item.get("watched_at")
+        date_text = self._format_date(watched_at)
+        date_item = QTableWidgetItem(date_text)
+        date_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter | Qt.AlignmentFlag.AlignVCenter)
+        date_item.setForeground(QColor(TEXT_MUTED))
+        self.setItem(row, 3, date_item)
+
+        # Progress
+        progress_ms = item.get("progress_ms") or 0
+        duration_ms = item.get("duration_ms")
+        progress_text = self._format_progress(progress_ms, duration_ms)
+        progress_item = QTableWidgetItem(progress_text)
+        progress_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter | Qt.AlignmentFlag.AlignVCenter)
+        progress_item.setForeground(QColor(TEXT_MUTED))
+        self.setItem(row, 4, progress_item)
+
+        # Play button
+        btn_play = QPushButton("▶ Reproducir")
+        btn_play.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_play.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {ACCENT};
+                color: #08111c;
+                border: none;
+                border-radius: 6px;
+                padding: 6px 12px;
+                font-weight: 700;
+                font-size: 11px;
+            }}
+            QPushButton:hover {{
+                background-color: {ACCENT_HOVER};
+            }}
+        """)
+        btn_play.clicked.connect(lambda _, it=item: self.play_requested.emit(it))
+        self.setCellWidget(row, 5, btn_play)
+
+    @staticmethod
+    def _format_date(value: str | None) -> str:
+        if not value:
+            return PLACEHOLDER
+        try:
+            dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            return dt.strftime("%d/%m/%Y %H:%M")
+        except Exception:
+            return PLACEHOLDER
+
+    @staticmethod
+    def _format_progress(progress_ms: int, duration_ms: int | None) -> str:
+        if duration_ms is None or duration_ms <= 0:
+            if progress_ms <= 0:
+                return "No reproducido"
+            return "Visto"
+        p = progress_ms / duration_ms
+        if p <= 0:
+            return "No reproducido"
+        if p >= 0.95:
+            return "Completado"
+        return f"{int(p * 100)}%"
+
+
+class OcioTab(QWidget):
+    """Main Ocio tab with Library and History sections.
+
+    Layout:
+    - Header: title, subtitle, folder buttons (movies + series), scan button, progress bar, poster download button
+    - Main tabs: "Biblioteca" | "Últimos Vistos"
+      - Biblioteca: internal tabs "Películas" | "Series" (each with grid + search)
+      - Últimos Vistos: table with poster, title, type, date, progress, play button
+    """
+
+    def __init__(self, config: dict[str, Any] | None = None, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.config = config if isinstance(config, dict) else load_config()
+        self._media_manager = MediaManager()
+        self._scan_thread: MediaScanThread | None = None
+        self._poster_thread: PosterDownloaderThread | None = None
+        self._is_scanning = False
+        # Raw series episodes (the series grid shows one card per show).
+        self._series_episodes: list[dict[str, Any]] = []
+        self._active_series_dialog = None
+
+        self._build_ui()
+        self._restore_folders()
+
+    # ------------------------------------------------------------------
+    # UI construction
+    # ------------------------------------------------------------------
+    def _build_ui(self) -> None:
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(16, 16, 16, 16)
+        outer.setSpacing(12)
+
+        # Header with folder selectors
+        header = QHBoxLayout()
+        header.setSpacing(12)
+
+        titles = QVBoxLayout()
+        titles.setSpacing(2)
+        heading = QLabel("Centro multimedia")
+        heading.setObjectName("heading")
+        subtitle = QLabel("Películas, series e historial de reproducción")
+        subtitle.setObjectName("subheading")
+        titles.addWidget(heading)
+        titles.addWidget(subtitle)
+
+        header.addLayout(titles)
+        header.addStretch(1)
+
+        # Folder labels
+        self.movies_folder_label = QLabel("Películas: —")
+        self.movies_folder_label.setObjectName("muted")
+        self.movies_folder_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
+        header.addWidget(self.movies_folder_label)
+
+        self.series_folder_label = QLabel("Series: —")
+        self.series_folder_label.setObjectName("muted")
+        self.series_folder_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
+        header.addWidget(self.series_folder_label)
+
+        outer.addLayout(header)
+
+        # Buttons row
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(8)
+
+        self.btn_select_movies = QPushButton("📁 Carpeta de películas")
+        self.btn_select_movies.setToolTip("Selecciona la carpeta donde están tus películas")
+        self.btn_select_movies.clicked.connect(self._select_movies_folder)
+        btn_row.addWidget(self.btn_select_movies)
+
+        self.btn_select_series = QPushButton("📁 Carpeta de series")
+        self.btn_select_series.setToolTip("Selecciona la carpeta donde están tus series")
+        self.btn_select_series.clicked.connect(self._select_series_folder)
+        btn_row.addWidget(self.btn_select_series)
+
+        btn_row.addStretch(1)
+
+        self.btn_scan = QPushButton("🔄 Escanear bibliotecas")
+        self.btn_scan.clicked.connect(self._start_scan)
+        btn_row.addWidget(self.btn_scan)
+
+        self.btn_posters = QPushButton("🖼️ Descargar portadas")
+        self.btn_posters.setToolTip("Busca en TMDB las portadas que falten")
+        self.btn_posters.clicked.connect(self._download_missing_posters)
+        btn_row.addWidget(self.btn_posters)
+
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setVisible(False)
+        self.progress_bar.setMaximumWidth(400)
+        self.progress_bar.setStyleSheet(f"""
+            QProgressBar {{
+                background-color: {SURFACE_ALT};
+                border: 1px solid {BORDER};
+                border-radius: 5px;
+                text-align: center;
+                color: {TEXT};
+                font-size: 11px;
+            }}
+            QProgressBar::chunk {{
+                background-color: {ACCENT};
+                border-radius: 5px;
+            }}
+        """)
+        self.progress_label = QLabel("")
+        self.progress_label.setWordWrap(True)
+        self.progress_label.setAlignment(Qt.AlignmentFlag.AlignCenter | Qt.AlignmentFlag.AlignVCenter)
+        self.progress_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
+        self.progress_bar.setVisible(False)
+        self.progress_bar.setMaximum(100)
+        self.progress_bar.setValue(0)
+
+        self.scan_label = QLabel("")
+        self.scan_label.setWordWrap(True)
+        self.scan_label.setAlignment(Qt.AlignmentFlag.AlignCenter | Qt.AlignmentFlag.AlignVCenter)
+        self.scan_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
+        btn_row.addWidget(self.progress_bar)
+        btn_row.addWidget(self.progress_label)
+        btn_row.addWidget(self.scan_label)
+
+        outer.addLayout(btn_row)
+
+        # Main tab widget: Biblioteca | Últimos Vistos
+        self.main_tabs = QTabWidget()
+        self.main_tabs.setDocumentMode(True)
+        outer.addWidget(self.main_tabs, 1)
+
+        # ---- Sub-tab 1: Biblioteca ----
+        self.library_widget = QWidget()
+        library_layout = QVBoxLayout(self.library_widget)
+        library_layout.setContentsMargins(0, 0, 0, 0)
+        library_layout.setSpacing(10)
+
+        # Search bar
+        search_layout = QHBoxLayout()
+        search_layout.setSpacing(8)
+        self.search_edit = QLineEdit()
+        self.search_edit.setPlaceholderText("Buscar por título...")
+        self.search_edit.setClearButtonEnabled(True)
+        self.search_edit.setMaximumWidth(300)
+        self.search_edit.textChanged.connect(self._on_search_changed)
+        search_layout.addStretch(1)
+        search_layout.addWidget(self.search_edit)
+        library_layout.addLayout(search_layout)
+
+        # Internal tabs: Películas | Series
+        self.library_tabs = QTabWidget()
+        self.library_tabs.setDocumentMode(True)
+        library_layout.addWidget(self.library_tabs, 1)
+
+        self.movies_grid = LibraryGridWidget(kind_filter="movie")
+        self.movies_grid.card_double_clicked.connect(self._on_card_double_clicked)
+        self.movies_grid.clicked.connect(self._on_card_clicked)
+        self.library_tabs.addTab(self.movies_grid, "Películas")
+
+        self.series_grid = LibraryGridWidget(kind_filter="series")
+        self.series_grid.card_double_clicked.connect(self._on_card_double_clicked)
+        self.series_grid.clicked.connect(self._on_card_clicked)
+        self.library_tabs.addTab(self.series_grid, "Series")
+
+        self.main_tabs.addTab(self.library_widget, "Biblioteca")
+
+        # ---- Sub-tab 2: Últimos Vistos ----
+        self.history_widget = QWidget()
+        history_layout = QVBoxLayout(self.history_widget)
+        history_layout.setContentsMargins(0, 0, 0, 0)
+        history_layout.setSpacing(10)
+
+        self.history_table = HistoryTableWidget()
+        self.history_table.play_requested.connect(self._on_play_requested)
+        history_layout.addWidget(self.history_table, 1)
+
+        history_toolbar = QHBoxLayout()
+        history_toolbar.setSpacing(8)
+        self.btn_clear_history = QPushButton("Limpiar historial")
+        self.btn_clear_history.setObjectName("dangerButton")
+        self.btn_clear_history.clicked.connect(self._clear_history)
+        history_toolbar.addWidget(self.btn_clear_history)
+        history_toolbar.addStretch(1)
+        history_layout.addLayout(history_toolbar)
+
+        self.main_tabs.addTab(self.history_widget, "Últimos Vistos")
+
+        # Load initial history
+        self._load_history()
+
+    # ------------------------------------------------------------------
+    # Folder handling
+    # ------------------------------------------------------------------
+    def _restore_folders(self) -> None:
+        media_config = self.config.get("media", {})
+        if not isinstance(media_config, dict):
+            media_config = {}
+        movies_folder = media_config.get("movies_folder", "")
+        series_folder = media_config.get("series_folder", "")
+
+        if movies_folder:
+            self.movies_folder_label.setText(f"Películas: {movies_folder}")
+        else:
+            self.movies_folder_label.setText("Películas: —")
+
+        if series_folder:
+            self.series_folder_label.setText(f"Series: {series_folder}")
+        else:
+            self.series_folder_label.setText("Series: —")
+
+        # Auto-scan if folders exist
+        if movies_folder or series_folder:
+            self._start_scan()
+
+    def _select_movies_folder(self) -> None:
+        current = self.movies_folder_label.text().replace("Películas: ", "").replace("—", "")
+        start_dir = Path(current).expanduser() if current else Path.home()
+        folder = QFileDialog.getExistingDirectory(
+            self,
+            "Seleccionar carpeta de películas",
+            str(start_dir),
+            QFileDialog.Option.ShowDirsOnly | QFileDialog.Option.DontResolveSymlinks,
+        )
+        if not folder:
+            return
+
+        self.movies_folder_label.setText(f"Películas: {folder}")
+        self._save_media_config("movies_folder", folder)
+        self._start_scan()
+
+    def _select_series_folder(self) -> None:
+        current = self.series_folder_label.text().replace("Series: ", "").replace("—", "")
+        start_dir = Path(current).expanduser() if current else Path.home()
+        folder = QFileDialog.getExistingDirectory(
+            self,
+            "Seleccionar carpeta de series",
+            str(start_dir),
+            QFileDialog.Option.ShowDirsOnly | QFileDialog.Option.DontResolveSymlinks,
+        )
+        if not folder:
+            return
+
+        self.series_folder_label.setText(f"Series: {folder}")
+        self._save_media_config("series_folder", folder)
+        self._start_scan()
+
+    def _save_media_config(self, key: str, value: Any) -> None:
+        media_config = self.config.get("media", {})
+        if not isinstance(media_config, dict):
+            media_config = {}
+        media_config[key] = value
+        self.config["media"] = media_config
+        save_config(self.config)
+
+    # ------------------------------------------------------------------
+    # Scanning
+    # ------------------------------------------------------------------
+    def _start_scan(self) -> None:
+        if self._is_scanning:
+            return
+
+        media_config = self.config.get("media", {})
+        if not isinstance(media_config, dict):
+            media_config = {}
+
+        movies_folder = media_config.get("movies_folder", "")
+        series_folder = media_config.get("series_folder", "")
+
+        if not movies_folder and not series_folder:
+            return
+
+        self._is_scanning = True
+        self.btn_scan.setEnabled(False)
+        self.btn_scan.setText("Escaneando...")
+        self.progress_bar.setVisible(True)
+        self.progress_bar.setValue(0)
+
+        # Determine scan target
+        if movies_folder and not series_folder:
+            self._scan_target = Path(movies_folder)
+            self._scan_mode = "movies"
+        elif series_folder and not movies_folder:
+            self._scan_target = Path(series_folder)
+            self._scan_mode = "series"
+        elif movies_folder and series_folder:
+            self._scan_target = None
+            self._scan_mode = "both"
+            self._movies_folder = Path(movies_folder)
+            self._series_folder = Path(series_folder)
+        else:
+            self._is_scanning = False
+            self.btn_scan.setEnabled(True)
+            self.btn_scan.setText("🔄 Escanear bibliotecas")
+            self.progress_bar.setVisible(False)
+            return
+
+        # Clear existing items before scan
+        if self._scan_mode == "both" or self._scan_mode == "movies":
+            self.movies_grid.set_items([])
+        if self._scan_mode == "both" or self._scan_mode == "series":
+            self.series_grid.set_items([])
+            self._series_episodes = []
+
+        # Start scanning
+        if self._scan_mode == "both":
+            # We'll scan movies first, then series
+            self._scan_one(Path(movies_folder), "movies")
+        else:
+            self._scan_one(self._scan_target, self._scan_mode)
+
+    def _scan_one(self, folder: Path, mode: str) -> None:
+        kind = "movie" if mode == "movies" else "series"
+        self._scan_thread = MediaScanThread(self._media_manager, folder, kind=kind, parent=self)
+        self._scan_thread.progress.connect(self._on_scan_progress)
+        self._scan_thread.scan_completed.connect(
+            lambda m, s, e: self._on_scan_completed(m, s, e, mode)
+        )
+        self._scan_thread.start()
+
+    def _on_scan_progress(self, files_seen: int, movies_count: int, series_count: int) -> None:
+        total = movies_count + series_count
+        self.progress_bar.setMaximum(max(1, total))
+        self.progress_bar.setValue(total)
+        self.progress_bar.setFormat(f"Escaneando... {files_seen} archivos")
+        self.scan_label.setText(f"{movies_count} películas · {series_count} series")
+
+    def _on_scan_completed(
+        self,
+        movies: list[dict[str, Any]],
+        series: list[dict[str, Any]],
+        error: str | None,
+        mode: str,
+    ) -> None:
+        # Handle errors
+        if error:
+            self.progress_bar.setVisible(False)
+            self.progress_bar.setValue(0)
+            self.scan_label.setText("")
+            self.btn_scan.setEnabled(True)
+            self.btn_scan.setText("🔄 Escanear bibliotecas")
+            self._is_scanning = False
+            return
+
+        # Add items to appropriate grids based on scan mode.
+        # Series are shown grouped: one card per show.
+        if mode == "movies" or mode == "both":
+            self.movies_grid.add_items(movies)
+        if mode == "series" or mode == "both":
+            for item in series:
+                if item not in self._series_episodes:
+                    self._series_episodes.append(item)
+            self._refresh_series_grid()
+
+        # If scanning "both" (movies then series), start series scan after movies
+        if mode == "movies" and hasattr(self, "_series_folder"):
+            self._scan_one(self._series_folder, "series")
+            return
+
+        # Scan completed: reset UI state
+        self.progress_bar.setVisible(False)
+        self.progress_bar.setValue(0)
+        self.scan_label.setText("")
+        self.btn_scan.setEnabled(True)
+        self.btn_scan.setText("🔄 Escanear bibliotecas")
+        self._is_scanning = False
+
+    # ------------------------------------------------------------------
+    # Search
+    # ------------------------------------------------------------------
+    def _on_search_changed(self, term: str) -> None:
+        self.movies_grid.filter(term)
+        self.series_grid.filter(term)
+
+    # ------------------------------------------------------------------
+    # Series grouping
+    # ------------------------------------------------------------------
+    def _watched_paths(self, limit: int = 5000) -> set[str]:
+        try:
+            return {str(r.get("path") or "") for r in self._media_manager.get_history(limit=limit)}
+        except Exception:
+            return set()
+
+    def _refresh_series_grid(self) -> None:
+        """Rebuild the series grid: one card per show with episode counts."""
+        groups = build_series_groups(self._series_episodes)
+        for group in groups:
+            count = group.get("episode_count", 0)
+            seasons = group.get("season_count", 0)
+            group["subtitle"] = f"📺 {count} episodios · {seasons} temp."
+        self.series_grid.set_items(groups)
+
+    def _first_unwatched_episode(self, show: dict[str, Any]) -> dict[str, Any] | None:
+        watched = self._watched_paths()
+        seasons: dict[int, list[dict[str, Any]]] = show.get("seasons") or {}
+        for season in sorted(seasons):
+            for ep in seasons[season]:
+                if str(ep.get("path") or "") not in watched:
+                    return ep
+        for season in sorted(seasons):
+            if seasons[season]:
+                return seasons[season][0]
+        return None
+
+    # ------------------------------------------------------------------
+    # Playback handling
+    # ------------------------------------------------------------------
+    def _tmdb_client_or_none(self) -> tuple[Any | None, str]:
+        """Devuelve (cliente TMDB o None, api_key). No pregunta al usuario.
+
+        La ficha de detalle debe abrirse siempre con los datos locales
+        (temporadas/capítulos); la info de TMDB es opcional.
+        """
+        from core.tmdb_client import TMDBClient
+
+        media_config = self.config.get("media", {})
+        if not isinstance(media_config, dict):
+            media_config = {}
+        key = str(media_config.get("tmdb_api_key", "") or "").strip()
+        if not key:
+            return None, ""
+        try:
+            return TMDBClient(key), key
+        except Exception:
+            return None, key
+
+    def _on_card_clicked(self, item: dict[str, Any]) -> None:
+        if "seasons" in item:
+            self._open_series_dialog(item)
+            return
+
+        from ui.media_detail_dialog import MediaDetailDialog
+
+        tmdb, api_key = self._tmdb_client_or_none()
+
+        try:
+            dialog = MediaDetailDialog(
+                item=item,
+                tmdb_client=tmdb,
+                api_key=api_key,
+                parent=self,
+            )
+            dialog.play_requested.connect(self._on_card_double_clicked)
+            dialog.poster_redownload_requested.connect(self._on_redownload_poster)
+            dialog.exec()
+        except Exception as exc:
+            QMessageBox.critical(self, "Error", f"No se pudo abrir la ficha: {exc}")
+
+    def _open_series_dialog(self, show: dict[str, Any]) -> None:
+        from ui.series_dialog import SeriesDetailDialog
+
+        tmdb, _api_key = self._tmdb_client_or_none()
+
+        try:
+            dialog = SeriesDetailDialog(
+                show=show,
+                tmdb_client=tmdb,
+                watched_paths=self._watched_paths(),
+                parent=self,
+            )
+            dialog.play_requested.connect(self._on_card_double_clicked)
+            dialog.poster_redownload_requested.connect(self._on_redownload_poster)
+            self._active_series_dialog = dialog
+            dialog.exec()
+            self._active_series_dialog = None
+        except Exception as exc:
+            QMessageBox.critical(self, "Error", f"No se pudo abrir la ficha: {exc}")
+
+    def _on_card_double_clicked(self, item: dict[str, Any]) -> None:
+        if "seasons" in item:
+            episode = self._first_unwatched_episode(item)
+            if episode is None:
+                return
+            self._play_item(episode)
+            return
+        self._play_item(item)
+
+    def _on_redownload_poster(self, item: dict[str, Any]) -> None:
+        """Re-descarga el póster de un único elemento desde la ficha de detalle."""
+        from core.poster_downloader import PosterDownloader
+
+        api_key = self._get_api_key()
+        if not api_key:
+            return
+
+        if "seasons" in item:
+            result = PosterDownloader._download_show_poster(
+                str(item.get("show_key") or ""),
+                str(item.get("title") or ""),
+                api_key,
+            )
+            if result.get("error"):
+                QMessageBox.warning(self, "Re-descargar póster", str(result["error"]))
+                return
+            if result.get("downloaded"):
+                self._refresh_series_grid()
+                if self._active_series_dialog is not None:
+                    try:
+                        self._active_series_dialog.accept()
+                    except Exception:
+                        pass
+                    self._active_series_dialog = None
+                QMessageBox.information(self, "Re-descargar póster", "Póster actualizado correctamente.")
+            return
+
+        result = PosterDownloader._download_single_poster(item, api_key)
+        if result.get("error"):
+            QMessageBox.warning(self, "Re-descargar póster", str(result["error"]))
+            return
+        if result.get("downloaded"):
+            # Refrescar la tarjeta en la cuadrícula correspondiente
+            grid = self.movies_grid if item.get("kind") == "movie" else self.series_grid
+            items = list(grid._all_items)
+            for i, existing in enumerate(items):
+                if existing.get("id") == item.get("id"):
+                    items[i] = item
+                    break
+            grid.set_items(items)
+            QMessageBox.information(self, "Re-descargar póster", "Póster actualizado correctamente.")
+
+    def _on_play_requested(self, item: dict[str, Any]) -> None:
+        self._play_item(item)
+
+    def _play_item(self, item: dict[str, Any]) -> None:
+        path = item.get("path")
+        if not path:
+            return
+        file_path = Path(path)
+        if not file_path.is_file():
+            return
+
+        # Open with system default (xdg-open on Linux)
+        try:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(file_path)))
+        except Exception:
+            # Fallback to subprocess
+            subprocess.Popen(["xdg-open", str(file_path)], start_new_session=True)
+
+        # Record in history (episodes keep their SxxExx label as subtitle;
+        # item["title"] already holds the show name, official one if known).
+        self._media_manager.mark_watched(
+            path=str(file_path),
+            title=item.get("title", ""),
+            kind=item.get("kind", "movie"),
+            progress_ms=0,
+            duration_ms=None,
+            year=item.get("year"),
+            subtitle=item.get("episode_label") if item.get("kind") == "series" else None,
+        )
+
+        # Refresh history table and any open series dialog marks
+        self._load_history()
+        if self._active_series_dialog is not None:
+            try:
+                self._active_series_dialog.refresh_watched(self._watched_paths())
+            except Exception:
+                pass
+
+    # ------------------------------------------------------------------
+    # History
+    # ------------------------------------------------------------------
+    def _load_history(self) -> None:
+        media_config = self.config.get("media", {})
+        if not isinstance(media_config, dict):
+            media_config = {}
+        limit = int(media_config.get("history_limit", 200))
+        history = self._media_manager.get_history(limit=limit)
+        self.history_table.set_items(history)
+
+    def _clear_history(self) -> None:
+        removed = self._media_manager.clear_history()
+        if removed:
+            self._load_history()
+
+    # ------------------------------------------------------------------
+    # Poster downloads
+    # ------------------------------------------------------------------
+    def _get_api_key(self) -> str | None:
+        """Return the TMDB API key from config, or prompt via QInputDialog."""
+        media_config = self.config.get("media", {})
+        if not isinstance(media_config, dict):
+            media_config = {}
+        key = media_config.get("tmdb_api_key", "")
+        if key:
+            return str(key).strip()
+
+        text, ok = QInputDialog.getText(
+            self,
+            "API de TMDB",
+            "Introduce tu clave de API de TheMovieDB:",
+        )
+        if ok and text.strip():
+            self._save_media_config("tmdb_api_key", text.strip())
+            return text.strip()
+        return None
+
+    def _download_missing_posters(self) -> None:
+        """Start downloading missing posters from TMDB, with user selection."""
+        from ui.poster_dialog import PosterDownloadDialog
+
+        media_config = self.config.get("media", {})
+        if not isinstance(media_config, dict):
+            media_config = {}
+
+        api_key = self._get_api_key()
+        if not api_key:
+            return
+
+        # Determine scan target
+        movies_folder = media_config.get("movies_folder", "")
+        series_folder = media_config.get("series_folder", "")
+
+        if not movies_folder and not series_folder:
+            return
+
+        # Count current items in grids
+        movies_count = len(self.movies_grid._all_items)
+        series_count = len(self.series_grid._all_items)
+
+        dialog = PosterDownloadDialog(
+            self,
+            movies_count=movies_count,
+            series_count=series_count,
+        )
+        if not dialog.exec():
+            return
+
+        selections = dialog.selections()
+        if not selections["movies"] and not selections["series"]:
+            QMessageBox.warning(self, "Descarga de portadas", "Selecciona al menos una categoría (Películas o Series).")
+            return
+
+        folders = []
+        kinds = []
+        if selections["movies"] and movies_folder:
+            folders.append(Path(movies_folder))
+            kinds.append("movie")
+        if selections["series"] and series_folder:
+            folders.append(Path(series_folder))
+            kinds.append("series")
+
+        if not folders:
+            return
+
+        self.btn_posters.setEnabled(False)
+        self.btn_posters.setText("Descargando...")
+        self.progress_bar.setVisible(True)
+        self.progress_bar.setValue(0)
+        self.scan_label.setText("")
+
+        from core.config import MEDIA_POSTERS_DIR
+
+        poster_dir = Path(MEDIA_POSTERS_DIR)
+
+        # Only if user checked missing-only: we filter inside downloader already
+        # For force re-download, we still rely on downloader (which skips if local poster exists)
+        # But to force re-download, we should ignore local posters.
+        # We handle this by checking only_missing flag in progress logic.
+        only_missing = selections.get("only_missing", True)
+
+        self._poster_thread = PosterDownloaderThread(
+            self._media_manager,
+            folders,
+            api_key=api_key,
+            poster_dir=poster_dir,
+            timeout=15.0,
+            kinds=kinds,
+        )
+        self._poster_thread.progress.connect(self._on_poster_progress)
+        self._poster_thread.completed.connect(self._on_poster_completed)
+        self._poster_thread.start()
+
+    def _on_poster_progress(self, current: int, total: int, title: str) -> None:
+        self.progress_bar.setMaximum(max(1, total))
+        self.progress_bar.setValue(current)
+        self.progress_bar.setFormat(f"{current} de {total}")
+        self.progress_label.setText(f"Descargando: {title[:60]}{'…' if len(title) > 60 else ''}")
+        self.progress_label.setToolTip(title)
+
+    def _on_poster_completed(self, payload: object) -> None:
+        self.progress_bar.setVisible(False)
+        self.progress_bar.setValue(0)
+        self.progress_label.setText("")
+        self.btn_posters.setEnabled(True)
+        self.btn_posters.setText("🖼️ Descargar portadas")
+
+        if isinstance(payload, dict):
+            movies = payload.get("movies") or []
+            series = payload.get("series") or []
+            downloaded_paths = payload.get("downloaded") or []
+            already_had = payload.get("already_had") or []
+            errors = payload.get("errors") or []
+            error = payload.get("error")
+        else:
+            downloaded_paths, error = [], str(payload) if payload else None
+            already_had = []
+            errors = []
+            movies = []
+            series = []
+
+        if error:
+            QMessageBox.warning(self, "Descarga de portadas", str(error))
+            return
+
+        # Contamos tipos de error para mostrar mensaje más útil
+        movies_count = len(movies)
+        series_count = len(series)
+        shows = build_series_groups(series)
+        total_videos = movies_count + series_count
+        downloaded_count = len(downloaded_paths)
+        already_count = len(already_had)
+        errors_count = len(errors)
+        total_items = len(already_had) + downloaded_count + errors_count
+
+        summary_parts = [
+            f"Total de vídeos: {total_items}",
+            f"Películas: {movies_count}",
+            f"Episodios: {series_count} ({len(shows)} series)",
+            f"Portadas descargadas: {downloaded_count}",
+            f"Ya tenían portada: {already_count}",
+        ]
+        if errors_count:
+            summary_parts.append(f"Errores: {errors_count}")
+
+        # Reload items with updated posters (series grouped per show)
+        self.movies_grid.set_items(movies)
+        self._series_episodes = series
+        self._refresh_series_grid()
+
+        if downloaded_count > 0:
+            QMessageBox.information(
+                self,
+                "Descarga de portadas completada",
+                "\n".join(summary_parts),
+            )
+        elif already_count > 0 and not errors_count:
+            QMessageBox.information(
+                self,
+                "Descarga de portadas completada",
+                "\n".join(summary_parts),
+            )
+        elif errors_count and not downloaded_count and not already_count:
+            QMessageBox.warning(
+                self,
+                "Descarga de portadas",
+                "\n".join(summary_parts),
+            )
+        else:
+            QMessageBox.information(
+                self,
+                "Descarga de portadas completada",
+                "\n".join(summary_parts),
+            )
+
+    # ------------------------------------------------------------------
+    # Cleanup
+    # ------------------------------------------------------------------
+    def cleanup(self) -> None:
+        if self._scan_thread and self._scan_thread.isRunning():
+            self._scan_thread.quit()
+            self._scan_thread.wait(2000)
+        if self._poster_thread and self._poster_thread.isRunning():
+            self._poster_thread.quit()
+            self._poster_thread.wait(3000)

@@ -1,0 +1,1794 @@
+"""Media library scanner and watch history for the Ocio tab.
+
+The module walks a user-configured folder looking for common video files,
+extracts a clean title, resolves a local poster when available and keeps
+a small JSON history of the items that have been played together with
+the playback progress in milliseconds.
+
+Progress reporting is supported via signals so the UI can show incremental
+results without freezing or leaving the "Scanning..." button stuck.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import fcntl
+import hashlib
+import json
+import os
+import re
+import tempfile
+import threading
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from PySide6.QtCore import QThread, Signal
+
+from core.config import MEDIA_HISTORY_FILE, MEDIA_POSTERS_DIR, MEDIA_TMDB_CACHE_FILE
+
+VIDEO_EXTENSIONS = {".mp4", ".mkv", ".avi", ".webm"}
+POSTER_NAMES = {"poster.jpg", "poster.jpeg", "poster.png", "folder.jpg", "folder.jpeg", "cover.jpg", "cover.png"}
+EPISODE_PATTERN = re.compile(r"[\[(]?s(\d+)[e \-_](\d+)[\])]?", re.IGNORECASE)
+HISTORY_VERSION = 1
+ID_LENGTH = 16
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+# ------------------------------------------------------------------
+# Filename -> clean title parsing (Fase 1)
+#
+# Release filenames look like:
+#   "BraveHeart.(1995).(Spanish.English.Subs).nHD.1080p.x264-AC3.by.X.mkv"
+#   "Terminator 3 La Rebelion de las Maquinas [BDremux 1080p][DTS-HD ...]/"
+# The clean title is almost always the LEFTMOST part; everything after
+# the first quality/codec/audio/language/year/release marker is garbage.
+# Strategy: strip bracket groups that carry metadata, cut the string at
+# the first "hard boundary" marker, then drop leftover soft-noise words.
+# ------------------------------------------------------------------
+
+# Stems that carry no title information: fall back to the parent folder.
+_GENERIC_STEMS = frozenset(
+    {
+        "cd1", "cd2", "cd3", "cd4", "dvd1", "dvd2", "disc1", "disc2",
+        "disk1", "disk2", "part1", "part2", "parte1", "parte2",
+        "video_ts", "video ts", "sample", "trailer", "trailers",
+        "extras", "feature", "featurette", "movie", "film", "pelicula",
+        "película", "video", "play",
+    }
+)
+_GENERIC_STEM_RE = re.compile(r"^(?:cd|dvd|disc|disk|part(?:e)?|episodio|capitulo|capítulo)\s*\d+$", re.IGNORECASE)
+
+# Domains / URLs left in release names.
+#
+# NOTE: short 2-letter TLDs (.es/.se/.de/.la/...) are deliberately NOT matched
+# on bare "word.tld" (no www prefix): dotted Spanish titles like
+# "El.peque.se.va.de.marcha" would otherwise lose "peque.se" / "va.de".
+_SITE_WORDS = (
+    r"newpct\d*|pctnew|pctmix\d*|pctfenix|pctestrenos|elitetorrent|taquilladivx|"
+    r"lokotorrents|torrentmas|torrentlocura|tumejortorrent|divxatope|hispashare|"
+    r"atomixhq?|nucleohd|maxitorrent|descargas\d*|emulesonic|todotorrente|"
+    r"divxtotal|portorrent|pelisinfantiles|wolfma+x\d*k|dontorrent|mejortorrent|"
+    r"grantorrent|pctseries|pctv|elitefreak|newpct1|pctnew\d*"
+)
+_DOMAIN_RE = re.compile(
+    r"(?:https?://)?(?:www\d?\.)[\w\-]+(?:\.[\w\-]+)*\.[a-z]{2,}(?:/[\w\-.~]*)?"
+    rf"|\b[\w\-]*?(?:{_SITE_WORDS})[\w\-]*\.[a-z]{{2,}}(?:/[\w\-.~]*)?"
+    r"|\b[\w\-]{3,}\.(?:com|net|org|info|biz)(?:/[\w\-.~]*)?",
+    re.IGNORECASE,
+)
+# Typo variant "www.lokotorrents,com" (comma instead of dot).
+_COMMA_TLD_RE = re.compile(r",(?=(?:com|net|org|es|tv|nl|info|biz)\b)", re.IGNORECASE)
+
+# A 4-digit year candidate (further validated to 1900-2100).
+_YEAR_RE = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
+
+# "Hard boundary" markers: once one appears, the title is over.
+# Order matters only for readability; the leftmost match in the string wins.
+_CUT_PATTERNS = (
+    # Year (handled positionally too, but it is also a hard cut)
+    r"(?<!\d)(?:19|20)\d{2}(?!\d)",
+    # Resolutions / quality
+    r"\b\d{3,4}\s?(?:p|px|i)\b", r"\bm\s?\d{3,4}\s?p?\b", r"\bbd\s?\d{2,4}\b",
+    r"\b(?:2160|1080|720|576|480)\b",
+    r"\b(?:4k|8k|uhd|full-?hd|fhd|qhd|micro-?hd|mhd|nhd|micro\s?\d*k)\b",
+    # Source / method
+    r"\b(?:bluray|blu[\s\-]?ray|brrip|bdrip|bdremux|remux|hdtv|hd[\s\-]?rip|dvd[\s\-]?rip|dvd[\s\-]?scr|screener|"
+    r"web[\s\-]?dl|web[\s\-]?rip|hdcam|cam[\s\-]?rip|telesync|telecine|vhsrip|tvrip|r5|tdt(?:-?rip)?)\b",
+    r"\bdvd\b",
+    # Codecs / video props
+    r"\b(?:x264|x265|h264|h265|hevc|avc|av1|vp9|xvid|divx|mpeg2?|wmv9?)\b",
+    r"\b\d+\s?bits?\b", r"\b10b\b", r"\b8b\b",
+    r"\bhdr(?:10)?\b", r"\bdolby(?:vision)?\b", r"\bvisionplus\b", r"\batmos\b",
+    # Audio
+    r"\b(?:ac-?3|eac-?3|dts(?:-?hd)?|true-?hd|ddp|dd|aac|flac|lpcm|opus|mp3)\b",
+    r"\b[257]\.[01]\b", r"\b2\.0\b",
+    # Languages / subs (whole words; bare "es"/"en" are NOT cut: "En que...",
+    # "Esto es..." are real title words)
+    r"\b(?:castellano|español|espanol|spanish|english|ingl[eé]s|latino|latina|"
+    r"french|franc[eé]s|german|alem[aá]n|italian|italiano|portugu[eé]s|polish|polaco|"
+    r"subs?|subbed|dubbed|vose?|vo|cc)\b",
+    r"\b(?:esp|spa|eng|fre|ger|ita)(?![a-záéíóúñ])",
+    r"\b[a-z]{2}\s?[-+]\s?[a-z]{2}\b",  # ES-EN, ES+EN ...
+    # Editions
+    r"\b(?:extendida|extended|ext|unrated|remasterizada|remastered|remaster|"
+    r"director'?s?(?:\s+cut)?|theatrical|uncut|uncensored|proper|repack|rerip|rerelease|"
+    r"limited|dual|multi(?:-?audio)?|version|vers[ií]on)\b",
+    # Release groups / sites
+    r"(?:^|[\s._\-])by[\s._\-]",
+    r"\bwww\d?\b",
+    r"\.(?:com|net|org|es|tv|nl|io|cc|info|biz|online|site|live|fun)\b",
+    r"\b(?:newpct\d*|pctnew|pctfenix|pctmix|elitetorrent|taquilladivx|lokotorrents|"
+    r"torrentmas|torrentazos|hispashare|atomixhq?|nucleohd|maxitorrent|descargas\d*|emulesonic|"
+    r"todotorrente|divxtotal|wolfma+x\d*k|visionplus|dontorrent|mejortorrent|grantorrent|"
+    r"toni\d*|yts|yify|rarbg|rartv|ettv|sbt|tdx|mnt|faidhd|ctrlhd|haguchi|mck|lagartish|xula|jonkar|"
+    r"nocturniap2p|hispashare|ac3d|dxd|chd|framestor|atmos|dtsma)\b",
+)
+_CUT_RE = re.compile("|".join(f"(?:{p})" for p in _CUT_PATTERNS), re.IGNORECASE)
+
+# Genres sometimes shipped as "[Drama]" style tags.
+_GENRE_WORDS = frozenset(
+    {
+        "drama", "comedia", "comedy", "accion", "acción", "action", "thriller",
+        "terror", "horror", "romance", "aventura", "adventure", "scifi",
+        "ciencia", "ficcion", "ficción", "crimen", "crime", "misterio", "mystery",
+        "documental", "documentary", "fantasia", "fantasía", "fantasy",
+        "animacion", "animación", "animation", "animada", "musical", "belica",
+        "belica", "guerra", "war", "western", "oeste", "infantil", "familiar",
+        "family", "suspense", "intriga",
+    }
+)
+
+# Leftover single words that may survive the cut (e.g. "Ejecutivo Agresivo Dvdrip"
+# is already cut, but "Peli XYZ Rip" without dashes still leaves "Rip").
+_SOFT_NOISE = frozenset(
+    {
+        "rip", "hd", "sd", "uhd", "fhd", "qhd", "cam", "ts", "tc", "r5",
+        "proper", "repack", "rerip", "limited", "dual", "multi",
+        "sub", "subs", "subbed", "dubbed", "vose", "vo", "cc",
+        "castellano", "espanol", "español", "spanish", "english",
+        "latino", "latina", "extendida", "extended", "ext",
+        "dvb", "tdt",
+        "unrated", "remasterizada", "remastered", "remaster",
+        "version", "versión", "ver", "cut", "directors", "directores",
+        "ac3", "dts", "aac", "eac3", "truehd", "flac", "mp3",
+        "x264", "x265", "h264", "h265", "hevc", "xvid", "divx",
+        "bluray", "blu", "ray", "bdrip", "brrip", "remux",
+        "webdl", "webrip", "hdtv", "hdrip", "dvdrip", "dvd",
+        "yts", "yify", "rarbg", "sbt", "tdx", "mnt",
+        "www", "com", "net", "org", "esp", "spa", "eng",
+        "completa", "completo", "completos", "completas", "complete",
+        "pack", "serie", "series",
+    }
+)
+
+# Minor Spanish/English words kept lowercase by the title-caser.
+_MINOR_WORDS = frozenset(
+    {
+        "y", "e", "o", "u", "ni", "que", "de", "del", "el", "la", "los",
+        "las", "un", "una", "unos", "unas", "en", "a", "al", "con",
+        "por", "para", "sin", "sobre", "tras", "su", "sus", "se",
+        "of", "the", "and", "to",
+    }
+)
+
+_GROUP_RE = re.compile(r"\[([^\[\]]*)\]|\(([^()]*)\)")
+
+
+def _group_is_metadata(text: str, rest_exists: bool) -> bool:
+    """Decide whether a ``[...]`` / ``(...)`` group is metadata to drop."""
+    t = text.strip()
+    if not t:
+        return True
+    if _YEAR_RE.search(t):
+        return True
+    if _DOMAIN_RE.search(t):
+        return True
+    low = t.lower()
+    # Any known marker word inside -> metadata
+    if _CUT_RE.search(t):
+        return True
+    words = [w for w in re.split(r"[\s._\-/+,;|]+", low) if w]
+    if words and all(w in _GENRE_WORDS or w in _SOFT_NOISE for w in words):
+        return True
+    # Cast / alternative titles ("Geena Davis", "Forever.Young",
+    # "Chicos monsters", "Desafio Total"): 2-3 words starting with a
+    # capital, rest lowercase or capitalized -> drop.
+    # Bare numbers are Cap codes, upload counters or years ("[101]").
+    if re.fullmatch(r"\d{1,4}", t):
+        return True
+    flat = re.sub(r"[\s._\-/]+", " ", t).strip()
+    flat_words = [w for w in flat.split() if w]
+    if (
+        2 <= len(flat_words) <= 3
+        and re.fullmatch(r"[A-ZÁÉÍÓÚÑ][a-záéíóúñü]*", flat_words[0])
+        and all(re.fullmatch(r"[a-záéíóúñü]+|[A-ZÁÉÍÓÚÑ][a-záéíóúñü]+", w) for w in flat_words[1:])
+    ):
+        return True
+    # Single Title-case word next to real content is an uploader/release tag
+    # ("[Ash]", "[Torrente]"); all-caps singletons like "[REC]" are kept.
+    if (
+        rest_exists
+        and len(flat_words) == 1
+        and re.fullmatch(r"[A-ZÁÉÍÓÚÑ][a-záéíóúñü]{2,}", flat_words[0])
+    ):
+        return True
+    # Single lowercase token with trailing digits is an uploader tag
+    # ("[toni32]", "[pctmix1]"). Title-styled leet ("Se7en", "TAK3N")
+    # does not match: it neither ends with digits nor is all-lowercase.
+    if (
+        rest_exists
+        and len(words) == 1
+        and re.fullmatch(r"[a-z]{3,}\d{1,4}", words[0])
+    ):
+        return True
+    # Long parentheticals are alternative titles / tag lists -> drop
+    if len(words) > 3:
+        return True
+    # ALL-CAPS group next to real content is a release group ("[MEGATRON]")
+    stripped = re.sub(r"[\s._\-+]+", "", t)
+    if rest_exists and stripped.isupper() and len(stripped) > 4 and re.fullmatch(r"[A-Z0-9]+", stripped):
+        return True
+    # Language pairs like ES-EN / ES+EN
+    if re.fullmatch(r"[a-zA-Z]{2}\s?[-+]\s?[a-zA-Z]{2}", t):
+        return True
+    return False
+
+
+def _strip_metadata_groups(name: str) -> str:
+    """Remove ``[...]`` / ``(...)`` groups that look like release metadata."""
+    # Decide removals on the original string first (rest_exists check),
+    # then remove them; repeat once for groups left unbalanced ("...Rip][...").
+    for _ in range(2):
+        matches = list(_GROUP_RE.finditer(name))
+        if not matches:
+            break
+        removable = []
+        for m in matches:
+            inner = m.group(1) if m.group(1) is not None else m.group(2)
+            outside = (name[: m.start()] + name[m.end():]).strip(" ._-")
+            if _group_is_metadata(inner, bool(outside)):
+                removable.append((m.start(), m.end()))
+        if not removable:
+            break
+        parts: list[str] = []
+        last = 0
+        for start, end in removable:
+            parts.append(name[last:start])
+            last = end
+        parts.append(name[last:])
+        name = " ".join(parts)
+    return name
+
+
+# Markers that may appear glued to normal words ("ConAirM1080",
+# "4Kwebrip2160", "ExtendidaBD1080", "Terminator 2 4Krip2160"):
+# split them off before looking for the cut point. Short ambiguous words
+# (rip, aac, sub, esp...) are deliberately excluded ("Ripley", "Isaac",
+# "Crespo" must survive).
+_GLUED_MARKER_RE = re.compile(
+    r"(?<=[A-Za-záéíóúñü])"
+    r"(4k|8k|uhd|2160p?|1080p?|720p?|576p?|480p?|m\d{3,4}p?|bd\d{2,4}|"
+    r"bluray|brrip|bdrip|bdremux|remux|web-?dl|web-?rip|hdtv|hdrip|dvdrip|"
+    r"dvdscr|microhd?|mhd|nhd|x264|x265|h264|h265|hevc|vp9|xvid|divx|"
+    r"hdr10?|atmos|truehd|eac3|ac3|dts-?hd?|flac|mp3|screener|hdcam|"
+    r"camrip|telesync|telecine)",
+    re.IGNORECASE,
+)
+_GLUED_AFTER_UHD_RE = re.compile(r"(?i)\b(4k|8k|uhd)(?=[a-z0-9])")
+_GLUED_DIGITS_RE = re.compile(r"(?<=[A-Za-záéíóúñü])(\d{3,4}p?)(?![0-9])")
+
+# First parts that are not separate words ("MacGyver", "BluRay" stay glued).
+# Note: 2-letter particles (De, Di, Mc, O...) can never match _CAMEL_RE.
+_CAMEL_KEEP = frozenset({"mac", "blu"})
+_CAMEL_RE = re.compile(
+    r"([A-ZÁÉÍÓÚÑ][a-záéíóúñü]{2,})([A-ZÁÉÍÓÚÑ][a-záéíóúñü]{2,})"
+)
+
+
+def _split_glued_words(name: str) -> str:
+    """Split glued words ("ConAir" -> "Con Air", "pasaMary" -> "pasa Mary").
+
+    Keeps "MacGyver"/"McClane" glued: the lowercase run before the capital
+    is too short to be a standalone word there.
+    """
+
+    def _fix(match: re.Match) -> str:
+        first, second = match.group(1), match.group(2)
+        if first.lower() in _CAMEL_KEEP:
+            return match.group(0)
+        return f"{first} {second}"
+
+    name = _CAMEL_RE.sub(_fix, name)
+    # lowercase run (3+) + Capitalized word ("pasaMary", "algoPasa").
+    name = re.sub(
+        r"([a-záéíóúñü]{3,})([A-ZÁÉÍÓÚÑ][a-záéíóúñü]{2})",
+        r"\1 \2",
+        name,
+    )
+    # The X-Men franchise, glued or not ("XMenDías..." -> "X Men Días...").
+    # The negative lookarounds keep "XMenudo"-style words glued.
+    name = re.sub(
+        r"(?<![A-Za-záéíóúñü])X[Mm]en(?![a-záéíóúñü])",
+        "X Men",
+        name,
+    )
+    return name
+
+
+# Vocabulary for splitting fully-glued lowercase titles
+# ("Yoyomismoyirene" -> "Yo yo mismo y Irene"). Deliberately WITHOUT words
+# like "super"/"detective" so franchise singletons ("Superdetective") stay
+# glued, and without short ambiguous fragments.
+_GLUED_VOCAB = frozenset(
+    {
+        # Articles, prepositions, conjunctions
+        "el", "la", "los", "las", "un", "una", "unos", "unas", "lo", "al",
+        "del", "a", "ante", "bajo", "con", "contra", "de", "desde", "en",
+        "entre", "hacia", "hasta", "para", "por", "segun", "sin", "sobre",
+        "tras", "durante", "mediante", "via", "y", "e", "o", "u", "ni",
+        "pero", "aunque", "porque", "pues", "como", "que", "si",
+        # Pronouns, possessives, demonstratives
+        "yo", "tu", "el", "ella", "ello", "nosotros", "vosotros", "ellos",
+        "ellas", "me", "te", "se", "nos", "os", "les", "le", "mi", "mis",
+        "tus", "su", "sus", "nuestro", "nuestra", "vuestro", "este", "esta",
+        "estos", "estas", "ese", "esa", "esos", "esas", "aquel", "aquella",
+        "esto", "eso", "aquello", "quien", "quienes", "cual", "cuales",
+        "cuanto", "cuantos", "donde", "cuando",
+        # Common verb forms
+        "soy", "eres", "somos", "son", "era", "eran", "ser",
+        "estoy", "estas", "esta", "estamos", "estan", "estar",
+        "tengo", "tienes", "tiene", "tenemos", "tienen", "tener",
+        "hay", "hago", "haces", "hace", "hacemos", "hacen", "hacer",
+        "digo", "dices", "dice", "dicen", "decir",
+        "voy", "vas", "vamos", "van",
+        "veo", "ves", "vemos", "ven", "ver",
+        "doy", "das", "damos", "dan", "dar",
+        "sabe", "sabes", "saben", "saber",
+        "quiero", "quieres", "quiere", "quieren", "querer",
+        "puedo", "puedes", "puede", "pueden", "poder",
+        "pongo", "pone", "ponen", "poner",
+        "creo", "cree", "creen", "creer",
+        "parece", "parecen", "sigue", "siguen", "seguir",
+        "queda", "quedan", "quedar",
+        "llama", "llaman", "llamo", "vive", "viven", "vivir",
+        "muere", "mueren", "morir", "muerto", "muerta", "muertos",
+        "mata", "matan", "matar", "corre", "corren", "correr",
+        # People
+        "hombre", "hombres", "mujer", "mujeres", "nino", "nina", "ninos",
+        "ninas", "chico", "chica", "chicos", "chicas", "bebe",
+        "padre", "madre", "padres", "hijo", "hija", "hijos", "hijas",
+        "hermano", "hermana", "hermanos", "familia", "amigo", "amiga",
+        "amigos", "amigas", "rey", "reina", "principe", "princesa",
+        "senor", "senora", "doctor", "doctora", "capitan", "agente",
+        "soldado", "guerrero", "heroe", "villano", "monstruo", "fantasma",
+        "vampiro", "zombi", "robot", "amante",
+        # World / things
+        "vida", "muerte", "amor", "odio", "guerra", "paz", "noche",
+        "dia", "dias", "manana", "tarde", "tiempo", "hora", "momento",
+        "mundo", "tierra", "pais", "ciudad", "pueblo", "calle", "casa",
+        "hogar", "puerta", "coche", "tren", "avion", "barco", "isla",
+        "mar", "playa", "montana", "rio", "lago", "bosque", "desierto",
+        "torre", "torres", "llama", "llamas", "papel", "anillo", "anillos",
+        "galaxia", "mago", "magos",
+        "cielo", "infierno", "sol", "luna", "estrella", "estrellas",
+        "fuego", "agua", "aire", "sangre", "corazon", "alma", "cuerpo",
+        "mente", "sueno", "suenos", "pesadilla", "sombra", "sombras",
+        "luz", "oscuridad", "secreto", "secretos", "mentira", "verdad",
+        "misterio", "historia", "historias", "leyenda", "aventura",
+        "viaje", "camino", "destino", "futuro", "pasado", "presente",
+        "origen", "origenes", "final", "finales", "principio", "regreso",
+        "retorno", "venganza", "justicia", "honor", "gloria", "victoria",
+        "batalla", "lucha", "juego", "juegos", "juguete", "fiesta",
+        "boda", "navidad", "verano", "invierno", "primavera", "otono",
+        "semana", "fin", "nombre", "nombres", "cosa", "cosas",
+        # Adjectives
+        "gran", "grande", "grandes", "pequeno", "pequena", "pequenos",
+        "nuevo", "nueva", "nuevos", "nuevas", "viejo", "vieja", "viejos",
+        "joven", "jovenes", "bueno", "buena", "buenos", "malo", "mala",
+        "malos", "mejor", "mejores", "peor", "primero", "primera",
+        "primer", "ultimo", "ultima", "ultimos", "unico", "unica",
+        "solo", "sola", "solos", "mismo", "misma", "mismos", "mismas",
+        "otro", "otra", "otros", "otras", "todo", "toda", "todos",
+        "todas", "mucho", "mucha", "muchos", "poco", "poca", "cada",
+        "tanto", "tanta", "tal", "rojo", "roja", "negro", "negra",
+        "blanco", "blanca", "verde", "azul", "dorado", "dorada",
+        "oscuro", "oscura", "eterno", "eterna", "infinito", "infinita",
+        "imposible", "increible", "invisible", "invencible",
+        "perdido", "perdida", "perdidos", "perdidas", "salvaje",
+        "dulce", "feliz", "felices", "triste", "tristes", "loco", "loca",
+        "rico", "rica", "pobre", "pobres", "vivo", "viva", "vivos",
+        "falso", "falsa", "verdadero", "verdadera", "proximo", "proxima",
+        # Adverbs
+        "muy", "mas", "menos", "tan", "siempre", "nunca", "jamas",
+        "hoy", "ayer", "aqui", "alli", "ahi", "asi", "bien", "mal",
+        "casi", "ademas", "tambien", "tampoco", "encima", "debajo",
+        "dentro", "fuera", "lejos", "cerca", "arriba", "abajo",
+        "juntos", "juntas",
+        # Release-shaped words
+        "saga", "trilogia", "parte", "partes", "episodio", "capitulo",
+        "temporada", "version", "pelicula", "peliculas", "cine",
+        "estreno", "estrenos", "secuela", "precuela", "continuacion",
+        # Numbers (words and roman numerals)
+        "uno", "dos", "tres", "cuatro", "cinco", "seis", "siete",
+        "ocho", "nueve", "diez", "once", "doce", "trece", "catorce",
+        "quince", "cien", "ciento", "mil", "millon",
+        "ii", "iii", "iv", "vi", "vii", "viii", "ix", "xi", "xii",
+        # Frequent English title words (releases mix languages)
+        "the", "of", "and", "to", "for", "vs", "man", "men", "woman",
+        "women", "boy", "boys", "girl", "girls", "child", "kids",
+        "night", "nights", "day", "days", "dead", "death", "love",
+        "life", "lives", "world", "worlds", "war", "wars", "home",
+        "house", "story", "stories", "time", "end", "final", "lost",
+        "last", "first", "full", "star", "stars", "red", "black",
+        "white", "dark", "darkness", "new", "old", "young", "good",
+        "bad", "big", "little", "great", "american", "secret",
+        "secrets", "shadow", "shadows", "ghost", "ghosts", "vampire",
+        "zombie", "zombies", "robot", "robots", "alien", "aliens",
+        "monster", "monsters", "hero", "heroes", "soldier", "king",
+        "queen", "doctor", "captain", "agent", "agents", "murder",
+        "killer", "killers", "hate", "fire", "water", "blood",
+        "heart", "soul", "dream", "dreams", "legend", "legends",
+        "adventure", "journey", "future", "past", "return", "revenge",
+        "justice", "honor", "glory", "game", "games", "wedding",
+        "christmas", "summer", "winter", "name", "city", "street",
+        "car", "island", "sea", "mountain", "sky", "sun", "moon",
+    }
+)
+# One-letter words allowed inside glued segmentation.
+_GLUED_SINGLES = frozenset({"a", "o", "u", "x", "y"})
+# Accent folding (1:1 so slicing indices are preserved).
+_ACCENT_MAP = str.maketrans(
+    "áéíóúüñÁÉÍÓÚÜÑ",
+    "aeiouunAEIOUUN",
+)
+_GLUED_MIN_LEN = 10
+_GLUED_MAX_UNKNOWN_RATIO = 0.4
+_GLUED_MIN_PIECES = 3
+
+
+def _load_spanish_wordset() -> frozenset[str]:
+    """Load system hunspell Spanish stems as an already-a-word oracle.
+
+    Used to avoid splitting genuine single words ("eternamente",
+    "medianoche") when segmenting glued runs. Missing dictionary ->
+    empty set (segmentation falls back to its structural guards).
+    """
+    for candidate in (
+        "/usr/share/hunspell/es_ES.dic",
+        "/usr/share/hunspell/es_MX.dic",
+        "/usr/share/myspell/es_ES.dic",
+    ):
+        try:
+            words: set[str] = set()
+            with open(candidate, encoding="utf-8", errors="ignore") as handle:
+                for lineno, line in enumerate(handle):
+                    if lineno == 0 and line.strip().isdigit():
+                        continue  # hunspell entry count header
+                    stem = line.split("/", 1)[0].strip().lower()
+                    if stem:
+                        words.add(stem)
+            if words:
+                return frozenset(words)
+        except OSError:
+            continue
+    return frozenset()
+
+
+_SPANISH_WORDS = _load_spanish_wordset()
+# Two-letter words after which an unknown residue is still plausible
+# ("la casa de Papel"); other len-2 + unknown adjacencies ("ir Ene")
+# mean the segmentation went wrong.
+_GLUED_SAFE_BEFORE_UNKNOWN = frozenset({"de", "la", "el", "los", "las", "del", "al", "en"})
+
+
+def _segment_glued(token: str) -> list[str] | None:
+    """Split a fully-glued word run using the vocabulary ("Yoyomismoyirene"
+    -> ["Yo", "yo", "mismo", "y", "Irene"]).
+
+    Returns None when the token does not look segmentable: fewer than two
+    known words, a known word shorter than 3 letters missing, too much
+    unknown residue, or a tiny (<3 chars) unknown fragment.
+    """
+    if not token or len(token) < _GLUED_MIN_LEN or not token.isalpha():
+        return None
+    folded = token.translate(_ACCENT_MAP).lower()
+    # Already a genuine word ("eternamente", "medianoche", "convivencias")
+    # -> keep glued. hunspell only stores base forms, so also try the
+    # singular when the token ends in a plural suffix.
+    candidates = [folded]
+    if folded.endswith("es") and len(folded) > 4:
+        candidates.append(folded[:-2])
+    if folded.endswith("s") and len(folded) > 3:
+        candidates.append(folded[:-1])
+    if any(c in _SPANISH_WORDS or c in _GLUED_VOCAB for c in candidates):
+        return None
+    n = len(folded)
+    pieces: list[tuple[int, int, bool]] = []
+    i = 0
+    while i < n:
+        match: tuple[int, int, bool] | None = None
+        for j in range(min(n, i + 20), i, -1):
+            word = folded[i:j]
+            if word in _GLUED_VOCAB and (len(word) > 1 or word in _GLUED_SINGLES):
+                match = (i, j, True)
+                break
+        if match is None:
+            # Unknown residue (likely a proper noun): extend until a known
+            # word of 3+ letters starts (or the end). Short matches like
+            # the "en" inside "irene" must NOT cut the residue.
+            j = i + 1
+            while j < n:
+                starts_known = False
+                for k in range(min(n, j + 20), j, -1):
+                    word = folded[j:k]
+                    if len(word) >= 3 and word in _GLUED_VOCAB:
+                        starts_known = True
+                        break
+                if starts_known:
+                    break
+                j += 1
+            match = (i, j, False)
+        pieces.append(match)
+        i = match[1]
+
+    known = [p for p in pieces if p[2]]
+    unknown = [p for p in pieces if not p[2]]
+    if len(pieces) < _GLUED_MIN_PIECES:
+        return None
+    if len(known) < 2:
+        return None
+    if not any(e - s >= 3 for s, e, _k in known):
+        return None
+    unknown_chars = sum(e - s for s, e, _k in unknown)
+    if unknown and unknown_chars / n > _GLUED_MAX_UNKNOWN_RATIO:
+        return None
+    if any(e - s < 3 for s, e, _k in unknown):
+        return None
+    # An unknown chunk after a short word other than a safe connector
+    # ("ir Ene") means a fragment was wrongly promoted to word.
+    for pos, (start, _end, _k) in enumerate(pieces):
+        if pos == 0 or pieces[pos][2]:
+            continue
+        prev_start, prev_end, _prev_k = pieces[pos - 1]
+        prev_word = folded[prev_start:prev_end]
+        if prev_end - prev_start == 2 and prev_word not in _GLUED_SAFE_BEFORE_UNKNOWN:
+            return None
+
+    words: list[str] = []
+    for idx, (start, end, is_known) in enumerate(pieces):
+        chunk = token[start:end]
+        if is_known:
+            words.append(chunk.lower())
+        else:
+            # Likely a proper noun ("Irene"): capitalize it.
+            words.append(chunk[:1].upper() + chunk[1:].lower())
+    words[0] = words[0][:1].upper() + words[0][1:]
+    return words
+
+
+def _is_generic_stem(stem: str) -> bool:
+    stripped = stem.strip()
+    low = stripped.lower()
+    if not low or len(stripped) <= 1 or low in _GENERIC_STEMS:
+        return True
+    return bool(_GENERIC_STEM_RE.match(low))
+
+
+def _resolve_source_name(path: Path) -> str:
+    """Return the most meaningful name for a video: file stem, or a parent
+    folder when the file stem is generic (CD1, VIDEO_TS, ...)."""
+    stem = path.stem.strip()
+    if not _is_generic_stem(stem):
+        return stem
+    for parent in path.parents:
+        candidate = parent.name.strip()
+        if candidate and not _is_generic_stem(candidate):
+            return candidate
+    return stem
+
+
+def _smart_titlecase(text: str) -> str:
+    """Produce natural Spanish display casing.
+
+    - ALL-UPPER / all-lower text -> sentence case ("MEMORIA LETAL" ->
+      "Memoria letal"), preserving short acronyms ("REC").
+    - Sentence-case text ("El peque se va de marcha") -> untouched.
+    - Other mixed text -> only repair a lowercase word that follows a
+      capitalized one ("Tu a Londres..." keeps "yo"; proper nouns after
+      names get fixed). Remaining proper-noun casing ("Steve jobs") is
+      left for the TMDB canonical title to correct.
+    """
+    if not text:
+        return text
+    words = text.split()
+    if not words:
+        return text
+
+    if text != text.lower() and text != text.upper():
+        rest_lower = all(w == w.lower() for w in words[1:])
+        if rest_lower:
+            # Sentence case already ("Steve jobs", "El peque se va...").
+            return text
+        fixed = []
+        for i, word in enumerate(words):
+            if (
+                word.islower()
+                and len(word) > 2
+                and word not in _MINOR_WORDS
+                and i > 0
+                and words[i - 1][:1].isupper()
+            ):
+                fixed.append(word[:1].upper() + word[1:])
+            else:
+                fixed.append(word)
+        return " ".join(fixed)
+    # ALL-UPPER or all-lower text -> sentence case, preserving short
+    # acronyms ("REC", "III", "4K") and lone letters ("X men" -> "X Men").
+    out: list[str] = []
+    first_done = False
+    for word in words:
+        bare = word.strip("[]()")
+        if bare.isupper() and len(bare) <= 4 and bare.isalpha():
+            out.append(word)
+            continue
+        low = word.lower()
+        if len(low) == 1 and low.isalpha() and low not in _MINOR_WORDS:
+            out.append(low.upper())
+            continue
+        if not first_done and any(ch.isalpha() for ch in low):
+            idx = next(k for k, ch in enumerate(low) if ch.isalpha())
+            low = low[:idx] + low[idx].upper() + low[idx + 1 :]
+            first_done = True
+        out.append(low)
+    return " ".join(out)
+
+
+def parse_filename(filename: str | Path) -> tuple[str, int | None]:
+    """Parse a release filename into ``(clean_title, year)``.
+
+    The title contains only the human-readable name (no year, resolution,
+    codec, language, edition or site tags); the year is returned separately
+    so callers can show it and/or use it for TMDB searches.
+    """
+    path = Path(str(filename))
+    raw = _resolve_source_name(path)
+
+    name = _COMMA_TLD_RE.sub(".", raw)
+    name = _DOMAIN_RE.sub(" ", name)
+    # Year: first plausible 4-digit candidate once domains are gone
+    # ("descargas2020.com" must not contribute its 2020), except when the
+    # name itself STARTS with it ("1996 - Memoria Letal") -> then it is
+    # both year and stripped prefix.
+    year: int | None = None
+    for m in _YEAR_RE.finditer(name):
+        candidate = int(m.group(0))
+        if 1900 <= candidate <= 2100:
+            year = candidate
+            break
+    if year is None:
+        # Fall back to the immediate parent folder ("Torrente 2.avi" inside
+        # "Torrente 2 (2001)/"). Grandparents are library roots: ignored.
+        for m in _YEAR_RE.finditer(path.parent.name):
+            candidate = int(m.group(0))
+            if 1900 <= candidate <= 2100:
+                year = candidate
+                break
+    name = _strip_metadata_groups(name)
+    # Split glued capitalized words ("ConAir" -> "Con Air", "BraveHeart" ->
+    # "Brave Heart") except name particles ("McClane", "MacGyver", "DeNiro").
+    name = _split_glued_words(name)
+    # Split edition suffixes glued to a source marker ("BluRayRIP" ->
+    # "BluRay RIP" so the cut below triggers). Safe: only after a marker,
+    # so "Ripley"/"Trip"/"Stripes" are untouched.
+    name = re.sub(
+        r"(?i)(bluray|brrip|bdrip|web[\s\-]?dl|web[\s\-]?rip|hdtv|dvd[\s\-]?rip|microhd?|remux|tdt)(rip|raw)(?![a-z])",
+        r"\1 \2",
+        name,
+    )
+    # Split markers stuck to words ("ConAirM1080", "4Kwebrip2160").
+    name = _GLUED_MARKER_RE.sub(r" \1", name)
+    name = _GLUED_AFTER_UHD_RE.sub(r"\1 ", name)
+    name = _GLUED_DIGITS_RE.sub(r" \1", name)
+
+    # Leading year ("1996 - Memoria Letal") is a prefix, not a boundary.
+    name = re.sub(r"^\s*(?:19|20)\d{2}\s*[-–_.:;|/\\]*\s*", " ", name)
+
+    # Cut at the first hard-boundary marker (but never at position 0:
+    # titles like "2001", "2012" or "Cam" must survive).
+    cut = _CUT_RE.search(name)
+    while cut is not None and cut.start() == 0:
+        name = name[cut.end():]
+        cut = _CUT_RE.search(name)
+    if cut is not None:
+        name = name[: cut.start()]
+
+    # Glued words may survive the cut ("ConAir" from "ConAirM1080").
+    name = _split_glued_words(name)
+
+    # Episode markers (series files landing in movie folders and vice versa).
+    name = EPISODE_PATTERN.sub(" ", name)
+
+    tokens = [t for t in re.split(r"[\s._\-–—,:;|/\\+*~\"'!¡?¿]+", name) if t]
+    # Drop stray brackets that survived (kept groups like "[REC]").
+    tokens = [t.strip("[]()") for t in tokens]
+    tokens = [t for t in tokens if t]
+    kept = [t for t in tokens if t.lower() not in _SOFT_NOISE]
+    # Fully-glued runs ("Yoyomismoyirene", "Díasdelfuturopasado"):
+    # split them with the vocabulary before casing.
+    segmented: list[str] = []
+    for token in kept:
+        pieces = _segment_glued(token)
+        if pieces:
+            segmented.extend(pieces)
+        else:
+            segmented.append(token)
+    kept = segmented
+    # A trailing частично... drop trailing numbers that look like leftovers
+    # of tags is unsafe ("Terminator 2", "Malasaña 32"), so keep them all.
+    title = _smart_titlecase(re.sub(r"\s+", " ", " ".join(kept)).strip(" -_."))
+
+    if not title:
+        fallback = re.sub(r"\s+", " ", re.sub(r"[._\-]+", " ", path.stem)).strip()
+        title = fallback or path.name
+    return title, year
+
+
+def clean_title(filename: str) -> str:
+    """Turn a video filename into a human readable title (no garbage tags)."""
+    title, _year = parse_filename(filename)
+    return title or Path(filename).name
+
+
+def extract_year(filename: str) -> int | None:
+    """Extract a 4-digit year from a filename, if present (e.g. 1900-2100)."""
+    _title, year = parse_filename(filename)
+    return year
+
+
+def normalize_title(filename: str) -> str:
+    """Extract a clean movie/series title from a filename.
+
+    Removes year, resolution, codecs, release tags and common garbage,
+    leaving just the human-readable title.
+    """
+    return clean_title(filename)
+
+
+def is_episode(filename: str) -> bool:
+    if EPISODE_PATTERN.search(filename):
+        return True
+    stem = Path(filename).stem
+    if _NXN_RE.search(stem) or _CAP3_RE.search(stem):
+        return True
+    # "Show - 01 Episode title" style.
+    return bool(re.search(r"\s+-\s+\d{1,2}(?:\s|[._]|$)", stem))
+
+
+# ------------------------------------------------------------------
+# Series episode parsing (Fase 3).
+#
+# Spanish scene releases mix several notations in the same library:
+#   "friends.s01e01...", "Malcolm 1x04 Vergüenza...",
+#   "Aida - 1x01 - Una nueva vida.mp4",
+#   "House - Temporada 1 [HDTV][Cap.101]...",
+#   "Fuller House 3x01 www.DivxTotaL.com.avi",
+#   "Cosas de gemelas - 01 La nueva canguro.avi" (bare number),
+#   "FH113 [www.newpct1.com].avi" (show code + S1E13),
+#   "El_Principe_De_Bel-Air_1x01_El_Proyecto...avi".
+# Season also comes from folders: temp1, t1, temporada2, "aida temp 9",
+# "Friends - Temporada 1 COMPLETA [...]".
+# ------------------------------------------------------------------
+
+# "1x04" with boundaries. Underscores count as separators ("2x12_Eddie");
+# resolutions ("1920x1080") never match (3-4 digit groups).
+_NXN_RE = re.compile(r"(?<![A-Za-z0-9])(\d{1,2})[xX](\d{1,2})(?![A-Za-z0-9])", re.IGNORECASE)
+# "Cap.101" / "Cap 113" / "Capitulo 5": 3 digits = S+EE absolute, 1-2 digits
+# = episode number (season comes from the folder). Ranges ("Cap.201_224")
+# describe season packs, never single files.
+_CAP3_RE = re.compile(r"\b[Cc]ap(?:itulo|ítulo)?\.?\s*(\d{3,4})(?![\d_\-])", re.IGNORECASE)
+_CAPN_RE = re.compile(r"\b[Cc]ap(?:itulo|ítulo)?\.?\s*(\d{1,2})(?!\d)", re.IGNORECASE)
+# Compact "FH113" (show code + S1E13): letters + exactly 3 digits as the
+# whole stem once groups/domains are gone.
+_COMPACT_EP_RE = re.compile(r"^([A-Za-z]{1,6})(\d)(\d{2})$")
+# Aspect ratios are never episodes ("movie 16x9", "film 4x3").
+_ASPECT_PAIRS = frozenset({(16, 9), (4, 3), (21, 9), (32, 9), (16, 10), (5, 4)})
+# "Cap.101_122" ranges describe season packs, never single episodes.
+_CAP_RANGE_RE = re.compile(r"\b[Cc]ap\.?\s*\d{3,4}\s*[-_]\s*\d{3,4}\b")
+_CAP_ANY_RE = re.compile(r"\b[Cc]ap(?:itulo|ítulo)?\.?\s*\d{1,4}\b")
+
+
+def _is_aspect(season: int, episode: int) -> bool:
+    return (season, episode) in _ASPECT_PAIRS
+# Bare "Show - 01 Title" / "Show - 01. Title" and bare "01 Title".
+_DASHED_NUM_RE = re.compile(r"^(.*?)\s+-\s+(\d{1,2})[\s.]+(.+)$")
+_BARE_NUM_RE = re.compile(r"^(\d{1,2})\s+(.+)$")
+# Trailing bare number with leading zero ("The Big Bang Theory 01"):
+# show + episode. Unpadded numbers ("X-Men 3", "Terminator 2") are
+# sequels/titles, never episodes.
+_TRAILING_NUM_RE = re.compile(r"^(.*?)[\s._\-]+(0\d)$")
+# Season references inside show names/folders.
+_SEASON_WORD_RE = re.compile(
+    r"[\s._\-(\[]*(?:temporada|temp|season)\s*\.?-?\s*(\d{1,2})\b[\s._\-)\]]*",
+    re.IGNORECASE,
+)
+_SEASON_SHORT_RE = re.compile(r"(?:^|[\s._\-(\[])[tTsS]\s*\.?-?\s*(\d{1,2})(?:[\s._\-)\]]|$)")
+# Trailing short uploader suffix in folder-derived names ("... - Pgg").
+_UPLOADER_SUFFIX_RE = re.compile(r"\s+-\s+[A-Za-z]{2,4}\s*$")
+# Query title for TMDB: drop trailing volume numbers ("... hollywood 1").
+_SHOW_SEARCH_TRIM_RE = re.compile(
+    r"\s+(?:\d{1,2}|[IVX]{1,4}|parte\s+\d{1,2}|vol(?:umen)?\.?\s*\d{1,2})$",
+    re.IGNORECASE,
+)
+
+
+def _strip_season_words(text: str) -> str:
+    """Remove season references ("Temporada 1", "temp2") from a show name."""
+    text = _SEASON_WORD_RE.sub(" ", text)
+    # Lone "t1"/"s2" tokens left over.
+    text = re.sub(r"(?<![A-Za-z0-9])[tTsS]\s*(\d{1,2})(?![0-9])", " ", text)
+    text = re.sub(r"\s{2,}", " ", text).strip(" -_.")
+    text = re.sub(r"\(\s*\)|\[\s*\]", "", text).strip()
+    return text
+
+
+def show_search_title(show: str) -> str:
+    """Show name variant used for TMDB queries (no trailing volume number)."""
+    return _SHOW_SEARCH_TRIM_RE.sub("", show).strip() or show
+
+
+def show_key(show: str) -> str:
+    """Normalized grouping key: accent-folded alphanumeric, lowercased."""
+    folded = show.translate(_ACCENT_MAP).lower()
+    return re.sub(r"[^a-z0-9]+", "", folded)
+
+
+def _clean_show_name(raw: str) -> str:
+    """Clean a show-name candidate reusing the movie title pipeline."""
+    name = _COMMA_TLD_RE.sub(".", raw)
+    # Scene upload prefix ("2019-05-03_Danny_Aida - ...").
+    name = re.sub(
+        r"^\d{4}[-_]\d{2}[-_]\d{2}[-_\s]+[A-Za-záéíóúñü]{2,12}[-_]",
+        " ",
+        name,
+    )
+    name = _DOMAIN_RE.sub(" ", name)
+    name = _strip_metadata_groups(name)
+    name = _CAP_RANGE_RE.sub(" ", name)
+    name = _CAP_ANY_RE.sub(" ", name)
+    name = _UPLOADER_SUFFIX_RE.sub("", name)
+    name = _strip_season_words(name)
+    # Show names never carry quality tags: cut at the first marker
+    # ("The Big Bang Theory 720p" -> "The Big Bang Theory").
+    cut = _CUT_RE.search(name)
+    if cut is not None and cut.start() > 0:
+        name = name[: cut.start()]
+    name = _split_glued_words(name)
+    tokens = [t for t in re.split(r"[\s._\-–—,:;|/\\+*~\"'!¡?¿]+", name) if t]
+    tokens = [t.strip("[]()") for t in tokens if t.strip("[]()")]
+    kept = [t for t in tokens if t.lower() not in _SOFT_NOISE]
+    return _smart_titlecase(re.sub(r"\s+", " ", " ".join(kept)).strip(" -_."))
+
+
+def _season_from_folder(name: str) -> int | None:
+    """Season number from a single folder name, if it carries one."""
+    m = re.search(r"(?:temporada|temp|season)\s*\.?-?\s*(\d{1,2})\b", name, re.IGNORECASE)
+    if m:
+        return int(m.group(1))
+    m = re.fullmatch(r"\s*[tTsS]\s*\.?-?\s*(\d{1,2})\s*", name)
+    if m:
+        return int(m.group(1))
+    # Bare-number season folders ("6"); years are larger than any season.
+    m = re.fullmatch(r"\s*(\d{1,2})\s*", name)
+    if m and 1 <= int(m.group(1)) <= 30:
+        return int(m.group(1))
+    return None
+
+
+def parse_episode(path: str | Path, root: str | Path | None = None) -> dict[str, Any]:
+    """Split a series file path into show/season/episode/episode-title.
+
+    Returns {"show", "show_key", "season" (int|None), "episode" (int|None),
+    "episode_title"}. Callers default a missing season to 1 and number
+    episodes without one by order within their (show, season).
+    """
+    video_path = Path(str(path))
+    stem = video_path.stem
+
+    season: int | None = None
+    episode: int | None = None
+    show_raw: str | None = None
+    ep_title_raw = ""
+
+    m = EPISODE_PATTERN.search(stem)
+    if m:
+        season, episode = int(m.group(1)), int(m.group(2))
+        show_raw = stem[: m.start()]
+        ep_title_raw = stem[m.end():]
+    else:
+        # Spaced "1x04" is always an episode here (series context; the old
+        # behaviour). Aspect ratios only confuse the glued variant below.
+        m = _NXN_RE.search(stem)
+        if m:
+            season, episode = int(m.group(1)), int(m.group(2))
+            show_raw = stem[: m.start()]
+            ep_title_raw = stem[m.end():]
+        else:
+            # Glued "aida9x32" / "p11x01" (show stuck to the numbers), but
+            # never aspect ratios ("rarbg16x9"). A 1-letter prefix ("p")
+            # yields no usable show: folders take over below.
+            m = re.search(r"([A-Za-záéíóúñü]+)(\d{1,2})[xX](\d{1,2})(?![\w])", stem)
+            if m and not _is_aspect(int(m.group(2)), int(m.group(3))):
+                season, episode = int(m.group(2)), int(m.group(3))
+                show_raw = m.group(1)
+                ep_title_raw = stem[m.end():]
+            else:
+                # Quality-embedded Cap code ("Friends720p701" -> Cap 701).
+                m = re.search(r"(?i)(?:720p|1080p|2160p|480p|576p)\s*(\d{3})(?![\d])", stem)
+                if m:
+                    digits = m.group(1)
+                    season, episode = int(digits[0]), int(digits[1:])
+                    show_raw = stem[: m.start()]
+                    ep_title_raw = ""
+                else:
+                    m = _CAP3_RE.search(stem)
+                    if m:
+                        digits = m.group(1)
+                        if len(digits) == 3:
+                            season, episode = int(digits[0]), int(digits[1:])
+                        else:
+                            season, episode = int(digits[:2]), int(digits[2:])
+                        show_raw = stem[: m.start()]
+                        ep_title_raw = stem[m.end():]
+                    else:
+                        cleaned = _strip_metadata_groups(_COMMA_TLD_RE.sub(".", stem))
+                        cleaned = _DOMAIN_RE.sub(" ", cleaned).strip()
+                        m = _COMPACT_EP_RE.match(re.sub(r"[\s._\-]+", "", cleaned))
+                        if m:
+                            season, episode = int(m.group(2)), int(m.group(3))
+                            show_raw = None  # show code only: use folders
+                        else:
+                            m = _CAPN_RE.search(cleaned)
+                            if m and not _CAP3_RE.search(cleaned):
+                                episode = int(m.group(1))
+                                show_raw = cleaned[: m.start()]
+                                ep_title_raw = cleaned[m.end():]
+                            else:
+                                m = _DASHED_NUM_RE.match(cleaned)
+                                if m:
+                                    show_raw, episode = m.group(1), int(m.group(2))
+                                    ep_title_raw = m.group(3)
+                                else:
+                                    m = _BARE_NUM_RE.match(cleaned)
+                                    if m:
+                                        episode = int(m.group(1))
+                                        ep_title_raw = m.group(2)
+                                        show_raw = None  # "01 Title": use folders
+                                    else:
+                                        m = _TRAILING_NUM_RE.match(cleaned)
+                                        if m and m.group(1).strip():
+                                            # "The Big Bang Theory 01": show + episode.
+                                            show_raw, episode = m.group(1), int(m.group(2))
+                                            ep_title_raw = ""
+
+    # Season from the folder chain (innermost season-labelled folder wins).
+    if root is not None:
+        stop = Path(str(root)).resolve()
+    else:
+        stop = None
+    folder_season: int | None = None
+    folder_cap: tuple[int, int] | None = None
+    folder_names: list[str] = []
+    current = video_path.parent.resolve()
+    while True:
+        # The library root itself is never a show/season candidate.
+        if stop is not None and current == stop:
+            break
+        folder_names.append(current.name)
+        found = _season_from_folder(current.name)
+        if found is not None and folder_season is None:
+            folder_season = found
+        if folder_cap is None:
+            # Single Cap.NNN only ("Cap.720"); _CAP3_RE already excludes
+            # pack ranges ("Cap.101_122") via its lookahead.
+            cap = _CAP3_RE.search(current.name)
+            if cap:
+                digits = cap.group(1)
+                if len(digits) == 3:
+                    folder_cap = (int(digits[0]), int(digits[1:]))
+                else:
+                    folder_cap = (int(digits[:2]), int(digits[2:]))
+        if current.parent == current:
+            break
+        if stop is None and len(folder_names) >= 4:
+            break
+        current = current.parent
+    if season is None:
+        season = folder_season
+    # Cap code from the folder ("ThBgBgThrproper615.avi" inside "[Cap.615]").
+    if episode is None and folder_cap is not None:
+        season, episode = folder_cap
+
+    # Show name: filename prefix first, then folder chain. A 1-2 char
+    # prefix ("p" from "p11x01") is junk: use the folders instead.
+    show = ""
+    if show_raw:
+        if episode is not None:
+            # Track-numbered prefix ("04 Cosas de casa" next to 8x04).
+            show_raw = re.sub(r"^\d{1,2}[\s._\-]+", "", show_raw)
+        show = _clean_show_name(show_raw)
+        if len(show) <= 2:
+            show = ""
+    if not show:
+        for folder in folder_names:
+            if _season_from_folder(folder) is not None and not _clean_show_name(
+                _strip_season_words(folder)
+            ):
+                continue  # season-only folder ("temp1", "t10")
+            candidate = _clean_show_name(folder)
+            if candidate and len(candidate) > 2:
+                show = candidate
+                break
+    if not show:
+        show, _year = parse_filename(video_path)
+
+    ep_title = ""
+    # NOTE: only separators are stripped here; brackets must stay intact
+    # so group removal still pairs them. A dummy extension is appended so
+    # Path.stem never swallows the last word ("...de.Danny" -> "Danny" is
+    # not an extension).
+    cleaned_ep = ep_title_raw.strip(" ._-")
+    if cleaned_ep:
+        ep_title, _year = parse_filename(cleaned_ep + ".avi")
+        # Leftover tags or digit/symbol soup mean there was no real
+        # episode title ("HDTV XviD", "❤❤❤ 2656176761324751").
+        if (
+            _CUT_RE.search(ep_title)
+            or _DOMAIN_RE.search(ep_title)
+            or "[" in ep_title
+            or "]" in ep_title
+            or not re.search(r"[A-Za-záéíóúñü]{2,}", ep_title)
+        ):
+            ep_title = ""
+
+    key = show_key(show) if show else ""
+    return {
+        "show": show,
+        "show_key": key,
+        "season": season,
+        "episode": episode,
+        "episode_title": ep_title,
+    }
+
+
+_LEADING_ARTICLE_RE = re.compile(r"^(the|el|la|los|las|un|una)(.+)$")
+
+
+def _merge_show_key(key: str) -> str:
+    """Grouping key merging article variants ("thebigbang" ~ "bigbang")."""
+    m = _LEADING_ARTICLE_RE.match(key)
+    if m and len(m.group(2)) >= 3:
+        return m.group(2)
+    return key
+
+
+def _finalize_series_episodes(episodes: list[dict[str, Any]]) -> None:
+    """Default missing seasons to 1 and attach display labels.
+
+    Episodes without a number keep episode=None (films inside saga folders,
+    specials): no invented numbering, they sort first and show just their
+    title.
+    """
+    for ep in episodes:
+        if ep.get("season") is None:
+            ep["season"] = 1
+        if not ep.get("show_key"):
+            ep["show_key"] = show_key(str(ep.get("title") or ""))
+        season = int(ep.get("season") or 1)
+        number = ep.get("episode")
+        parts: list[str] = []
+        if number is not None:
+            parts.append(f"S{season:02d}E{int(number):02d}")
+        if ep.get("episode_title"):
+            parts.append(str(ep["episode_title"]))
+        ep["episode_label"] = " · ".join(parts) if parts else f"Temporada {season}"
+
+
+def build_series_groups(episodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Group flat episode dicts into one card-item per show.
+
+    Merges article variants ("Big Bang" ~ "The Big Bang") via a merge key
+    and prefix variants ("bigbang" ~ "bigbangtheory").
+    """
+    from collections import Counter
+
+    by_key: dict[str, list[dict[str, Any]]] = {}
+    for ep in episodes:
+        if ep.get("kind") != "series":
+            continue
+        by_key.setdefault(str(ep.get("show_key") or show_key(str(ep.get("title") or ""))), []).append(ep)
+    # Merge: same article-stripped key, or one key prefixing the other.
+    primary: dict[str, str] = {}
+
+    def _root(k: str) -> str:
+        seen: set[str] = set()
+        while primary.get(k, k) != k and k not in seen:
+            seen.add(k)
+            k = primary[k]
+        return k
+
+    def _similar(a: str, b: str) -> bool:
+        a_merge, b_merge = _merge_show_key(a), _merge_show_key(b)
+        if a_merge == b_merge:
+            return True
+        return (
+            len(a_merge) >= 4
+            and len(b_merge) >= 4
+            and (a_merge.startswith(b_merge) or b_merge.startswith(a_merge))
+        )
+
+    keys = sorted(by_key, key=lambda k: (-len(by_key[k]), k))
+    for key in keys:
+        merged_into: str | None = None
+        for other in keys:
+            if other == key or other not in primary:
+                continue
+            if _similar(key, _root(other)):
+                merged_into = _root(other)
+                break
+        primary[key] = merged_into or key
+
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for key, eps in by_key.items():
+        grouped.setdefault(_root(key), []).extend(eps)
+
+    shows: list[dict[str, Any]] = []
+    for rep_key, eps in grouped.items():
+        names = Counter(str(e.get("show") or e.get("title") or "") for e in eps)
+        display = names.most_common(1)[0][0] if names else ""
+        if not display:
+            continue
+        # Prefer the longest display name on ties (fuller title wins).
+        top_count = names.most_common(1)[0][1]
+        candidates = sorted({n for n, c in names.items() if c == top_count}, key=len, reverse=True)
+        display = candidates[0]
+        poster: str | None = None
+        for e in eps:
+            local = e.get("poster")
+            if local and Path(str(local)).is_file() and "show_" not in str(local):
+                poster = str(local)
+                break
+        if poster is None:
+            poster = downloaded_show_poster(rep_key)
+        if poster is None:
+            for e in eps:
+                local = e.get("poster")
+                if local and Path(str(local)).is_file():
+                    poster = str(local)
+                    break
+        seasons: dict[int, list[dict[str, Any]]] = {}
+        for e in sorted(eps, key=lambda x: (int(x.get("season") or 1), int(x.get("episode") or 0))):
+            seasons.setdefault(int(e.get("season") or 1), []).append(e)
+        year = next((e.get("year") for e in eps if e.get("year") is not None), None)
+        shows.append(
+            {
+                "id": f"show:{rep_key}",
+                "kind": "series",
+                "title": display,
+                "show": display,
+                "show_key": rep_key,
+                "poster": poster,
+                "year": year,
+                "seasons": seasons,
+                "episode_count": len(eps),
+                "season_count": len(seasons),
+            }
+        )
+    shows.sort(key=lambda s: str(s.get("title") or "").lower())
+    return shows
+
+
+def _as_text(value: Any, fallback: str = "") -> str:
+    if value is None:
+        return fallback
+    return str(value)
+
+
+def _as_optional_int(value: Any) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _as_optional_float(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+@dataclass
+class MediaItem:
+    """One video found on disk, with its cleaned metadata."""
+
+    id: str
+    path: str
+    title: str
+    kind: str  # "movie" | "series"
+    folder: str
+    poster: str | None = None
+    progress_ms: int | None = None
+    duration_ms: int | None = None
+    watched_at: str | None = None
+    extra: dict[str, Any] = field(default_factory=dict)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "path": self.path,
+            "title": self.title,
+            "kind": self.kind,
+            "folder": self.folder,
+            "poster": self.poster,
+            "progress_ms": self.progress_ms,
+            "duration_ms": self.duration_ms,
+            "watched_at": self.watched_at,
+        }
+
+
+class MediaError(Exception):
+    """Base class for media manager errors."""
+
+
+class MediaHistoryError(MediaError):
+    """Raised when the history file cannot be read or parsed."""
+
+
+_LOCAL_LOCKS: dict[str, threading.Lock] = {}
+_LOCAL_LOCKS_GUARD = threading.Lock()
+
+
+def _local_lock(path: Path) -> threading.Lock:
+    key = str(path.resolve())
+    with _LOCAL_LOCKS_GUARD:
+        lock = _LOCAL_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _LOCAL_LOCKS[key] = lock
+        return lock
+
+
+def _find_poster(video_path: Path) -> str | None:
+    """Look for a poster next to the video, otherwise fall back to same-name image,
+    or to a previously downloaded poster in MEDIA_POSTERS_DIR."""
+    # Local poster names
+    directory = video_path.parent
+    for name in POSTER_NAMES:
+        candidate = directory / name
+        if candidate.is_file():
+            return str(candidate)
+
+    for suffix in (".jpg", ".jpeg", ".png"):
+        candidate = video_path.with_suffix(suffix)
+        if candidate.is_file():
+            return str(candidate)
+
+    # Fall back to previously downloaded poster in cache
+    item_id = _build_id(video_path)
+    return downloaded_poster(item_id)
+
+
+def _stable_id(video_path: Path) -> str:
+    """Return a stable hash ID based on the lowercase absolute path.
+    Unlike hash(), this works the same on every Python start."""
+    abspath = str(video_path.resolve()).lower()
+    return hashlib.sha1(abspath.encode("utf-8")).hexdigest()[:ID_LENGTH]
+
+
+def _build_id(video_path: Path) -> str:
+    """Compat alias: same as _stable_id for backward reads."""
+    return _stable_id(video_path)
+
+
+def downloaded_poster(item_id: str) -> str | None:
+    """Return the path to a previously downloaded poster, if any."""
+    candidate = Path(MEDIA_POSTERS_DIR) / f"{item_id}.jpg"
+    if candidate.is_file():
+        return str(candidate)
+    return None
+
+
+def show_cache_key(show_key: str) -> str:
+    """TMDB cache key for a whole series (shared by its episodes)."""
+    return f"show:{show_key}"
+
+
+def show_poster_path(show_key: str, base: str | Path | None = None) -> Path:
+    """Deterministic poster file for a series, shared by its episodes."""
+    digest = hashlib.sha1(f"show:{show_key}".encode("utf-8")).hexdigest()[:ID_LENGTH]
+    root = Path(base).expanduser() if base else Path(MEDIA_POSTERS_DIR)
+    return root / f"show_{digest}.jpg"
+
+
+def downloaded_show_poster(show_key: str, base: str | Path | None = None) -> str | None:
+    """Return the path to a previously downloaded series poster, if any."""
+    candidate = show_poster_path(show_key, base)
+    if candidate.is_file():
+        return str(candidate)
+    return None
+
+
+# ------------------------------------------------------------------
+# TMDB canonical metadata cache (Fase 2).
+#
+# Maps stable item id -> {"tmdb_id","title","year","overview","rating",
+# "genres","poster_url","updated_at"}. Lets the grid/history show the
+# official TMDB title + details without hammering the API on every scan.
+# ------------------------------------------------------------------
+_TMDB_CACHE_LOCK = threading.Lock()
+
+
+def _tmdb_cache_file() -> Path:
+    return Path(MEDIA_TMDB_CACHE_FILE)
+
+
+def _load_tmdb_cache_unlocked() -> dict[str, Any]:
+    path = _tmdb_cache_file()
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except OSError:
+        return {}
+    try:
+        data = json.loads(raw)
+    except (json.JSONDecodeError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def get_tmdb_record(item_id: str) -> dict[str, Any] | None:
+    """Return the cached TMDB record for a library item, if any."""
+    with _TMDB_CACHE_LOCK:
+        record = _load_tmdb_cache_unlocked().get(item_id)
+    return dict(record) if isinstance(record, dict) else None
+
+
+def save_tmdb_record(item_id: str, record: dict[str, Any]) -> None:
+    """Persist a TMDB record for a library item (atomic write)."""
+    if not item_id or not isinstance(record, dict):
+        return
+    payload = dict(record)
+    payload["updated_at"] = now_iso()
+    with _TMDB_CACHE_LOCK:
+        path = _tmdb_cache_file()
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        except OSError:
+            pass
+        cache = _load_tmdb_cache_unlocked()
+        cache[item_id] = payload
+        try:
+            text = json.dumps(cache, indent=2, ensure_ascii=False) + "\n"
+        except (TypeError, ValueError):
+            return
+        try:
+            descriptor, temporary = tempfile.mkstemp(
+                prefix=f".{path.name}.",
+                suffix=".tmp",
+                dir=str(path.parent),
+            )
+            try:
+                with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                    handle.write(text)
+                os.replace(temporary, path)
+            finally:
+                try:
+                    if os.path.exists(temporary):
+                        os.unlink(temporary)
+                except OSError:
+                    pass
+        except OSError:
+            pass
+
+
+def apply_tmdb_record(item: dict[str, Any], record: dict[str, Any]) -> bool:
+    """Overlay cached/fresh TMDB data onto a library item dict.
+
+    Returns True when the displayed title changed.
+    """
+    if not isinstance(record, dict):
+        return False
+    before = item.get("title", "")
+    official = str(record.get("title") or "").strip()
+    if official:
+        item["title"] = official
+    if record.get("year") is not None:
+        try:
+            item["year"] = int(record["year"])
+        except (TypeError, ValueError):
+            pass
+    for key in ("overview", "rating", "genres", "tmdb_id"):
+        if record.get(key) is not None:
+            item[key] = record[key]
+    return bool(official) and item.get("title", "") != before
+
+
+class MediaManager:
+    """Scan a media folder and keep a JSON watch history."""
+
+    def __init__(self, history_path: Path | str | None = None):
+        self.path = Path(history_path) if history_path is not None else Path(MEDIA_HISTORY_FILE)
+        self._thread_lock = _local_lock(self.path)
+
+    # ------------------------------------------------------------------
+    # History low level IO
+    # ------------------------------------------------------------------
+    @contextlib.contextmanager
+    def _locked(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        try:
+            self.path.parent.chmod(0o700)
+        except OSError:
+            pass
+
+        with self._thread_lock:
+            descriptor = os.open(
+                str(self.path.with_name(self.path.stem + ".lock")),
+                os.O_CREAT | os.O_RDWR,
+                0o600,
+            )
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX)
+                yield
+            finally:
+                try:
+                    fcntl.flock(descriptor, fcntl.LOCK_UN)
+                finally:
+                    os.close(descriptor)
+
+    def _read_unlocked(self, repair: bool = False) -> dict[str, Any]:
+        if not self.path.exists():
+            return self._empty_document()
+
+        try:
+            raw = self.path.read_text(encoding="utf-8")
+        except OSError as exc:
+            raise MediaHistoryError(f"No se pudo leer media_history.json: {exc}") from exc
+
+        if not raw.strip():
+            return self._empty_document()
+
+        try:
+            document = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            if repair:
+                self._backup_corrupt_unlocked()
+                return self._empty_document()
+            raise MediaHistoryError(f"media_history.json no es un JSON válido: {exc}") from exc
+
+        if not isinstance(document, dict) or not isinstance(document.get("items"), list):
+            if repair:
+                self._backup_corrupt_unlocked()
+                return self._empty_document()
+            raise MediaHistoryError("media_history.json no tiene el formato esperado.")
+
+        items = [item for item in document["items"] if isinstance(item, dict)]
+        return {
+            "version": _as_optional_int(document.get("version")) or HISTORY_VERSION,
+            "updated_at": _as_text(document.get("updated_at")) or now_iso(),
+            "items": items,
+        }
+
+    def _write_unlocked(self, document: dict[str, Any]) -> None:
+        payload = json.dumps(
+            {
+                "version": HISTORY_VERSION,
+                "updated_at": now_iso(),
+                "items": document.get("items", []),
+            },
+            indent=2,
+            ensure_ascii=False,
+        ) + "\n"
+
+        descriptor, temporary = tempfile.mkstemp(
+            prefix=f".{self.path.name}.",
+            suffix=".tmp",
+            dir=str(self.path.parent),
+        )
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                handle.write(payload)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.chmod(temporary, 0o600)
+            os.replace(temporary, self.path)
+            try:
+                self.path.chmod(0o600)
+            except OSError:
+                pass
+        finally:
+            try:
+                if os.path.exists(temporary):
+                    os.unlink(temporary)
+            except OSError:
+                pass
+
+    def _backup_corrupt_unlocked(self) -> Path:
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        backup = self.path.with_name(f"{self.path.stem}.corrupt-{stamp}")
+        try:
+            os.replace(self.path, backup)
+            try:
+                backup.chmod(0o600)
+            except OSError:
+                pass
+            return backup
+        except OSError as exc:
+            raise MediaHistoryError(f"No se pudo respaldar media_history.json: {exc}") from exc
+
+    def _mutate(self, function):
+        with self._locked():
+            document = self._read_unlocked(repair=True)
+            result = function(document["items"])
+            self._write_unlocked(document)
+            return result
+
+    @staticmethod
+    def _empty_document() -> dict[str, Any]:
+        return {"version": HISTORY_VERSION, "updated_at": now_iso(), "items": []}
+
+    # ------------------------------------------------------------------
+    # Scanning
+    # ------------------------------------------------------------------
+    def scan_folder(
+        self,
+        folder: str | Path,
+        on_progress=None,
+        kind: str | None = None,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Walk ``folder`` looking for video files and return (movies, series).
+
+        ``kind`` fuerza cada archivo encontrado a un tipo específico ("movie" o
+        "series"), ignorando el detector por nombre de archivo ``is_episode``.
+        Si es ``None``, se mantiene la detección normal de episodios.
+        """
+        root = Path(folder).expanduser()
+        if not root.is_dir():
+            return [], []
+
+        history_by_path = {
+            str(record.get("path")): record
+            for record in self._history_records()
+        }
+
+        movies: list[dict[str, Any]] = []
+        series: list[dict[str, Any]] = []
+        files_seen = 0
+
+        for directory, _, files in os.walk(root):
+            try:
+                for name in sorted(files):
+                    files_seen += 1
+                    video_path = Path(directory) / name
+                    if video_path.suffix.lower() not in VIDEO_EXTENSIONS:
+                        if on_progress is not None and files_seen % 200 == 0:
+                            on_progress(files_seen, len(movies), len(series))
+                        continue
+
+                    poster = _find_poster(video_path)
+                    item_id = _stable_id(video_path)
+                    record = history_by_path.get(str(video_path))
+
+                    # Si se fuerza el tipo, ignorar la lógica de episodios
+                    if kind:
+                        detected_kind = kind
+                    else:
+                        detected_kind = "series" if is_episode(name) else "movie"
+
+                    clean_name, parsed_year = parse_filename(video_path)
+
+                    item = {
+                        "id": item_id,
+                        "path": str(video_path),
+                        "title": clean_name,
+                        "kind": detected_kind,
+                        "folder": video_path.parent.name or str(root),
+                        "poster": poster,
+                        "year": parsed_year,
+                        "progress_ms": _as_optional_int(record.get("progress_ms")) if record else None,
+                        "duration_ms": _as_optional_int(record.get("duration_ms")) if record else None,
+                        "watched_at": record.get("watched_at") if record else None,
+                    }
+
+                    if detected_kind == "series":
+                        parsed = parse_episode(video_path, root)
+                        item["show"] = parsed["show"] or clean_name
+                        item["show_key"] = parsed["show_key"] or show_key(clean_name)
+                        item["season"] = parsed["season"]
+                        item["episode"] = parsed["episode"]
+                        item["episode_title"] = parsed["episode_title"]
+                        item["title"] = item["show"]
+
+                    # Si TMDB ya resolvió este archivo (o su serie), mostrar
+                    # el título oficial y sus datos sin consultar la red.
+                    cached = get_tmdb_record(item_id)
+                    if cached:
+                        apply_tmdb_record(item, cached)
+                    elif detected_kind == "series" and item.get("show_key"):
+                        show_cached = get_tmdb_record(show_cache_key(str(item["show_key"])))
+                        if show_cached:
+                            apply_tmdb_record(item, show_cached)
+                            if not item.get("poster"):
+                                show_poster = downloaded_show_poster(str(item["show_key"]))
+                                if show_poster:
+                                    item["poster"] = show_poster
+                    if detected_kind == "series":
+                        # title == show name for episodes (official if known).
+                        item["show"] = item.get("title", item.get("show"))
+
+                    if detected_kind == "movie":
+                        movies.append(item)
+                    else:
+                        series.append(item)
+            except OSError:
+                continue
+
+            if on_progress is not None:
+                on_progress(files_seen, len(movies), len(series))
+
+        _finalize_series_episodes(series)
+
+        movies.sort(key=lambda item: (item["folder"].lower(), item["title"].lower()))
+        def _series_order(item: dict[str, Any]) -> tuple:
+            episode = item.get("episode")
+            return (
+                str(item.get("show") or item.get("title") or "").lower(),
+                int(item.get("season") or 1),
+                int(episode) if episode is not None else 10**6,
+                str(item.get("path") or ""),
+            )
+
+        series.sort(key=_series_order)
+        return movies, series
+
+    # ------------------------------------------------------------------
+    # History API
+    # ------------------------------------------------------------------
+    def _history_records(self) -> list[dict[str, Any]]:
+        try:
+            return self._read_unlocked(repair=True).get("items", [])
+        except MediaHistoryError:
+            return []
+
+    def get_history(self, limit: int = 200) -> list[dict[str, Any]]:
+        """Return history entries ordered by most recent first.
+
+        Entries are overlaid with cached TMDB titles so old rows also show
+        the official name once posters/details have been downloaded.
+        """
+        records = self._history_records()
+        for record in records:
+            path = record.get("path")
+            if not path:
+                continue
+            try:
+                cached = get_tmdb_record(_stable_id(Path(str(path))))
+            except OSError:
+                cached = None
+            if cached:
+                official = str(cached.get("title") or "").strip()
+                if official:
+                    record["title"] = official
+                if cached.get("year") is not None:
+                    record["year"] = cached["year"]
+        records.sort(
+            key=lambda record: record.get("watched_at") or "",
+            reverse=True,
+        )
+        return records[: max(0, int(limit))]
+
+    def mark_watched(
+        self,
+        path: str,
+        title: str,
+        kind: str,
+        *,
+        progress_ms: int | None = None,
+        duration_ms: int | None = None,
+        watched_at: str | None = None,
+        year: int | None = None,
+        subtitle: str | None = None,
+    ) -> dict[str, Any]:
+        """Insert or update a watch history entry.
+
+        ``subtitle`` holds the episode label for series ("S01E03 · Title")
+        so history rows distinguish episodes of the same show.
+        """
+        record = {
+            "path": path,
+            "title": title,
+            "kind": kind,
+            "progress_ms": _as_optional_int(progress_ms) or 0,
+            "duration_ms": _as_optional_int(duration_ms),
+            "watched_at": watched_at or now_iso(),
+        }
+        parsed_year = _as_optional_int(year)
+        if parsed_year is not None:
+            record["year"] = parsed_year
+        if subtitle:
+            record["subtitle"] = str(subtitle)
+
+        def mutation(items: list[dict[str, Any]]) -> dict[str, Any]:
+            for existing in items:
+                if existing.get("path") == path:
+                    existing.update(record)
+                    return dict(existing)
+            items.insert(0, record)
+            return dict(record)
+
+        return self._mutate(mutation)
+
+    def clear_history(self) -> int:
+        """Remove every history entry and return how many were dropped."""
+
+        def mutation(items: list[dict[str, Any]]) -> int:
+            removed = len(items)
+            items.clear()
+            return removed
+
+        return self._mutate(mutation)
+
+    def delete_history_entry(self, path: str) -> bool:
+        def mutation(items: list[dict[str, Any]]) -> bool:
+            for index, item in enumerate(items):
+                if item.get("path") == path:
+                    del items[index]
+                    return True
+            return False
+
+        return self._mutate(mutation)
+
+
+class MediaScanThread(QThread):
+    """Background thread that scans a media folder without blocking the GUI.
+
+    Emits ``progress(movies_found, series_found)`` incrementally and finally
+    ``scan_completed(movies, series, error)``.
+    """
+
+    progress = Signal(int, int, int)  # files_seen, movies_found, series_found
+    scan_completed = Signal(object, object, object)  # movies, series, error
+
+    def __init__(
+        self,
+        manager: MediaManager,
+        folder: str | Path,
+        parent=None,
+        kind: str | None = None,
+    ):
+        super().__init__(parent)
+        self._manager = manager
+        self._folder = Path(folder).expanduser()
+        # Force every video found to this kind ("movie"/"series"/None).
+        self._kind = kind
+
+    def run(self) -> None:  # noqa: D401 - QThread entry point
+        try:
+            movies, series = self._manager.scan_folder(
+                self._folder,
+                on_progress=lambda seen, m, s: self.progress.emit(seen, m, s),
+                kind=self._kind,
+            )
+        except Exception as exc:  # pragma: no cover - defensive
+            self.scan_completed.emit([], [], f"Error al escanear la carpeta: {exc}")
+            return
+
+        self.scan_completed.emit(movies, series, None)

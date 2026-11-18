@@ -1,0 +1,279 @@
+"""TMDB (TheMovieDB) API client for fetching movie/series posters and details.
+
+Uses urllib.request (stdlib) to avoid extra dependencies.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+
+class TMDBError(Exception):
+    """Base exception for TMDB client errors."""
+
+    pass
+
+
+class TMDBNoResultsError(TMDBError):
+    """Raised when no results found for a search."""
+
+    pass
+
+
+class TMDBInvalidAPIKeyError(TMDBError):
+    """Raised when API key is invalid (HTTP 401)."""
+
+    pass
+
+
+class TMDBRateLimitError(TMDBError):
+    """Raised when rate limited (HTTP 429)."""
+
+    pass
+
+
+BASE_URL = "https://api.themoviedb.org/3"
+IMAGE_BASE_URL = "https://image.tmdb.org/t/p"
+DEFAULT_LANGUAGE = "es-ES"
+DEFAULT_POSTER_SIZE = "w500"  # 500px wide, good for thumbnails
+DEFAULT_BACKDROP_SIZE = "w1280"  # 1280px wide, good for detail backgrounds
+
+
+def _extract_year(text: str) -> int | None:
+    match = re.search(r"(19|20)\d{2}", text or "")
+    if not match:
+        return None
+    year = int(match.group(0))
+    if 1900 <= year <= 2100:
+        return year
+    return None
+
+
+class TMDBClient:
+    """Simple synchronous TMDB API client."""
+
+    def __init__(self, api_key: str, language: str = DEFAULT_LANGUAGE, timeout: float = 5.0):
+        if not api_key or not api_key.strip():
+            raise TMDBError("API key is required")
+        self._api_key = api_key.strip()
+        self._language = language
+        self._timeout = timeout
+
+    def _build_url(self, endpoint: str, params: dict[str, Any] | None = None) -> str:
+        if params is None:
+            params = {}
+        params.setdefault("api_key", self._api_key)
+        params.setdefault("language", self._language)
+        query = urllib.parse.urlencode(params)
+        return f"{BASE_URL}{endpoint}?{query}"
+
+    def _request(self, url: str) -> dict[str, Any]:
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": "devhub/1.0"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=self._timeout) as resp:
+                raw = resp.read().decode("utf-8")
+        except urllib.error.HTTPError as exc:
+            if exc.code == 401:
+                raise TMDBInvalidAPIKeyError("API key inválida o no autorizada") from exc
+            if exc.code == 429:
+                raise TMDBRateLimitError("Límite de tasa excedido, intenta más tarde") from exc
+            raise TMDBError(f"Error HTTP {exc.code}: {exc.reason}") from exc
+        except urllib.error.URLError as exc:
+            raise TMDBError(f"Error de red: {exc.reason}") from exc
+        except Exception as exc:
+            raise TMDBError(f"Error inesperado: {exc}") from exc
+
+        try:
+            return json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise TMDBError("Respuesta no es JSON válido") from exc
+
+    # ------------------------------------------------------------------
+    # Search
+    # ------------------------------------------------------------------
+    def search_movie(self, query: str, year: int | None = None) -> list[dict[str, Any]]:
+        """Search for movies by title. Returns list of movie dicts."""
+        params = {"query": query, "include_adult": "false"}
+        if year:
+            params["year"] = str(year)
+        data = self._request(self._build_url("/search/movie", params))
+        return data.get("results", [])
+
+    def search_tv(self, query: str) -> list[dict[str, Any]]:
+        """Search for TV series by title. Returns list of TV dicts."""
+        params = {"query": query, "include_adult": "false"}
+        data = self._request(self._build_url("/search/tv", params))
+        return data.get("results", [])
+
+    # ------------------------------------------------------------------
+    # Details
+    # ------------------------------------------------------------------
+    def get_movie_details(self, movie_id: int) -> dict[str, Any] | None:
+        """Get full movie details including poster_path, overview, year, rating, runtime, genres."""
+        data = self._request(self._build_url(f"/movie/{movie_id}"))
+        return data if data else None
+
+    def get_tv_details(self, tv_id: int) -> dict[str, Any] | None:
+        """Get full TV series details including poster_path, overview, year, rating, seasons, episodes."""
+        data = self._request(self._build_url(f"/tv/{tv_id}"))
+        return data if data else None
+
+    # ------------------------------------------------------------------
+    # Videos (trailer)
+    # ------------------------------------------------------------------
+    def get_movie_videos(self, movie_id: int) -> list[dict[str, Any]]:
+        """Return the list of video entries for a movie on TMDB."""
+        data = self._request(self._build_url(f"/movie/{movie_id}/videos"))
+        return data.get("results", [])
+
+    def get_tv_videos(self, tv_id: int) -> list[dict[str, Any]]:
+        """Return the list of video entries for a show on TMDB."""
+        data = self._request(self._build_url(f"/tv/{tv_id}/videos"))
+        return data.get("results", [])
+
+    # ------------------------------------------------------------------
+    # Image URLs
+    # ------------------------------------------------------------------
+    def get_poster_url(self, poster_path: str | None, size: str = DEFAULT_POSTER_SIZE) -> str | None:
+        """Build full poster image URL from TMDB poster_path."""
+        if not poster_path:
+            return None
+        return f"{IMAGE_BASE_URL}/{size}{poster_path}"
+
+    def get_backdrop_url(self, backdrop_path: str | None, size: str = DEFAULT_BACKDROP_SIZE) -> str | None:
+        """Build full backdrop image URL from TMDB backdrop_path."""
+        if not backdrop_path:
+            return None
+        return f"{IMAGE_BASE_URL}/{size}{backdrop_path}"
+
+    def get_videos(self, kind: str, tmdb_id: int) -> list[dict[str, Any]]:
+        """Return the video entries for a movie or TV show, depending on kind."""
+        if kind == "series":
+            return self.get_tv_videos(tmdb_id)
+        return self.get_movie_videos(tmdb_id)
+
+    # ------------------------------------------------------------------
+    # Normalized lookup for a single media item
+    # ------------------------------------------------------------------
+    def find_details(
+        self,
+        kind: str,
+        title: str,
+        year: int | None = None,
+        include_videos: bool = True,
+    ) -> dict[str, Any]:
+        """Search TMDB and return a normalized detail dictionary.
+
+        The returned dict has: id, title, year, rating, overview, runtime,
+        genres, poster_url, backdrop_url, trailer_url, tmdb_id, error.
+        Pass ``include_videos=False`` to skip the trailer lookup (one less
+        request per item, useful for bulk poster downloads).
+        """
+        try:
+            if kind == "series":
+                results = self.search_tv(title)
+            else:
+                results = self.search_movie(title, year=year)
+        except TMDBError:
+            return {"error": "Error de TMDB"}
+
+        if not results:
+            return {"error": "No se encontraron resultados"}
+
+        # Prefer exact match, then first result
+        chosen = results[0]
+        for entry in results:
+            if entry.get("title") == title or entry.get("name") == title:
+                chosen = entry
+                break
+
+        tmdb_id = chosen.get("id")
+        if not tmdb_id:
+            return {"error": "Resultado sin id válido"}
+
+        try:
+            if kind == "series":
+                details = self.get_tv_details(tmdb_id) or {}
+                videos = self.get_tv_videos(tmdb_id) if include_videos else []
+            else:
+                details = self.get_movie_details(tmdb_id) or {}
+                videos = self.get_movie_videos(tmdb_id) if include_videos else []
+        except TMDBError:
+            details = {}
+            videos = []
+
+        release_date = details.get("release_date") or chosen.get("release_date") or ""
+        first_air = details.get("first_air_date") or chosen.get("first_air_date") or ""
+        runtime = details.get("runtime") or details.get("episode_run_time") or []
+        runtime_min = runtime[0] if isinstance(runtime, list) and runtime else runtime
+
+        return {
+            "id": tmdb_id,
+            "title": details.get("title") or details.get("name") or chosen.get("title") or title,
+            "year": _extract_year(release_date) or _extract_year(first_air),
+            "rating": details.get("vote_average"),
+            "overview": details.get("overview") or "",
+            "runtime": int(runtime_min) if runtime_min else None,
+            "genres": [g.get("name") for g in details.get("genres", []) if g.get("name")],
+            "poster_url": self.get_poster_url(details.get("poster_path") or chosen.get("poster_path")),
+            "backdrop_url": self.get_backdrop_url(details.get("backdrop_path") or chosen.get("backdrop_path")),
+            "trailer_url": self._pick_trailer(videos),
+            "tmdb_id": tmdb_id,
+            "error": None,
+        }
+
+    @staticmethod
+    def _pick_trailer(videos: list[dict[str, Any]]) -> str | None:
+        """Pick the first official YouTube trailer/teaser from a video list."""
+        for item in videos:
+            if item.get("site") != "YouTube":
+                continue
+            if item.get("type") not in ("Trailer", "Teaser"):
+                continue
+            key = item.get("key")
+            if key:
+                return f"https://www.youtube.com/watch?v={key}"
+        return None
+
+    # ------------------------------------------------------------------
+    # Convenience helpers used by poster_downloader
+    # ------------------------------------------------------------------
+    def find_best_poster_for_movie(self, title: str, year: int | None = None) -> str | None:
+        """Search for a movie and return the best poster URL found."""
+        results = self.search_movie(title, year)
+        for movie in results:
+            if movie.get("poster_path"):
+                return self.get_poster_url(movie["poster_path"])
+        return None
+
+    def find_best_poster_for_tv(self, title: str) -> str | None:
+        """Search for a TV series and return the best poster URL found."""
+        results = self.search_tv(title)
+        for show in results:
+            if show.get("poster_path"):
+                return self.get_poster_url(show["poster_path"])
+        return None
+
+
+def download_image(url: str, dest_path: Path, timeout: float = 15.0) -> bool:
+    """Download an image from URL to dest_path. Returns True on success."""
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "devhub/1.0"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            if resp.status != 200:
+                return False
+            data = resp.read()
+        dest_path.parent.mkdir(parents=True, exist_ok=True)
+        dest_path.write_bytes(data)
+        return True
+    except Exception:
+        return False

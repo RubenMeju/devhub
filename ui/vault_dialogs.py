@@ -1,0 +1,325 @@
+"""Dialogs used by the password vault tab."""
+
+from __future__ import annotations
+
+import string
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QDialog,
+    QDialogButtonBox,
+    QFormLayout,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
+
+from core.vault_manager import MIN_MASTER_PASSWORD_LENGTH, generate_password
+from ui.theme import DANGER, SUCCESS, TEXT_MUTED
+
+
+def password_strength(password: str) -> tuple[str, str]:
+    """Return a human-readable strength label and its colour."""
+    length = len(password)
+    classes = sum(
+        bool(any(char in group for char in password))
+        for group in (
+            string.ascii_lowercase,
+            string.ascii_uppercase,
+            string.digits,
+            string.punctuation,
+        )
+    )
+
+    score = 0
+    if length >= 8:
+        score += 1
+    if length >= 12:
+        score += 1
+    if length >= 16:
+        score += 1
+    score += max(0, classes - 1)
+
+    if not password:
+        return "Sin contraseña", TEXT_MUTED
+    if score <= 2:
+        return "Débil", DANGER
+    if score <= 4:
+        return "Aceptable", "#ffb020"
+    if score <= 5:
+        return "Fuerte", SUCCESS
+    return "Muy fuerte", SUCCESS
+
+
+class MasterPasswordDialog(QDialog):
+    """Ask for the master password (create or unlock mode)."""
+
+    MODE_CREATE = "create"
+    MODE_UNLOCK = "unlock"
+
+    def __init__(self, mode: str, parent: QWidget | None = None):
+        super().__init__(parent)
+        self._mode = mode
+        is_create = mode == self.MODE_CREATE
+
+        self.setWindowTitle("Crear bóveda" if is_create else "Desbloquear bóveda")
+        self.setModal(True)
+        self.setMinimumWidth(460)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 22, 24, 18)
+        layout.setSpacing(12)
+
+        title = QLabel("Crea tu bóveda cifrada" if is_create else "Bóveda bloqueada")
+        title.setObjectName("heading")
+        layout.addWidget(title)
+
+        description = QLabel(
+            "Define una contraseña maestra. Se usa para derivar la clave de "
+            "cifrado y no se guarda en disco: si la pierdes, no podrás "
+            "recuperar las credenciales."
+            if is_create
+            else "Introduce tu contraseña maestra para descifrar las "
+            "credenciales de esta sesión."
+        )
+        description.setWordWrap(True)
+        description.setObjectName("subheading")
+        layout.addWidget(description)
+
+        form = QFormLayout()
+        form.setSpacing(9)
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
+
+        self.password_edit = QLineEdit()
+        self.password_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.password_edit.setPlaceholderText(
+            f"Mínimo {MIN_MASTER_PASSWORD_LENGTH} caracteres"
+            if is_create
+            else "Contraseña maestra"
+        )
+        form.addRow("Contraseña maestra", self.password_edit)
+
+        self.confirm_edit: QLineEdit | None = None
+        if is_create:
+            self.confirm_edit = QLineEdit()
+            self.confirm_edit.setEchoMode(QLineEdit.EchoMode.Password)
+            self.confirm_edit.setPlaceholderText("Repite la contraseña")
+            form.addRow("Confirmar", self.confirm_edit)
+
+        layout.addLayout(form)
+
+        self.show_check = QCheckBox("Mostrar contraseña")
+        self.show_check.toggled.connect(self._toggle_visibility)
+        layout.addWidget(self.show_check)
+
+        self.strength_label: QLabel | None = None
+        if is_create:
+            self.strength_label = QLabel("Sin contraseña")
+            self.strength_label.setObjectName("muted")
+            layout.addWidget(self.strength_label)
+            self.password_edit.textChanged.connect(self._update_strength)
+
+        self.error_label = QLabel("")
+        self.error_label.setWordWrap(True)
+        self.error_label.setStyleSheet(f"color: {DANGER}; font-size: 12px;")
+        self.error_label.setVisible(False)
+        layout.addWidget(self.error_label)
+
+        self.password_edit.textChanged.connect(self._clear_error)
+        if self.confirm_edit is not None:
+            self.confirm_edit.textChanged.connect(self._clear_error)
+
+        self.buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok
+            | QDialogButtonBox.StandardButton.Cancel
+        )
+        ok_button = self.buttons.button(QDialogButtonBox.StandardButton.Ok)
+        ok_button.setText("Crear bóveda" if is_create else "Desbloquear")
+        ok_button.setObjectName("primaryButton")
+        ok_button.setDefault(True)
+        self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
+        self.buttons.accepted.connect(self._validate)
+        self.buttons.rejected.connect(self.reject)
+        layout.addWidget(self.buttons)
+
+        self.password_edit.setFocus()
+
+    def _toggle_visibility(self, visible: bool) -> None:
+        mode = (
+            QLineEdit.EchoMode.Normal if visible else QLineEdit.EchoMode.Password
+        )
+        self.password_edit.setEchoMode(mode)
+        if self.confirm_edit is not None:
+            self.confirm_edit.setEchoMode(mode)
+
+    def _update_strength(self, text: str) -> None:
+        if self.strength_label is None:
+            return
+        label, color = password_strength(text)
+        self.strength_label.setText(f"Seguridad: {label}")
+        self.strength_label.setStyleSheet(f"color: {color}; font-size: 12px;")
+
+    def _show_error(self, message: str) -> None:
+        self.error_label.setText(message)
+        self.error_label.setVisible(True)
+
+    def _clear_error(self) -> None:
+        if self.error_label.isVisible():
+            self.error_label.clear()
+            self.error_label.setVisible(False)
+
+    def _validate(self) -> None:
+        password = self.password_edit.text()
+        if len(password) < MIN_MASTER_PASSWORD_LENGTH:
+            self._show_error(
+                f"La contraseña debe tener al menos "
+                f"{MIN_MASTER_PASSWORD_LENGTH} caracteres."
+            )
+            return
+        if self._mode == self.MODE_CREATE and self.confirm_edit is not None:
+            if password != self.confirm_edit.text():
+                self._show_error("Las contraseñas no coinciden.")
+                return
+        self.accept()
+
+    def password(self) -> str:
+        return self.password_edit.text()
+
+
+class CredentialDialog(QDialog):
+    """Create or edit a single credential, with a secure password generator."""
+
+    def __init__(
+        self,
+        entry: dict[str, str] | None = None,
+        parent: QWidget | None = None,
+    ):
+        super().__init__(parent)
+        self._entry = entry or {}
+        is_edit = bool(entry)
+
+        self.setWindowTitle("Editar credencial" if is_edit else "Nueva credencial")
+        self.setModal(True)
+        self.setMinimumWidth(480)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 22, 24, 18)
+        layout.setSpacing(12)
+
+        title = QLabel("Editar credencial" if is_edit else "Añadir credencial")
+        title.setObjectName("heading")
+        layout.addWidget(title)
+
+        form = QFormLayout()
+        form.setSpacing(9)
+
+        self.service_edit = QLineEdit(self._entry.get("service", ""))
+        self.service_edit.setPlaceholderText("Ej. GitHub, correo, banco...")
+        form.addRow("Servicio / Sitio", self.service_edit)
+
+        self.username_edit = QLineEdit(self._entry.get("username", ""))
+        self.username_edit.setPlaceholderText("Usuario o email")
+        form.addRow("Usuario / Email", self.username_edit)
+
+        self.password_edit = QLineEdit(self._entry.get("password", ""))
+        self.password_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.password_edit.setPlaceholderText("Contraseña")
+        form.addRow("Contraseña", self.password_edit)
+
+        layout.addLayout(form)
+
+        self.show_check = QCheckBox("Mostrar contraseña")
+        self.show_check.toggled.connect(self._toggle_visibility)
+        layout.addWidget(self.show_check)
+
+        generator = QFrame()
+        generator.setObjectName("panel")
+        generator_layout = QHBoxLayout(generator)
+        generator_layout.setContentsMargins(12, 10, 12, 10)
+        generator_layout.setSpacing(8)
+
+        generator_layout.addWidget(QLabel("Generador:"))
+        self.length_spin = QSpinBox()
+        self.length_spin.setRange(12, 64)
+        self.length_spin.setValue(20)
+        self.length_spin.setSuffix(" car.")
+        generator_layout.addWidget(self.length_spin)
+
+        self.symbols_check = QCheckBox("Símbolos")
+        self.symbols_check.setChecked(True)
+        generator_layout.addWidget(self.symbols_check)
+        generator_layout.addStretch(1)
+
+        self.generate_button = QPushButton("Generar")
+        self.generate_button.clicked.connect(self._generate_password)
+        generator_layout.addWidget(self.generate_button)
+
+        layout.addWidget(generator)
+
+        self.error_label = QLabel("")
+        self.error_label.setWordWrap(True)
+        self.error_label.setStyleSheet(f"color: {DANGER}; font-size: 12px;")
+        self.error_label.setVisible(False)
+        layout.addWidget(self.error_label)
+
+        self.service_edit.textChanged.connect(self._clear_error)
+        self.password_edit.textChanged.connect(self._clear_error)
+
+        self.buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Save
+            | QDialogButtonBox.StandardButton.Cancel
+        )
+        save_button = self.buttons.button(QDialogButtonBox.StandardButton.Save)
+        save_button.setText("Guardar")
+        save_button.setObjectName("primaryButton")
+        save_button.setDefault(True)
+        self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
+        self.buttons.accepted.connect(self._validate)
+        self.buttons.rejected.connect(self.reject)
+        layout.addWidget(self.buttons)
+
+        self.service_edit.setFocus()
+
+    def _toggle_visibility(self, visible: bool) -> None:
+        self.password_edit.setEchoMode(
+            QLineEdit.EchoMode.Normal if visible else QLineEdit.EchoMode.Password
+        )
+
+    def _generate_password(self) -> None:
+        password = generate_password(
+            self.length_spin.value(), self.symbols_check.isChecked()
+        )
+        self.password_edit.setText(password)
+        self.show_check.setChecked(True)
+        self._clear_error()
+
+    def _clear_error(self) -> None:
+        if self.error_label.isVisible():
+            self.error_label.clear()
+            self.error_label.setVisible(False)
+
+    def _validate(self) -> None:
+        if not self.service_edit.text().strip():
+            self.error_label.setText("El nombre del servicio es obligatorio.")
+            self.error_label.setVisible(True)
+            self.service_edit.setFocus()
+            return
+        if not self.password_edit.text():
+            self.error_label.setText("La contraseña es obligatoria.")
+            self.error_label.setVisible(True)
+            self.password_edit.setFocus()
+            return
+        self.accept()
+
+    def data(self) -> dict[str, str]:
+        return {
+            "service": self.service_edit.text().strip(),
+            "username": self.username_edit.text().strip(),
+            "password": self.password_edit.text(),
+        }

@@ -1,0 +1,49 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Entornos virtuales
+venv/
+.venv/
+env/
+ENV/
+
+# Distribución / build
+build/
+dist/
+*.egg-info/
+*.egg
+
+# Tests y coverage
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+
+# Qt / IDEs
+*.pro.user
+*.qmlc
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Sistema
+.DS_Store
+Thumbs.db
+
+# Datos locales de devhub (no subir a GitHub)
+# Config y bóveda del usuario viven en ~/.config/devhub y ~/.local/share/devhub,
+# pero por si acaso se generan copias locales:
+vault.enc
+config.json
+media_history.json
+media_tmdb_cache.json
+media_posters/
+tasks.json
+
+# Logs
+*.log

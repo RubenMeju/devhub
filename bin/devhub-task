@@ -1,0 +1,343 @@
+#!/usr/bin/env python3
+"""Run commands or manage manual tasks in the shared devhub registry."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from core.notifications import notify_task_finished  # noqa: E402
+from core.task_manager import (  # noqa: E402
+    STATUS_CANCELLED,
+    STATUS_ERROR,
+    STATUS_RUNNING,
+    STATUS_SUCCESS,
+    TaskError,
+    TaskManager,
+    format_duration,
+    now_iso,
+)
+
+
+def _common_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "-p",
+        "--project",
+        help="Nombre del proyecto (por defecto, el nombre del directorio).",
+    )
+    parser.add_argument(
+        "--cwd",
+        default=None,
+        help="Directorio de trabajo (por defecto, el actual).",
+    )
+    parser.add_argument(
+        "--expire-ms",
+        type=int,
+        default=8000,
+        help="Duración de la notificación en milisegundos (por defecto 8000).",
+    )
+    parser.add_argument(
+        "--no-notify",
+        action="store_true",
+        help="No muestra la notificación nativa al finalizar.",
+    )
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="devhub-task",
+        description=(
+            "Registra y ejecuta tareas en devhub. "
+            "Ejemplos: devhub-task run -p api -- pytest -q · "
+            "devhub-task run -p web --shell \"npm ci && npm run build\""
+        ),
+    )
+    subparsers = parser.add_subparsers(dest="action", required=True)
+
+    run_parser = subparsers.add_parser(
+        "run",
+        help="Ejecuta un comando y registra su inicio y finalización.",
+    )
+    _common_options(run_parser)
+    run_parser.add_argument(
+        "--shell",
+        action="store_true",
+        help="Ejecuta el comando con bash -lc (permite tuberías y &&).",
+    )
+    run_parser.add_argument(
+        "command",
+        nargs=argparse.REMAINDER,
+        help="Comando a ejecutar. Usa -- antes del comando si empieza por '-'.",
+    )
+
+    start_parser = subparsers.add_parser(
+        "start",
+        help="Registra una tarea ya iniciada sin ejecutarla.",
+    )
+    _common_options(start_parser)
+    start_parser.add_argument(
+        "--command",
+        required=True,
+        help="Comando o descripción de la tarea.",
+    )
+    start_parser.add_argument("--message", help="Detalle opcional.")
+
+    finish_parser = subparsers.add_parser(
+        "finish",
+        help="Finaliza una tarea registrada con «start».",
+    )
+    _common_options(finish_parser)
+    finish_parser.add_argument("task_id", help="ID devuelto por «start».")
+    finish_parser.add_argument(
+        "--status",
+        required=True,
+        choices=[STATUS_SUCCESS, STATUS_ERROR, STATUS_CANCELLED],
+    )
+    finish_parser.add_argument("--exit-code", type=int, default=None)
+    finish_parser.add_argument("--message", help="Detalle opcional.")
+
+    clear_parser = subparsers.add_parser(
+        "clear",
+        help="Elimina tareas del historial.",
+    )
+    clear_parser.add_argument(
+        "--all",
+        action="store_true",
+        help="Elimina también las tareas en curso.",
+    )
+
+    return parser
+
+
+def _resolve_cwd(value: str | None) -> Path:
+    return Path(value or Path.cwd()).expanduser().resolve()
+
+
+def _project_name(args: argparse.Namespace, cwd: Path) -> str:
+    return args.project or cwd.name or "(sin proyecto)"
+
+
+def _command_parts(parts: list[str]) -> list[str]:
+    if parts and parts[0] == "--":
+        return parts[1:]
+    return list(parts)
+
+
+def _notification(task: dict, args: argparse.Namespace) -> bool:
+    if args.no_notify:
+        return True
+    notified = notify_task_finished(task, expire_ms=args.expire_ms)
+    if not notified:
+        print(
+            "devhub-task: no se pudo lanzar notify-send; "
+            "la app reintentará el aviso si está abierta.",
+            file=sys.stderr,
+        )
+    return notified
+
+
+def _exit_status(code: int) -> int:
+    if code < 0:
+        return 128 + abs(code)
+    return code if code <= 255 else 1
+
+
+def _run(args: argparse.Namespace) -> int:
+    cwd = _resolve_cwd(args.cwd)
+    if not cwd.is_dir():
+        print(f"devhub-task: el directorio no existe: {cwd}", file=sys.stderr)
+        return 2
+
+    parts = _command_parts(args.command)
+    if not parts:
+        print("devhub-task: falta el comando a ejecutar.", file=sys.stderr)
+        return 2
+
+    if args.shell:
+        command_text = " ".join(parts)
+        executable = ["bash", "-lc", command_text]
+    else:
+        command_text = shlex.join(parts)
+        executable = parts
+
+    project = _project_name(args, cwd)
+    manager = TaskManager()
+    started = now_iso()
+    try:
+        task = manager.add_task(
+            project,
+            command=command_text,
+            status=STATUS_RUNNING,
+            cwd=str(cwd),
+            pid=os.getpid(),
+            source="cli",
+            started_at=started,
+        )
+    except TaskError as exc:
+        print(f"devhub-task: {exc}", file=sys.stderr)
+        return 1
+
+    print(
+        f"devhub-task: tarea {task['id']} iniciada · {command_text}",
+        file=sys.stderr,
+    )
+
+    status = STATUS_ERROR
+    code = 1
+    message: str | None = None
+    try:
+        completed = subprocess.run(executable, cwd=str(cwd), check=False)
+        code = completed.returncode
+        status = STATUS_SUCCESS if code == 0 else STATUS_ERROR
+    except FileNotFoundError as exc:
+        code = 127
+        status = STATUS_ERROR
+        message = f"No se encontró el comando: {exc}"
+    except KeyboardInterrupt:
+        code = 130
+        status = STATUS_CANCELLED
+        message = "Interrumpida por el usuario"
+    except OSError as exc:
+        code = 126
+        status = STATUS_ERROR
+        message = str(exc)
+
+    finished = now_iso()
+    provisional = {
+        **task,
+        "status": status,
+        "finished_at": finished,
+        "exit_code": code,
+        "message": message,
+    }
+    notified = _notification(provisional, args)
+    try:
+        manager.finish_task(
+            task["id"],
+            status,
+            exit_code=code,
+            message=message,
+            finished_at=finished,
+            notified=notified,
+        )
+    except TaskError as exc:
+        print(f"devhub-task: no se pudo guardar el resultado: {exc}", file=sys.stderr)
+        return _exit_status(code)
+
+    duration = format_duration(started, finished)
+    detail = f" · {message}" if message else ""
+    print(
+        f"devhub-task: tarea {task['id']} finalizada · "
+        f"{status} · código {code} · {duration}{detail}",
+        file=sys.stderr,
+    )
+    return _exit_status(code)
+
+
+def _start(args: argparse.Namespace) -> int:
+    cwd = _resolve_cwd(args.cwd)
+    if not cwd.is_dir():
+        print(f"devhub-task: el directorio no existe: {cwd}", file=sys.stderr)
+        return 2
+
+    project = _project_name(args, cwd)
+    try:
+        task = TaskManager().add_task(
+            project,
+            command=args.command,
+            status=STATUS_RUNNING,
+            message=args.message,
+            cwd=str(cwd),
+            pid=os.getpid(),
+            source="cli",
+            started_at=now_iso(),
+        )
+    except TaskError as exc:
+        print(f"devhub-task: {exc}", file=sys.stderr)
+        return 1
+
+    print(task["id"])
+    return 0
+
+
+def _finish(args: argparse.Namespace) -> int:
+    manager = TaskManager()
+    try:
+        task = manager.get_task(args.task_id)
+    except TaskError as exc:
+        print(f"devhub-task: {exc}", file=sys.stderr)
+        return 1
+
+    if task is None:
+        print(
+            f"devhub-task: no existe la tarea {args.task_id}.",
+            file=sys.stderr,
+        )
+        return 2
+
+    finished = now_iso()
+    message = args.message if args.message is not None else task.get("message")
+    provisional = {
+        **task,
+        "status": args.status,
+        "finished_at": finished,
+        "exit_code": args.exit_code,
+        "message": message,
+    }
+    notified = _notification(provisional, args)
+    try:
+        manager.finish_task(
+            args.task_id,
+            args.status,
+            exit_code=args.exit_code,
+            message=message,
+            finished_at=finished,
+            notified=notified,
+        )
+    except TaskError as exc:
+        print(f"devhub-task: {exc}", file=sys.stderr)
+        return 1
+
+    duration = format_duration(task.get("started_at"), finished)
+    print(
+        f"devhub-task: tarea {args.task_id} finalizada · "
+        f"{args.status} · {duration}"
+    )
+    return 0
+
+
+def _clear(args: argparse.Namespace) -> int:
+    try:
+        removed = TaskManager().clear(include_running=args.all)
+    except TaskError as exc:
+        print(f"devhub-task: {exc}", file=sys.stderr)
+        return 1
+    print(f"devhub-task: {removed} tarea(s) eliminada(s).")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    if args.action == "run":
+        return _run(args)
+    if args.action == "start":
+        return _start(args)
+    if args.action == "finish":
+        return _finish(args)
+    if args.action == "clear":
+        return _clear(args)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

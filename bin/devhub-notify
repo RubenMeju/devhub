@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""Send a quick notification and record it in the devhub task registry."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from core.notifications import notify_task_finished  # noqa: E402
+from core.task_manager import (  # noqa: E402
+    STATUS_ERROR,
+    STATUS_INFO,
+    STATUS_SUCCESS,
+    TaskError,
+    TaskManager,
+    now_iso,
+)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="devhub-notify",
+        description=(
+            "Registra un aviso en devhub y lanza una notificación nativa. "
+            "Ejemplos: devhub-notify api \"Build terminado\" · "
+            "devhub-notify \"Solo un mensaje\""
+        ),
+    )
+    parser.add_argument(
+        "-p",
+        "--project",
+        help="Proyecto al que pertenece el aviso (por defecto, el directorio actual).",
+    )
+    parser.add_argument(
+        "--status",
+        choices=[STATUS_INFO, STATUS_SUCCESS, STATUS_ERROR],
+        default=STATUS_INFO,
+        help="Estado mostrado en la notificación y en la pestaña Tareas.",
+    )
+    parser.add_argument(
+        "--cwd",
+        default=None,
+        help="Directorio asociado al aviso (por defecto, el actual).",
+    )
+    parser.add_argument(
+        "--expire-ms",
+        type=int,
+        default=8000,
+        help="Duración de la notificación en milisegundos (por defecto 8000).",
+    )
+    parser.add_argument(
+        "--no-notify",
+        action="store_true",
+        help="Registra la entrada pero no muestra la notificación nativa.",
+    )
+    parser.add_argument(
+        "items",
+        nargs="+",
+        metavar="[proyecto] mensaje",
+        help="Proyecto opcional seguido del mensaje (entre comillas si tiene espacios).",
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    cwd = Path(args.cwd or Path.cwd()).expanduser()
+    if args.project:
+        project = args.project
+        message = " ".join(args.items)
+    elif len(args.items) == 1:
+        project = cwd.name or "devhub"
+        message = args.items[0]
+    else:
+        project = args.items[0]
+        message = " ".join(args.items[1:])
+
+    message = message.strip()
+    if not message:
+        parser.error("El mensaje no puede estar vacío.")
+
+    timestamp = now_iso()
+    provisional = {
+        "project": project,
+        "command": "",
+        "status": args.status,
+        "message": message,
+        "started_at": timestamp,
+        "finished_at": timestamp,
+        "exit_code": None,
+    }
+
+    if args.no_notify:
+        notified = True
+    else:
+        notified = notify_task_finished(
+            provisional, expire_ms=args.expire_ms
+        )
+        if not notified:
+            print(
+                "devhub-notify: no se pudo lanzar notify-send; "
+                "la entrada quedará pendiente en la app.",
+                file=sys.stderr,
+            )
+
+    try:
+        task = TaskManager().add_task(
+            project,
+            status=args.status,
+            message=message,
+            cwd=str(cwd),
+            source="cli",
+            started_at=timestamp,
+            finished_at=timestamp,
+            notified=notified,
+        )
+    except TaskError as exc:
+        print(f"devhub-notify: {exc}", file=sys.stderr)
+        return 1
+
+    print(task["id"])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
