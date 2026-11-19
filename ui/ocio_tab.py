@@ -1258,14 +1258,35 @@ class OcioTab(QWidget):
         if not record_watched:
             return
 
+        # R3: el reproductor externo no informa de su posición; abrir con
+        # él no debe destruir el progreso guardado por el reproductor
+        # integrado. Si ya existe registro con progreso, se re-marca con
+        # sus mismos valores (solo refresca recencia/metadatos); la guarda
+        # anti-degradado de MediaManager.mark_watched lo protege además.
         # Record in history (episodes keep their SxxExx label as subtitle;
         # item["title"] already holds the show name, official one if known).
+        prev_progress = 0
+        prev_duration: int | None = None
+        try:
+            prev = self._history_record_for(str(file_path))
+        except Exception:
+            prev = None
+        if prev is not None:
+            try:
+                prev_progress = int(prev.get("progress_ms") or 0)
+            except (TypeError, ValueError):
+                prev_progress = 0
+            try:
+                raw_duration = prev.get("duration_ms")
+                prev_duration = int(raw_duration) if raw_duration is not None else None
+            except (TypeError, ValueError):
+                prev_duration = None
         self._media_manager.mark_watched(
             path=str(file_path),
             title=item.get("title", ""),
             kind=item.get("kind", "movie"),
-            progress_ms=0,
-            duration_ms=None,
+            progress_ms=prev_progress if prev_progress > 0 else 0,
+            duration_ms=prev_duration,
             year=item.get("year"),
             subtitle=item.get("episode_label") if item.get("kind") == "series" else None,
         )
@@ -1288,6 +1309,12 @@ class OcioTab(QWidget):
         o error ya notificado al usuario): el llamante no debe abrir
         nada externamente. Solo devuelve ``False`` sin player o sin
         Qt Multimedia, único caso con fallback externo permitido (H3).
+
+        R1: la orden de reinicio (``_restart_paths``, puesta por Detener
+        expreso) se consume UNA sola vez: si la apertura tiene éxito, la
+        ruta sale del conjunto para que el progreso nuevo posterior
+        vuelva a reanudarse. Sin éxito se conserva (el reinicio sigue
+        pendiente).
         """
         player = getattr(self, "_player_widget", None)
         if player is None or not has_multimedia():
@@ -1329,6 +1356,12 @@ class OcioTab(QWidget):
         if not opened:
             # open_item ya emitió error_message (diálogo único): no fallback.
             return True
+        # R1: reinicio consumido: la próxima vez este contenido ya puede
+        # volver a reanudarse desde el progreso nuevo que genere.
+        try:
+            self._restart_paths.discard(str(item.get("path") or ""))
+        except Exception:
+            pass
         self._player_item = dict(item)
         try:
             self.view_stack.setCurrentWidget(self.player_page)
