@@ -1945,13 +1945,24 @@ class MediaManager:
 
         ``subtitle`` holds the episode label for series ("S01E03 · Title")
         so history rows distinguish episodes of the same show.
+
+        R2: a vacuous open ``(progress 0, no duration)`` never destroys a
+        valid saved progress. Reopening a video resolves its resume first;
+        when the lookup yields nothing (stale flag, unknown file, finished
+        video) the player still emits an initial ``(0, None)`` save. That
+        save refreshes recency/metadata but keeps the previous
+        ``progress_ms``/``duration_ms`` so resume keeps working. Explicit
+        restarts carry a known duration ``(0, known)`` and still reset.
+        Deliberate wipes use :meth:`clear_history`/:meth:`delete_history_entry`.
         """
+        new_progress = _as_optional_int(progress_ms) or 0
+        new_duration = _as_optional_int(duration_ms)
         record = {
             "path": path,
             "title": title,
             "kind": kind,
-            "progress_ms": _as_optional_int(progress_ms) or 0,
-            "duration_ms": _as_optional_int(duration_ms),
+            "progress_ms": new_progress,
+            "duration_ms": new_duration,
             "watched_at": watched_at or now_iso(),
         }
         parsed_year = _as_optional_int(year)
@@ -1963,6 +1974,13 @@ class MediaManager:
         def mutation(items: list[dict[str, Any]]) -> dict[str, Any]:
             for existing in items:
                 if existing.get("path") == path:
+                    if new_progress == 0 and new_duration is None:
+                        old_progress = _as_optional_int(existing.get("progress_ms")) or 0
+                        if old_progress > 0:
+                            record["progress_ms"] = old_progress
+                            record["duration_ms"] = _as_optional_int(
+                                existing.get("duration_ms")
+                            )
                     existing.update(record)
                     return dict(existing)
             items.insert(0, record)
