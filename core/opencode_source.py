@@ -40,6 +40,7 @@ COST_LABEL = "Coste estimado — no equivale a facturación real."
 #: only with columns that actually exist (schema-tolerant).
 _SESSION_OPTIONAL_COLUMNS = (
     "project_id",
+    "parent_id",
     "directory",
     "title",
     "agent",
@@ -293,6 +294,7 @@ def normalize_session(raw: dict[str, Any]) -> dict[str, Any] | None:
     project_id = _as_text(
         raw.get("projectId") or raw.get("project_id")
     ).strip() or None
+    parent_id = _as_text(raw.get("parent_id")).strip() or None
     model_id, provider_id, model_variant = _parse_model(raw.get("model"))
     if model_id is None:
         model_id = _as_text(raw.get("model_id")).strip() or None
@@ -315,6 +317,7 @@ def normalize_session(raw: dict[str, Any]) -> dict[str, Any] | None:
         "source": SOURCE_ID,
         "title": _as_text(raw.get("title")).strip() or None,
         "project_id": project_id,
+        "parent_id": parent_id,
         "directory": directory or None,
         "project": _as_text(raw.get("project")).strip()
         or _project_short_name(directory),
@@ -544,14 +547,139 @@ def sqlite_inventory(db_path: Path | str,
 #: Cap for related-session lists in the detail view.
 _MAX_DETAIL_CHILDREN = 50
 
+#: Cap for affected-file lists in the detail view. Uniqueness and the
+#: ``truncated`` flag are computed over normalised display paths
+#: (see :func:`_relative_file_path`), never over raw candidates.
+#: At most ``_MAX_DETAIL_FILES`` paths are returned; ``truncated`` is
+#: True only when an additional valid normalised path exists beyond
+#: those returned.
+_MAX_DETAIL_FILES = 200
+
+#: Cap for the per-session todo list (Fase 1). At most
+#: ``_MAX_DETAIL_TODOS`` valid tasks are returned; ``truncated`` is
+#: True only when an additional valid task exists beyond those
+#: returned. Invalid rows (unparseable ``position``) are skipped and
+#: never count towards the limit.
+_MAX_DETAIL_TODOS = 500
+
+#: Placeholder shown when a todo row has no usable text. The row is
+#: kept (position/order preserved); no value is invented.
+_TODO_EMPTY_CONTENT = "(sin texto)"
+
 #: Todo states shown in the detail view. Unknown values only feed the
 #: total; text content is never read (it may be private).
 _DETAIL_TODO_STATUSES = ("completed", "in_progress", "pending", "cancelled")
 
-#: Machine-readable reason when the file list is unavailable. There is
-#: no safe local source: the diff API needs a running server (no
-#: discovery in 1.18.35) and patch/tool arguments are private content.
+#: Machine-readable reasons for an unavailable per-session todo list,
+#: mirroring the ``files`` contract:
+#:
+#: - ``no_todo_table``: the ``todo`` table does not exist.
+#: - ``no_todo_metadata``: the ``todo`` table lacks required columns.
+#: - ``query_failed``: the bounded todo query could not run.
+TODO_UNAVAILABLE_NO_TABLE = "no_todo_table"
+TODO_UNAVAILABLE_METADATA = "no_todo_metadata"
+TODO_UNAVAILABLE_QUERY = "query_failed"
+
+#: Columns that must exist for the todo list. Time columns are
+#: optional (schema-tolerant): when absent, ``created_at``/``updated_at``
+#: are returned as ``None`` instead of degrading the whole list.
+_TODO_REQUIRED_COLUMNS = (
+    "session_id",
+    "content",
+    "status",
+    "priority",
+    "position",
+)
+
+#: Machine-readable reasons for an unavailable affected-file list:
+#:
+#: - ``no_part_table``: the ``part`` table does not exist.
+#: - ``no_file_metadata``: the ``part`` table lacks the ``session_id`` or
+#:   ``data`` columns needed to extract file paths safely.
+#: - ``query_failed``: the bounded file query could not run.
+FILES_UNAVAILABLE_NO_PART = "no_part_table"
+FILES_UNAVAILABLE_METADATA = "no_file_metadata"
+FILES_UNAVAILABLE_QUERY = "query_failed"
+
+#: Backwards-compatibility alias. The detail view no longer reports a
+#: generic "no local diff" state: file paths now come from safe tool
+#: metadata (``state.metadata.filediff.file`` for edits and
+#: ``state.metadata.filepath`` for writes). Kept so older imports keep
+#: working; new code must use the specific reasons above.
 FILES_UNAVAILABLE_NO_API = "no_local_diff"
+
+#: Bounded query returning distinct candidate file paths for one session,
+#: ordered deterministically. Only two JSON leaves are ever extracted:
+#: ``state.metadata.filediff.file`` (edits) and
+#: ``state.metadata.filepath`` (writes). Patch bodies, tool inputs and
+#: outputs, diffs, messages and todo contents are never selected.
+#:
+#: NOTE on truncation: ``DISTINCT``/``LIMIT`` here apply to raw
+#: candidates. Raw uniqueness is NOT the contract: after
+#: :func:`_relative_file_path` normalisation several raws can collapse
+#: to one display path (e.g. ``/tmp/api/src/a.py`` vs ``src/a.py``).
+#: :func:`_read_affected_files` therefore pages through this query in
+#: deterministic ``ORDER BY candidate`` batches, normalises first and
+#: deduplicates over normalised paths, so ``truncated`` reflects an
+#: additional valid normalised path beyond the ``_MAX_DETAIL_FILES``
+#: returned (not an additional raw candidate).
+_FILE_CANDIDATE_SQL = """
+SELECT DISTINCT candidate FROM (
+    SELECT CASE
+        WHEN json_valid(data)
+            AND json_type(data, '$.state.metadata.filediff.file') = 'text'
+            AND TRIM(json_extract(data,
+                '$.state.metadata.filediff.file')) <> ''
+        THEN TRIM(json_extract(data,
+            '$.state.metadata.filediff.file'))
+        WHEN json_valid(data)
+            AND json_type(data, '$.state.metadata.filepath') = 'text'
+            AND TRIM(json_extract(data,
+                '$.state.metadata.filepath')) <> ''
+        THEN TRIM(json_extract(data, '$.state.metadata.filepath'))
+    END AS candidate
+    FROM part
+    WHERE session_id = ?
+) WHERE candidate IS NOT NULL
+ORDER BY candidate
+LIMIT ?
+"""
+
+#: Paged variant used by :func:`_read_affected_files` to iterate the
+#: whole per-session distinct set in deterministic batches. Always
+#: filtered by ``session_id``; never touches ``event``/``message``.
+_FILE_CANDIDATE_PAGE_SQL = """
+SELECT DISTINCT candidate FROM (
+    SELECT CASE
+        WHEN json_valid(data)
+            AND json_type(data, '$.state.metadata.filediff.file') = 'text'
+            AND TRIM(json_extract(data,
+                '$.state.metadata.filediff.file')) <> ''
+        THEN TRIM(json_extract(data,
+            '$.state.metadata.filediff.file'))
+        WHEN json_valid(data)
+            AND json_type(data, '$.state.metadata.filepath') = 'text'
+            AND TRIM(json_extract(data,
+                '$.state.metadata.filepath')) <> ''
+        THEN TRIM(json_extract(data, '$.state.metadata.filepath'))
+    END AS candidate
+    FROM part
+    WHERE session_id = ?
+) WHERE candidate IS NOT NULL
+ORDER BY candidate
+LIMIT ? OFFSET ?
+"""
+
+#: Raw candidates fetched per page while rebuilding the normalised set.
+#: Small enough to stay bounded, large enough to avoid many roundtrips
+#: for ordinary sessions.
+_FILE_READ_BATCH = 500
+
+#: Todo rows fetched per page while collecting valid tasks. Always
+#: filtered by ``session_id`` with ``ORDER BY position ASC`` (backed by
+#: ``todo_session_idx`` / PK ``(session_id, position)``); never a global
+#: scan, never ``event``/``message``/``part.data``.
+_TODO_READ_BATCH = 500
 
 
 def _table_exists(connection: sqlite3.Connection, table: str) -> bool:
@@ -573,8 +701,7 @@ def get_session_detail(db_path: Path | str,
     Returns metadata plus aggregates; never transcripts, prompts,
     reasoning, tool arguments, todo texts or file contents:
 
-    - ``session``: normalised session record (may be completed with
-      ``parent_id``).
+    - ``session``: normalised session record (includes ``parent_id``).
     - ``parent``: ``{"id","title","updated_at"}`` or ``None``.
     - ``children``: list of ``{"id","title","updated_at"}`` (capped).
     - ``tools``: ``[{"tool","count","percent"}]`` or ``None`` when the
@@ -582,9 +709,15 @@ def get_session_detail(db_path: Path | str,
       real zero only when the table was readable).
     - ``todos``: counts per known state plus ``total``, or ``None``
       when the ``todo`` table is unusable.
-    - ``files``: always ``{"available": False, "reason": ...}`` — no
-      safe local source exists in this phase (see
-      ``FILES_UNAVAILABLE_NO_API``).
+    - ``files``: ``{"available": True, "files": [{"path": ...}],
+      "count": n, "truncated": bool}`` with paths taken only from
+      ``state.metadata.filediff.file`` (edits) and
+      ``state.metadata.filepath`` (writes), unique, stable-ordered and
+      capped at ``_MAX_DETAIL_FILES``; or ``{"available": False,
+      "reason": ...}`` with one of ``FILES_UNAVAILABLE_NO_PART``,
+      ``FILES_UNAVAILABLE_METADATA`` or ``FILES_UNAVAILABLE_QUERY``.
+      Patch bodies, tool inputs/outputs, diffs and file contents are
+      never read.
 
     Raises :class:`OpencodeNotFound` when the session does not exist,
     :class:`OpencodeSchemaError` when the schema is unusable and
@@ -634,12 +767,12 @@ def get_session_detail(db_path: Path | str,
         session = normalize_session(raw)
         if session is None:  # pragma: no cover - id was just read
             raise OpencodeNotFound(f"Sesión no encontrada: {key}")
-        session["parent_id"] = _as_text(raw.get("parent_id")).strip() \
-            or None
         parent = _read_parent(connection, columns, session["parent_id"])
         children = _read_children(connection, columns, key)
         tools, tool_ops = _read_tool_usage(connection, key)
         todos = _read_todo_counts(connection, key)
+        files = _read_affected_files(
+            connection, key, session.get("directory"))
         return {
             "session": session,
             "parent": parent,
@@ -647,8 +780,7 @@ def get_session_detail(db_path: Path | str,
             "tools": tools,
             "tool_ops": tool_ops,
             "todos": todos,
-            "files": {"available": False,
-                      "reason": FILES_UNAVAILABLE_NO_API},
+            "files": files,
         }
     finally:
         try:
@@ -783,6 +915,313 @@ def _read_todo_counts(connection: sqlite3.Connection,
     return counts
 
 
+def _relative_file_path(value: Any, directory: Any) -> str | None:
+    """Render an affected-file path relative to the session directory.
+
+    Returns ``None`` for missing, empty or non-string values. When both
+    the file and the directory are absolute and compatible, the path is
+    expressed relative to the directory; a path escaping the project is
+    kept as an honest ``../...`` relative instead of being rewritten.
+    On incompatible drives (Windows) the original path is returned
+    unchanged rather than a fake relative. Separators are normalised to
+    ``/`` for display.
+    """
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    base = _as_text(directory).strip()
+    if base and os.path.isabs(text) and os.path.isabs(base):
+        try:
+            relative = os.path.relpath(text, base)
+        except (ValueError, OSError):
+            relative = None
+        if relative and relative != os.curdir:
+            return Path(relative).as_posix()
+    return Path(text).as_posix()
+
+
+def _begin_read_snapshot(connection: sqlite3.Connection) -> bool:
+    """Open a deferred read transaction for stable paged reads.
+
+    ``BEGIN DEFERRED`` takes no locks and stays valid under
+    ``mode=ro`` + ``PRAGMA query_only=ON`` (unlike ``IMMEDIATE``, which
+    would request a write lock and fail on a read-only connection).
+    Every subsequent ``SELECT`` on this connection then sees the same
+    committed snapshot, so ``LIMIT``/``OFFSET`` pages cannot shift when
+    a concurrent writer commits between two pages. Returns True when
+    the snapshot started; False keeps the previous best-effort
+    behaviour (pages still filtered by ``session_id``).
+    """
+    try:
+        connection.execute("BEGIN DEFERRED")
+        return True
+    except sqlite3.Error:
+        return False
+
+
+def _end_read_snapshot(connection: sqlite3.Connection,
+                       commit: bool) -> None:
+    """Close the snapshot opened by :func:`_begin_read_snapshot`.
+
+    A read-only transaction holds no changes, so ``COMMIT`` and
+    ``ROLLBACK`` are equivalent here; both only release the snapshot.
+    Never raises: cleanup must not mask the read result.
+    """
+    try:
+        connection.execute("COMMIT" if commit else "ROLLBACK")
+    except sqlite3.Error:
+        pass
+
+
+def _read_affected_files(connection: sqlite3.Connection,
+                         session_id: str,
+                         directory: Any) -> dict[str, Any]:
+    """Collect affected-file paths for one session (strictly read-only).
+
+    Strategy (correct over normalisation collisions): inside one
+    deferred read snapshot (see :func:`_begin_read_snapshot`), page
+    through the per-session distinct raw candidates in deterministic
+    ``ORDER BY candidate`` batches (always ``WHERE session_id = ?``),
+    normalise each candidate with :func:`_relative_file_path` first,
+    then deduplicate over the normalised display paths. ``truncated``
+    is True only when the set of valid normalised paths exceeds
+    ``_MAX_DETAIL_FILES``; exactly ``_MAX_DETAIL_FILES`` unique paths
+    yield ``truncated=False``. The returned list is sorted by the
+    normalised representation. Only ``filediff.file``/``filepath``
+    leaves are ever extracted; patch bodies, inputs, outputs, diffs
+    and contents are never selected. Malformed JSON rows are skipped
+    in isolation. No global scans, no ``event`` table.
+    """
+    if not _table_exists(connection, "part"):
+        return {"available": False,
+                "reason": FILES_UNAVAILABLE_NO_PART}
+    part_columns = _sqlite_column_names(connection, "part")
+    if not {"session_id", "data"} <= part_columns:
+        return {"available": False,
+                "reason": FILES_UNAVAILABLE_METADATA}
+    unique: set[str] = set()
+    offset = 0
+    snapshot = _begin_read_snapshot(connection)
+    try:
+        while True:
+            cursor = connection.execute(
+                _FILE_CANDIDATE_PAGE_SQL,
+                (session_id, _FILE_READ_BATCH, offset),
+            )
+            rows = cursor.fetchall()
+            if not rows:
+                break
+            for row in rows:
+                candidate = row[0] if row else None
+                display = _relative_file_path(candidate, directory)
+                if display:
+                    unique.add(display)
+            if len(rows) < _FILE_READ_BATCH:
+                break
+            offset += len(rows)
+    except sqlite3.Error:
+        if snapshot:
+            _end_read_snapshot(connection, False)
+        return {"available": False,
+                "reason": FILES_UNAVAILABLE_QUERY}
+    if snapshot:
+        _end_read_snapshot(connection, True)
+    ordered = sorted(unique)
+    truncated = len(ordered) > _MAX_DETAIL_FILES
+    selection = ordered[:_MAX_DETAIL_FILES]
+    return {
+        "available": True,
+        "files": [{"path": path} for path in selection],
+        "count": len(selection),
+        "truncated": truncated,
+    }
+
+
+def _normalize_todo_position(value: Any) -> int | None:
+    """Return ``value`` as int, or ``None`` when it is not usable.
+
+    ``bool`` is rejected explicitly (``int(True) == 1`` would invent a
+    position). Unparseable rows are skipped by the caller and never
+    count towards the truncation limit.
+    """
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return int(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+
+
+def _read_session_todos(connection: sqlite3.Connection,
+                        session_id: str,
+                        limit: int) -> dict[str, Any]:
+    """Read the internal todo list of one session (strictly read-only).
+
+    Selects exclusively ``content, status, priority, position`` plus
+    ``time_created``/``time_updated`` when present, always with
+    ``WHERE session_id = ?`` and ``ORDER BY position ASC, rowid ASC``
+    in bounded ``LIMIT``/``OFFSET`` pages (no global scans, no
+    ``event``/``message``/``part`` access). The ``rowid`` tiebreak keeps
+    the order (and therefore the ``OFFSET`` windows) deterministic even
+    when several rows share the same ``position``. All pages run inside
+    one deferred read snapshot (see :func:`_begin_read_snapshot`), so a
+    concurrent writer cannot shift rows between pages. Rows whose
+    ``position`` is unparseable are skipped and never count as valid
+    tasks, so ``truncated`` is True only when an additional *valid*
+    task exists beyond ``limit``.
+    """
+    if not _table_exists(connection, "todo"):
+        return {"available": False,
+                "reason": TODO_UNAVAILABLE_NO_TABLE}
+    todo_columns = _sqlite_column_names(connection, "todo")
+    if not set(_TODO_REQUIRED_COLUMNS) <= todo_columns:
+        return {"available": False,
+                "reason": TODO_UNAVAILABLE_METADATA}
+    selected = ["content", "status", "priority", "position"]
+    has_created = "time_created" in todo_columns
+    has_updated = "time_updated" in todo_columns
+    if has_created:
+        selected.append("time_created")
+    if has_updated:
+        selected.append("time_updated")
+    query = (
+        f"SELECT {', '.join(selected)} FROM todo "  # noqa: S608
+        f"WHERE session_id=? ORDER BY position ASC, rowid ASC "  # noqa: S608
+        f"LIMIT ? OFFSET ?"  # noqa: S608
+    )
+    valid: list[dict[str, Any]] = []
+    offset = 0
+    snapshot = _begin_read_snapshot(connection)
+    try:
+        while True:
+            cursor = connection.execute(
+                query, (session_id, _TODO_READ_BATCH, offset))
+            rows = cursor.fetchall()
+            if not rows:
+                break
+            names = [d[0] for d in cursor.description or []]
+            for row in rows:
+                record = dict(zip(names, row))
+                position = _normalize_todo_position(
+                    record.get("position"))
+                if position is None:
+                    continue
+                content = _as_text(
+                    record.get("content")).strip()
+                if not content:
+                    content = _TODO_EMPTY_CONTENT
+                valid.append({
+                    "content": content,
+                    "status": _as_text(
+                        record.get("status")).strip(),
+                    "priority": _as_text(
+                        record.get("priority")).strip(),
+                    "position": position,
+                    "created_at": _as_optional_int(
+                        record.get("time_created"))
+                    if has_created else None,
+                    "updated_at": _as_optional_int(
+                        record.get("time_updated"))
+                    if has_updated else None,
+                })
+                if len(valid) > limit:
+                    break
+            if len(valid) > limit:
+                break
+            if len(rows) < _TODO_READ_BATCH:
+                break
+            offset += len(rows)
+    except sqlite3.Error:
+        if snapshot:
+            _end_read_snapshot(connection, False)
+        return {"available": False,
+                "reason": TODO_UNAVAILABLE_QUERY}
+    if snapshot:
+        _end_read_snapshot(connection, True)
+    truncated = len(valid) > limit
+    selection = valid[:limit]
+    return {
+        "available": True,
+        "todos": selection,
+        "count": len(selection),
+        "truncated": truncated,
+    }
+
+
+def get_session_todos(db_path: Path | str,
+                      session_id: str,
+                      limit: int = _MAX_DETAIL_TODOS) -> dict[str, Any]:
+    """Read the internal tasks of one selected session (read-only).
+
+    Returns ``{"available": True, "todos": [...], "count": n,
+    "truncated": bool}`` where each todo holds exclusively
+    ``content``/``status``/``priority``/``position``/``created_at``/
+    ``updated_at`` ordered by ``position`` ASC (``rowid`` ASC breaks
+    ties deterministically). Reads run inside one deferred read
+    snapshot, so paged ``LIMIT``/``OFFSET`` windows stay stable under
+    concurrent writers. Empty/NULL/blank
+    ``content`` is kept as ``"(sin texto)"``; unknown states and
+    priorities keep their normalised original value. Exactly ``limit``
+    valid tasks yield ``truncated=False``; an additional valid task
+    yields ``truncated=True`` (invalid rows never count).
+
+    When the ``todo`` source is unusable, returns
+    ``{"available": False, "reason": ...}`` with one of
+    ``TODO_UNAVAILABLE_NO_TABLE`` / ``TODO_UNAVAILABLE_METADATA`` /
+    ``TODO_UNAVAILABLE_QUERY``. No prompts, messages, transcripts,
+    reasoning, tool arguments, inputs/outputs, patches, diffs, file
+    contents or other sessions' data are ever read; the ``event``,
+    ``message`` and ``part`` tables are never touched. Never logs todo
+    content in errors.
+
+    Raises :class:`OpencodeNotFound` when the session does not exist,
+    :class:`OpencodeSchemaError` when the ``session`` schema is
+    unusable and :class:`OpencodeError` on open failures.
+    """
+    key = _as_text(session_id).strip()
+    if not key:
+        raise OpencodeNotFound("Sesión sin identificador.")
+    path = Path(db_path).expanduser()
+    if not path.is_file():
+        raise OpencodeNotFound(f"Base de datos no encontrada: {path}")
+    try:
+        connection = sqlite3.connect(
+            f"file:{path}?mode=ro", uri=True, timeout=5.0)
+    except sqlite3.Error as exc:
+        raise OpencodeError(
+            f"No se pudo abrir la BD en solo lectura: {exc}") from exc
+    try:
+        try:
+            connection.execute("PRAGMA query_only=ON")
+        except sqlite3.Error:
+            pass
+        if not _table_exists(connection, "session"):
+            raise OpencodeSchemaError("Tabla «session» ausente.")
+        session_columns = _sqlite_column_names(connection, "session")
+        if "id" not in session_columns:
+            raise OpencodeSchemaError(
+                "Tabla «session» sin columna «id».")
+        try:
+            exists = connection.execute(
+                "SELECT 1 FROM session WHERE id=? LIMIT 1",
+                (key,),
+            ).fetchone()
+        except sqlite3.Error as exc:
+            raise OpencodeSchemaError(
+                f"Consulta de sesión falló: {exc}") from exc
+        if exists is None:
+            raise OpencodeNotFound(f"Sesión no encontrada: {key}")
+        bounded = _clamp_limit(limit, _MAX_DETAIL_TODOS)
+        return _read_session_todos(connection, key, bounded)
+    finally:
+        try:
+            connection.close()
+        except sqlite3.Error:
+            pass
+
+
 # ----------------------------------------------------------------------
 # Merge + summaries (pure)
 # ----------------------------------------------------------------------
@@ -813,7 +1252,8 @@ def merge_sessions(primary: list[dict[str, Any]],
             if existing.get(field) is None or field in {
                     "tokens_input", "tokens_output", "tokens_reasoning",
                     "tokens_cache_read", "tokens_cache_write",
-                    "cost_estimate", "model_id", "provider_id", "agent"}:
+                    "cost_estimate", "model_id", "provider_id", "agent",
+                    "parent_id"}:
                 existing[field] = value
     return [by_id[key] for key in order]
 

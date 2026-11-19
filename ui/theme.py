@@ -20,6 +20,19 @@ SUCCESS = "#34c759"
 WARNING = "#ffb020"
 DANGER = "#ff4f45"
 
+# Semantic surfaces for the Tasks redesign (Fase 1). Additive tokens;
+# the base rules below are untouched so other tabs are unaffected.
+SUCCESS_BG = "#1e3328"
+SUCCESS_BORDER = "#2f5f42"
+WARNING_BG = "#3a2b00"
+WARNING_BORDER = "#7a5b00"
+DANGER_BG = "#3a2425"
+DANGER_BORDER = "#6b3535"
+INFO_BG = "#1b2b3d"
+INFO_BORDER = "#2d4a6b"
+ROW_HOVER = "#2c2c31"
+TEXT_FAINT = "#70707a"
+
 APP_QSS = f"""
 QWidget {{
     color: {TEXT};
@@ -281,6 +294,205 @@ QFrame#panel {{
     background-color: #232327;
     border: 1px solid {BORDER};
     border-radius: 12px;
+}}
+
+/* ---------- Tasks redesign: scoped components (Fase 1) ----------
+   Every selector below targets an objectName used ONLY by
+   ui/tasks_components.py, so Dashboard / Vault / Ocio are unaffected. */
+QFrame#segmentBar {{
+    background-color: {SURFACE_ALT};
+    border: 1px solid {BORDER};
+    border-radius: 10px;
+}}
+QPushButton#segmentButton {{
+    background: transparent;
+    border: none;
+    border-radius: 7px;
+    padding: 7px 18px;
+    color: {TEXT_MUTED};
+    font-weight: 600;
+}}
+QPushButton#segmentButton:hover:!checked {{
+    color: {TEXT};
+    background-color: {SURFACE_HOVER};
+}}
+QPushButton#segmentButton:checked {{
+    background-color: {INFO_BG};
+    color: {TEXT};
+    border: 1px solid {INFO_BORDER};
+}}
+QPushButton#kpiChip {{
+    background-color: {SURFACE};
+    border: 1px solid {BORDER};
+    border-left: 3px solid {BORDER_LIGHT};
+    border-radius: 8px;
+    padding: 6px 12px;
+    color: {TEXT_MUTED};
+    font-weight: 600;
+}}
+QPushButton#kpiChip:hover {{
+    color: {TEXT};
+    border-color: {BORDER_LIGHT};
+}}
+QPushButton#kpiChip[tone="info"] {{ border-left-color: {ACCENT}; }}
+QPushButton#kpiChip[tone="success"] {{ border-left-color: {SUCCESS}; }}
+QPushButton#kpiChip[tone="warning"] {{ border-left-color: {WARNING}; }}
+QPushButton#kpiChip[tone="danger"] {{ border-left-color: {DANGER}; }}
+QPushButton#kpiChip:checked {{ color: {TEXT}; }}
+QPushButton#kpiChip:checked[tone="info"] {{
+    background-color: {INFO_BG};
+    border-color: {ACCENT};
+}}
+QPushButton#kpiChip:checked[tone="success"] {{
+    background-color: {SUCCESS_BG};
+    border-color: {SUCCESS};
+}}
+QPushButton#kpiChip:checked[tone="warning"] {{
+    background-color: {WARNING_BG};
+    border-color: {WARNING};
+}}
+QPushButton#kpiChip:checked[tone="danger"] {{
+    background-color: {DANGER_BG};
+    border-color: {DANGER};
+}}
+QFrame#statStrip {{
+    background-color: {SURFACE};
+    border: 1px solid {BORDER};
+    border-radius: 10px;
+}}
+QLabel#statValue {{
+    color: {TEXT};
+    font-size: 16px;
+    font-weight: 700;
+}}
+QLabel#statCaption {{
+    color: {TEXT_MUTED};
+    font-size: 11px;
+}}
+QFrame#statSeparator {{
+    background-color: {BORDER};
+    border: none;
+}}
+QFrame#usageCard {{
+    background-color: {SURFACE};
+    border: 1px solid {BORDER};
+    border-radius: 10px;
+}}
+QFrame#opencodeTop {{
+    background-color: {SURFACE};
+    border: 1px solid {BORDER};
+    border-radius: 10px;
+}}
+QLabel#usageCardTitle {{
+    color: #c9c9d1;
+    font-size: 12px;
+    font-weight: 600;
+}}
+QLabel#usageName {{
+    color: #cfcfd6;
+    font-size: 12px;
+    font-weight: 600;
+}}
+QLabel#usageNameHero {{
+    color: {TEXT};
+    font-size: 13px;
+    font-weight: 700;
+}}
+QLabel#usageValue {{
+    color: {TEXT};
+    font-size: 13px;
+    font-weight: 700;
+}}
+QLabel#usageValueHero {{
+    color: {TEXT};
+    font-size: 16px;
+    font-weight: 700;
+}}
+QLabel#usageReset {{
+    color: {TEXT_MUTED};
+    font-size: 11px;
+}}
+QProgressBar#usageMeter {{
+    background-color: {SURFACE_ALT};
+    border: 1px solid {BORDER};
+    border-radius: 4px;
+    min-height: 6px;
+    max-height: 6px;
+    text-align: center;
+}}
+QProgressBar#usageMeter[hero="true"] {{
+    min-height: 10px;
+    max-height: 10px;
+    border-radius: 5px;
+}}
+QProgressBar#usageMeter[level="ok"]::chunk {{
+    background-color: {ACCENT};
+    border-radius: 3px;
+}}
+QProgressBar#usageMeter[level="warn"]::chunk {{
+    background-color: {WARNING};
+    border-radius: 3px;
+}}
+QProgressBar#usageMeter[level="crit"]::chunk {{
+    background-color: {DANGER};
+    border-radius: 3px;
+}}
+QFrame#filterPanel {{
+    background-color: #232327;
+    border: 1px solid {BORDER};
+    border-radius: 10px;
+}}
+QLabel#sectionCaption {{
+    color: {TEXT_MUTED};
+    font-size: 11px;
+    font-weight: 600;
+}}
+QLabel#emptyTitle {{
+    color: {TEXT};
+    font-size: 14px;
+    font-weight: 700;
+}}
+QLabel#emptyHint {{
+    color: {TEXT_MUTED};
+    font-size: 12px;
+}}
+QTableWidget#taskTable, QTableWidget#opencodeTable {{
+    alternate-background-color: {SURFACE};
+}}
+QTableWidget#taskTable::item, QTableWidget#opencodeTable::item {{
+    padding: 7px 10px;
+    border: none;
+}}
+QTableWidget#taskTable::item:hover, QTableWidget#opencodeTable::item:hover {{
+    background-color: {ROW_HOVER};
+}}
+
+/* ---------- OpenCode activity (Fase 2): session + todo detail ------ */
+QTableWidget#opencodeSessions {{
+    alternate-background-color: {SURFACE};
+}}
+QTableWidget#opencodeSessions::item {{
+    padding: 7px 10px;
+    border: none;
+}}
+QTableWidget#opencodeSessions::item:hover {{
+    background-color: {ROW_HOVER};
+}}
+QTableWidget#opencodeSessions::item:selected {{
+    background-color: {INFO_BG};
+}}
+QLabel#todoGroup {{
+    color: {TEXT};
+    font-size: 12px;
+    font-weight: 700;
+    padding-top: 6px;
+}}
+QLabel#todoItem {{
+    color: {TEXT};
+    background-color: {SURFACE};
+    border: 1px solid {BORDER};
+    border-radius: 8px;
+    padding: 7px 10px;
 }}
 """
 

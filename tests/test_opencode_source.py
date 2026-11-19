@@ -74,18 +74,24 @@ def _make_test_db(path: Path) -> None:
             " model TEXT, cost REAL, tokens_input INTEGER,"
             " tokens_output INTEGER, tokens_reasoning INTEGER,"
             " tokens_cache_read INTEGER, tokens_cache_write INTEGER,"
-            " time_created INTEGER, time_updated INTEGER)"
+            " time_created INTEGER, time_updated INTEGER, parent_id TEXT)"
         )
         connection.execute(
             "INSERT INTO session VALUES ('ses_abc123', 'proj-1',"
             " '/home/user/proyectos/api', 'Fix login bug', 'build',"
             " '{\"id\":\"m-model\",\"providerID\":\"p-prov\"}', 0.0123,"
-            " 100, 20, 5, 1000, 0, 1795076300000, 1795076400000)"
+            " 100, 20, 5, 1000, 0, 1795076300000, 1795076400000, NULL)"
         )
         connection.execute(
             "INSERT INTO session VALUES ('ses_onlydb', 'proj-1', '',"
             " 'Only in DB', 'plan', 'plain-model', 0.0,"
-            " 10, 2, NULL, NULL, NULL, 1795076300000, 1795076400000)"
+            " 10, 2, NULL, NULL, NULL, 1795076300000, 1795076400000, NULL)"
+        )
+        connection.execute(
+            "INSERT INTO session VALUES ('ses_child', 'proj-1',"
+            " '/home/user/proyectos/api', 'Child work', 'build', NULL,"
+            " NULL, NULL, NULL, NULL, NULL, NULL,"
+            " 1795076300000, 1795076400000, 'ses_abc123')"
         )
         connection.commit()
     finally:
@@ -115,6 +121,17 @@ class NormalizeTests(unittest.TestCase):
     def test_normalize_rejects_missing_id(self) -> None:
         self.assertIsNone(src.normalize_session({"title": "x"}))
         self.assertIsNone(src.normalize_session("not-a-dict"))  # type: ignore[arg-type]
+
+    def test_normalize_parent_id(self) -> None:
+        record = src.normalize_session({"id": "a", "parent_id": "p"})
+        assert record is not None
+        self.assertEqual(record["parent_id"], "p")
+        record = src.normalize_session({"id": "b", "parent_id": "  "})
+        assert record is not None
+        self.assertIsNone(record["parent_id"])
+        record = src.normalize_session({"id": "c"})
+        assert record is not None
+        self.assertIsNone(record["parent_id"])
 
     def test_normalize_model_dict_and_text(self) -> None:
         record = src.normalize_session(
@@ -186,6 +203,9 @@ class SqliteTests(unittest.TestCase):
         only_db = by_id["ses_onlydb"]
         self.assertIsNone(only_db["tokens_reasoning"])
         self.assertEqual(only_db["model_id"], "plain-model")
+        # parent_id travels with the session record.
+        self.assertIsNone(by_id["ses_abc123"]["parent_id"])
+        self.assertEqual(by_id["ses_child"]["parent_id"], "ses_abc123")
 
     def test_sqlite_is_read_only(self) -> None:
         before_stat = self.db_path.stat()
@@ -234,6 +254,25 @@ class MergeSummarizeTests(unittest.TestCase):
         assert record is not None
         merged = src.merge_sessions([record, record, None], [record])
         self.assertEqual(len(merged), 1)
+
+    def test_merge_keeps_authoritative_parent_id(self) -> None:
+        cli = src.normalize_session(
+            {"id": "s", "parent_id": None, "title": "CLI title"})
+        sqlite_rows = [{
+            "id": "s", "parent_id": "p-sqlite", "title": None,
+        }]
+        merged = src.merge_sessions([cli], sqlite_rows)
+        self.assertEqual(len(merged), 1)
+        # SQLite wins and fills the parent; CLI title survives.
+        self.assertEqual(merged[0]["parent_id"], "p-sqlite")
+        self.assertEqual(merged[0]["title"], "CLI title")
+
+    def test_merge_does_not_lose_existing_parent_id(self) -> None:
+        cli = src.normalize_session(
+            {"id": "s", "parent_id": "p-cli", "title": "CLI title"})
+        sqlite_rows = [{"id": "s", "title": None}]
+        merged = src.merge_sessions([cli], sqlite_rows)
+        self.assertEqual(merged[0]["parent_id"], "p-cli")
 
     def test_summarize_keeps_tokens_separate(self) -> None:
         sessions = [
@@ -368,6 +407,15 @@ class InventoryTests(unittest.TestCase):
         sessions, complete = src.sqlite_inventory(db_path, limit=100)
         self.assertTrue(complete)
         self.assertEqual(len(sessions), 3)
+
+    def test_inventory_keeps_parent_id(self) -> None:
+        db_path = self.directory / "parents.db"
+        _make_test_db(db_path)
+        sessions, complete = src.sqlite_inventory(db_path, limit=100)
+        self.assertTrue(complete)
+        by_id = {row["id"]: row for row in sessions}
+        self.assertEqual(by_id["ses_child"]["parent_id"], "ses_abc123")
+        self.assertIsNone(by_id["ses_abc123"]["parent_id"])
 
     def test_inventory_partial_when_truncated(self) -> None:
         db_path = self.directory / "big.db"

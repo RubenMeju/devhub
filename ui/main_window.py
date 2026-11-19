@@ -27,7 +27,7 @@ from ui.widgets import TitleBar
 
 
 class MainWindow(QMainWindow):
-    """Application shell that hosts Dashboard, Tasks, Vault and Ocio tabs."""
+    """Application shell that hosts Dashboard, Activity, Vault and Ocio tabs."""
 
     def __init__(
         self,
@@ -111,7 +111,7 @@ class MainWindow(QMainWindow):
             on_config_fresh=self._on_ocio_config_fresh,
         )
         self.tabs.addTab(self.dashboard_tab, "Dashboard")
-        self.tabs.addTab(self.tasks_tab, "Tareas")
+        self.tabs.addTab(self.tasks_tab, "Actividad")
         self.tabs.addTab(self.vault_tab, "Bóveda")
         self.tabs.addTab(self.ocio_tab, "Ocio")
 
@@ -186,7 +186,7 @@ class MainWindow(QMainWindow):
     def _update_tasks_badge(self, unread: int) -> None:
         self.tabs.setTabText(
             self._tasks_tab_index,
-            f"Tareas ({unread})" if unread > 0 else "Tareas",
+            f"Actividad ({unread})" if unread > 0 else "Actividad",
         )
 
     def _on_tab_changed(self, index: int) -> None:
