@@ -6,6 +6,7 @@ Initialises the Qt application, loads configuration and shows the main window.
 from __future__ import annotations
 
 import sys
+import os
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent
@@ -85,7 +86,23 @@ def main() -> int:
     else:
         window.show()
     window.start_update_checks()
-    return app.exec()
+    code = app.exec()
+    # Salida forzada del proceso: el intérprete empaquetado (PySide6 cp310,
+    # Python 3.10 de Jammy) puede abortar con heap corrupto durante la
+    # finalización de Python, DESPUÉS de un apagado por lo demás limpio
+    # (workers drenados, bóveda/config/tareas sincronizadas: toda la
+    # persistencia es atómica y síncrona). os._exit evita esa fase de GC
+    # sin perder datos. No oculta fallos previos: solo se alcanza tras
+    # un retorno limpio de app.exec().
+    try:
+        sys.stdout.flush()
+    except Exception:
+        pass
+    try:
+        sys.stderr.flush()
+    except Exception:
+        pass
+    os._exit(code)
 
 
 if __name__ == "__main__":
