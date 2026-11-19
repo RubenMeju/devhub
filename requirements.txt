@@ -11,15 +11,21 @@
 # (venv/bin/python -c "from PySide6 import QtCore; print(QtCore.qVersion())"
 #  == 6.12.0; psutil 7.2.2; cryptography 50.0.2; cffi 2.1.1; pycparser 3.12).
 #
-# PySide6_Essentials (NO el metapaquete PySide6): contiene los 5 módulos Qt
-# que DevHub necesita (Core, Gui, Widgets, Network, Svg) bajo LGPL y evita
-# instalar PySide6_Addons (Charts, Graphs, DataVisualization,
-# VirtualKeyboard, HttpServer, NetworkAuth, ...: solo-GPL o innecesarios),
-# PySide6_WebEngine y PySide6_Pdf (Chromium/PDF, innecesarios).
+# PySide6_Essentials (NO el metapaquete PySide6): contiene los módulos Qt
+# que DevHub necesita (Core, Gui, Widgets, Network, Svg, Qml/Quick base)
+# bajo LGPL y evita instalar PySide6_WebEngine y PySide6_Pdf
+# (Chromium/PDF, innecesarios).
 # shiboken6 llega como dependencia de Essentials; se fija explícito para
 # dejar constancia de la versión distribuida.
+#
+# PySide6_Addons: SOLO por QtMultimedia/QtMultimediaWidgets (reproductor
+# integrado, LGPL como el resto de Qt; ver docs/BUILDING.md §1). El wheel
+# arrastra bindings solo-GPL (Charts, DataVisualization, Graphs,
+# NetworkAuth, ...) que la receta AppImage y el spec Windows PODAN del
+# bundle: jamás se distribuyen. shiboken6 es dependencia transitiva.
 
 PySide6_Essentials==6.12.0
+PySide6_Addons==6.12.0
 shiboken6==6.12.0
 psutil==7.2.2
 cryptography==50.0.2

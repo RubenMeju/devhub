@@ -22,12 +22,15 @@ common_hidden = [
     "PySide6.QtWidgets",
     "PySide6.QtNetwork",
     "PySide6.QtSvg",  # QIcon(assets/devhub.svg) necesita el plugin qsvg
+    "PySide6.QtMultimedia",  # reproductor integrado (ui/player_widget.py)
+    "PySide6.QtMultimediaWidgets",  # QVideoWidget del reproductor integrado
 ]
 
 # Módulos Qt que DevHub NO usa. Se excluyen para que no entren en el
 # bundle onedir: varios son solo-GPL (Charts, Graphs, DataVisualization,
 # VirtualKeyboard, HttpServer, NetworkAuth, ...) o innecesarios
-# (WebEngine/Pdf = Chromium, 3D, Multimedia, ...). Verificación real
+# (WebEngine/Pdf = Chromium, 3D, ...). QtMultimedia/QtMultimediaWidgets
+# NO se excluyen: los usa el reproductor integrado. Verificación real
 # pendiente: tras compilar en Windows, comprobar que dist\devhub no
 # contiene Qt{Charts,Graphs,DataVisualization,VirtualKeyboard,HttpServer,
 # NetworkAuth,WebEngine,Pdf}* ni PySide6/QtCharts*.pyd. No afirmar la
@@ -48,8 +51,6 @@ excluded_qt = [
     "PySide6.QtGraphsWidgets",
     "PySide6.QtHttpServer",
     "PySide6.QtLocation",
-    "PySide6.QtMultimedia",
-    "PySide6.QtMultimediaWidgets",
     "PySide6.QtNetworkAuth",
     "PySide6.QtNfc",
     "PySide6.QtPdf",
