@@ -1994,12 +1994,16 @@ class MediaManager:
 class MediaScanThread(QThread):
     """Background thread that scans a media folder without blocking the GUI.
 
-    Emits ``progress(movies_found, series_found)`` incrementally and finally
-    ``scan_completed(movies, series, error)``.
+    Emits ``progress(files_seen, movies_found, series_found)`` incrementally
+    and finally ``scan_completed(error)``. Los resultados viajan por el
+    atributo :attr:`results`, NUNCA por la señal: emitir listas grandes por
+    queued connection corrompe el heap en el wheel PySide6 cp310 del bundle
+    AppImage (cuelgue none_dealloc). La señal solo transporta el error
+    (``None`` si todo fue bien).
     """
 
     progress = Signal(int, int, int)  # files_seen, movies_found, series_found
-    scan_completed = Signal(object, object, object)  # movies, series, error
+    scan_completed = Signal(object)  # error: str | None
 
     def __init__(
         self,
@@ -2013,6 +2017,7 @@ class MediaScanThread(QThread):
         self._folder = Path(folder).expanduser()
         # Force every video found to this kind ("movie"/"series"/None).
         self._kind = kind
+        self.results: tuple[list[dict[str, Any]], list[dict[str, Any]], str | None] | None = None
 
     def run(self) -> None:  # noqa: D401 - QThread entry point
         try:
@@ -2027,9 +2032,11 @@ class MediaScanThread(QThread):
             # no emitir resultados parciales a una UI en desmontaje.
             return
         except Exception as exc:  # pragma: no cover - defensive
-            self.scan_completed.emit([], [], f"Error al escanear la carpeta: {exc}")
+            self.results = ([], [], f"Error al escanear la carpeta: {exc}")
+            self.scan_completed.emit(self.results[2])
             return
 
         if self.isInterruptionRequested():
             return
-        self.scan_completed.emit(movies, series, None)
+        self.results = (movies, series, None)
+        self.scan_completed.emit(None)

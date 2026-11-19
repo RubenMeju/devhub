@@ -171,6 +171,33 @@ class ScanCancelTests(unittest.TestCase):
             self.assertEqual(len(movies), 1)
             self.assertEqual(series, [])
 
+    def test_scan_thread_delivers_results_via_attribute(self) -> None:
+        """El hilo expone (movies, series, error) en .results; la señal
+        solo transporta el error (ligera para queued connections)."""
+        from PySide6.QtWidgets import QApplication
+
+        from core.media_manager import MediaManager, MediaScanThread
+
+        app = QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for i in range(10):
+                (root / f"clip{i:04d}.mp4").write_bytes(b"\x00")
+            manager = MediaManager(str(root / "history.json"))
+            thread = MediaScanThread(manager, root, kind="movie")
+            errors = []
+            thread.scan_completed.connect(errors.append)
+            thread.start()
+            self.assertTrue(thread.wait(10000))
+            for _ in range(20):
+                app.processEvents()
+            self.assertEqual(errors, [None])
+            assert thread.results is not None
+            movies, series, error = thread.results
+            self.assertIsNone(error)
+            self.assertEqual(len(movies), 10)
+            self.assertEqual(series, [])
+
     def test_scan_thread_no_emit_when_interrupted(self) -> None:
         from PySide6.QtWidgets import QApplication
 
@@ -179,22 +206,22 @@ class ScanCancelTests(unittest.TestCase):
         app = QApplication.instance() or QApplication([])
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            # Volumen suficiente para que la interrupción (t≈0) llegue
-            # a mitad del escaneo de forma determinista.
-            for i in range(20000):
-                (root / f"clip{i:05d}.mp4").write_bytes(b"\x00")
+            # requestInterruption() solo surte efecto una vez arrancado el
+            # hilo: volumen suficiente para que la interrupción (t≈0)
+            # llegue a mitad del escaneo de forma determinista.
+            for i in range(2000):
+                (root / f"clip{i:04d}.mp4").write_bytes(b"\x00")
             manager = MediaManager(str(root / "history.json"))
             thread = MediaScanThread(manager, root, kind="movie")
-            emitted = []
-            thread.scan_completed.connect(
-                lambda m, s, e: emitted.append((m, s, e))
-            )
+            errors: list = []
+            thread.scan_completed.connect(errors.append)
             thread.start()
             thread.requestInterruption()
             self.assertTrue(thread.wait(30000))
             for _ in range(20):
                 app.processEvents()
-            self.assertEqual(emitted, [])
+            self.assertEqual(errors, [])
+            self.assertIsNone(thread.results)
 
 
 if __name__ == "__main__":

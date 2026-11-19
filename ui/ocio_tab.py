@@ -907,7 +907,7 @@ class OcioTab(QWidget):
         self._scan_thread = MediaScanThread(self._media_manager, folder, kind=kind, parent=self)
         self._scan_thread.progress.connect(self._on_scan_progress)
         self._scan_thread.scan_completed.connect(
-            lambda m, s, e: self._on_scan_completed(m, s, e, mode)
+            lambda e: self._on_scan_completed(e, mode)
         )
         self._scan_thread.start()
 
@@ -920,11 +920,17 @@ class OcioTab(QWidget):
 
     def _on_scan_completed(
         self,
-        movies: list[dict[str, Any]],
-        series: list[dict[str, Any]],
         error: str | None,
         mode: str,
     ) -> None:
+        # Los resultados viajan por atributo del hilo, no por la señal
+        # (ver MediaScanThread): leer antes de encadenar el siguiente
+        # escaneo, que sustituye self._scan_thread.
+        thread = self._scan_thread
+        results = getattr(thread, "results", None) if thread is not None else None
+        if error is None and results is None:
+            error = "Escaneo sin resultados (hilo interrumpido)."
+
         # Handle errors
         if error:
             self.progress_bar.setVisible(False)
@@ -934,6 +940,9 @@ class OcioTab(QWidget):
             self.btn_scan.setText("🔄 Escanear bibliotecas")
             self._is_scanning = False
             return
+
+        movies: list[dict[str, Any]] = results[0] if results else []
+        series: list[dict[str, Any]] = results[1] if results else []
 
         # Add items to appropriate grids based on scan mode.
         # Series are shown grouped: one card per show.
