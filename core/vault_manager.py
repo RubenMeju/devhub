@@ -12,6 +12,7 @@ Security model
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 import os
 import secrets
@@ -21,13 +22,14 @@ import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from cryptography.fernet import Fernet, InvalidToken
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
 from core.config import VAULT_FILE
+from core.filelock import fdopen_owning, file_lock
 from core.platform_utils import is_windows as _is_windows
 
 KDF_ITERATIONS = 390_000
@@ -296,7 +298,87 @@ class VaultManager:
 
     # ------------------------------------------------------------------
     # Envelope persistence
+    #
+    # Concurrencia P2 — orden obligatorio de adquisición (nunca inverso):
+    #   1. ``_persist_gate`` (hilos del proceso)
+    #   2. ``file_lock`` sobre ``vault.lock`` (procesos)
+    # Toda mutación persistente (``add/update/delete_entry``,
+    # ``set/delete_tmdb_api_key``, ``create``) ejecuta bajo ``_locked()``
+    # el ciclo completo: releer envelope → descifrar → aplicar SOLO su
+    # mutación sobre el estado fresco → cifrar → escritura atómica →
+    # publicar memoria + bump. De ese modo dos procesos con snapshots
+    # obsoletos no se pisan: el segundo relee lo que escribió el primero.
+    # ``config_lock`` nunca interviene aquí (es outermost y ``_persist_gate``
+    # jamás lo adquiere); ``file_lock`` de caché TMDB e historial son
+    # archivos distintos y jamás se anidan con este.
     # ------------------------------------------------------------------
+    @contextlib.contextmanager
+    def _locked(self) -> Iterator[None]:
+        """Sección crítica de bóveda: gate (hilos) -> file_lock (procesos)."""
+        with self._persist_gate:
+            with file_lock(self._lock_path()):
+                yield
+
+    def _lock_path(self) -> Path:
+        """Archivo de bloqueo interproceso (separado del vault cifrado)."""
+        return self.vault_path.with_name(self.vault_path.stem + ".lock")
+
+    def _reload_state_under_lock(self) -> None:
+        """Relee el envelope y reconstruye el estado en memoria.
+
+        Requiere bóveda desbloqueada y ``_locked()`` (gate + file_lock).
+        En éxito publica ``_credentials/_app_data/_salt/_iterations``
+        frescos; ante cualquier fallo de lectura/descifrado/validación
+        lanza (``VaultCorruptedError`` o ``VaultError`` si el sobre es
+        de otra sesión) sin modificar nada. El llamante no debe escribir
+        en ese caso. Nunca crea ni repara archivos.
+        """
+        self._require_unlocked()
+        assert self._fernet is not None
+        salt, iterations, token = self._read_envelope()
+        try:
+            plaintext = self._fernet.decrypt(token)
+        except InvalidToken as exc:
+            raise VaultError(
+                "La bóveda cambió en disco y no puede descifrarse con la "
+                "sesión actual. Bloquea y desbloquea de nuevo antes de "
+                "guardar; no se ha modificado nada."
+            ) from exc
+        except Exception as exc:
+            raise VaultCorruptedError(
+                "No se pudo descifrar la bóveda."
+            ) from exc
+        try:
+            data = json.loads(plaintext.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise VaultCorruptedError(
+                "El contenido de la bóveda está dañado."
+            ) from exc
+        raw_entries: Any = (
+            data.get("credentials", []) if isinstance(data, dict) else []
+        )
+        if not isinstance(raw_entries, list):
+            raise VaultCorruptedError(
+                "El contenido de la bóveda está dañado."
+            )
+        self._credentials = [
+            self._normalize_entry(entry)
+            for entry in raw_entries
+            if isinstance(entry, dict)
+        ]
+        self._app_data = (
+            data.get("app_data", {}) if isinstance(data, dict) else {}
+        )
+        self._salt = salt
+        self._iterations = iterations
+
+    @staticmethod
+    def _fsync_parent_dir(path: Path) -> None:
+        """fsync best-effort del directorio tras ``os.replace``."""
+        from core.filelock import fsync_parent_dir
+
+        fsync_parent_dir(path)
+
     def _read_envelope(self) -> tuple[bytes, int, bytes]:
         try:
             text = self.vault_path.read_text(encoding="utf-8")
@@ -384,7 +466,7 @@ class VaultManager:
                 prefix=".vault-", suffix=".tmp", dir=str(parent)
             )
             temp_path = Path(temp_name)
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            with fdopen_owning(fd, "w", encoding="utf-8") as handle:
                 json.dump(envelope, handle, ensure_ascii=False)
                 handle.flush()
                 os.fsync(handle.fileno())
@@ -394,6 +476,7 @@ class VaultManager:
             except OSError:
                 pass
             os.replace(temp_path, self.vault_path)
+            self._fsync_parent_dir(parent)
         except OSError as exc:
             if temp_path is not None:
                 temp_path.unlink(missing_ok=True)
@@ -418,7 +501,12 @@ class VaultManager:
     # Create / unlock
     # ------------------------------------------------------------------
     def create(self, master_password: str) -> None:
-        """Create a new empty vault protected by ``master_password``."""
+        """Create a new empty vault protected by ``master_password``.
+
+        La comprobación de existencia se repite bajo el bloqueo
+        interproceso: dos procesos que crean a la vez no se pisan; el
+        segundo recibe ``VaultError`` y conserva la bóveda del primero.
+        """
         if self.exists:
             raise VaultError("Ya existe una bóveda. Desbloquéala para continuar.")
         self._validate_master_password(master_password)
@@ -432,8 +520,15 @@ class VaultManager:
         self._app_data = {}
 
         try:
-            self._save()
+            with self._locked():
+                if self.vault_path.is_file():
+                    raise VaultError(
+                        "Ya existe una bóveda. Desbloquéala para continuar."
+                    )
+                self._save()
         except Exception:
+            # Fuera del bloqueo: ``lock()`` toma ``_persist_gate``
+            # (no reentrante) y no puede llamarse teniéndolo.
             self.lock()
             raise
 
@@ -529,56 +624,94 @@ class VaultManager:
             "created_at": timestamp,
             "updated_at": timestamp,
         }
-        self._credentials.append(entry)
-        try:
-            self._save()
-        except Exception:
-            self._credentials.remove(entry)
-            raise
+        # P2: recarga bajo bloqueo interproceso antes de modificar, para
+        # no sobrescribir lo que otro proceso haya guardado entretanto.
+        # En memoria solo se publica tras ``_save()`` correcto; ante fallo
+        # se restaura el estado previo exacto (sin éxito falso).
+        with self._locked():
+            old_credentials = self._credentials
+            old_app_data = self._app_data
+            old_salt = self._salt
+            old_iterations = self._iterations
+            self._reload_state_under_lock()
+            self._credentials = list(self._credentials) + [entry]
+            try:
+                self._save()
+            except Exception:
+                self._credentials = old_credentials
+                self._app_data = old_app_data
+                self._salt = old_salt
+                self._iterations = old_iterations
+                raise
+            self._bump_locked()
         return dict(entry)
 
     def update_entry(self, entry_id: str, **fields: str) -> dict[str, str]:
         self._require_unlocked()
-        for index, entry in enumerate(self._credentials):
-            if entry["id"] != entry_id:
-                continue
+        with self._locked():
+            old_credentials = self._credentials
+            old_app_data = self._app_data
+            old_salt = self._salt
+            old_iterations = self._iterations
+            self._reload_state_under_lock()
+            for index, entry in enumerate(self._credentials):
+                if entry["id"] != entry_id:
+                    continue
 
-            updated = dict(entry)
-            for field in ("service", "username", "password"):
-                if field in fields and fields[field] is not None:
-                    updated[field] = fields[field]
+                updated = dict(entry)
+                for field in ("service", "username", "password"):
+                    if field in fields and fields[field] is not None:
+                        updated[field] = fields[field]
 
-            updated["service"] = updated["service"].strip()
-            updated["username"] = updated["username"].strip()
-            if not updated["service"]:
-                raise VaultError("El nombre del servicio es obligatorio.")
-            if not updated["password"]:
-                raise VaultError("La contraseña es obligatoria.")
-            updated["updated_at"] = _now()
+                updated["service"] = updated["service"].strip()
+                updated["username"] = updated["username"].strip()
+                if not updated["service"]:
+                    raise VaultError("El nombre del servicio es obligatorio.")
+                if not updated["password"]:
+                    raise VaultError("La contraseña es obligatoria.")
+                updated["updated_at"] = _now()
 
-            self._credentials[index] = updated
-            try:
-                self._save()
-            except Exception:
-                self._credentials[index] = entry
-                raise
-            return dict(updated)
+                fresh = list(self._credentials)
+                fresh[index] = updated
+                self._credentials = fresh
+                try:
+                    self._save()
+                except Exception:
+                    self._credentials = old_credentials
+                    self._app_data = old_app_data
+                    self._salt = old_salt
+                    self._iterations = old_iterations
+                    raise
+                self._bump_locked()
+                return dict(updated)
 
-        raise VaultError("Credencial no encontrada.")
+            raise VaultError("Credencial no encontrada.")
 
     def delete_entry(self, entry_id: str) -> bool:
         self._require_unlocked()
-        for index, entry in enumerate(self._credentials):
-            if entry["id"] != entry_id:
-                continue
-            self._credentials.pop(index)
-            try:
-                self._save()
-            except Exception:
-                self._credentials.insert(index, entry)
-                raise
-            return True
-        return False
+        with self._locked():
+            old_credentials = self._credentials
+            old_app_data = self._app_data
+            old_salt = self._salt
+            old_iterations = self._iterations
+            self._reload_state_under_lock()
+            for index, entry in enumerate(self._credentials):
+                if entry["id"] != entry_id:
+                    continue
+                fresh = list(self._credentials)
+                fresh.pop(index)
+                self._credentials = fresh
+                try:
+                    self._save()
+                except Exception:
+                    self._credentials = old_credentials
+                    self._app_data = old_app_data
+                    self._salt = old_salt
+                    self._iterations = old_iterations
+                    raise
+                self._bump_locked()
+                return True
+            return False
 
     # ------------------------------------------------------------------
     # Datos privados de aplicación: TMDB (Fase 1)
@@ -650,17 +783,34 @@ class VaultManager:
                 "La sección TMDB de la bóveda tiene un formato no válido;"
                 " no se puede guardar la clave sin descartarla."
             )
-        # Copia independiente: si ``_save()`` falla, la restauración no
-        # puede aliasar el dict mutado (Fase 1.1-A).
+        # Restauración por reasignación: ``_reload_state_under_lock``
+        # reemplaza ``self._app_data`` por el objeto fresco de disco, así
+        # que ``old_app_data`` sigue apuntando al estado previo exacto y
+        # reasignarlo revierte la mutación sin aliasar datos nuevos.
         # Fase 2C (H4): mutación + guardado + bump bajo la misma
         # compuerta, para que ninguna persistencia condicional
         # (``run_if_generation_current``) intercale en medio: o queda
         # totalmente antes, o ve la generación nueva y se rechaza.
         # ``_save()`` solo hace I/O local (disco + backup), nunca red.
-        with self._persist_gate:
-            previous_copy: dict[str, Any] | None = (
-                dict(raw_section) if isinstance(raw_section, dict) else None
-            )
+        # P2: además bajo ``file_lock`` interproceso con recarga previa,
+        # para no pisar lo guardado por otro proceso.
+        with self._locked():
+            old_app_data = self._app_data
+            old_credentials = self._credentials
+            old_salt = self._salt
+            old_iterations = self._iterations
+            self._reload_state_under_lock()
+            if not isinstance(self._app_data, dict):
+                raise VaultError(
+                    "Los datos privados de la bóveda tienen un formato no válido;"
+                    " no se puede guardar la clave sin descartarlos."
+                )
+            raw_section = self._app_data.get(self.TMDB_APP_SECTION)
+            if raw_section is not None and not isinstance(raw_section, dict):
+                raise VaultError(
+                    "La sección TMDB de la bóveda tiene un formato no válido;"
+                    " no se puede guardar la clave sin descartarla."
+                )
             section: dict[str, Any] = (
                 self._app_data.setdefault(self.TMDB_APP_SECTION, {})
             )
@@ -669,10 +819,10 @@ class VaultManager:
             try:
                 self._save()
             except Exception:
-                if previous_copy is None:
-                    self._app_data.pop(self.TMDB_APP_SECTION, None)
-                else:
-                    self._app_data[self.TMDB_APP_SECTION] = previous_copy
+                self._app_data = old_app_data
+                self._credentials = old_credentials
+                self._salt = old_salt
+                self._iterations = old_iterations
                 raise
             self._bump_locked()
 
@@ -683,14 +833,19 @@ class VaultManager:
         que mutación + guardado), siempre en éxito, exista o no clave
         previa. Así ``TmdbKeyStore.delete_key`` ya no necesita bump propio
         y ningún llamante directo puede eludir la invalidación.
+        P2: bajo ``file_lock`` interproceso con recarga previa.
         """
         self._require_unlocked()
-        with self._persist_gate:
+        with self._locked():
+            old_app_data = self._app_data
+            old_credentials = self._credentials
+            old_salt = self._salt
+            old_iterations = self._iterations
+            self._reload_state_under_lock()
             section = self._tmdb_section()
             if section is None or not isinstance(section.get("api_key"), str):
                 self._bump_locked()
                 return False
-            previous = dict(section)
             existed = bool(section.get("api_key"))
             section.pop("api_key", None)
             section.pop("updated_at", None)
@@ -699,7 +854,10 @@ class VaultManager:
             try:
                 self._save()
             except Exception:
-                self._app_data[self.TMDB_APP_SECTION] = previous
+                self._app_data = old_app_data
+                self._credentials = old_credentials
+                self._salt = old_salt
+                self._iterations = old_iterations
                 raise
             self._bump_locked()
             return existed

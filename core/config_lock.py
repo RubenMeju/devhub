@@ -16,7 +16,9 @@ Reglas anti-inversión (contractuales):
   ``config_lock`` (``VaultManager._run_auto_backup`` usa ``load_config``
   sin locks; prohibido migrarlo a ``update_config``).
 * ``fn`` pasado a ``run_if_generation_current`` / ``persist_if_fresh``
-  nunca toca configuración, bóveda, red, Qt ni locks.
+  nunca toca configuración, bóveda, red ni Qt. Solo puede usar los
+  locks de caché TMDB (``_TMDB_CACHE_LOCK`` + ``file_lock``), siempre
+  bajo ``_persist_gate`` ya tomado y sin anidar ningún otro bloqueo.
 * La acción UI de migrar adquiere ``config_lock`` primero (no bloqueante)
   y libera antes de emitir señales o refrescar.
 """
