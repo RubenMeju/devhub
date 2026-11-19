@@ -162,6 +162,44 @@ class MainWindow(QMainWindow):
         self._center_on_screen()
         self.setup_tray()
 
+    # ------------------------------------------------------------------
+    # Comprobación de actualizaciones (informativa, manual)
+    # ------------------------------------------------------------------
+    def setup_update_checker(self) -> None:
+        """Crea el controlador de actualizaciones (llamar tras app exec)."""
+        from core.update_worker import UpdateController
+
+        self.update_checker = UpdateController(self)
+        self.update_checker.update_available.connect(self._on_update_available)
+        self.update_checker.manual_result.connect(self._on_manual_update_result)
+
+    def start_update_checks(self) -> None:
+        """Programa la comprobación automática (no bloquea el arranque)."""
+        checker = getattr(self, "update_checker", None)
+        if checker is None:
+            self.setup_update_checker()
+            checker = self.update_checker
+        checker.start_delayed()
+
+    def check_updates_manual(self) -> None:
+        """Comprobación bajo demanda (bandeja / Acerca de)."""
+        checker = getattr(self, "update_checker", None)
+        if checker is None:
+            self.setup_update_checker()
+            checker = self.update_checker
+        checker.check_manual()
+
+    def _on_update_available(self, info) -> None:  # type: ignore[no-untyped-def]
+        from ui.update_dialog import UpdateDialog
+
+        try:
+            UpdateDialog(info, self).exec()
+        except RuntimeError:
+            pass
+
+    def _on_manual_update_result(self, info) -> None:  # type: ignore[no-untyped-def]
+        self._on_update_available(info)
+
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
         super().resizeEvent(event)
         self._size_grip.move(self.width() - 18, self.height() - 18)
@@ -324,6 +362,13 @@ class MainWindow(QMainWindow):
         if self._shutting_down:
             return
         self._shutting_down = True
+        # El controlador de actualizaciones ignora callbacks tardíos.
+        try:
+            checker = getattr(self, "update_checker", None)
+            if checker is not None:
+                checker.stop()
+        except RuntimeError:
+            pass
         # Fase 2C: pedir cancelación cooperativa primero (no espera aquí;
         # el apagado diferido la gestiona). Nunca terminate().
         try:
@@ -403,6 +448,13 @@ class MainWindow(QMainWindow):
                 pass
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API
+        if self._shutting_down or self._deferred_quit:
+            # Salida ya en curso: el quit() en vuelo viene acompañado por
+            # Qt de un Close en los top-levels. Aceptar para no abortarlo:
+            # request_quit() es no-op con estos flags y un ignore aquí
+            # cancelaría el quit dejando la app colgada (nunca re-emitido).
+            event.accept()
+            return
         if (
             not self._shutting_down
             and self.config.get("close_to_tray", True)

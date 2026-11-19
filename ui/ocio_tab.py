@@ -1897,7 +1897,9 @@ class OcioTab(QWidget):
             except RuntimeError:
                 pass
         if self._scan_thread and self._scan_thread.isRunning():
-            self._scan_thread.quit()
+            # run() no entra en exec(): quit() sería no-op. La cancelación
+            # es cooperativa (isInterruptionRequested en scan_folder).
+            self._scan_thread.requestInterruption()
             self._scan_thread.wait(2000)
         if self._poster_thread and self._poster_thread.isRunning():
             self._poster_thread.quit()

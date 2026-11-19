@@ -6,6 +6,7 @@ import io
 import json
 import sys
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest import mock
 
@@ -69,6 +70,142 @@ class UpdateCheckTests(unittest.TestCase):
         info = uc.check_for_updates(current="0.1.0", opener=opener)
         self.assertFalse(info.available)
         self.assertIsNotNone(info.error)
+
+
+def _fake_dispatch(routes):  # type: ignore[no-untyped-def]
+    """Opener que responde según URL o lanza el error indicado."""
+
+    def opener(request: object, timeout: object = None):
+        url = request.full_url if hasattr(request, "full_url") else str(request)  # type: ignore[union-attr]
+        for prefix, action in routes:
+            if url.startswith(prefix):
+                if isinstance(action, Exception):
+                    raise action
+                return io.BytesIO(json.dumps(action).encode("utf-8"))
+        raise AssertionError(f"URL inesperada: {url}")
+
+    return opener
+
+
+def _not_found(url: str) -> urllib.error.HTTPError:
+    return urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+
+
+class SemVerTests(unittest.TestCase):
+    def test_numeric_not_lexicographic(self) -> None:
+        self.assertTrue(uc.is_newer("1.10.0", "1.9.0"))
+        self.assertFalse(uc.is_newer("1.9.0", "1.10.0"))
+
+    def test_prefix_v_and_short_forms(self) -> None:
+        self.assertTrue(uc.is_newer("v0.2", "0.1.0"))
+        self.assertFalse(uc.is_newer("0.1", "0.1.0"))
+
+    def test_prerelease_rules(self) -> None:
+        self.assertTrue(uc.is_newer("1.2.0-rc.1", "1.1.0"))
+        self.assertFalse(uc.is_newer("1.2.0-rc.1", "1.2.0"))
+        self.assertTrue(uc.is_newer("1.2.0", "1.2.0-rc.1"))
+        self.assertTrue(uc.is_newer("1.2.0-rc.2", "1.2.0-rc.1"))
+        self.assertFalse(uc.is_newer("1.2.0-rc.1", "1.2.0-rc.2"))
+
+    def test_invalid_never_newer(self) -> None:
+        for bad in ("", "abc", "v", "1.2.3.4.5", "1.0-", "DevHub-xyz"):
+            self.assertFalse(uc.is_newer(bad, "0.1.0"), bad)
+            self.assertFalse(uc.is_newer("9.9.9", bad), bad)
+
+
+class ReleasePayloadTests(unittest.TestCase):
+    def _release(self, **overrides):  # type: ignore[no-untyped-def]
+        payload = {
+            "tag_name": "v0.2.0",
+            "html_url": "https://example.invalid/r",
+            "published_at": "2026-11-01T10:00:00Z",
+            "body": "Novedades",
+            "assets": [
+                {
+                    "name": "DevHub-0.2.0-x86_64.AppImage",
+                    "browser_download_url": "https://example.invalid/dl/AppImage",
+                    "size": 123456789,
+                },
+                {
+                    "name": "SHA256.txt",
+                    "browser_download_url": "https://example.invalid/dl/SHA256.txt",
+                    "size": 300,
+                },
+            ],
+        }
+        payload.update(overrides)
+        return payload
+
+    def test_assets_and_metadata_extracted(self) -> None:
+        opener = _fake_opener(self._release())
+        info = uc.check_for_updates(current="0.1.0", opener=opener)
+        self.assertTrue(info.available)
+        self.assertEqual(info.latest, "v0.2.0")
+        self.assertEqual(info.asset_name, "DevHub-0.2.0-x86_64.AppImage")
+        self.assertEqual(info.asset_url, "https://example.invalid/dl/AppImage")
+        self.assertEqual(info.asset_size, 123456789)
+        self.assertEqual(info.published_at, "2026-11-01T10:00:00Z")
+        self.assertEqual(info.notes, "Novedades")
+        self.assertEqual(info.hash_asset_url, "https://example.invalid/dl/SHA256.txt")
+
+    def test_no_asset_still_available(self) -> None:
+        opener = _fake_opener(self._release(assets=[]))
+        info = uc.check_for_updates(current="0.1.0", opener=opener)
+        self.assertTrue(info.available)
+        self.assertIsNone(info.asset_url)
+        self.assertEqual(info.url, "https://example.invalid/r")
+
+    def test_prerelease_payload_ignored(self) -> None:
+        opener = _fake_opener(self._release(prerelease=True))
+        info = uc.check_for_updates(current="0.1.0", opener=opener)
+        self.assertFalse(info.available)
+        self.assertTrue(info.prerelease_only)
+
+    def test_draft_payload_reports_error(self) -> None:
+        opener = _fake_opener(self._release(draft=True))
+        info = uc.check_for_updates(current="0.1.0", opener=opener)
+        self.assertFalse(info.available)
+        self.assertIsNotNone(info.error)
+
+    def test_no_releases_yet_is_silent(self) -> None:
+        opener = _fake_dispatch([
+            ("https://api.github.com/repos/", _not_found("https://x")),
+        ])
+        info = uc.check_for_updates(current="0.1.0", opener=opener)
+        self.assertFalse(info.available)
+        self.assertIsNone(info.latest)
+        self.assertIsNone(info.error)
+        self.assertFalse(info.prerelease_only)
+
+    def test_only_prereleases_flagged(self) -> None:
+        opener = _fake_dispatch([
+            (uc.RELEASES_LIST_API, [{"tag_name": "v9.9.9-rc.1", "draft": False, "prerelease": True}]),
+            (uc.RELEASES_API, _not_found(uc.RELEASES_API)),
+        ])
+        info = uc.check_for_updates(current="0.1.0", opener=opener)
+        self.assertFalse(info.available)
+        self.assertTrue(info.prerelease_only)
+        self.assertIsNone(info.error)
+
+    def test_network_error_never_raises(self) -> None:
+        opener = _fake_dispatch([
+            (uc.RELEASES_API, OSError("caída ficticia")),
+        ])
+        info = uc.check_for_updates(current="0.1.0", opener=opener)
+        self.assertFalse(info.available)
+        self.assertIsNotNone(info.error)
+
+    def test_invalid_tag_reports_error(self) -> None:
+        opener = _fake_opener(self._release(tag_name="no-es-version"))
+        info = uc.check_for_updates(current="0.1.0", opener=opener)
+        self.assertFalse(info.available)
+        self.assertIsNotNone(info.error)
+
+    def test_long_notes_truncated(self) -> None:
+        opener = _fake_opener(self._release(body="x" * 9000))
+        info = uc.check_for_updates(current="0.1.0", opener=opener)
+        assert info.notes is not None
+        self.assertLessEqual(len(info.notes), uc.NOTES_MAX_CHARS + 1)
 
 
 if __name__ == "__main__":

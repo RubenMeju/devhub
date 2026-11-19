@@ -130,6 +130,12 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "min_width": 850,
         "min_height": 600,
     },
+    "update_check": {
+        "auto_check_enabled": True,
+        "check_interval_hours": 24,
+        "last_check_iso": "",
+        "skipped_version": "",
+    },
 }
 
 WriteState = Literal[

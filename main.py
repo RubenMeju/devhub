@@ -84,6 +84,7 @@ def main() -> int:
         window.start_minimized()
     else:
         window.show()
+    window.start_update_checks()
     return app.exec()
 
 

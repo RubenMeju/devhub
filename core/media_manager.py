@@ -1634,6 +1634,10 @@ def apply_tmdb_record(item: dict[str, Any], record: dict[str, Any]) -> bool:
     return bool(official) and item.get("title", "") != before
 
 
+class _ScanCancelled(Exception):
+    """El escaneo se canceló cooperativamente (requestInterruption)."""
+
+
 class MediaManager:
     """Scan a media folder and keep a JSON watch history."""
 
@@ -1768,8 +1772,15 @@ class MediaManager:
         folder: str | Path,
         on_progress=None,
         kind: str | None = None,
+        is_cancelled=None,
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         """Walk ``folder`` looking for video files and return (movies, series).
+
+        ``is_cancelled`` es un predicado opcional sin argumentos (p. ej.
+        ``QThread.isInterruptionRequested``): se consulta periódicamente y,
+        si devuelve True, se aborta lanzando :class:`_ScanCancelled` sin
+        emitir resultados parciales. Sin predicado el comportamiento no
+        cambia.
 
         ``kind`` fuerza cada archivo encontrado a un tipo específico ("movie" o
         "series"), ignorando el detector por nombre de archivo ``is_episode``.
@@ -1789,9 +1800,17 @@ class MediaManager:
         files_seen = 0
 
         for directory, _, files in os.walk(root):
+            if is_cancelled is not None and is_cancelled():
+                raise _ScanCancelled()
             try:
                 for name in sorted(files):
                     files_seen += 1
+                    if (
+                        is_cancelled is not None
+                        and files_seen % 200 == 0
+                        and is_cancelled()
+                    ):
+                        raise _ScanCancelled()
                     video_path = Path(directory) / name
                     if video_path.suffix.lower() not in VIDEO_EXTENSIONS:
                         if on_progress is not None and files_seen % 200 == 0:
@@ -2001,9 +2020,16 @@ class MediaScanThread(QThread):
                 self._folder,
                 on_progress=lambda seen, m, s: self.progress.emit(seen, m, s),
                 kind=self._kind,
+                is_cancelled=self.isInterruptionRequested,
             )
+        except _ScanCancelled:
+            # Cancelación cooperativa (p. ej. cleanup durante el apagado):
+            # no emitir resultados parciales a una UI en desmontaje.
+            return
         except Exception as exc:  # pragma: no cover - defensive
             self.scan_completed.emit([], [], f"Error al escanear la carpeta: {exc}")
             return
 
+        if self.isInterruptionRequested():
+            return
         self.scan_completed.emit(movies, series, None)
