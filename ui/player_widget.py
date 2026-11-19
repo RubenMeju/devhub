@@ -1162,6 +1162,18 @@ class PlayerWidget(QWidget):
 
             if status == _P.MediaStatus.EndOfMedia:
                 self._ended = True
+                # R4: llegar al final es verlo hasta el final aunque la
+                # última señal de posición llegara algo corta (p. ej. 93%
+                # por redondeo del backend): fijar la duración completa
+                # garantiza el estado «vista» (>=95%) y que la siguiente
+                # apertura reinicie desde 0 en lugar de reanudar al 93%.
+                try:
+                    if self._duration_ms > 0:
+                        self._position_ms = max(
+                            int(self._position_ms or 0), int(self._duration_ms)
+                        )
+                except (TypeError, ValueError):
+                    pass
                 self._emit_save(force=True)
                 if self._next_item is not None:
                     self.btn_next.setVisible(True)
