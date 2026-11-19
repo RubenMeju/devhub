@@ -31,7 +31,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from PySide6.QtCore import Qt  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication, QWidget  # noqa: E402
 
 from ui import player_widget as pw  # noqa: E402
 from ui.player_overlay import (  # noqa: E402
@@ -76,23 +76,38 @@ class OverlayCreationTests(unittest.TestCase):
         finally:
             overlay.deleteLater()
 
-    def test_fullscreen_window_has_video_and_overlay(self) -> None:
+    def test_fullscreen_window_has_video_and_osd(self) -> None:
+        from ui.player_overlay import FullscreenWindow as _FW
+
         win = FullscreenWindow()
         try:
             self.assertIsNotNone(win.video_widget)
-            self.assertIsInstance(win.overlay, ControlOverlay)
-            # Geometría adaptativa: el overlay queda abajo y centrado.
-            from ui.player_overlay import FullscreenWindow as _FW
-
-            win.resize(1280, 720)
-            win.show()
-            _app().processEvents()
-            g = win.overlay.geometry()
-            self.assertGreater(g.width(), 200)
-            self.assertLessEqual(g.y() + g.height(), win.height())
-            self.assertGreaterEqual(
-                g.y(), win.height() - _FW.OVERLAY_HEIGHT - 2 * _FW.OVERLAY_MARGIN
-            )
+            # La OSD es top-level (hija del servidor X, no de la ventana).
+            osd = ControlOverlay(None, top_level=True)
+            try:
+                self.assertTrue(bool(osd.windowFlags() & Qt.WindowType.WindowStaysOnTopHint))
+                self.assertTrue(
+                    bool(osd.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus)
+                )
+                self.assertTrue(
+                    bool(osd.windowFlags() & Qt.WindowType.X11BypassWindowManagerHint)
+                )
+                win.overlay = osd
+                win.resize(1280, 720)
+                win.show()
+                _app().processEvents()
+                win.place_overlay(osd)
+                osd.setVisible(True)
+                _app().processEvents()
+                g = osd.geometry()
+                fg = win.geometry()
+                self.assertGreater(g.width(), 200)
+                # Abajo y centrada respecto a la ventana fullscreen.
+                self.assertGreaterEqual(g.y(), fg.y() + fg.height() - 64 - 40)
+                self.assertLessEqual(g.y() + g.height(), fg.y() + fg.height() + 40)
+                self.assertGreaterEqual(g.x(), fg.x())
+            finally:
+                osd.deleteLater()
         finally:
             win.deleteLater()
 
@@ -142,6 +157,9 @@ class FullscreenEnterExitTests(unittest.TestCase):
             widget._fs_overlay.exit_requested.emit()
             _app().processEvents()
             self.assertFalse(widget._is_fullscreen)
+            # La OSD es top-level: no se oculta con la ventana, debe
+            # ocultarse explícitamente al salir.
+            self.assertFalse(widget._fs_overlay.isVisible())
         finally:
             widget.shutdown()
             widget.deleteLater()
@@ -459,6 +477,210 @@ class LifecycleTests(unittest.TestCase):
             self.assertFalse(widget._is_fullscreen)
             self.assertFalse(win.isVisible())
         finally:
+            widget.deleteLater()
+
+
+class InternalChildTrackingTests(unittest.TestCase):
+    """A: los descendientes del vídeo reciben tracking + filtro (sin
+    depender de movimientos sintéticos dirigidos al resultado final)."""
+
+    def setUp(self) -> None:
+        _app()
+        if not pw.has_multimedia():
+            self.skipTest("Qt Multimedia unavailable")
+
+    def test_existing_video_children_tracked(self) -> None:
+        widget = _make_widget()
+        try:
+            widget.toggle_fullscreen()
+            video = widget._fs_window.video_widget
+            kids = video.findChildren(QWidget)
+            self.assertTrue(kids, "Qt6 expone un hijo interno de vídeo")
+            for kid in kids:
+                self.assertTrue(kid.hasMouseTracking())
+                self.assertTrue(bool(kid.property("devhubFsTracked")))
+            self.assertTrue(bool(video.property("devhubFsTracked")))
+        finally:
+            widget.shutdown()
+            widget.deleteLater()
+
+    def test_late_child_via_child_added_gets_tracking(self) -> None:
+        from PySide6.QtCore import QEvent
+
+        widget = _make_widget()
+        try:
+            widget.toggle_fullscreen()
+            video = widget._fs_window.video_widget
+            late = QWidget(video)  # simula el contenedor interno tardío
+            try:
+                ev = QEvent(QEvent.Type.ChildAdded)
+                # QChildEvent real: construirlo para llevar el hijo.
+                from PySide6.QtCore import QChildEvent
+
+                ev = QChildEvent(QEvent.Type.ChildAdded, late)
+                widget.eventFilter(video, ev)
+                self.assertTrue(late.hasMouseTracking())
+                self.assertTrue(bool(late.property("devhubFsTracked")))
+                # El movimiento sobre ese hijo llega al filtro.
+                from PySide6.QtCore import QPointF
+                from PySide6.QtGui import QMouseEvent
+
+                move = QMouseEvent(
+                    QEvent.Type.MouseMove,
+                    QPointF(5, 5),
+                    Qt.MouseButton.NoButton,
+                    Qt.MouseButton.NoButton,
+                    Qt.KeyboardModifier.NoModifier,
+                )
+                widget._hide_fs_controls()
+                widget.eventFilter(late, move)
+                self.assertTrue(widget._fs_overlay.isVisible())
+            finally:
+                late.deleteLater()
+        finally:
+            widget.shutdown()
+            widget.deleteLater()
+
+    def test_repeated_install_is_idempotent(self) -> None:
+        widget = _make_widget()
+        try:
+            widget.toggle_fullscreen()
+            overlay = widget._fs_overlay
+            before = len(overlay.findChildren(QWidget))
+            widget._track_fs_video_children()
+            widget._track_fs_video_children()
+            widget._install_fs_tracking(overlay)
+            # La marca evita duplicados; el filtro sigue siendo uno.
+            self.assertTrue(bool(overlay.property("devhubFsTracked")))
+            self.assertEqual(before, len(overlay.findChildren(QWidget)))
+        finally:
+            widget.shutdown()
+            widget.deleteLater()
+
+
+class CursorPollTests(unittest.TestCase):
+    """B: sondeo de respaldo con QCursor.pos controlada (mocks)."""
+
+    def setUp(self) -> None:
+        _app()
+        if not pw.has_multimedia():
+            self.skipTest("Qt Multimedia unavailable")
+
+    def _enter(self) -> PlayerWidget:
+        widget = _make_widget()
+        widget.toggle_fullscreen()
+        return widget
+
+    def test_position_change_shows_controls(self) -> None:
+        from PySide6.QtCore import QPoint
+
+        widget = self._enter()
+        try:
+            widget._hide_fs_controls()
+            self.assertFalse(widget._fs_overlay.isVisible())
+            widget._fs_last_cursor_pos = QPoint(10, 10)
+            with mock.patch(
+                "PySide6.QtGui.QCursor.pos", return_value=QPoint(400, 300)
+            ):
+                widget._on_fs_poll()
+            self.assertTrue(widget._fs_overlay.isVisible())
+            self.assertTrue(widget._hide_timer.isActive())
+        finally:
+            widget.shutdown()
+            widget.deleteLater()
+
+    def test_quiet_position_does_not_restart_hiding(self) -> None:
+        from PySide6.QtCore import QPoint
+
+        widget = self._enter()
+        try:
+            widget._hide_timer.stop()
+            self.assertFalse(widget._hide_timer.isActive())
+            widget._fs_last_cursor_pos = QPoint(400, 300)
+            with mock.patch(
+                "PySide6.QtGui.QCursor.pos", return_value=QPoint(400, 300)
+            ):
+                widget._on_fs_poll()
+                widget._on_fs_poll()
+            self.assertFalse(widget._hide_timer.isActive())
+        finally:
+            widget.shutdown()
+            widget.deleteLater()
+
+    def test_poll_never_hides_controls(self) -> None:
+        from PySide6.QtCore import QPoint
+
+        widget = self._enter()
+        try:
+            self.assertTrue(widget._fs_overlay.isVisible())
+            widget._fs_last_cursor_pos = QPoint(1, 1)
+            with mock.patch(
+                "PySide6.QtGui.QCursor.pos", return_value=QPoint(999, 999)
+            ):
+                widget._on_fs_poll()
+            self.assertTrue(widget._fs_overlay.isVisible())
+        finally:
+            widget.shutdown()
+            widget.deleteLater()
+
+    def test_poll_timer_stops_on_exit(self) -> None:
+        widget = self._enter()
+        try:
+            self.assertTrue(widget._poll_timer.isActive())
+            self.assertEqual(widget._poll_timer.interval(), 200)
+            widget.exit_fullscreen()
+            self.assertFalse(widget._poll_timer.isActive())
+            self.assertIsNone(widget._fs_last_cursor_pos)
+        finally:
+            widget.shutdown()
+            widget.deleteLater()
+
+    def test_poll_timer_stops_on_shutdown(self) -> None:
+        widget = self._enter()
+        try:
+            win = widget._fs_window
+            widget.shutdown()
+            self.assertFalse(widget._poll_timer.isActive())
+            self.assertFalse(widget._hide_timer.isActive())
+            self.assertFalse(win.isVisible())
+        finally:
+            widget.deleteLater()
+
+    def test_destroyed_window_stops_timers(self) -> None:
+        from PySide6.QtCore import QEventLoop, QTimer
+
+        widget = self._enter()
+        try:
+            widget._fs_window.deleteLater()
+            loop = QEventLoop()
+            QTimer.singleShot(300, loop.quit)
+            loop.exec()
+            self.assertFalse(widget._is_fullscreen)
+            self.assertFalse(widget._poll_timer.isActive())
+            self.assertFalse(widget._hide_timer.isActive())
+            self.assertIsNone(widget._fs_window)
+            # Sin ventana no hay actividad posible: el sondeo es inocuo.
+            widget._on_fs_poll()
+        finally:
+            widget.deleteLater()
+
+    def test_hide_after_inactivity_and_hold_while_interacting(self) -> None:
+        widget = self._enter()
+        try:
+            # Inactividad -> el singleshot de 3 s oculta.
+            widget._on_hide_timeout()
+            self.assertFalse(widget._fs_overlay.isVisible())
+            # Reaparece por actividad y se mantiene durante el drag.
+            widget._on_fs_activity()
+            overlay = widget._fs_overlay
+            overlay.seek_slider.sliderPressed.emit()
+            widget._on_hide_timeout()
+            self.assertTrue(overlay.isVisible())
+            overlay.seek_slider.sliderReleased.emit()
+            widget._on_hide_timeout()
+            self.assertFalse(overlay.isVisible())
+        finally:
+            widget.shutdown()
             widget.deleteLater()
 
 
