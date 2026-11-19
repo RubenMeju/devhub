@@ -182,6 +182,14 @@ AppDir:
     # Poda Addons: QML de los módulos retirados (DevHub no usa QML).
     # Se conservan QtMultimedia y Qt5Compat.
     - rm -rf AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/Qt3D AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtCharts AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtDataVisualization AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtGraphs AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtLocation AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtPositioning AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtQuick3D AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtRemoteObjects AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtScxml AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtSensors AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtTextToSpeech AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtWebChannel AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtWebSockets AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtWebView
+    # Poda huérfanos: plugins/qml que referencian bibliotecas podadas o
+    # jamás instaladas (Pdf, Quick3D, StateMachine, Timeline, ...). Qt los
+    # omitiría con un aviso; se retiran para un bundle sin dependencias
+    # rotas. DevHub no usa QML.
+    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/imageformats/libqpdf.so
+    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/egldeviceintegrations/libqeglfs-kms-integration.so
+    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/qmltooling/libqmldbg_quick3dprofiler.so
+    - rm -rf AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtQuick/Scene2D AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtQuick/Scene3D AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtQuick/Timeline AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtQuick/Pdf AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtQml/StateMachine AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/Qt5Compat/GraphicalEffects/private
     # Guardas: fallar si reaparece cualquier fichero podado de Addons.
     # NOTA: QtVirtualKeyboard no trae binding .abi3.so en el wheel 6.12
     # (solo libs); se poda la lib abajo y se guarda la ausencia del binding.
@@ -198,6 +206,10 @@ AppDir:
     - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6Quick3D.so.6
     - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/geoservices
     - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtCharts
+    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/imageformats/libqpdf.so
+    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/egldeviceintegrations/libqeglfs-kms-integration.so
+    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtQuick/Pdf
+    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtQml/StateMachine
     # Poda LGPL (Fase 3): el wheel oficial de Essentials incluye 4 módulos
     # solo-GPL que DevHub jamás carga (verificado: sin bindings, sin imports,
     # sin NEEDED inverso, sin plugins activos; DevHub es app widgets sin QML,
