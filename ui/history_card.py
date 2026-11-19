@@ -21,8 +21,8 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPixmap
+from PySide6.QtCore import QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -45,6 +45,8 @@ from ui.theme import (
     TEXT,
     TEXT_MUTED,
     WARNING,
+    placeholder_font,
+    placeholder_gradient,
 )
 
 POSTER_WIDTH = 84
@@ -54,15 +56,6 @@ CARD_MIN_HEIGHT = 132
 PLACEHOLDER = "—"
 
 _PIXMAP_CACHE: dict[str, QPixmap] = {}
-
-
-def _hex_to_rgb(value: str) -> tuple[int, int, int]:
-    """#rrggbb a tupla, en Python puro (sin QColor)."""
-    text = value.strip().lstrip("#")
-    return (int(text[0:2], 16), int(text[2:4], 16), int(text[4:6], 16))
-
-
-_ACCENT_RGB = _hex_to_rgb(ACCENT)
 
 
 def format_history_date(value: str | None) -> str:
@@ -110,28 +103,21 @@ def _placeholder_pixmap(title: str, kind: str) -> QPixmap:
 
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    for y in range(POSTER_HEIGHT):
-        alpha = int(0.18 * (1.0 - y / POSTER_HEIGHT) * 255)
-        # NOTA: no usar QColor.setAlpha(): el wheel PySide6 cp310 (bundle
-        # AppImage, Python 3.10) corrompe el refcount de None al
-        # combinarlo con setPen (cuelgue none_dealloc). El constructor
-        # QColor(r,g,b,a) es seguro.
-        painter.setPen(QColor(*_ACCENT_RGB, alpha))
-        painter.drawLine(0, y, POSTER_WIDTH, y)
+    # Un solo fillRect con degradado cacheado: cientos de drawLine por
+    # tarjeta abortan el wheel PySide6 cp310 (none_dealloc).
+    painter.fillRect(
+        QRectF(0, 0, POSTER_WIDTH, POSTER_HEIGHT),
+        placeholder_gradient(POSTER_HEIGHT, 46),
+    )
 
-    font = QFont()
-    font.setPointSize(8)
-    font.setBold(True)
-    painter.setFont(font)
+    painter.setFont(placeholder_font(8, True))
     painter.setPen(QColor(TEXT))
     painter.drawText(
         pixmap.rect().adjusted(6, 6, -6, -30),
         Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
         title or "Sin título",
     )
-    kind_font = QFont()
-    kind_font.setPointSize(20)
-    painter.setFont(kind_font)
+    painter.setFont(placeholder_font(20))
     painter.drawText(
         pixmap.rect().adjusted(0, 0, 0, -8),
         Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignHCenter,

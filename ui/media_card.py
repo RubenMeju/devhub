@@ -3,19 +3,11 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, QRectF, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPixmap, QBrush
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap, QBrush
 from PySide6.QtWidgets import QApplication, QFrame, QLabel, QVBoxLayout, QWidget
 
 from ui.theme import ACCENT, BG, SURFACE, SURFACE_ALT, SURFACE_HOVER, TEXT, TEXT_MUTED, BORDER
-
-
-def _hex_to_rgb(value: str) -> tuple[int, int, int]:
-    """#rrggbb a tupla, en Python puro (sin QColor)."""
-    text = value.strip().lstrip("#")
-    return (int(text[0:2], 16), int(text[2:4], 16), int(text[4:6], 16))
-
-
-_ACCENT_RGB = _hex_to_rgb(ACCENT)
+from ui.theme import placeholder_font, placeholder_gradient
 
 
 class MediaCard(QFrame):
@@ -132,28 +124,17 @@ class MediaCard(QFrame):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
         rect = QRectF(0, 0, self.POSTER_WIDTH, self.POSTER_HEIGHT)
+        # Un solo fillRect con degradado cacheado: cientos de drawLine por
+        # tarjeta abortan el wheel PySide6 cp310 (none_dealloc).
+        painter.fillRect(rect, placeholder_gradient(self.POSTER_HEIGHT, 38))
 
-        for i in range(self.POSTER_HEIGHT):
-            alpha = int(0.15 * (1.0 - i / self.POSTER_HEIGHT) * 255)
-            # NOTA: no usar QColor.setAlpha()/setAlphaF(): el wheel
-            # PySide6 cp310 (bundle AppImage, Python 3.10) corrompe el
-            # refcount de None al combinarlo con setPen (cuelgue
-            # none_dealloc). El constructor QColor(r,g,b,a) es seguro.
-            painter.setPen(QColor(*_ACCENT_RGB, alpha))
-            painter.drawLine(0, i, self.POSTER_WIDTH, i)
-
-        font = QFont()
-        font.setPointSize(14)
-        font.setBold(True)
-        painter.setFont(font)
+        painter.setFont(placeholder_font(14, True))
 
         text_rect = QRectF(20, 20, self.POSTER_WIDTH - 40, self.POSTER_HEIGHT - 40)
         painter.setPen(QColor(TEXT))
         painter.drawText(text_rect, Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, self._title)
 
-        kind_font = QFont()
-        kind_font.setPointSize(24)
-        painter.setFont(kind_font)
+        painter.setFont(placeholder_font(24))
         kind_text = "🎬" if self._kind == "movie" else "📺"
         painter.drawText(text_rect, Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignHCenter, kind_text)
 

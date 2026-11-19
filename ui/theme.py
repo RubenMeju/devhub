@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtGui import QColor, QFont, QPalette
+from PySide6.QtGui import QColor, QFont, QLinearGradient, QPalette
 from PySide6.QtWidgets import QApplication
 
 # Shared colour tokens -------------------------------------------------
@@ -531,3 +531,45 @@ def apply_theme(app: QApplication) -> None:
     )
     app.setPalette(palette)
     app.setStyleSheet(APP_QSS)
+
+
+def hex_to_rgb(value: str) -> tuple[int, int, int]:
+    """``#rrggbb`` a tupla, en Python puro (sin QColor)."""
+    text = value.strip().lstrip("#")
+    return (int(text[0:2], 16), int(text[2:4], 16), int(text[4:6], 16))
+
+
+_ACCENT_RGB = hex_to_rgb(ACCENT)
+
+_gradient_cache: dict[tuple[int, int], QLinearGradient] = {}
+_font_cache: dict[tuple[int, bool], QFont] = {}
+
+
+def placeholder_gradient(height: int, peak_alpha: int = 38) -> QLinearGradient:
+    """Degradado vertical del acento para placeholders (cacheado).
+
+    Existe porque el dibujado línea a línea (cientos de ``drawLine`` por
+    tarjeta) desencadena ``none_dealloc`` en el wheel PySide6 cp310 del
+    bundle AppImage: un solo ``fillRect`` con este degradado es seguro.
+    """
+    key = (int(height), int(peak_alpha))
+    gradient = _gradient_cache.get(key)
+    if gradient is None:
+        gradient = QLinearGradient(0, 0, 0, max(1, int(height)))
+        r, g, b = _ACCENT_RGB
+        gradient.setColorAt(0.0, QColor(r, g, b, max(0, min(255, int(peak_alpha)))))
+        gradient.setColorAt(1.0, QColor(r, g, b, 0))
+        _gradient_cache[key] = gradient
+    return gradient
+
+
+def placeholder_font(point_size: int, bold: bool = False) -> QFont:
+    """Fuente cacheada para placeholders (evita construir miles de QFont)."""
+    key = (int(point_size), bool(bold))
+    font = _font_cache.get(key)
+    if font is None:
+        font = QFont()
+        font.setPointSize(int(point_size))
+        font.setBold(bool(bold))
+        _font_cache[key] = font
+    return font
