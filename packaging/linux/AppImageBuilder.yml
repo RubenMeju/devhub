@@ -116,6 +116,10 @@ AppDir:
     # añade X-AppImage-* y escribe la copia enriquecida en AppDir/devhub.desktop.
     - cp packaging/linux/devhub.desktop AppDir/devhub.desktop
     - cp assets/devhub.svg AppDir/devhub.svg
+    # Icono en ruta estándar: el bundler de iconos solo busca en
+    # usr/share/icons (la raíz de AppDir no basta en versiones nuevas).
+    - mkdir -p AppDir/usr/share/icons/hicolor/scalable/apps
+    - cp assets/devhub.svg AppDir/usr/share/icons/hicolor/scalable/apps/devhub.svg
     # NOTA: no se copia AppRun.sh a AppDir/AppRun; appimage-builder despliega
     # su propio AppRun v2 (usa runtime.env de arriba). AppRun.sh queda como
     # referencia/documentación del entorno equivalente.
