@@ -23,6 +23,22 @@ FAKE_PASSWORD = "ficticia-2d2c-maestra-harness"
 FAKE_KEY = "tmdb-ficticia-2d2c-aaaa-harness"
 FAKE_KEY_B = "tmdb-ficticia-2d2c-bbbb-harness"
 
+
+def _sync_delete_window(window) -> None:
+    """deleteLater + entrega determinista del DeferredDelete (Etapa 1)."""
+    try:
+        window.deleteLater()
+    except RuntimeError:
+        return
+    try:
+        from PySide6.QtCore import QCoreApplication, QEvent
+
+        QCoreApplication.sendPostedEvents(
+            window, QEvent.Type.DeferredDelete
+        )
+    except RuntimeError:
+        pass
+
 TEXT_ONLINE = "● TMDB online"
 TEXT_LOCAL_LOCKED = "○ TMDB local · bóveda bloqueada"
 TEXT_LOCAL_MISSING = "○ TMDB local · sin clave"
@@ -40,8 +56,10 @@ def _make_window(manager, store):
     from ui.main_window import MainWindow
 
     with (
+        # Etapa 1: suprime el arranque diferido de VaultTab (el timer
+        # ahora es hijo del tab; parchear singleShot ya no lo cubre).
         mock.patch(
-            "PySide6.QtCore.QTimer.singleShot", lambda *a, **k: None
+            "ui.vault_tab.VaultTab._startup", lambda self: None
         ),
         mock.patch(
             "ui.main_window.MonitorThread.start", lambda self: None
@@ -103,8 +121,11 @@ class KeySignalTests(unittest.TestCase):
         manager = _make_vault(tmp)
         store = TmdbKeyStore(manager)
         window = _make_window(manager, store)
+        # Orden LIFO: shutdown -> borrado síncrono. shutdown primero
+        # con el C++ vivo para detener hilos/reproductor (Etapa 1);
+        # el borrado dirigido no deja widgets pendientes al salir.
+        self.addCleanup(_sync_delete_window, window)
         self.addCleanup(window.shutdown)
-        self.addCleanup(window.deleteLater)
         return window, manager, store
 
     def test_01_save_updates_ocio_immediately(self) -> None:

@@ -35,6 +35,23 @@ from core.vault_manager import (
 from ui.theme import DANGER, SUCCESS, TEXT_MUTED
 from ui.vault_dialogs import CredentialDialog, MasterPasswordDialog
 
+try:
+    from shiboken6 import isValid as _is_qt_valid
+except ImportError:  # pragma: no cover - PySide siempre incluye shiboken
+    _is_qt_valid = None  # type: ignore[assignment]
+
+
+def _receiver_alive(widget: object) -> bool:
+    """True si el objeto C++ Qt del receptor sigue vivo.
+
+    Uso justificado y acotado a callbacks diferidos de VaultTab
+    (timer de arranque y continuaciones tras diálogos modales): un
+    ``exec()`` bombea un bucle anidado que puede entregar un
+    ``deleteLater`` pendiente y destruir la pestaña a mitad de
+    ``_startup``. Sin widgets válidos no hay nada que mostrar.
+    """
+    return _is_qt_valid is None or bool(_is_qt_valid(widget))
+
 MASKED_PASSWORD = "\u2022" * 10
 HEADERS = ["Servicio / Sitio", "Usuario / Email", "Contraseña"]
 
@@ -210,7 +227,16 @@ class VaultTab(QWidget):
         self._copy_timer.timeout.connect(self._reset_copy_button)
 
         self._build_ui()
-        QTimer.singleShot(0, self._startup)
+        # Estabilidad Qt (Etapa 1): arranque diferido con temporizador
+        # propio. El anterior ``QTimer.singleShot(0, self._startup)``
+        # estático no pertenece al árbol Qt: si la pestaña se destruía
+        # antes del disparo, el callback pendiente se ejecutaba sobre el
+        # C++ ya eliminado (RuntimeError en setCurrentIndex). Con padre
+        # ``self``, Qt cancela el timeout al destruir la pestaña.
+        self._startup_timer = QTimer(self)
+        self._startup_timer.setSingleShot(True)
+        self._startup_timer.timeout.connect(self._startup)
+        self._startup_timer.start(0)
 
     # ------------------------------------------------------------------
     # UI construction
@@ -906,6 +932,11 @@ class VaultTab(QWidget):
     # Startup / lock state
     # ------------------------------------------------------------------
     def _startup(self) -> None:
+        # Guarda de validez: el timer (o llamadas manuales en tests)
+        # puede alcanzar este punto con el C++ ya destruido. Ver
+        # _receiver_alive para la justificación.
+        if not _receiver_alive(self):
+            return
         if self._startup_done:
             # Callback programado duplicado: no re-preguntar. Solo
             # sincronizar la vista si la bóveda ya está desbloqueada.
@@ -991,6 +1022,10 @@ class VaultTab(QWidget):
         self.tmdbKeyStateChanged.emit(has_key)
 
     def _show_locked(self) -> None:
+        # Se ejecuta tras diálogos modales (bucle anidado que puede
+        # haber destruido la pestaña): no tocar widgets muertos.
+        if not _receiver_alive(self):
+            return
         self.stack.setCurrentIndex(0)
         self.btn_lock.setEnabled(False)
         self._entries.clear()
@@ -1023,6 +1058,9 @@ class VaultTab(QWidget):
             self.protection_banner.setVisible(False)
 
     def _show_unlocked(self) -> None:
+        # Igual que _show_locked: continuación tras exec() modal.
+        if not _receiver_alive(self):
+            return
         self.stack.setCurrentIndex(1)
         self.btn_lock.setEnabled(True)
         self._rebuild_table()
@@ -1048,6 +1086,7 @@ class VaultTab(QWidget):
 
     def cleanup(self) -> None:
         """Wipe plaintext credentials from memory (called on app shutdown)."""
+        self._startup_timer.stop()
         self._status_timer.stop()
         self._copy_timer.stop()
         self.vault.lock()

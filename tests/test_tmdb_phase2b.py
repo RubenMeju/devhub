@@ -208,8 +208,10 @@ class InjectionTests(unittest.TestCase):
         from ui.main_window import MainWindow
 
         with (
+            # Etapa 1: suprime el arranque diferido de VaultTab (el
+            # timer ahora es hijo del tab; singleShot ya no lo cubre).
             mock.patch(
-                "PySide6.QtCore.QTimer.singleShot", lambda *a, **k: None
+                "ui.vault_tab.VaultTab._startup", lambda self: None
             ),
             mock.patch(
                 "ui.main_window.MonitorThread.start", lambda self: None
@@ -251,8 +253,9 @@ class InjectionTests(unittest.TestCase):
             other = _make_vault(Path(tmp) / "sub")
             other_store = TmdbKeyStore(other)
             with (
+                # Etapa 1: arranque diferido de VaultTab (timer hijo).
                 mock.patch(
-                    "PySide6.QtCore.QTimer.singleShot", lambda *a, **k: None
+                    "ui.vault_tab.VaultTab._startup", lambda self: None
                 ),
                 mock.patch(
                     "ui.main_window.MonitorThread.start", lambda self: None
@@ -279,9 +282,8 @@ class SignalCleanupTests(unittest.TestCase):
     def _make_vault_tab(self, manager):
         from ui.vault_tab import VaultTab
 
-        with mock.patch(
-            "PySide6.QtCore.QTimer.singleShot", lambda *a, **k: None
-        ):
+        # Etapa 1: suprime el arranque diferido (timer hijo del tab).
+        with mock.patch.object(VaultTab, "_startup", lambda self: None):
             return VaultTab(vault=manager)
 
     def _make_bare_ocio(self):

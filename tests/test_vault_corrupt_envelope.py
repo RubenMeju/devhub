@@ -115,8 +115,9 @@ class CorruptEnvelopeUiTests(unittest.TestCase):
         else:
             _write(vault_path, payload)
             manager = VaultManager(str(vault_path))
+        # Etapa 1: suprime el arranque diferido (timer hijo del tab).
         with mock.patch(
-            "PySide6.QtCore.QTimer.singleShot", lambda *a, **k: None
+            "ui.vault_tab.VaultTab._startup", lambda self: None
         ):
             return VaultTab(vault=manager)
 

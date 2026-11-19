@@ -37,6 +37,29 @@ def _app() -> QApplication:
     return app
 
 
+def _close(widget) -> None:
+    """Destrucción controlada de widgets huérfanos (Etapa 1).
+
+    Sin exec(), ``processEvents()`` no entrega el DeferredDelete en
+    este entorno (comprobado: ni un QWidget plano se destruía); los
+    widgets sin padre sobrevivían hasta el apagado del intérprete y
+    colapsaban en ``destroyQCoreApplication`` (SIGBUS nativo, sin
+    frame Python). La entrega dirigida por objeto sí es determinista.
+    """
+    try:
+        widget.deleteLater()
+    except RuntimeError:
+        return
+    try:
+        from PySide6.QtCore import QCoreApplication, QEvent
+
+        QCoreApplication.sendPostedEvents(
+            widget, QEvent.Type.DeferredDelete
+        )
+    except RuntimeError:
+        pass
+
+
 def _write(path: Path, data: bytes = b"") -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data)
@@ -141,7 +164,10 @@ class PosterResolutionTests(unittest.TestCase):
                 "next_item": None,
             }
         )
-        self.assertIsNotNone(card)
+        try:
+            self.assertIsNotNone(card)
+        finally:
+            _close(card)
 
     def test_pixmap_cache_reutiliza_la_misma_portada(self) -> None:
         poster = _make_poster(self.root / "p.jpg")
@@ -337,15 +363,18 @@ class HistoryListWidgetTests(unittest.TestCase):
         from PySide6.QtWidgets import QProgressBar, QPushButton
 
         widget = HistoryListWidget()
-        widget.set_items(self._displays())
-        cards = widget.findChildren(HistoryCard)
-        self.assertEqual(len(cards), 2)
-        for card in cards:
-            self.assertLessEqual(card.minimumHeight(), 140)
-        buttons = [b.text() for b in widget.findChildren(QPushButton)]
-        self.assertEqual(buttons.count("▶ Reproducir"), 2)
-        self.assertEqual(buttons.count("▶ Siguiente episodio"), 1)
-        self.assertEqual(len(widget.findChildren(QProgressBar)), 1)
+        try:
+            widget.set_items(self._displays())
+            cards = widget.findChildren(HistoryCard)
+            self.assertEqual(len(cards), 2)
+            for card in cards:
+                self.assertLessEqual(card.minimumHeight(), 140)
+            buttons = [b.text() for b in widget.findChildren(QPushButton)]
+            self.assertEqual(buttons.count("▶ Reproducir"), 2)
+            self.assertEqual(buttons.count("▶ Siguiente episodio"), 1)
+            self.assertEqual(len(widget.findChildren(QProgressBar)), 1)
+        finally:
+            _close(widget)
 
     def test_sin_siguiente_no_hay_boton(self) -> None:
         from PySide6.QtWidgets import QPushButton
@@ -359,27 +388,36 @@ class HistoryListWidgetTests(unittest.TestCase):
             "tracking": {"state": "al_dia", "label": "Al día"},
         }
         widget = HistoryListWidget()
-        widget.set_items(displays)
-        buttons = [b.text() for b in widget.findChildren(QPushButton)]
-        self.assertNotIn("▶ Siguiente episodio", buttons)
+        try:
+            widget.set_items(displays)
+            buttons = [b.text() for b in widget.findChildren(QPushButton)]
+            self.assertNotIn("▶ Siguiente episodio", buttons)
+        finally:
+            _close(widget)
 
     def test_lista_vacia(self) -> None:
         widget = HistoryListWidget()
-        widget.set_items([])
-        self.assertEqual(widget.findChildren(HistoryCard), [])
+        try:
+            widget.set_items([])
+            self.assertEqual(widget.findChildren(HistoryCard), [])
+        finally:
+            _close(widget)
 
     def test_senales_reemiten_item_correcto(self) -> None:
         widget = HistoryListWidget()
-        played: list[dict] = []
-        nexted: list[dict] = []
-        widget.play_requested.connect(played.append)
-        widget.next_requested.connect(nexted.append)
-        widget.set_items(self._displays())
-        cards = widget.findChildren(HistoryCard)
-        cards[0].play_requested.emit(cards[0]._display["item"])
-        cards[1].next_requested.emit(cards[1]._display["next_item"])
-        self.assertEqual(played[0]["title"], "Peli")
-        self.assertEqual(nexted[0]["path"], "/c.mkv")
+        try:
+            played: list[dict] = []
+            nexted: list[dict] = []
+            widget.play_requested.connect(played.append)
+            widget.next_requested.connect(nexted.append)
+            widget.set_items(self._displays())
+            cards = widget.findChildren(HistoryCard)
+            cards[0].play_requested.emit(cards[0]._display["item"])
+            cards[1].next_requested.emit(cards[1]._display["next_item"])
+            self.assertEqual(played[0]["title"], "Peli")
+            self.assertEqual(nexted[0]["path"], "/c.mkv")
+        finally:
+            _close(widget)
 
 
 if __name__ == "__main__":

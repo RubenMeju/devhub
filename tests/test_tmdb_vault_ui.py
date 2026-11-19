@@ -55,9 +55,8 @@ def _make_store(tmp: str | Path):
 def _make_tab(manager, store):
     from ui.vault_tab import VaultTab
 
-    with mock.patch(
-        "PySide6.QtCore.QTimer.singleShot", lambda *a, **k: None
-    ):
+    # Etapa 1: suprime el arranque diferido (timer hijo del tab).
+    with mock.patch("ui.vault_tab.VaultTab._startup", lambda self: None):
         tab = VaultTab(vault=manager, tmdb_store=store)
     return tab
 
@@ -175,8 +174,9 @@ class TmdbCardStateTests(unittest.TestCase):
             from core.tmdb_key_store import TmdbKeyStore
 
             store = TmdbKeyStore(manager)
+            # Etapa 1: suprime el arranque diferido (timer hijo del tab).
             with mock.patch(
-                "PySide6.QtCore.QTimer.singleShot", lambda *a, **k: None
+                "ui.vault_tab.VaultTab._startup", lambda self: None
             ):
                 tab = vault_mod.VaultTab(vault=manager, tmdb_store=store)
             try:
@@ -215,9 +215,11 @@ class TmdbCardStateTests(unittest.TestCase):
 
             store = TmdbKeyStore(manager)
             with (
-                mock.patch(
-                    "PySide6.QtCore.QTimer.singleShot", lambda *a, **k: None
-                ),
+            # Etapa 1: suprime el arranque diferido de VaultTab (el
+            # timer ahora es hijo del tab; singleShot ya no lo cubre).
+            mock.patch(
+                "ui.vault_tab.VaultTab._startup", lambda self: None
+            ),
                 mock.patch(
                     "ui.main_window.MonitorThread.start", lambda self: None
                 ),
@@ -362,8 +364,9 @@ class TmdbCardStateTests(unittest.TestCase):
             from core.tmdb_key_store import TmdbKeyStore
 
             other_store = TmdbKeyStore(other)
+            # Etapa 1: suprime el arranque diferido (timer hijo del tab).
             with mock.patch(
-                "PySide6.QtCore.QTimer.singleShot", lambda *a, **k: None
+                "ui.vault_tab.VaultTab._startup", lambda self: None
             ):
                 with self.assertRaises(ValueError):
                     VaultTab(vault=manager, tmdb_store=other_store)

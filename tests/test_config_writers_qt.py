@@ -41,6 +41,26 @@ def _make_tray(window):
     return instance
 
 
+def _drop_tray_widgets(instance) -> None:
+    """Destrucción determinista del QMenu de prueba (Etapa 1).
+
+    Sin exec(), processEvents() no entrega su DeferredDelete y el
+    menú sobrevivía hasta destroyQCoreApplication.
+    """
+    try:
+        from PySide6.QtCore import QCoreApplication, QEvent
+    except ImportError:  # pragma: no cover
+        return
+    for obj in (getattr(instance, "_test_menu", None),):
+        if obj is None:
+            continue
+        try:
+            obj.deleteLater()
+            QCoreApplication.sendPostedEvents(obj, QEvent.Type.DeferredDelete)
+        except RuntimeError:
+            pass
+
+
 class TrayFallbackTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -56,6 +76,7 @@ class TrayFallbackTests(unittest.TestCase):
         window.ocio_tab.config = window.config
         window.tasks_tab.config = window.config
         instance = _make_tray(window)
+        self.addCleanup(_drop_tray_widgets, instance)
         instance.close_to_tray_action.setChecked(False)
         with (
             mock.patch(
@@ -83,6 +104,7 @@ class TrayFallbackTests(unittest.TestCase):
         window.config = {"start_on_boot": False}
         window.save_autostart_state = mock.Mock(return_value=False)
         instance = _make_tray(window)
+        self.addCleanup(_drop_tray_widgets, instance)
         instance.autostart_action.setChecked(True)
         with (
             mock.patch("core.autostart.set_enabled", return_value=True),
@@ -166,6 +188,27 @@ class OcioFallbackTests(unittest.TestCase):
         tab.config = {"media": {}}
         tab.movies_folder_label = QLabel("Películas: —")
         tab.series_folder_label = QLabel("Series: —")
+
+        def _drop_labels():
+            try:
+                from PySide6.QtCore import QCoreApplication, QEvent
+            except ImportError:  # pragma: no cover
+                return
+            for label in (
+                tab.movies_folder_label,
+                tab.series_folder_label,
+            ):
+                try:
+                    label.deleteLater()
+                    QCoreApplication.sendPostedEvents(
+                        label, QEvent.Type.DeferredDelete
+                    )
+                except RuntimeError:
+                    pass
+
+        # Etapa 1: los QLabel sin padre sobrevivían hasta el apagado
+        # (processEvents sin exec no entrega DeferredDelete aquí).
+        self.addCleanup(_drop_labels)
         return tab
 
     def test_save_failure_returns_false_and_realigns(self) -> None:

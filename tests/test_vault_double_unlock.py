@@ -37,12 +37,10 @@ class VaultDoubleUnlockTests(unittest.TestCase):
         return manager
 
     def _make_tab_no_autostart(self, manager):
-        """Crea VaultTab bloqueando el singleShot automático."""
+        """Crea VaultTab bloqueando el arranque automático (Etapa 1)."""
         from ui.vault_tab import VaultTab
 
-        with mock.patch(
-            "PySide6.QtCore.QTimer.singleShot", lambda *a, **k: None
-        ):
+        with mock.patch.object(VaultTab, "_startup", lambda self: None):
             return VaultTab(vault=manager)
 
     def test_startup_already_unlocked_no_dialog(self) -> None:
@@ -255,7 +253,13 @@ class VaultDoubleUnlockTests(unittest.TestCase):
                     finally:
                         window.shutdown()
                         window.deleteLater()
-                        self._app.processEvents()
+                        # Entrega determinista (Etapa 1): processEvents()
+                        # sin exec() no entrega DeferredDelete aquí.
+                        from PySide6.QtCore import QCoreApplication, QEvent
+
+                        QCoreApplication.sendPostedEvents(
+                            window, QEvent.Type.DeferredDelete
+                        )
             finally:
                 vm.VAULT_FILE = orig
 
