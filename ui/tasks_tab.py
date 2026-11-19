@@ -5,11 +5,11 @@ from __future__ import annotations
 import shutil
 import sys
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Qt, QTimer, Signal, QDate
+from PySide6.QtCore import Qt, QTimer, Signal, QDate, QThread
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -18,6 +18,8 @@ from PySide6.QtWidgets import (
     QDateEdit,
     QDialog,
     QDialogButtonBox,
+    QFormLayout,
+    QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
@@ -25,6 +27,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPlainTextEdit,
+    QProgressBar,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -45,12 +48,27 @@ from core.task_manager import (
     format_duration,
     parse_timestamp,
 )
+from core.opencode_cache import OpencodeCache
 from core.tasks_watcher import TasksWatcher
 from ui.theme import ACCENT, DANGER, SUCCESS, TEXT_MUTED, WARNING
-
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 HEADERS = ["Proyecto", "Tarea / Comando", "Estado", "Inicio", "Fin", "Duración", "Código", "PID", "Fuente", "Grupo"]
+OPENCODE_HEADERS = [
+    "Actualizada",
+    "Título",
+    "Proyecto",
+    "Modelo",
+    "Entrada",
+    "Salida",
+    "Razon.",
+    "Caché lec.",
+    "Coste est.",
+]
+OPENCODE_ROW_LIMIT = 200
+OPENCODE_AUTO_SYNC_SECONDS = 300
+USAGE_AUTO_SYNC_SECONDS = 60
 PLACEHOLDER = "—"
+NO_DATA = "No disponible"
 
 STATUS_META: dict[str, tuple[str, str]] = {
     STATUS_RUNNING: ("⏳ En curso", ACCENT),
@@ -88,6 +106,34 @@ class TaskDetailDialog(QDialog):
         layout.addWidget(buttons)
 
 
+class UsageWorker(QThread):
+    """Fetch the Go subscription usage off the GUI thread.
+
+    Emits ``succeeded(snapshot)`` or ``failed(kind, message)``. The
+    bearer key never leaves ``core.opencode_usage`` memory; signals
+    carry only percentages, timestamps and sanitised messages.
+    """
+
+    succeeded = Signal(dict)
+    failed = Signal(str, str)
+
+    def __init__(self, timeout: int = 15,
+                 parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._timeout = timeout
+
+    def run(self) -> None:
+        try:
+            from core import opencode_usage
+
+            snapshot = opencode_usage.fetch_usage(timeout=self._timeout)
+        except Exception as exc:  # never crash the thread on UI's behalf
+            kind = getattr(exc, "kind", "error")
+            self.failed.emit(str(kind), str(exc) or "Error desconocido.")
+        else:
+            self.succeeded.emit(snapshot)
+
+
 class TasksTab(QWidget):
     """Live table of running and finished tasks from the shared registry."""
 
@@ -117,6 +163,24 @@ class TasksTab(QWidget):
         self._baseline_completed: set[str] = set()
         self._notify_attempted: set[str] = set()
         self._unread = -1
+        # Actividad OpenCode (fuente independiente de las tareas manuales).
+        self._opencode_cache = OpencodeCache()
+        self._opencode_sessions: dict[str, dict[str, Any]] = {}
+        self._opencode_status: dict[str, Any] = {"available": None}
+        self._opencode_error: str | None = None
+        self._opencode_last_sync_attempt: float = 0.0
+        # La sincronización automática solo arranca cuando la pestaña ha
+        # sido visible alguna vez: evita consultas y escrituras por
+        # construir la ventana (p. ej. otros tests o arranque en otra
+        # pestaña) sin intención del usuario.
+        self._opencode_seen = False
+        # Consumo de suscripción Go (Fase 2.1, independiente de sesiones).
+        # Solo porcentajes y marcas de tiempo; jamás credenciales.
+        self._usage_snapshot: dict[str, Any] | None = None
+        self._usage_error: tuple[str, str] | None = None
+        self._usage_loading = False
+        self._usage_worker: UsageWorker | None = None
+        self._usage_last_attempt: float = 0.0
 
         self._status_timer = QTimer(self)
         self._status_timer.setSingleShot(True)
@@ -135,10 +199,41 @@ class TasksTab(QWidget):
     # ------------------------------------------------------------------
     def start(self) -> None:
         self._watcher.start()
+        self._load_opencode_cache()
+        # Sin singleShot: showEvent ya realiza la primera sincronización
+        # al visitar la pestaña (R1: el temporizador era redundante).
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().showEvent(event)
+        if self._opencode_seen:
+            return
+        self._opencode_seen = True
+        # Sincroniza al visitar la pestaña por primera vez.
+        self._refresh_opencode()
+        self._maybe_fetch_usage()
 
     def cleanup(self) -> None:
         self._status_timer.stop()
         self._watcher.stop()
+        worker, self._usage_worker = self._usage_worker, None
+        if worker is not None:
+            try:
+                worker.succeeded.disconnect(self._on_usage_succeeded)
+            except (RuntimeError, TypeError):
+                pass
+            try:
+                worker.failed.disconnect(self._on_usage_failed)
+            except (RuntimeError, TypeError):
+                pass
+            try:
+                worker.finished.disconnect(self._on_usage_worker_finished)
+            except (RuntimeError, TypeError):
+                pass
+            if worker.isRunning():
+                # Sin wait(): urlopen tiene timeout propio; el hilo se
+                # libera solo y se elimina con deleteLater.
+                worker.deleteLater()
+                self._usage_loading = False
 
     def mark_seen(self) -> None:
         """Clear the unread badge when the user opens this tab."""
@@ -196,6 +291,8 @@ class TasksTab(QWidget):
         self.summary_label = QLabel("Sin actividad registrada")
         self.summary_label.setObjectName("muted")
         outer.addWidget(self.summary_label)
+
+        self._build_opencode_group(outer)
 
         toolbar = QHBoxLayout()
         toolbar.setSpacing(8)
@@ -379,6 +476,7 @@ class TasksTab(QWidget):
         self.last_update.setText(
             f"Última actualización: {datetime.now().strftime('%H:%M:%S')}"
         )
+        self._maybe_auto_sync_opencode()
 
     def _populate_filters(self) -> None:
         """Refresh the dynamic filter combos (project, exit code, group)."""
@@ -651,6 +749,643 @@ class TasksTab(QWidget):
         if unread != self._unread:
             self._unread = unread
             self.unread_changed.emit(unread)
+
+    # ------------------------------------------------------------------
+    # Actividad OpenCode (fuente independiente de las tareas manuales)
+    # ------------------------------------------------------------------
+    def _build_opencode_group(self, outer: QVBoxLayout) -> None:
+        from core.opencode_source import COST_LABEL
+
+        group = QGroupBox("Actividad OpenCode")
+        layout = QVBoxLayout(group)
+        layout.setContentsMargins(12, 12, 12, 10)
+        layout.setSpacing(8)
+
+        self.opencode_status_label = QLabel("OpenCode: comprobando…")
+        self.opencode_status_label.setObjectName("muted")
+        self.opencode_status_label.setWordWrap(True)
+        layout.addWidget(self.opencode_status_label)
+
+        self.opencode_summary_label = QLabel("")
+        self.opencode_summary_label.setObjectName("muted")
+        self.opencode_summary_label.setWordWrap(True)
+        layout.addWidget(self.opencode_summary_label)
+
+        cost_note = QLabel(COST_LABEL)
+        cost_note.setObjectName("muted")
+        cost_note.setWordWrap(True)
+        layout.addWidget(cost_note)
+
+        self._build_usage_panel(layout)
+
+        controls = QHBoxLayout()
+        controls.setSpacing(8)
+
+        self.opencode_refresh_button = QPushButton("Actualizar OpenCode")
+        self.opencode_refresh_button.clicked.connect(
+            lambda: self._refresh_opencode(manual=True)
+        )
+        controls.addWidget(self.opencode_refresh_button)
+
+        self.opencode_period_filter = QComboBox()
+        self.opencode_period_filter.addItem("Últimos 7 días", 7)
+        self.opencode_period_filter.addItem("Últimos 30 días", 30)
+        self.opencode_period_filter.addItem("Todo el historial", None)
+        self.opencode_period_filter.currentIndexChanged.connect(
+            self._render_opencode
+        )
+        controls.addWidget(QLabel("Periodo:"))
+        controls.addWidget(self.opencode_period_filter)
+
+        self.opencode_project_filter = QComboBox()
+        self.opencode_project_filter.addItem("Todos los proyectos", None)
+        self.opencode_project_filter.currentIndexChanged.connect(
+            self._render_opencode
+        )
+        controls.addWidget(QLabel("Proyecto:"))
+        controls.addWidget(self.opencode_project_filter)
+
+        self.opencode_model_filter = QComboBox()
+        self.opencode_model_filter.addItem("Todos los modelos", None)
+        self.opencode_model_filter.currentIndexChanged.connect(
+            self._render_opencode
+        )
+        controls.addWidget(QLabel("Modelo:"))
+        controls.addWidget(self.opencode_model_filter)
+
+        controls.addStretch(1)
+        layout.addLayout(controls)
+
+        self.opencode_table = QTableWidget(0, len(OPENCODE_HEADERS))
+        self.opencode_table.setHorizontalHeaderLabels(OPENCODE_HEADERS)
+        self.opencode_table.verticalHeader().setVisible(False)
+        self.opencode_table.setEditTriggers(
+            QAbstractItemView.EditTrigger.NoEditTriggers
+        )
+        self.opencode_table.setSelectionBehavior(
+            QAbstractItemView.SelectionBehavior.SelectRows
+        )
+        self.opencode_table.setSelectionMode(
+            QAbstractItemView.SelectionMode.SingleSelection
+        )
+        self.opencode_table.setAlternatingRowColors(True)
+        self.opencode_table.setShowGrid(False)
+        self.opencode_table.setWordWrap(False)
+        self.opencode_table.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.opencode_table.setMinimumHeight(140)
+        self.opencode_table.setMaximumHeight(260)
+        self.opencode_table.doubleClicked.connect(
+            self._show_opencode_detail
+        )
+        opencode_header = self.opencode_table.horizontalHeader()
+        opencode_header.setHighlightSections(False)
+        opencode_header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.opencode_table.setColumnWidth(0, 110)
+        self.opencode_table.setColumnWidth(2, 140)
+        self.opencode_table.setColumnWidth(3, 190)
+        layout.addWidget(self.opencode_table)
+
+        self.opencode_count_label = QLabel("")
+        self.opencode_count_label.setObjectName("muted")
+        layout.addWidget(self.opencode_count_label)
+
+        outer.addWidget(group)
+        self.opencode_group = group
+
+    def _build_usage_panel(self, outer: QVBoxLayout) -> None:
+        """Panel de consumo de suscripción (Fase 2.1)."""
+        from core.opencode_usage import WINDOW_KEYS, WINDOW_LABELS
+
+        group = QGroupBox("Consumo de suscripción OpenCode")
+        layout = QVBoxLayout(group)
+        layout.setContentsMargins(12, 10, 12, 10)
+        layout.setSpacing(6)
+
+        grid = QGridLayout()
+        grid.setColumnStretch(1, 1)
+        self._usage_bars: dict[str, QProgressBar] = {}
+        self._usage_use_labels: dict[str, QLabel] = {}
+        self._usage_reset_labels: dict[str, QLabel] = {}
+        for row, key in enumerate(WINDOW_KEYS):
+            name = QLabel(WINDOW_LABELS[key])
+            bar = QProgressBar()
+            bar.setRange(0, 100)
+            bar.setValue(0)
+            bar.setTextVisible(False)
+            use_label = QLabel(NO_DATA)
+            use_label.setObjectName("muted")
+            reset_label = QLabel(NO_DATA)
+            reset_label.setObjectName("muted")
+            grid.addWidget(name, row, 0)
+            grid.addWidget(bar, row, 1)
+            grid.addWidget(use_label, row, 2)
+            grid.addWidget(reset_label, row, 3)
+            self._usage_bars[key] = bar
+            self._usage_use_labels[key] = use_label
+            self._usage_reset_labels[key] = reset_label
+        layout.addLayout(grid)
+
+        footer = QHBoxLayout()
+        footer.setSpacing(8)
+        self.usage_plan_label = QLabel("")
+        self.usage_plan_label.setObjectName("muted")
+        footer.addWidget(self.usage_plan_label)
+        self.usage_updated_label = QLabel("Sin datos de consumo.")
+        self.usage_updated_label.setObjectName("muted")
+        self.usage_updated_label.setWordWrap(True)
+        footer.addWidget(self.usage_updated_label, 1)
+        footer.addStretch(1)
+        self.usage_refresh_button = QPushButton("Actualizar consumo")
+        self.usage_refresh_button.clicked.connect(self._fetch_usage)
+        footer.addWidget(self.usage_refresh_button)
+        layout.addLayout(footer)
+
+        outer.addWidget(group)
+        self.usage_group = group
+
+    def _usage_worker_alive(self) -> bool:
+        worker = self._usage_worker
+        return worker is not None and worker.isRunning()
+
+    def _maybe_fetch_usage(self) -> None:
+        """Consulta inicial/throttled al abrir la actividad (hilo aparte)."""
+        import time
+
+        if not self._opencode_seen or self._usage_loading:
+            return
+        if self._usage_worker_alive():
+            return
+        now = time.monotonic()
+        if now - self._usage_last_attempt < USAGE_AUTO_SYNC_SECONDS:
+            return
+        self._fetch_usage()
+
+    def _fetch_usage(self) -> None:
+        """Inicia una consulta de consumo (manual o automática)."""
+        import time
+
+        from core import opencode_usage
+
+        if self._usage_loading or self._usage_worker_alive():
+            return
+        if opencode_usage.load_go_key() is None:
+            self._usage_loading = False
+            self._usage_error = (
+                "no_credential",
+                "No se encontró credencial de OpenCode Go.",
+            )
+            self._render_usage()
+            return
+        self._usage_last_attempt = time.monotonic()
+        self._usage_loading = True
+        self._render_usage()
+        worker = UsageWorker(parent=self)
+        worker.succeeded.connect(self._on_usage_succeeded)
+        worker.failed.connect(self._on_usage_failed)
+        worker.finished.connect(self._on_usage_worker_finished)
+        self._usage_worker = worker
+        worker.start()
+
+    def _on_usage_worker_finished(self) -> None:
+        worker, self._usage_worker = self._usage_worker, None
+        if worker is not None:
+            try:
+                worker.deleteLater()
+            except RuntimeError:
+                pass
+
+    def _on_usage_succeeded(self, snapshot: dict[str, Any]) -> None:
+        self._usage_snapshot = snapshot if isinstance(snapshot, dict) else None
+        self._usage_error = None
+        self._usage_loading = False
+        self._render_usage()
+
+    def _on_usage_failed(self, kind: str, message: str) -> None:
+        self._usage_error = (str(kind), str(message))
+        self._usage_loading = False
+        self._render_usage()
+
+    def _render_usage(self) -> None:
+        from core.opencode_usage import WINDOW_KEYS, WINDOW_LABELS
+
+        snapshot = self._usage_snapshot
+        error = self._usage_error
+        windows = snapshot.get("windows") if isinstance(snapshot, dict) \
+            else None
+        for key in WINDOW_KEYS:
+            window = windows.get(key) if isinstance(windows, dict) else None
+            bar = self._usage_bars[key]
+            use_label = self._usage_use_labels[key]
+            reset_label = self._usage_reset_labels[key]
+            if not isinstance(window, dict):
+                bar.setValue(0)
+                use_label.setText(NO_DATA)
+                reset_label.setText(
+                    f"Reinicio {WINDOW_LABELS[key].lower()}: {NO_DATA}")
+                continue
+            used = window.get("used")
+            remaining = window.get("remaining")
+            bar.setValue(int(used) if isinstance(used, int) else 0)
+            use_label.setText(f"{used}% usado · {remaining}% restante")
+            resets_at = window.get("resets_at")
+            moment = parse_timestamp(resets_at) \
+                if isinstance(resets_at, str) else None
+            if moment is None:
+                reset_text = NO_DATA
+            else:
+                reset_text = moment.astimezone().strftime("%d/%m/%Y %H:%M")
+            status = window.get("status")
+            extra = ""
+            if isinstance(status, str) and status not in ("ok", "desconocido"):
+                extra = f" ({status})"
+            reset_label.setText(f"Reinicio: {reset_text}{extra}")
+
+        if isinstance(snapshot, dict):
+            plan = snapshot.get("plan") or "OpenCode Go"
+            self.usage_plan_label.setText(f"Plan: {plan}")
+            fetched = parse_timestamp(snapshot.get("fetched_at")) \
+                if isinstance(snapshot.get("fetched_at"), str) else None
+            if fetched is None:
+                self.usage_updated_label.setText("Datos de consumo.")
+            else:
+                stamp = fetched.astimezone().strftime("%d/%m/%Y %H:%M:%S")
+                self.usage_updated_label.setText(
+                    f"Última actualización correcta: {stamp}")
+        else:
+            self.usage_plan_label.setText("")
+
+        self.usage_refresh_button.setEnabled(not self._usage_loading)
+        if self._usage_loading:
+            self.usage_updated_label.setText("Cargando consumo…")
+            return
+        if error is not None and snapshot is None:
+            self.usage_updated_label.setText(self._usage_error_text(error))
+        elif error is not None:
+            base = self.usage_updated_label.text()
+            self.usage_updated_label.setText(
+                f"{base} — datos antiguos "
+                f"({self._usage_error_text(error)})")
+
+    @staticmethod
+    def _usage_error_text(error: tuple[str, str]) -> str:
+        kind, message = error
+        if kind == "no_credential":
+            return ("Sin credencial de OpenCode Go configurada; "
+                    "no se realizó ninguna consulta.")
+        if kind == "forbidden":
+            return ("Plan o proveedor no compatible: la credencial no "
+                    "tiene suscripción Go asociada.")
+        if kind == "auth":
+            return "Error de autenticación al consultar el consumo (401)."
+        if kind == "network":
+            return "Sin conexión al servicio de consumo."
+        if kind == "server":
+            return f"El servicio de consumo falló ({message})."
+        if kind == "format":
+            return "Respuesta de consumo incompleta o inválida."
+        return message or "No se pudo actualizar el consumo."
+
+    def _load_opencode_cache(self) -> None:
+        sessions, error = self._opencode_cache.load_safe()
+        self._opencode_sessions = sessions
+        if error:
+            self._opencode_error = error
+        self._render_opencode()
+
+    def _maybe_auto_sync_opencode(self) -> None:
+        """Sincronización automática aprovechando el watcher existente.
+
+        Solo reintenta cuando la pestaña ya ha sido visible y han pasado
+        OPENCODE_AUTO_SYNC_SECONDS desde el último intento; nunca crea
+        hilos ni procesos residentes, solo una consulta puntual al CLI/BD
+        local.
+        """
+        import time
+
+        if not self._opencode_seen:
+            return
+        now = time.monotonic()
+        if now - self._opencode_last_sync_attempt < OPENCODE_AUTO_SYNC_SECONDS:
+            return
+        self._refresh_opencode(manual=False)
+
+    def _refresh_opencode(self, manual: bool = False) -> None:
+        # Mejora pendiente (R2/R5): las consultas CLI y SQLite corren en
+        # el hilo principal y pueden congelar brevemente la interfaz.
+        # Futuro: worker QThread/QRunnable con señales (fuera de Fase 1).
+        import time
+
+        from core import opencode_source
+
+        if not manual:
+            if not self._opencode_seen:
+                return
+            now = time.monotonic()
+            if (
+                now - self._opencode_last_sync_attempt
+                < OPENCODE_AUTO_SYNC_SECONDS
+            ):
+                return
+        self._opencode_last_sync_attempt = time.monotonic()
+        try:
+            sessions, status = opencode_source.collect()
+        except Exception as exc:  # nunca romper la pestaña Tareas
+            self._opencode_error = f"No se pudo consultar OpenCode: {exc}"
+            self._opencode_status = {"available": False, "reason": "error"}
+            self._render_opencode()
+            return
+        self._opencode_status = status
+        self._opencode_error = status.get("warning")
+        if sessions or status.get("complete_inventory"):
+            try:
+                self._opencode_cache.sync_from_source(
+                    sessions,
+                    prune_missing=bool(
+                        status.get("complete_inventory")),
+                )
+            except Exception as exc:
+                if not self._opencode_error:
+                    self._opencode_error = (
+                        f"No se pudo guardar la caché OpenCode: {exc}"
+                    )
+        cached, cache_error = self._opencode_cache.load_safe()
+        self._opencode_sessions = cached
+        if cache_error and not self._opencode_error:
+            self._opencode_error = cache_error
+        self._render_opencode()
+
+    def _opencode_filtered(self) -> list[dict[str, Any]]:
+        from core import opencode_source
+
+        sessions = list(self._opencode_sessions.values())
+        days = self.opencode_period_filter.currentData()
+        project = self.opencode_project_filter.currentData()
+        model = self.opencode_model_filter.currentData()
+        filtered = opencode_source.filter_sessions(
+            sessions, days=days, project=project, model=model
+        )
+
+        def sort_key(item: dict[str, Any]) -> float:
+            moment = parse_timestamp(item.get("updated_at"))
+            return -(moment.timestamp() if moment else 0.0)
+
+        return sorted(filtered, key=sort_key)
+
+    def _populate_opencode_filters(self) -> None:
+        projects = sorted(
+            {str(s.get("project") or "") for s in
+             self._opencode_sessions.values() if s.get("project")}
+        )
+        models = sorted(
+            {str(s.get("model_id") or "") for s in
+             self._opencode_sessions.values() if s.get("model_id")}
+        )
+        current_project = self.opencode_project_filter.currentData()
+        self.opencode_project_filter.blockSignals(True)
+        try:
+            self.opencode_project_filter.clear()
+            self.opencode_project_filter.addItem("Todos los proyectos", None)
+            for project in projects:
+                self.opencode_project_filter.addItem(project, project)
+            if current_project in projects:
+                index = self.opencode_project_filter.findData(current_project)
+                if index >= 0:
+                    self.opencode_project_filter.setCurrentIndex(index)
+        finally:
+            self.opencode_project_filter.blockSignals(False)
+        current_model = self.opencode_model_filter.currentData()
+        self.opencode_model_filter.blockSignals(True)
+        try:
+            self.opencode_model_filter.clear()
+            self.opencode_model_filter.addItem("Todos los modelos", None)
+            for model in models:
+                self.opencode_model_filter.addItem(model, model)
+            if current_model in models:
+                index = self.opencode_model_filter.findData(current_model)
+                if index >= 0:
+                    self.opencode_model_filter.setCurrentIndex(index)
+        finally:
+            self.opencode_model_filter.blockSignals(False)
+
+    def _render_opencode(self) -> None:
+        from core import opencode_source
+
+        status = self._opencode_status or {}
+        available = status.get("available")
+        if available is False:
+            reason = status.get("reason")
+            if reason == "not_installed":
+                self.opencode_status_label.setText(
+                    "OpenCode no detectado en este equipo. "
+                    "Se muestran solo las tareas de DevHub."
+                )
+            else:
+                self.opencode_status_label.setText(
+                    "OpenCode no disponible en este momento. "
+                    "Se muestran los últimos datos guardados."
+                )
+        elif available is True:
+            version = status.get("version")
+            synced = self._opencode_cache.synced_at()
+            parts = ["OpenCode disponible"]
+            if version:
+                parts.append(f"v{version}")
+            if synced:
+                parts.append(f"sincronizado {synced}")
+            self.opencode_status_label.setText(" · ".join(parts))
+        else:
+            self.opencode_status_label.setText(
+                "OpenCode: comprobando…")
+
+        if self._opencode_error:
+            self.opencode_status_label.setText(
+                self.opencode_status_label.text()
+                + f" — Aviso: {self._opencode_error}"
+            )
+
+        self._populate_opencode_filters()
+        visible = self._opencode_filtered()
+        summary = opencode_source.summarize(visible)
+        self.opencode_summary_label.setText(
+            self._format_opencode_summary(summary))
+
+        table = self.opencode_table
+        table.setUpdatesEnabled(False)
+        table.blockSignals(True)
+        try:
+            table.setRowCount(0)
+            for session in visible[:OPENCODE_ROW_LIMIT]:
+                self._append_opencode_row(session)
+        finally:
+            table.blockSignals(False)
+            table.setUpdatesEnabled(True)
+
+        total = len(self._opencode_sessions)
+        if not total:
+            self.opencode_count_label.setText(
+                "Sin sesiones OpenCode en la caché local.")
+        elif len(visible) > OPENCODE_ROW_LIMIT:
+            self.opencode_count_label.setText(
+                f"Mostrando {OPENCODE_ROW_LIMIT} de {len(visible)} sesiones "
+                f"(total en caché: {total}).")
+        else:
+            self.opencode_count_label.setText(
+                f"{len(visible)} de {total} sesiones OpenCode.")
+
+    def _append_opencode_row(self, session: dict[str, Any]) -> None:
+        row = self.opencode_table.rowCount()
+        self.opencode_table.insertRow(row)
+        right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        title = str(session.get("title") or PLACEHOLDER)
+        title_item = self._item(title, tooltip=self._format_opencode_detail(
+            session))
+        title_item.setData(Qt.ItemDataRole.UserRole, session.get("id"))
+        model_text = str(session.get("model_id") or PLACEHOLDER)
+        provider = session.get("provider_id")
+        if provider:
+            model_text = f"{model_text} ({provider})"
+        values = [
+            self._item(self._format_clock(session.get("updated_at")),
+                       alignment=right, color=TEXT_MUTED),
+            title_item,
+            self._item(str(session.get("project") or PLACEHOLDER)),
+            self._item(model_text, color=TEXT_MUTED),
+            self._item(self._format_tokens(session.get("tokens_input")),
+                       alignment=right, color=TEXT_MUTED),
+            self._item(self._format_tokens(session.get("tokens_output")),
+                       alignment=right, color=TEXT_MUTED),
+            self._item(self._format_tokens(session.get("tokens_reasoning")),
+                       alignment=right, color=TEXT_MUTED),
+            self._item(self._format_tokens(
+                session.get("tokens_cache_read")),
+                alignment=right, color=TEXT_MUTED),
+            self._item(self._format_cost(session.get("cost_estimate")),
+                       alignment=right, color=TEXT_MUTED),
+        ]
+        for column, item in enumerate(values):
+            self.opencode_table.setItem(row, column, item)
+
+    @staticmethod
+    def _format_tokens(value: Any) -> str:
+        if value is None or isinstance(value, bool):
+            return PLACEHOLDER
+        try:
+            number = int(value)
+        except (TypeError, ValueError):
+            return PLACEHOLDER
+        return f"{number:,}".replace(",", ".")
+
+    @staticmethod
+    def _format_cost(value: Any) -> str:
+        if value is None or isinstance(value, bool):
+            return PLACEHOLDER
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return PLACEHOLDER
+        if abs(number) < 0.01 and number != 0:
+            return f"${number:.4f}"
+        return f"${number:.2f}"
+
+    @staticmethod
+    def _format_opencode_summary(summary: dict[str, Any]) -> str:
+        def tokens(value: Any) -> str:
+            if value is None:
+                return PLACEHOLDER
+            return f"{int(value):,}".replace(",", ".")
+
+        parts = [f"{summary.get('sessions', 0)} sesiones"]
+        parts.append(f"entrada {tokens(summary.get('tokens_input'))}")
+        parts.append(f"salida {tokens(summary.get('tokens_output'))}")
+        parts.append(f"razonamiento {tokens(summary.get('tokens_reasoning'))}")
+        parts.append(
+            f"caché lectura {tokens(summary.get('tokens_cache_read'))}")
+        cost = summary.get("cost_estimate")
+        if cost is None:
+            parts.append("coste estimado no disponible")
+        else:
+            parts.append(
+                f"coste estimado "
+                f"{TasksTab._format_cost(cost)}")
+        return " · ".join(parts)
+
+    @staticmethod
+    def _format_opencode_detail(session: dict[str, Any]) -> str:
+        lines = [
+            f"Título: {session.get('title') or PLACEHOLDER}",
+            f"Proyecto: {session.get('project') or PLACEHOLDER}",
+            f"Directorio: {session.get('directory') or PLACEHOLDER}",
+            f"Modelo: {session.get('model_id') or PLACEHOLDER}",
+            f"Proveedor: {session.get('provider_id') or PLACEHOLDER}",
+            f"Agente: {session.get('agent') or PLACEHOLDER}",
+            f"Inicio: {TasksTab._format_full(session.get('created_at'))}",
+            f"Actualizada: {TasksTab._format_full(session.get('updated_at'))}",
+            f"Tokens entrada: {TasksTab._format_tokens(session.get('tokens_input'))}",
+            f"Tokens salida: {TasksTab._format_tokens(session.get('tokens_output'))}",
+            f"Tokens razonamiento: {TasksTab._format_tokens(session.get('tokens_reasoning'))}",
+            f"Caché lectura: {TasksTab._format_tokens(session.get('tokens_cache_read'))}",
+            f"Caché escritura: {TasksTab._format_tokens(session.get('tokens_cache_write'))}",
+            f"Coste estimado: {TasksTab._format_cost(session.get('cost_estimate'))}",
+            f"ID: {session.get('id') or PLACEHOLDER}",
+        ]
+        return "\n".join(lines)
+
+    def _show_opencode_detail(self) -> None:
+        row = self.opencode_table.currentRow()
+        if row < 0:
+            return
+        item = self.opencode_table.item(row, 1)
+        if item is None:
+            return
+        session_id = item.data(Qt.ItemDataRole.UserRole)
+        if not session_id:
+            return
+        self._open_opencode_session(str(session_id))
+
+    def _open_opencode_session(self, session_id: str) -> None:
+        """Open the Fase 2 detail dialog for one OpenCode session.
+
+        The enrichment query is bounded to a single indexed session and
+        runs synchronously with a wait cursor (no background workers in
+        this phase); any failure degrades to the cached summary with
+        "No disponible" sections instead of blocking or crashing.
+        """
+        from ui.session_detail_dialog import SessionDetailDialog
+
+        session = self._opencode_sessions.get(str(session_id))
+        if session is None:
+            return
+        detail = None
+        error = None
+        db_path = (self._opencode_status or {}).get("db_path")
+        if not db_path:
+            try:
+                from core import opencode_source
+
+                resolved = opencode_source.resolve_db_path()
+                db_path = str(resolved) if resolved else None
+            except Exception:
+                db_path = None
+        if db_path:
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                from core import opencode_source
+
+                detail = opencode_source.get_session_detail(
+                    db_path, str(session_id))
+            except Exception as exc:  # degrade, never break the tab
+                error = str(exc)
+            finally:
+                QApplication.restoreOverrideCursor()
+        else:
+            error = "Base de datos de OpenCode no localizada."
+        SessionDetailDialog(
+            session,
+            detail=detail,
+            error=error,
+            on_open_session=self._open_opencode_session,
+            parent=self,
+        ).exec()
 
     # ------------------------------------------------------------------
     # Selection and actions

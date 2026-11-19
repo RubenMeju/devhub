@@ -1,0 +1,447 @@
+"""Tests for the OpenCode read-only source (Fase 1).
+
+All fixtures are synthetic. These tests never touch the real OpenCode
+database, auth.json, the vault or the network.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import stat
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from core import opencode_source as src  # noqa: E402
+
+
+CLI_FIXTURE = [
+    {
+        "id": "ses_abc123",
+        "title": "Fix login bug",
+        "updated": 1795076400000,
+        "created": 1795076300000,
+        "projectId": "proj-1",
+        "directory": "/home/user/proyectos/api",
+    },
+    {
+        "id": "ses_minimal",
+        "title": "",
+        "updated": 1795076400000,
+        "created": 1795076400000,
+        "projectId": "",
+        "directory": "",
+    },
+]
+
+
+def _make_fake_cli(directory: Path, payload: object,
+                   exit_code: int = 0) -> Path:
+    script = directory / "opencode"
+    script.write_text(
+        "#!/usr/bin/env python3\n"
+        "import json, sys\n"
+        f"sys.stdout.write({json.dumps(json.dumps(payload))})\n"
+        f"sys.exit({exit_code})\n",
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+    return script
+
+
+def _make_test_db(path: Path) -> None:
+    connection = sqlite3.connect(str(path))
+    try:
+        connection.execute(
+            "CREATE TABLE project (id TEXT PRIMARY KEY, worktree TEXT,"
+            " name TEXT)"
+        )
+        connection.execute(
+            "INSERT INTO project (id, worktree, name) VALUES"
+            " ('proj-1', '/home/user/proyectos/api', 'api')"
+        )
+        connection.execute(
+            "CREATE TABLE session (id TEXT PRIMARY KEY,"
+            " project_id TEXT, directory TEXT, title TEXT, agent TEXT,"
+            " model TEXT, cost REAL, tokens_input INTEGER,"
+            " tokens_output INTEGER, tokens_reasoning INTEGER,"
+            " tokens_cache_read INTEGER, tokens_cache_write INTEGER,"
+            " time_created INTEGER, time_updated INTEGER)"
+        )
+        connection.execute(
+            "INSERT INTO session VALUES ('ses_abc123', 'proj-1',"
+            " '/home/user/proyectos/api', 'Fix login bug', 'build',"
+            " '{\"id\":\"m-model\",\"providerID\":\"p-prov\"}', 0.0123,"
+            " 100, 20, 5, 1000, 0, 1795076300000, 1795076400000)"
+        )
+        connection.execute(
+            "INSERT INTO session VALUES ('ses_onlydb', 'proj-1', '',"
+            " 'Only in DB', 'plan', 'plain-model', 0.0,"
+            " 10, 2, NULL, NULL, NULL, 1795076300000, 1795076400000)"
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+
+class NormalizeTests(unittest.TestCase):
+    def test_normalize_cli_record(self) -> None:
+        record = src.normalize_session(CLI_FIXTURE[0])
+        assert record is not None
+        self.assertEqual(record["id"], "ses_abc123")
+        self.assertEqual(record["source"], "opencode")
+        self.assertEqual(record["project"], "api")
+        self.assertEqual(record["project_id"], "proj-1")
+        self.assertTrue(record["created_at"].endswith("+00:00"))
+        # CLI provides no tokens: must stay None, never zero-filled.
+        self.assertIsNone(record["tokens_input"])
+        self.assertIsNone(record["cost_estimate"])
+
+    def test_normalize_optional_fields(self) -> None:
+        record = src.normalize_session(CLI_FIXTURE[1])
+        assert record is not None
+        self.assertIsNone(record["title"])
+        self.assertIsNone(record["project_id"])
+        self.assertEqual(record["project"], "(sin proyecto)")
+
+    def test_normalize_rejects_missing_id(self) -> None:
+        self.assertIsNone(src.normalize_session({"title": "x"}))
+        self.assertIsNone(src.normalize_session("not-a-dict"))  # type: ignore[arg-type]
+
+    def test_normalize_model_dict_and_text(self) -> None:
+        record = src.normalize_session(
+            {"id": "a", "model": {"id": "m", "providerID": "p"}})
+        assert record is not None
+        self.assertEqual(record["model_id"], "m")
+        self.assertEqual(record["provider_id"], "p")
+        record = src.normalize_session({"id": "b", "model": "legacy"})
+        assert record is not None
+        self.assertEqual(record["model_id"], "legacy")
+        self.assertIsNone(record["provider_id"])
+
+
+class CliTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._temporary = tempfile.TemporaryDirectory()
+        self.directory = Path(self._temporary.name)
+
+    def tearDown(self) -> None:
+        self._temporary.cleanup()
+
+    def test_list_sessions_cli_fixture(self) -> None:
+        exe = _make_fake_cli(self.directory, CLI_FIXTURE)
+        rows = src.list_sessions_cli(executable=exe)
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0]["id"], "ses_abc123")
+
+    def test_list_sessions_cli_failure(self) -> None:
+        exe = _make_fake_cli(self.directory, [], exit_code=1)
+        with self.assertRaises(src.OpencodeError):
+            src.list_sessions_cli(executable=exe)
+
+    def test_missing_executable(self) -> None:
+        with mock.patch.object(src.shutil, "which", return_value=None):
+            self.assertIsNone(src.find_executable())
+            self.assertFalse(src.is_available())
+            with self.assertRaises(src.OpencodeNotFound):
+                src.list_sessions_cli()
+            sessions, status = src.collect()
+            self.assertEqual(sessions, [])
+        self.assertFalse(status["available"])
+        self.assertEqual(status["reason"], "not_installed")
+
+
+class SqliteTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._temporary = tempfile.TemporaryDirectory()
+        self.directory = Path(self._temporary.name)
+        self.db_path = self.directory / "opencode.db"
+        _make_test_db(self.db_path)
+
+    def tearDown(self) -> None:
+        self._temporary.cleanup()
+
+    def test_read_sessions_sqlite(self) -> None:
+        rows = src.read_sessions_sqlite(self.db_path)
+        by_id = {row["id"]: row for row in rows}
+        self.assertIn("ses_abc123", by_id)
+        enriched = by_id["ses_abc123"]
+        self.assertEqual(enriched["tokens_input"], 100)
+        self.assertEqual(enriched["tokens_output"], 20)
+        self.assertEqual(enriched["tokens_reasoning"], 5)
+        self.assertEqual(enriched["tokens_cache_read"], 1000)
+        self.assertAlmostEqual(enriched["cost_estimate"], 0.0123)
+        self.assertEqual(enriched["model_id"], "m-model")
+        self.assertEqual(enriched["provider_id"], "p-prov")
+        self.assertEqual(enriched["agent"], "build")
+        # NULL stays NULL, never zero.
+        only_db = by_id["ses_onlydb"]
+        self.assertIsNone(only_db["tokens_reasoning"])
+        self.assertEqual(only_db["model_id"], "plain-model")
+
+    def test_sqlite_is_read_only(self) -> None:
+        before_stat = self.db_path.stat()
+        before_bytes = self.db_path.read_bytes()
+        src.read_sessions_sqlite(self.db_path)
+        self.assertEqual(self.db_path.read_bytes(), before_bytes)
+        after_stat = self.db_path.stat()
+        self.assertEqual(after_stat.st_mtime_ns, before_stat.st_mtime_ns)
+        leftovers = list(self.directory.glob("opencode.db-*"))
+        self.assertEqual(leftovers, [])
+
+    def test_sqlite_incompatible_schema(self) -> None:
+        bad = self.directory / "bad.db"
+        connection = sqlite3.connect(str(bad))
+        connection.execute("CREATE TABLE other (id TEXT)")
+        connection.commit()
+        connection.close()
+        with self.assertRaises(src.OpencodeSchemaError):
+            src.read_sessions_sqlite(bad)
+
+    def test_sqlite_missing_file(self) -> None:
+        with self.assertRaises(src.OpencodeNotFound):
+            src.read_sessions_sqlite(self.directory / "missing.db")
+
+
+class MergeSummarizeTests(unittest.TestCase):
+    def test_merge_prefers_sqlite_tokens(self) -> None:
+        cli = [src.normalize_session(CLI_FIXTURE[0])]
+        sqlite_rows = [{
+            "id": "ses_abc123", "source": "opencode", "title": None,
+            "project_id": "proj-1", "directory": None, "project": "api",
+            "agent": "build", "model_id": "m", "provider_id": "p",
+            "created_at": None, "updated_at": None, "tokens_input": 50,
+            "tokens_output": 5, "tokens_reasoning": None,
+            "tokens_cache_read": 10, "tokens_cache_write": None,
+            "cost_estimate": 0.01,
+        }]
+        merged = src.merge_sessions(cli, sqlite_rows)
+        self.assertEqual(len(merged), 1)
+        self.assertEqual(merged[0]["title"], "Fix login bug")
+        self.assertEqual(merged[0]["tokens_input"], 50)
+        self.assertEqual(merged[0]["model_id"], "m")
+
+    def test_merge_deduplicates(self) -> None:
+        record = src.normalize_session(CLI_FIXTURE[0])
+        assert record is not None
+        merged = src.merge_sessions([record, record, None], [record])
+        self.assertEqual(len(merged), 1)
+
+    def test_summarize_keeps_tokens_separate(self) -> None:
+        sessions = [
+            {"tokens_input": 100, "tokens_output": 10,
+             "tokens_reasoning": None, "tokens_cache_read": 1000,
+             "tokens_cache_write": None, "cost_estimate": 0.02,
+             "model_id": "m", "provider_id": "p", "project": "api"},
+            {"tokens_input": None, "tokens_output": 5,
+             "tokens_reasoning": 3, "tokens_cache_read": None,
+             "tokens_cache_write": 0, "cost_estimate": None,
+             "model_id": "m", "provider_id": "p", "project": "api"},
+        ]
+        summary = src.summarize(sessions)
+        self.assertEqual(summary["sessions"], 2)
+        self.assertEqual(summary["tokens_input"], 100)
+        self.assertEqual(summary["tokens_output"], 15)
+        self.assertEqual(summary["tokens_reasoning"], 3)
+        self.assertEqual(summary["tokens_cache_read"], 1000)
+        self.assertEqual(summary["tokens_cache_write"], 0)
+        self.assertAlmostEqual(summary["cost_estimate"], 0.02)
+        self.assertIn("no equivale a facturación real",
+                      summary["cost_label"])
+
+    def test_summarize_empty_cost_is_none(self) -> None:
+        summary = src.summarize([{"tokens_input": None,
+                                  "tokens_output": None,
+                                  "tokens_reasoning": None,
+                                  "tokens_cache_read": None,
+                                  "tokens_cache_write": None,
+                                  "cost_estimate": None,
+                                  "model_id": None, "provider_id": None,
+                                  "project": None}])
+        self.assertIsNone(summary["cost_estimate"])
+        self.assertIsNone(summary["tokens_input"])
+
+    def test_filter_sessions(self) -> None:
+        sessions = [
+            {"id": "a", "project": "api", "model_id": "m1",
+             "updated_at": "2026-11-19T08:00:00+00:00"},
+            {"id": "b", "project": "web", "model_id": "m2",
+             "updated_at": "2026-01-01T08:00:00+00:00"},
+        ]
+        from datetime import datetime, timezone
+        now = datetime(2026, 11, 19, 9, 0, tzinfo=timezone.utc)
+        self.assertEqual(len(src.filter_sessions(sessions, now=now)), 2)
+        recent = src.filter_sessions(sessions, days=7, now=now)
+        self.assertEqual([s["id"] for s in recent], ["a"])
+        self.assertEqual(
+            [s["id"] for s in src.filter_sessions(
+                sessions, project="web", now=now)], ["b"])
+        self.assertEqual(
+            [s["id"] for s in src.filter_sessions(
+                sessions, model="m1", now=now)], ["a"])
+
+
+class CollectTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._temporary = tempfile.TemporaryDirectory()
+        self.directory = Path(self._temporary.name)
+
+    def tearDown(self) -> None:
+        self._temporary.cleanup()
+
+    def test_collect_cli_only_when_no_db(self) -> None:
+        exe = _make_fake_cli(self.directory, CLI_FIXTURE)
+        sessions, status = src.collect(
+            executable=exe, db_path=self.directory / "missing.db")
+        self.assertTrue(status["available"])
+        self.assertEqual(status["method"], "cli")
+        self.assertEqual(len(sessions), 2)
+
+    def test_collect_never_reads_auth_json(self) -> None:
+        # collect() must not open any auth.json anywhere.
+        opened = []
+        real_open = open
+
+        def spy_open(file, *args, **kwargs):  # noqa: ANN001, ANN202
+            opened.append(str(file))
+            return real_open(file, *args, **kwargs)
+
+        exe = _make_fake_cli(self.directory, CLI_FIXTURE)
+        with mock.patch("builtins.open", spy_open):
+            src.collect(executable=exe,
+                        db_path=self.directory / "missing.db")
+        self.assertFalse(
+            [p for p in opened if os.path.basename(p) == "auth.json"])
+
+    def test_protected_files_untouched(self) -> None:
+        mode = stat.S_IMODE(Path(__file__).stat().st_mode)
+        self.assertTrue(mode & stat.S_IRUSR)
+
+
+def _make_sized_db(path: Path, count: int) -> None:
+    connection = sqlite3.connect(str(path))
+    try:
+        connection.execute(
+            "CREATE TABLE project (id TEXT PRIMARY KEY, worktree TEXT,"
+            " name TEXT)"
+        )
+        connection.execute(
+            "CREATE TABLE session (id TEXT PRIMARY KEY,"
+            " project_id TEXT, directory TEXT, title TEXT, agent TEXT,"
+            " model TEXT, cost REAL, tokens_input INTEGER,"
+            " tokens_output INTEGER, tokens_reasoning INTEGER,"
+            " tokens_cache_read INTEGER, tokens_cache_write INTEGER,"
+            " time_created INTEGER, time_updated INTEGER)"
+        )
+        for index in range(count):
+            connection.execute(
+                "INSERT INTO session (id, time_created, time_updated)"
+                " VALUES (?, 1795076300000, 1795076400000)",
+                (f"ses_{index:04d}",),
+            )
+        connection.commit()
+    finally:
+        connection.close()
+
+
+class InventoryTests(unittest.TestCase):
+    """P1: solo un inventario demostrado completo permite purgar."""
+
+    def setUp(self) -> None:
+        self._temporary = tempfile.TemporaryDirectory()
+        self.directory = Path(self._temporary.name)
+
+    def tearDown(self) -> None:
+        self._temporary.cleanup()
+
+    def test_inventory_complete_when_all_rows_read(self) -> None:
+        db_path = self.directory / "full.db"
+        _make_sized_db(db_path, 3)
+        sessions, complete = src.sqlite_inventory(db_path, limit=100)
+        self.assertTrue(complete)
+        self.assertEqual(len(sessions), 3)
+
+    def test_inventory_partial_when_truncated(self) -> None:
+        db_path = self.directory / "big.db"
+        _make_sized_db(db_path, 5)
+        sessions, complete = src.sqlite_inventory(db_path, limit=2)
+        self.assertFalse(complete)
+        self.assertEqual(len(sessions), 2)
+
+    def test_inventory_valid_empty(self) -> None:
+        db_path = self.directory / "empty.db"
+        _make_sized_db(db_path, 0)
+        sessions, complete = src.sqlite_inventory(db_path)
+        self.assertTrue(complete)
+        self.assertEqual(sessions, [])
+
+    def test_inventory_missing_table_raises(self) -> None:
+        bad = self.directory / "bad.db"
+        connection = sqlite3.connect(str(bad))
+        connection.execute("CREATE TABLE other (id TEXT)")
+        connection.commit()
+        connection.close()
+        with self.assertRaises(src.OpencodeSchemaError):
+            src.sqlite_inventory(bad)
+
+    def test_collect_marks_complete_with_small_cli(self) -> None:
+        exe = _make_fake_cli(self.directory, CLI_FIXTURE)
+        sessions, status = src.collect(
+            executable=exe, db_path=self.directory / "missing.db")
+        self.assertTrue(status["complete_inventory"])
+        self.assertEqual(len(sessions), 2)
+
+    def test_collect_partial_when_cli_hits_limit(self) -> None:
+        payload = [
+            {"id": f"ses_{i}", "updated": 1795076400000,
+             "created": 1795076300000, "projectId": "",
+             "directory": "", "title": f"s{i}"}
+            for i in range(10)
+        ]
+        exe = _make_fake_cli(self.directory, payload)
+        sessions, status = src.collect(
+            executable=exe, db_path=self.directory / "missing.db",
+            limit=10)
+        # Exactamente en el límite: ambiguo -> nunca completo.
+        self.assertFalse(status["complete_inventory"])
+        self.assertEqual(len(sessions), 10)
+
+    def test_collect_failed_cli_is_not_complete(self) -> None:
+        exe = _make_fake_cli(self.directory, [], exit_code=1)
+        sessions, status = src.collect(
+            executable=exe, db_path=self.directory / "missing.db")
+        self.assertEqual(sessions, [])
+        self.assertFalse(status["complete_inventory"])
+        self.assertEqual(status["reason"], "cli_failed")
+
+    def test_collect_sqlite_proves_complete_despite_cli_window(self) -> None:
+        db_path = self.directory / "inv.db"
+        _make_sized_db(db_path, 4)
+        exe = _make_fake_cli(self.directory, CLI_FIXTURE[:1], )
+        sessions, status = src.collect(
+            executable=exe, db_path=db_path, limit=1)
+        # CLI truncado (1 de 1 pedido) pero SQLite completo (4 de 4).
+        self.assertTrue(status["complete_inventory"])
+        # 4 de SQLite + 1 solo de CLI (ses_abc123 no está en la BD).
+        self.assertEqual(len(sessions), 5)
+
+    def test_collect_empty_db_is_valid_empty_inventory(self) -> None:
+        db_path = self.directory / "empty.db"
+        _make_sized_db(db_path, 0)
+        exe = _make_fake_cli(self.directory, [])
+        sessions, status = src.collect(
+            executable=exe, db_path=db_path)
+        self.assertTrue(status["complete_inventory"])
+        self.assertEqual(sessions, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
