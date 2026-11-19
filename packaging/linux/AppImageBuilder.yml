@@ -190,6 +190,14 @@ AppDir:
     - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/egldeviceintegrations/libqeglfs-kms-integration.so
     - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/qmltooling/libqmldbg_quick3dprofiler.so
     - rm -rf AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtQuick/Scene2D AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtQuick/Scene3D AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtQuick/Timeline AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtQuick/Pdf AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtQml/StateMachine AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/Qt5Compat/GraphicalEffects/private
+    # Poda huérfanos II (Essentials): plugins de desarrollo y de módulos
+    # ausentes. Se conservan compose/ibus (métodos de entrada) y el resto
+    # de platforminputcontexts. Los drivers SQL con dependencias de
+    # clientes de BD (ibase/mimer/mysql/oci/psql) se conservan: son
+    # opcionales y Qt los omite si falta el cliente (documentado).
+    - rm -rf AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/designer
+    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/platforminputcontexts/libqtvirtualkeyboardplugin.so
+    - rm -rf AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtQuick/VirtualKeyboard
     # Guardas: fallar si reaparece cualquier fichero podado de Addons.
     # NOTA: QtVirtualKeyboard no trae binding .abi3.so en el wheel 6.12
     # (solo libs); se poda la lib abajo y se guarda la ausencia del binding.
@@ -210,6 +218,8 @@ AppDir:
     - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/egldeviceintegrations/libqeglfs-kms-integration.so
     - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtQuick/Pdf
     - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtQml/StateMachine
+    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/designer
+    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtQuick/VirtualKeyboard
     # Poda LGPL (Fase 3): el wheel oficial de Essentials incluye 4 módulos
     # solo-GPL que DevHub jamás carga (verificado: sin bindings, sin imports,
     # sin NEEDED inverso, sin plugins activos; DevHub es app widgets sin QML,
