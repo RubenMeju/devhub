@@ -15,11 +15,33 @@
 
 DevHub puede consultar GitHub Releases (`RubenMeju/devhub`) y avisarte si
 hay una versión nueva. Es **exclusivamente informativo**
-(`core/update_check.py`):
+(`core/update_check.py` + `core/update_worker.py` + `ui/update_dialog.py`):
 
 - No descarga nada.
 - No ejecuta instaladores.
 - No modifica archivos.
+- Solo considera releases **estables** (ignora borradores y preliminares).
+- La comprobación corre en segundo plano sin bloquear el arranque ni la
+  bóveda; sin conexión no muestra ningún error al arrancar.
+- Cachea la última comprobación (24 h por defecto) y no repite el aviso
+  de una versión ya vista u omitida.
+
+Cuando hay novedad verás un diálogo con versión instalada y nueva, fecha
+de publicación y resumen de novedades, y acciones:
+
+- **Descargar actualización**: abre en tu navegador la URL oficial de la
+  Release (o del asset `.AppImage` x86_64). La descarga e instalación
+  son manuales.
+- **Ver novedades**: abre la página de la Release.
+- **Omitir esta versión**: no volver a avisar de esa versión.
+- **Cerrar**: posponer el aviso (no vuelve a aparecer en la sesión).
+
+Si la Release publica un SHA256, el diálogo lo enlaza: verifica con
+`sha256sum` tras descargar, antes de usar el AppImage.
+
+Comprobación manual: bandeja → *Buscar actualizaciones…* o
+*Acerca de DevHub* → *Buscar actualizaciones*. El resultado siempre se
+muestra (incluido «ya tienes la última versión» o el motivo del fallo).
 
 ## Actualizar en Linux (AppImage)
 

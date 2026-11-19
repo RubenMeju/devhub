@@ -39,10 +39,12 @@ DevHub distribuye Qt/PySide6 **bajo LGPL-3.0-only** (opción LGPL,
 válida para enlace dinámico sin publicar el código propio).
 
 **No** se distribuyen el metapaquete `PySide6` completo ni
-`PySide6_Addons`, `PySide6_WebEngine` o `PySide6_Pdf`: la receta instala
-solo Essentials para excluir los módulos que DevHub no necesita
-(QtCharts, QtGraphs, QtDataVisualization, QtVirtualKeyboard,
-QtHttpServer, QtNetworkAuth, etc.) y los motores Chromium/PDF.
+`PySide6_WebEngine` o `PySide6_Pdf`: la receta instala Essentials y
+Addons, y este último **solo por QtMultimedia/QtMultimediaWidgets**
+(reproductor integrado, LGPL como el resto de Qt). Los demás módulos
+de Addons (QtCharts, QtGraphs, QtDataVisualization,
+QtVirtualKeyboard, QtHttpServer, QtNetworkAuth, etc.) y los motores
+Chromium/PDF se podan del bundle.
 La receta del AppImage falla si detecta esos bindings en el bundle,
 y el spec de Windows los lista en `excludes`.
 El wheel de Essentials aún arrastra 4 bibliotecas de módulos
@@ -51,10 +53,22 @@ QuickTimeline); la receta AppImage las poda con sus plugins
 exclusivos tras verificar que DevHub no las usa (ver
 `docs/BUILDING.md` §1).
 
-Módulos Qt utilizados por DevHub (todos del grupo *Qt Essentials*,
-disponibles bajo LGPL): QtCore, QtGui, QtWidgets, QtNetwork, QtSvg
+### QtMultimedia y FFmpeg empaquetado
+
+El reproductor integrado usa QtMultimedia con su backend FFmpeg, ambos
+distribuidos **bajo LGPL** (Qt bajo LGPL-3.0-only a elección; FFmpeg
+compilado por Qt en configuración LGPL, versión 2.1 o posterior según
+informa el propio backend en runtime). Las bibliotecas FFmpeg viajan
+como ficheros separados dentro del paquete (`PySide6/Qt/lib/libav*`,
+`libsw*`), sustituibles como el resto de Qt. El audio del sistema
+(PulseAudio/ALSA) NO viaja en el paquete: se usa el del equipo
+(`libpulse0`, `libasound2` como dependencias apt del AppImage).
+
+Módulos Qt utilizados por DevHub (todos disponibles bajo LGPL):
+QtCore, QtGui, QtWidgets, QtNetwork, QtSvg
 (QtSvg es necesario para renderizar el icono `assets/devhub.svg`;
-verificado por imports en `main.py`, `core/` y `ui/`).
+verificado por imports en `main.py`, `core/` y `ui/`) más
+QtMultimedia y QtMultimediaWidgets (reproductor integrado).
 DevHub **no** importa ningún módulo solo-GPL.
 Si en el futuro se usara alguno, la distribución pasaría a requerir
 GPL y este documento deberá actualizarse.

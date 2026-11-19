@@ -15,8 +15,10 @@ Manifiesto con procedencias y hashes: `docs/DEPENDENCY-MANIFEST.md`.
 |---|---|---|---|
 | DevHub | 0.1.0 (`core/version.py`) | MIT | este repositorio |
 | PySide6_Essentials | 6.12.0 | LGPL-3.0-only (elegido) | `pip install PySide6_Essentials==6.12.0` (PyPI/Qt) |
+| PySide6_Addons | 6.12.0 | LGPL-3.0-only (elegido; ver nota) | `pip install PySide6_Addons==6.12.0` (PyPI/Qt) |
 | Shiboken6 | 6.12.0 | LGPL-3.0-only (elegido) | dependencia de Essentials (`shiboken6==6.12.0`) |
-| Qt | 6.12.0 (`QtCore.qVersion()`) | LGPL-3.0-only (elegido) | dentro del wheel de Essentials |
+| Qt | 6.12.0 (`QtCore.qVersion()`) | LGPL-3.0-only (elegido) | dentro de los wheels de Essentials/Addons |
+| FFmpeg (bundled Qt) | 9.0.1 (informa el backend en runtime) | LGPL-2.1-or-later (build LGPL de Qt) | dentro del wheel de Addons (`libav*.so`) |
 | psutil | 7.2.2 | BSD-3-Clause | `pip install psutil==7.2.2` |
 | cryptography | 50.0.2 | Apache-2.0 OR BSD-3-Clause | `pip install cryptography==50.0.2` |
 | cffi (transitiva de cryptography) | 2.1.1 | MIT-0 | `pip install cffi==2.1.1` |
@@ -29,15 +31,18 @@ appimagetool, Inno Setup 6, pytest/unittest.
 
 Módulos Qt usados: QtCore, QtGui, QtWidgets, QtNetwork, QtSvg
 (todos *Qt Essentials*, disponibles bajo LGPL; QtSvg renderiza
-`assets/devhub.svg` vía el plugin `qsvg`).
-Excluidos a propósito (Addons/WebEngine/Pdf, varios solo-GPL):
-QtCharts, QtGraphs, QtDataVisualization, QtVirtualKeyboard,
-QtHttpServer, QtNetworkAuth, QtMultimedia, QtPdf, QtWebEngine*,
-Qt3D*, QtLocation, QtSensors, QtSerialPort/Bus, QtWebSockets,
-QtWebChannel, QtWebView, QtTextToSpeech, QtScxml, QtStateMachine,
-QtBluetooth, QtNfc, QtPositioning. Verificación pendiente en binario
-(la receta AppImage falla si detecta esos bindings; el spec Windows
-los excluye; comprobar el listado tras compilar, no darlo por hecho).
+`assets/devhub.svg` vía el plugin `qsvg`) más QtMultimedia y
+QtMultimediaWidgets (*Qt Addons*, también disponibles bajo LGPL;
+reproductor integrado) con el backend FFmpeg empaquetado por Qt
+(`plugins/multimedia/libffmpegmediaplugin.so` + `libav*`/`libsw*`).
+Nota Addons: el wheel trae además bindings solo-GPL (Charts, Graphs,
+DataVisualization, VirtualKeyboard, HttpServer, NetworkAuth, ...) e
+innecesarios (3D, Location, NFC, Serial, WebSockets, ...). La receta
+AppImage los PODA del bundle (bindings, libs, plugins y qml) con
+guardas `test ! -e` que fallan si reaparecen; el spec Windows los
+excluye. Verificación realizada en binario (escaneo NEEDED sin
+referencias rotas salvo drivers SQL opcionales).
+Excluidos siempre (nunca instalados): QtPdf, QtWebEngine* (Chromium).
 
 Además, el wheel oficial de Essentials arrastra 4 bibliotecas de
 módulos solo-GPL sin bindings (Lottie, WaylandCompositor,
@@ -55,6 +60,31 @@ romper la carga dinámica de Qt): QtQml/QtQuick, QtSql, QtDBus,
 QtOpenGL, QtPrintSupport, QtHelp, QtUiTools, QtTest, QtXml,
 QtConcurrent y sus plugins. Si un futuro análisis demuestra que
 alguno puede excluirse sin romper el arranque, documentarlo aquí.
+
+### Restricciones del wheel cp310 (bundle Python 3.10)
+
+El wheel `manylinux cp310` de PySide6 6.12.0 presenta corrupción de
+heap/refcount bajo patrones que el wheel cp312 (desarrollo) tolera.
+Aislado con sondas mínimas en el bundle extraído:
+
+- `QColor.setAlpha()/setAlphaF()` + `QPainter.setPen`: ~300 llamadas
+  bastan para `none_dealloc`. Usar siempre `QColor(r, g, b, a)`.
+- `QPainter.drawLine` en bucles de cientos de llamadas por tarjeta:
+  fatal a volumen (placeholders de ~300 líneas × 1600 tarjetas).
+  Usar un solo `fillRect` con `QLinearGradient` cacheado
+  (`ui/theme.py: placeholder_gradient()` + `placeholder_font()`).
+- Listas grandes (>~1000 dicts) por queued connection entre QThreads:
+  fatal en finalización. `MediaScanThread` publica `results` por
+  atributo y solo transporta el error por la señal.
+- Regla general: en el bundle, ninguna tarjeta/vista puede emitir
+  miles de operaciones Qt en ráfaga. `tests/test_placeholder_stress.py`
+  aborta si el bug reaparece (pasa en ambos entornos con el código
+  correcto).
+
+El cierre del proceso usa `os._exit()` tras `app.exec()` (ver
+`main.py`): con el heap ya tocado por el wheelset, la finalización del
+intérprete puede abortar aun tras un apagado limpio; la salida forzada
+no pierde datos (toda la persistencia es atómica y síncrona).
 
 Python de desarrollo: 3.12 (venv con pycparser 3.12).
 Python del bundle AppImage: 3.10 (Jammy), por eso la distribución fija
@@ -137,27 +167,54 @@ venv/bin/python -c "from PySide6 import QtCore; print(QtCore.qVersion())"
 
 ## 4. Reconstruir el AppImage (Linux, Jammy)
 
-Requiere `appimage-builder` en el host. No construir en esta fase.
+Base de construcción: **Ubuntu 22.04 (Jammy)** en contenedor Docker
+(glibc 2.35 del bundle; el host puede ser más nuevo). `appimage-builder`
+se instala vía pip con `packaging==21.3` (las `packaging>=22` rechazan
+versiones Debian como `1.21.1ubuntu2` y rompen el despliegue apt).
 
 ```bash
-appimage-builder --recipe packaging/linux/AppImageBuilder.yml --skip-test
+git archive HEAD -o /tmp/devhub-head.tar.gz   # siempre desde HEAD
+docker run --rm --privileged \
+  -v /tmp/devhub-head.tar.gz:/src/devhub-head.tar.gz \
+  ubuntu:22.04 bash -c '
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update && apt-get install -y python3.10 python3.10-venv \
+    python3-pip squashfs-tools file git wget fuse libfuse2 patchelf \
+    zsync desktop-file-utils gtk-update-icon-cache
+  python3 -m pip install "packaging==21.3" appimage-builder
+  mkdir -p /build && cd /build && tar xzf /src/devhub-head.tar.gz
+  appimage-builder --recipe packaging/linux/AppImageBuilder.yml --skip-test
+  cp ./*.AppImage ./*.zsync /out/'
 ```
+
+El artefacto canónico se llama `DevHub-<versión>-x86_64.AppImage`
+(igual que el futuro asset de la Release). Los candidatos locales usan
+sufijo (`-rc1`) para no sobrescribir el histórico de `dist/`.
 
 Qué hace la receta:
 
-1. Instala Python 3.10 + libs base vía apt (Jammy).
+1. Instala Python 3.10 + libs base vía apt (Jammy), más `libpulse0`
+   y `libasound2` (audio del reproductor).
 2. `pip install --target AppDir/usr/lib/python3.10/site-packages -r requirements.txt`
    (fijado `==`, con ruedas `manylinux` compatibles con glibc 2.35;
-   instala Essentials, sin Addons/WebEngine/Pdf).
-3. Guarda anti-Addons: falla si aparecen bindings excluidos
-   (QtCharts, QtGraphs, QtDataVisualization, QtVirtualKeyboard,
-   QtHttpServer, QtNetworkAuth, QtWebEngineCore, QtPdf).
-4. Copia `main.py core ui bin assets` a `AppDir/usr/src/devhub/`.
-5. Copia materiales legales + este BUILDING.md a
+   instala Essentials + Addons — este último solo por QtMultimedia).
+3. Guardas de presencia Multimedia/FFmpeg y de ausencia de WebEngine/Pdf
+   (nunca instalados).
+4. Poda Addons (bindings, libs, plugins, qml no usados) + poda de
+   plugins/qml huérfanos con dependencias rotas (Pdf, Quick3D,
+   StateMachine, VirtualKeyboard, diseñador...); guardas `test ! -e`.
+5. Copia `main.py core ui bin assets` a `AppDir/usr/src/devhub/`.
+6. Copia materiales legales + este BUILDING.md a
    `AppDir/usr/src/devhub/{licenses/,docs/}` y
    `AppDir/usr/share/doc/devhub/`.
-6. Expone Qt de los wheels vía `LD_LIBRARY_PATH` / `QT_PLUGIN_PATH`
-   (sin mezclar Qt del sistema). Ver `packaging/linux/AppRun.sh`.
+7. Icono en `usr/share/icons/hicolor/...` (el bundler no mira la raíz)
+   y en `AppDir/devhub.svg`; expone Qt de los wheels vía
+   `LD_LIBRARY_PATH` / `QT_PLUGIN_PATH` (sin mezclar Qt del sistema).
+   Ver `packaging/linux/AppRun.sh`.
+
+Verificación post-build obligatoria: arranque, `ldd` sin `not found`
+(salvo drivers SQL opcionales), reproductor con A/V, escaneo grande,
+cierre limpio con código 0 y SHA256 registrado.
 
 ## 5. Reconstruir en Windows (onedir, sin onefile)
 

@@ -19,11 +19,14 @@ Ficheros: `config.json`, `vault.enc` (bóveda cifrada Fernet), `tasks.json`,
 
 1. Descarga `DevHub-<versión>-x86_64.AppImage` desde GitHub Releases
    (repositorio `RubenMeju/devhub`).
-2. Hazlo ejecutable: clic derecho → Propiedades → *Permitir ejecutar*,
+2. (Opcional pero recomendado) verifica la integridad con el SHA256
+   publicado junto a la Release (`SHA256.txt` o asset `.sha256`):
+   `sha256sum DevHub-*.AppImage` y compara.
+3. Hazlo ejecutable: clic derecho → Propiedades → *Permitir ejecutar*,
    o en terminal: `chmod +x DevHub-*.AppImage`.
-3. Ejecuta el AppImage desde cualquier carpeta (no lo muevas a rutas
+4. Ejecuta el AppImage desde cualquier carpeta (no lo muevas a rutas
    temporales si quieres usar inicio automático).
-4. Opcional: al primer arranque la app puede crear
+5. Opcional: al primer arranque la app puede crear
    `~/.config/autostart/devhub.desktop` si activas *Iniciar con el sistema*
    desde la bandeja.
 
@@ -32,6 +35,22 @@ requirements.txt && venv/bin/python main.py`.
 
 Dependencias del sistema para Qt6: `libgl1 libegl1 libxkbcommon0
 libdbus-1-3 libfontconfig1` (normalmente ya presentes en Mint).
+Para el reproductor integrado con sonido: PulseAudio/PipeWire o ALSA
+del sistema (`libpulse0`, `libasound2` viajan como dependencia apt del
+propio AppImage; el servidor de sonido lo pone tu distribución).
+
+## Reproductor integrado (formatos probados)
+
+El AppImage incluye QtMultimedia con FFmpeg empaquetado (LGPL): no
+necesitas instalar nada más. Probado en 0.1.0:
+
+- Contenedor MP4 (H.264 + AAC): vídeo y audio.
+- WebM (VP9, sin pista de audio en la prueba): vídeo.
+- MP3: audio.
+- Archivo corrupto: error controlado en la interfaz, sin caídas.
+
+Si un formato no abre, DevHub lo indica y conserva la opción de abrirlo
+con tu reproductor externo habitual (vía `xdg-open`).
 
 ## Windows 10/11 — instalador
 

@@ -21,12 +21,16 @@ DevHub es un proyecto personal abierto a la colaboración de quien quiera formar
 - **Dashboard**: métricas en vivo de CPU / RAM / GPU, top de procesos y contenedores Docker (si está disponible).
 - **Actividad**: experiencia OpenCode (sesiones, tareas `todo` por sesión, uso de suscripción Go). Privacidad: solo metadatos y agregados; nunca prompts, transcripciones, argumentos ni diffs. La CLI `bin/devhub-task` sigue disponible para tareas manuales.
 - **Bóveda**: gestor local de contraseñas cifrado con Fernet (PBKDF2-HMAC-SHA256, 390 000 iteraciones). La contraseña maestra nunca se guarda en disco; el archivo `vault.enc` se escribe de forma atómica y con permisos privados (`0600` en Linux, ACL solo-usuario en Windows).
-- **Ocio**: biblioteca visual de películas/series locales con escaneo en segundo plano, pósters, búsqueda, historial de reproducidos y descarga opcional de pósters desde TMDB.
+- **Ocio**: biblioteca visual de películas/series locales con escaneo en segundo plano, pósters, búsqueda, historial de reproducidos, reproductor integrado (QtMultimedia + FFmpeg empaquetado) y descarga opcional de pósters desde TMDB.
 - Ventana sin bordes con title-bar propia, tema oscuro y bandeja del sistema.
 
 ## Sistemas operativos
 
-- **Linux**: entorno principal de desarrollo y pruebas (Linux Mint con AppImage basado en Ubuntu 22.04).
+- **Linux**: entorno principal de desarrollo y pruebas. Primera release
+  probada en **Ubuntu 24.04 (x86_64, X11)**. La base del AppImage es
+  Ubuntu 22.04 (glibc 2.35) para compatibilidad con Mint 21.x/22.x y
+  Ubuntu 22.04+, pendientes de validación en máquina real (ver matriz
+  en el informe de release).
 - **Windows 10 / 11**: empaquetado y adaptación preliminar implementados, pero **no probados ni validados en Windows real. La compatibilidad no está garantizada.** Las recetas (`packaging/windows/`) y las rutas están implementadas en el código, pero pendientes de validación: si lo pruebas, agradeceré que reportes el resultado. Ver [`docs/VALIDACION-WINDOWS.md`](docs/VALIDACION-WINDOWS.md).
 
 No se promete compatibilidad con macOS ni con otras arquitecturas distintas de `x86_64`.
@@ -109,7 +113,7 @@ Atribución: este producto utiliza la API de TMDB pero no está respaldado ni ce
 
 ## Actualización y desinstalación
 
-- **Comprobación de versiones (actual):** DevHub puede consultar informativamente el último Release en GitHub (`core/update_check.py`) y avisarte si hay una versión nueva. **No descarga, no ejecuta ni instala nada por sí mismo.** La actualización es manual (descargar el nuevo AppImage/instalador). Ver [`docs/ACTUALIZAR.md`](docs/ACTUALIZAR.md).
+- **Comprobación de versiones (solo aviso):** DevHub puede consultar informativamente el último Release estable en GitHub (`core/update_check.py` + `core/update_worker.py`) y mostrarte un diálogo con la novedad, la fecha, las notas y botones para descargar manualmente o ver la Release. **No descarga, no ejecuta ni instala nada por sí mismo.** Incluye caché de comprobación, omisión de versiones y comprobación manual (bandeja → *Buscar actualizaciones…*, o desde *Acerca de*). Ver [`docs/ACTUALIZAR.md`](docs/ACTUALIZAR.md).
 - **No existe actualizador automático.** Cualquier promesa de "actualización con un clic" correspondería a trabajo futuro con verificación de firma y hash, aún no implementado.
 - **Desinstalación:** conserva tus datos por defecto en ambos sistemas. Bórralos a mano solo si quieres eliminarlos definitivamente. Ver [`docs/DESINSTALAR.md`](docs/DESINSTALAR.md).
 
