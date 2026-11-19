@@ -56,6 +56,15 @@ PLACEHOLDER = "—"
 _PIXMAP_CACHE: dict[str, QPixmap] = {}
 
 
+def _hex_to_rgb(value: str) -> tuple[int, int, int]:
+    """#rrggbb a tupla, en Python puro (sin QColor)."""
+    text = value.strip().lstrip("#")
+    return (int(text[0:2], 16), int(text[2:4], 16), int(text[4:6], 16))
+
+
+_ACCENT_RGB = _hex_to_rgb(ACCENT)
+
+
 def format_history_date(value: str | None) -> str:
     """Format an ISO ``watched_at`` stamp as ``dd/mm/YYYY HH:MM``."""
     if not value:
@@ -103,9 +112,11 @@ def _placeholder_pixmap(title: str, kind: str) -> QPixmap:
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     for y in range(POSTER_HEIGHT):
         alpha = int(0.18 * (1.0 - y / POSTER_HEIGHT) * 255)
-        color = QColor(ACCENT)
-        color.setAlpha(alpha)
-        painter.setPen(color)
+        # NOTA: no usar QColor.setAlpha(): el wheel PySide6 cp310 (bundle
+        # AppImage, Python 3.10) corrompe el refcount de None al
+        # combinarlo con setPen (cuelgue none_dealloc). El constructor
+        # QColor(r,g,b,a) es seguro.
+        painter.setPen(QColor(*_ACCENT_RGB, alpha))
         painter.drawLine(0, y, POSTER_WIDTH, y)
 
     font = QFont()

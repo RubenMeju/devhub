@@ -9,6 +9,15 @@ from PySide6.QtWidgets import QApplication, QFrame, QLabel, QVBoxLayout, QWidget
 from ui.theme import ACCENT, BG, SURFACE, SURFACE_ALT, SURFACE_HOVER, TEXT, TEXT_MUTED, BORDER
 
 
+def _hex_to_rgb(value: str) -> tuple[int, int, int]:
+    """#rrggbb a tupla, en Python puro (sin QColor)."""
+    text = value.strip().lstrip("#")
+    return (int(text[0:2], 16), int(text[2:4], 16), int(text[4:6], 16))
+
+
+_ACCENT_RGB = _hex_to_rgb(ACCENT)
+
+
 class MediaCard(QFrame):
     """A poster card with title and kind badge. Emits ``clicked(id)`` on single click
     and ``double_clicked(id)`` on double click."""
@@ -123,14 +132,14 @@ class MediaCard(QFrame):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
         rect = QRectF(0, 0, self.POSTER_WIDTH, self.POSTER_HEIGHT)
-        gradient = QColor(ACCENT)
-        gradient.setAlphaF(0.15)
 
         for i in range(self.POSTER_HEIGHT):
             alpha = int(0.15 * (1.0 - i / self.POSTER_HEIGHT) * 255)
-            color = QColor(ACCENT)
-            color.setAlpha(alpha)
-            painter.setPen(color)
+            # NOTA: no usar QColor.setAlpha()/setAlphaF(): el wheel
+            # PySide6 cp310 (bundle AppImage, Python 3.10) corrompe el
+            # refcount de None al combinarlo con setPen (cuelgue
+            # none_dealloc). El constructor QColor(r,g,b,a) es seguro.
+            painter.setPen(QColor(*_ACCENT_RGB, alpha))
             painter.drawLine(0, i, self.POSTER_WIDTH, i)
 
         font = QFont()
