@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Qt, Signal, QUrl
+from PySide6.QtCore import Qt, QTimer, Signal, QUrl
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ui.player_overlay import HIDE_DELAY_MS
 from ui.theme import ACCENT, ACCENT_HOVER, BG, BORDER, SURFACE, TEXT, TEXT_MUTED
 
 try:  # Import opcional: las distribuciones oficiales no incluyen Multimedia.
@@ -118,6 +119,17 @@ class PlayerWidget(QWidget):
         self._last_save_wall_ms: float | None = None
         self._is_fullscreen = False
         self._muted_before = 0.7
+        # Ventana dedicada de pantalla completa (opción A): se crea de
+        # forma perezosa al primer uso y se reutiliza. El QMediaPlayer
+        # sigue siendo único; solo conmuta su VideoOutput.
+        self._fs_window = None
+        self._fs_overlay = None
+        self._fs_connected = False
+        self._fs_key_value = -1
+        self._hide_timer = QTimer(self)
+        self._hide_timer.setSingleShot(True)
+        self._hide_timer.setInterval(HIDE_DELAY_MS)
+        self._hide_timer.timeout.connect(self._on_hide_timeout)
 
         self._build_ui()
         if HAS_MULTIMEDIA:
@@ -306,6 +318,11 @@ class PlayerWidget(QWidget):
         ``known_duration_ms`` (duración válida anterior) mientras el backend
         aún no informa; nunca sobrescribe el progreso previo con ceros.
         """
+        # Seguridad: abrir un item nuevo siempre parte de vista normal.
+        try:
+            self.exit_fullscreen()
+        except Exception:
+            pass
         self._ended = False
         self._stopping = False
         self.btn_next.setVisible(False)
@@ -421,6 +438,18 @@ class PlayerWidget(QWidget):
             self.stop_and_save()
         except Exception:
             pass
+        # Nunca dejar la ventana fullscreen huérfana al cerrar DevHub.
+        try:
+            if self._hide_timer is not None:
+                self._hide_timer.stop()
+        except Exception:
+            pass
+        try:
+            if self._fs_window is not None:
+                self._fs_window.hide()
+        except Exception:
+            pass
+        self._is_fullscreen = False
         try:
             if self._player is not None:
                 self._player.setSource(QUrl())
@@ -481,32 +510,303 @@ class PlayerWidget(QWidget):
                     pass
             self._audio.setMuted(not muted)
             self.btn_mute.setText("🔇" if not muted else "🔊")
+            if self._fs_overlay is not None:
+                try:
+                    self._fs_overlay.set_muted(not muted)
+                except Exception:
+                    pass
         except Exception:
             pass
 
     def toggle_fullscreen(self) -> None:
-        if self._video is None:
-            return
+        """Alterna la ventana dedicada de pantalla completa.
+
+        No usa ``QVideoWidget.setFullScreen(True)`` (dejaba los controles
+        en la ventana original): conmuta el VideoOutput del único
+        QMediaPlayer a la ventana dedicada, que lleva su propia barra
+        superpuesta. La reproducción no se detiene ni se recrea.
+        """
         try:
             if self._is_fullscreen:
                 self.exit_fullscreen()
             else:
-                self._video.setFullScreen(True)
-                self._is_fullscreen = True
-                self.status_label.setText("Pantalla completa (Esc para salir)")
+                self._enter_fullscreen()
         except Exception as exc:
             self.error_message.emit(f"No se pudo activar la pantalla completa: {exc}")
 
     def exit_fullscreen(self) -> None:
-        if not self._is_fullscreen or self._video is None:
+        """Sale de pantalla completa restaurando el VideoOutput original."""
+        if not self._is_fullscreen:
             return
         try:
-            self._video.setFullScreen(False)
-        except Exception:
-            pass
+            if self._hide_timer is not None:
+                try:
+                    self._hide_timer.stop()
+                except Exception:
+                    pass
+            # Restaurar el sumidero original ANTES de ocultar: el backend
+            # sigue reproduciendo sin pausa ni pérdida de posición.
+            if self._player is not None and self._video is not None:
+                try:
+                    self._player.setVideoOutput(self._video)
+                except Exception:
+                    pass
+            if self._fs_window is not None:
+                try:
+                    self._fs_window.hide()
+                except Exception:
+                    pass
+            # Compatibilidad: por si algún estado heredado dejó el
+            # QVideoWidget embebido en fullscreen nativo.
+            if self._video is not None:
+                try:
+                    self._video.setFullScreen(False)
+                except Exception:
+                    pass
+            try:
+                self.unsetCursor()
+            except Exception:
+                pass
         finally:
             self._is_fullscreen = False
             self.status_label.setText("")
+
+    # -- pantalla completa dedicada (opción A) ------------------------
+    def _ensure_fs_window(self) -> bool:
+        """Crea (una vez) y conecta la ventana + overlay. False si no hay backend."""
+        if self._fs_window is not None and self._fs_overlay is not None:
+            return True
+        if not HAS_MULTIMEDIA or self._player is None:
+            return False
+        try:
+            from ui.player_overlay import FullscreenWindow
+        except Exception:
+            return False
+        try:
+            fs_window = FullscreenWindow()
+        except Exception:
+            return False
+        overlay = fs_window.overlay
+        try:
+            overlay.play_toggled.connect(self.toggle_play)
+            overlay.seek_requested.connect(self._on_fs_seek)
+            overlay.volume_changed.connect(self._on_fs_volume)
+            overlay.mute_toggled.connect(self.toggle_mute)
+            overlay.exit_requested.connect(self.exit_fullscreen)
+            fs_window.mouse_moved.connect(self._on_fs_activity)
+            fs_window.exit_requested.connect(self.exit_fullscreen)
+            fs_window.key_value.connect(self._on_fs_key_value)
+            fs_window.key_action.connect(self._on_fs_key_action)
+            # El QVideoWidget nativo puede no propagar mouseMove a la
+            # ventana: filtrar movimientos en ventana, vídeo y overlay
+            # (incluidos sus hijos) para no perder la aparición.
+            for watched in [fs_window, fs_window.video_widget, overlay]:
+                try:
+                    if watched is not None:
+                        watched.setMouseTracking(True)
+                        watched.installEventFilter(self)
+                except Exception:
+                    pass
+            try:
+                for child in overlay.findChildren(QWidget):
+                    child.setMouseTracking(True)
+                    child.installEventFilter(self)
+            except Exception:
+                pass
+        except Exception:
+            pass
+        self._fs_window = fs_window
+        self._fs_overlay = overlay
+        self._fs_connected = True
+        return True
+
+    def _enter_fullscreen(self) -> None:
+        if self._video is None or self._player is None:
+            return
+        if not HAS_MULTIMEDIA:
+            self.error_message.emit("Reproductor integrado no disponible en este paquete.")
+            return
+        if not self._ensure_fs_window():
+            return
+        assert self._fs_window is not None and self._fs_overlay is not None
+        # Sincronizar overlay con el estado actual antes de mostrar.
+        self._sync_fs_all()
+        try:
+            self._player.setVideoOutput(self._fs_window.video_widget)
+        except Exception as exc:
+            self.error_message.emit(f"No se pudo activar la pantalla completa: {exc}")
+            return
+        self._is_fullscreen = True
+        self.status_label.setText("Pantalla completa (Esc para salir)")
+        try:
+            self._fs_window.showFullScreen()
+            self._fs_window.overlay.raise_()
+        except Exception:
+            pass
+        self._show_fs_controls()
+
+    def _show_fs_controls(self) -> None:
+        if self._fs_overlay is None or self._fs_window is None:
+            return
+        try:
+            if not self._fs_overlay.isVisible():
+                self._fs_overlay.setVisible(True)
+            self._fs_overlay.raise_()
+        except Exception:
+            pass
+        try:
+            self._fs_window.setCursor(Qt.CursorShape.ArrowCursor)
+        except Exception:
+            pass
+        self._restart_hide_timer()
+
+    def _hide_fs_controls(self) -> None:
+        if self._fs_overlay is None or self._fs_window is None:
+            return
+        try:
+            self._fs_overlay.setVisible(False)
+        except Exception:
+            pass
+        try:
+            self._fs_window.setCursor(Qt.CursorShape.BlankCursor)
+        except Exception:
+            pass
+
+    def _restart_hide_timer(self) -> None:
+        try:
+            self._hide_timer.stop()
+            self._hide_timer.start(HIDE_DELAY_MS)
+        except Exception:
+            pass
+
+    def _on_fs_activity(self) -> None:
+        """Movimiento de ratón en fullscreen: mostrar + rearmar ocultación."""
+        if not self._is_fullscreen:
+            return
+        self._show_fs_controls()
+
+    def _on_hide_timeout(self) -> None:
+        if not self._is_fullscreen:
+            return
+        # No ocultar mientras se arrastra seek/volumen: rearmar y esperar
+        # a que termine la interacción (evita parpadeos/desapariciones).
+        try:
+            if self._fs_overlay is not None and self._fs_overlay.is_interacting():
+                self._restart_hide_timer()
+                return
+        except Exception:
+            pass
+        self._hide_fs_controls()
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802 (firma Qt)
+        try:
+            from PySide6.QtCore import QEvent
+
+            if (
+                self._is_fullscreen
+                and self._fs_window is not None
+                and event is not None
+                and event.type()
+                in (
+                    QEvent.Type.MouseMove,
+                    QEvent.Type.HoverMove,
+                    QEvent.Type.MouseButtonPress,
+                    QEvent.Type.Wheel,
+                )
+            ):
+                self._on_fs_activity()
+        except Exception:
+            pass
+        try:
+            return super().eventFilter(watched, event)
+        except Exception:
+            return False
+
+    # -- slots del overlay (reutilizan la lógica existente) ------------
+    def _on_fs_seek(self, value: int) -> None:
+        self._on_slider_moved(value)
+        self._on_fs_activity()
+
+    def _on_fs_volume(self, value: int) -> None:
+        try:
+            blocked = self.volume_slider.blockSignals(True)
+            try:
+                self.volume_slider.setValue(max(0, min(100, int(value))))
+            finally:
+                self.volume_slider.blockSignals(blocked)
+        except Exception:
+            pass
+        self._on_volume_changed(value)
+        self._on_fs_activity()
+
+    def _on_fs_key_value(self, value: int) -> None:
+        try:
+            self._fs_key_value = int(value)
+        except (TypeError, ValueError):
+            self._fs_key_value = -1
+
+    def _on_fs_key_action(self, action: str) -> None:
+        try:
+            if action == "play_toggle":
+                self.toggle_play()
+            elif action == "mute":
+                self.toggle_mute()
+            elif action == "exit":
+                self.exit_fullscreen()
+            elif action == "seek_delta":
+                delta = self._fs_key_value
+                if self._player is not None and delta:
+                    try:
+                        target = int(self._position_ms) + int(delta)
+                        if self._duration_ms > 0:
+                            target = max(0, min(int(self._duration_ms), target))
+                        else:
+                            target = max(0, target)
+                        self._player.setPosition(target)
+                        self._emit_save(force=True)
+                    except Exception:
+                        pass
+            elif action == "vol_delta":
+                delta = self._fs_key_value
+                if delta:
+                    try:
+                        self.volume_slider.setValue(
+                            max(0, min(100, int(self.volume_slider.value()) + int(delta)))
+                        )
+                    except Exception:
+                        pass
+            self._on_fs_activity()
+        except Exception:
+            pass
+
+    def _sync_fs_all(self) -> None:
+        """Copia el estado actual (play, tiempos, volumen) al overlay."""
+        if self._fs_overlay is None:
+            return
+        try:
+            from PySide6.QtMultimedia import QMediaPlayer as _P
+
+            playing = (
+                self._player is not None
+                and self._player.playbackState() == _P.PlaybackState.PlayingState
+            )
+        except Exception:
+            playing = False
+        try:
+            self._fs_overlay.set_playing(bool(playing))
+            self._fs_overlay.set_duration(int(self._duration_ms or 0))
+            self._fs_overlay.set_position(
+                int(self._position_ms or 0), int(self._duration_ms or 0)
+            )
+            muted = False
+            if self._audio is not None:
+                try:
+                    muted = bool(self._audio.isMuted())
+                except Exception:
+                    muted = False
+            self._fs_overlay.set_volume(int(self.volume_slider.value()), muted)
+        except Exception:
+            pass
 
     # ------------------------------------------------------------------
     # Slots internos
@@ -527,6 +827,15 @@ class PlayerWidget(QWidget):
             return
         try:
             self._player.setPosition(int(value))
+            self._position_ms = max(0, int(value))
+            self.time_current.setText(format_time_ms(self._position_ms))
+            if self._fs_overlay is not None and self._is_fullscreen:
+                try:
+                    self._fs_overlay.set_position(
+                        self._position_ms, int(self._duration_ms or 0)
+                    )
+                except Exception:
+                    pass
             self._emit_save(force=True)
         except Exception:
             pass
@@ -539,6 +848,15 @@ class PlayerWidget(QWidget):
             if int(value) > 0 and bool(self._audio.isMuted()):
                 self._audio.setMuted(False)
                 self.btn_mute.setText("🔊")
+            if self._fs_overlay is not None:
+                try:
+                    muted = bool(self._audio.isMuted())
+                except Exception:
+                    muted = False
+                try:
+                    self._fs_overlay.set_volume(int(value), muted)
+                except Exception:
+                    pass
         except Exception:
             pass
 
@@ -554,6 +872,13 @@ class PlayerWidget(QWidget):
         if not self.seek_slider.isSliderDown():
             self.seek_slider.setValue(self._position_ms)
         self.time_current.setText(format_time_ms(self._position_ms))
+        if self._fs_overlay is not None and self._is_fullscreen:
+            try:
+                self._fs_overlay.set_position(
+                    self._position_ms, int(self._duration_ms or 0)
+                )
+            except Exception:
+                pass
         self._emit_save(force=False)
 
     def _on_duration_changed(self, duration: int) -> None:
@@ -570,6 +895,11 @@ class PlayerWidget(QWidget):
         else:
             self.seek_slider.setRange(0, 0)
             self.time_total.setText("—")
+        if self._fs_overlay is not None and self._is_fullscreen:
+            try:
+                self._fs_overlay.set_duration(self._duration_ms)
+            except Exception:
+                pass
         # Aplicar reanudación pendiente cuando ya hay duración válida.
         if self._pending_resume_ms and self._duration_ms > 0 and self._player is not None:
             try:
@@ -599,6 +929,11 @@ class PlayerWidget(QWidget):
             # Nueva reproducción en marcha: volver a aceptar guardados.
             self._stopping = False
         self.btn_play.setText("⏸" if playing else "▶")
+        if self._fs_overlay is not None:
+            try:
+                self._fs_overlay.set_playing(bool(playing))
+            except Exception:
+                pass
         if paused:
             # Pausa conserva la posición: guardar una vez.
             self._emit_save(force=True)
@@ -626,6 +961,12 @@ class PlayerWidget(QWidget):
 
     def _on_player_error(self, error: object, error_string: str = "") -> None:
         message = str(error_string or "Formato no compatible o archivo dañado.")
+        # Volver a vista normal para que el error sea visible (el overlay
+        # fullscreen no tiene etiqueta de estado).
+        try:
+            self.exit_fullscreen()
+        except Exception:
+            pass
         self.status_label.setText(f"Error: {message}")
         # Guardar lo avanzado antes de informar (nunca corrompe historial:
         # OcioTab hace mark_watched dentro de try/except).
