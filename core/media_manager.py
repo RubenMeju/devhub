@@ -14,16 +14,17 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import logging
 import os
 import re
 import tempfile
 import threading
 
-from core.filelock import file_lock
+from core.filelock import fdopen_owning, file_lock
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from PySide6.QtCore import QThread, Signal
 
@@ -1336,13 +1337,32 @@ def downloaded_show_poster(show_key: str, base: str | Path | None = None) -> str
 
 
 # ------------------------------------------------------------------
-# TMDB canonical metadata cache (Fase 2).
+# TMDB canonical metadata cache (Fase 2 + P1).
 #
 # Maps stable item id -> {"tmdb_id","title","year","overview","rating",
 # "genres","poster_url","updated_at"}. Lets the grid/history show the
 # official TMDB title + details without hammering the API on every scan.
+#
+# Concurrencia P1 — orden obligatorio de adquisición (nunca inverso):
+#   1. ``_TMDB_CACHE_LOCK`` (hilos del proceso)
+#   2. ``file_lock`` sobre ``media_tmdb_cache.lock`` (procesos)
+# La sección crítica abarca la operación completa de
+# lectura-modificación-escritura. Este módulo nunca adquiere
+# ``_persist_gate``, ``config_lock`` ni locks de historial dentro de la
+# sección de caché; los llamantes (p. ej. ``poster_downloader`` vía
+# ``run_if_generation_current``) mantienen ``_persist_gate`` por fuera,
+# coherente con la jerarquía documentada en ``core/config_lock.py``.
 # ------------------------------------------------------------------
 _TMDB_CACHE_LOCK = threading.Lock()
+
+_logger = logging.getLogger(__name__)
+
+# Estado de la última lectura de disco: "unknown" | "ok" | "missing"
+# | "corrupt" | "unreadable". Solo informativo + guarda de escritura:
+# con "corrupt"/"unreadable" se rechaza el guardado para no destruir el
+# original. Nunca se renombra, mueve ni borra el archivo corrupto.
+_TMDB_CACHE_STATE: str = "unknown"
+_TMDB_CACHE_DETAIL: str | None = None
 
 # In-memory TMDB cache (Paso 1): the JSON file is parsed at most once and
 # then reused while the process runs. Guarded by _TMDB_CACHE_LOCK together
@@ -1357,22 +1377,77 @@ def _tmdb_cache_file() -> Path:
     return Path(MEDIA_TMDB_CACHE_FILE)
 
 
-def _load_tmdb_cache_unlocked() -> dict[str, Any]:
-    """Fresh read of the TMDB cache file (one read + one JSON parse).
+def _tmdb_cache_lock_file() -> Path:
+    """Ruta del lock interproceso (misma convención que el historial)."""
+    path = _tmdb_cache_file()
+    return path.with_name(path.stem + ".lock")
 
-    Does not consult the in-memory cache. Callers must hold
-    ``_TMDB_CACHE_LOCK``.
+
+@contextlib.contextmanager
+def _tmdb_locked() -> Iterator[None]:
+    """Sección crítica de caché: hilo -> proceso (orden obligatorio)."""
+    path = _tmdb_cache_file()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    except OSError:
+        pass
+    if os.name != "nt":
+        try:
+            path.parent.chmod(0o700)
+        except OSError:
+            pass
+    with _TMDB_CACHE_LOCK:
+        with file_lock(_tmdb_cache_lock_file()):
+            yield
+
+
+def _note_tmdb_cache_state(state: str, detail: str | None = None) -> None:
+    """Registra el estado de lectura y avisa una vez por episodio."""
+    global _TMDB_CACHE_STATE, _TMDB_CACHE_DETAIL
+    previous = _TMDB_CACHE_STATE
+    _TMDB_CACHE_STATE = state
+    _TMDB_CACHE_DETAIL = detail
+    if state in ("corrupt", "unreadable") and previous != state:
+        _logger.warning("caché TMDB no legible (%s); se conserva el original", state)
+
+
+def _read_tmdb_cache_file() -> tuple[dict[str, Any], str, str | None]:
+    """Lee y clasifica el archivo sin usar ni tocar la memoria.
+
+    Retorna ``(datos, estado, detalle)`` con estado en "ok" | "missing" |
+    "corrupt" | "unreadable". El llamante debe mantener los bloqueos.
+    Nunca escribe, renombra ni elimina el original.
     """
     path = _tmdb_cache_file()
     try:
         raw = path.read_text(encoding="utf-8")
-    except OSError:
-        return {}
+    except FileNotFoundError:
+        return {}, "missing", None
+    except OSError as exc:
+        return {}, "unreadable", f"{type(exc).__name__}: {exc}"
+    if not raw.strip():
+        return {}, "corrupt", "archivo vacío"
     try:
         data = json.loads(raw)
-    except (json.JSONDecodeError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
+    except (json.JSONDecodeError, ValueError) as exc:
+        return {}, "corrupt", f"JSON no válido: {exc}"
+    if not isinstance(data, dict):
+        return {}, "corrupt", "la raíz no es un objeto"
+    return data, "ok", None
+
+
+def _load_tmdb_cache_unlocked() -> dict[str, Any]:
+    """Fresh read of the TMDB cache file (one read + one JSON parse).
+
+    Does not consult the in-memory cache. Callers must hold
+    ``_TMDB_CACHE_LOCK`` (y ``file_lock`` en las rutas nuevas).
+    Un archivo inexistente produce ``{}``; uno corrupto o ilegible
+    también produce ``{}`` en memoria pero queda registrado en
+    ``_TMDB_CACHE_STATE`` para que el guardado lo preserve.
+    """
+    data, state, detail = _read_tmdb_cache_file()
+    _note_tmdb_cache_state(state, detail)
+    return data
 
 
 def _tmdb_cache_signature(path: Path) -> tuple[int, int] | None:
@@ -1389,7 +1464,8 @@ def _get_tmdb_cache_shared() -> dict[str, Any]:
 
     The file is re-read and re-parsed only when there is no usable memory
     copy (cold start, cleared cache, different file, changed file, or a
-    file that appeared/disappeared). Callers must hold ``_TMDB_CACHE_LOCK``.
+    file that appeared/disappeared). Callers must hold ``_TMDB_CACHE_LOCK``
+    and ``file_lock`` (vía ``_tmdb_locked``).
     """
     global _TMDB_MEMORY_CACHE, _TMDB_MEMORY_STAT, _TMDB_MEMORY_PATH
     path = _tmdb_cache_file()
@@ -1408,75 +1484,132 @@ def _get_tmdb_cache_shared() -> dict[str, Any]:
     return data
 
 
+def tmdb_cache_state() -> tuple[str, str | None]:
+    """Estado de la última lectura de disco (diagnóstico, sin E/S)."""
+    with _TMDB_CACHE_LOCK:
+        return _TMDB_CACHE_STATE, _TMDB_CACHE_DETAIL
+
+
 def _clear_tmdb_memory_cache() -> None:
     """Forget the in-memory TMDB data (test hook).
 
     The next query reloads from disk. Never touches the cache file.
     """
     global _TMDB_MEMORY_CACHE, _TMDB_MEMORY_STAT, _TMDB_MEMORY_PATH
+    global _TMDB_CACHE_STATE, _TMDB_CACHE_DETAIL
     with _TMDB_CACHE_LOCK:
         _TMDB_MEMORY_CACHE = None
         _TMDB_MEMORY_STAT = None
         _TMDB_MEMORY_PATH = None
+        _TMDB_CACHE_STATE = "unknown"
+        _TMDB_CACHE_DETAIL = None
+
+
+def _fsync_parent_dir(path: Path) -> None:
+    """Best-effort fsync del directorio tras ``os.replace``.
+
+    En Windows (o filesystems sin soporte) se omite silenciosamente:
+    la escritura sigue siendo atómica, solo con menor garantía de
+    durabilidad ante caída del SO.
+    """
+    from core.filelock import fsync_parent_dir
+
+    fsync_parent_dir(path)
 
 
 def get_tmdb_record(item_id: str) -> dict[str, Any] | None:
     """Return the cached TMDB record for a library item, if any.
 
     Reuses the in-memory cache; at most a cheap ``stat`` per call, no
-    file reads or JSON parses while the file is unchanged.
+    file reads or JSON parses while the file is unchanged. La lectura se
+    realiza bajo ambos bloqueos para no observar un reemplazo a medias
+    desde otro proceso (``os.replace`` es atómico, pero la firma + memoria
+    deben actualizarse de forma coherente).
     """
-    with _TMDB_CACHE_LOCK:
+    with _tmdb_locked():
         record = _get_tmdb_cache_shared().get(item_id)
     return dict(record) if isinstance(record, dict) else None
 
 
-def save_tmdb_record(item_id: str, record: dict[str, Any]) -> None:
+def save_tmdb_record(item_id: str, record: dict[str, Any]) -> bool:
     """Persist a TMDB record for a library item (atomic write).
 
-    Copy-on-write: the shared memory is only replaced after the file has
-    been written successfully, so a failed write never corrupts or diverges
-    the in-memory data and queries keep seeing the previous content.
+    Lectura-modificación-escritura completa bajo ambos bloqueos, con
+    relectura del archivo bajo el lock antes de modificar: dos procesos
+    que parten de snapshots distintos no pierden actualizaciones.
+    Copy-on-write: la memoria compartida solo se reemplaza tras confirmar
+    el archivo en disco. Retorna True si persistió, False si se rechazó
+    (entrada inválida, caché corrupta/ilegible preservada, o fallo de
+    E/S) sin lanzar y sin alterar el original.
     """
     if not item_id or not isinstance(record, dict):
-        return
+        return False
     payload = dict(record)
     payload["updated_at"] = now_iso()
-    with _TMDB_CACHE_LOCK:
+    with _tmdb_locked():
         path = _tmdb_cache_file()
         try:
             path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         except OSError:
             pass
         cache = _get_tmdb_cache_shared()
+        if _TMDB_CACHE_STATE in ("corrupt", "unreadable"):
+            _logger.warning(
+                "caché TMDB no legible (%s); guardado omitido, original preservado",
+                _TMDB_CACHE_STATE,
+            )
+            return False
         updated = dict(cache)
         updated[item_id] = payload
         try:
             text = json.dumps(updated, indent=2, ensure_ascii=False) + "\n"
         except (TypeError, ValueError):
-            return
+            return False
         try:
             descriptor, temporary = tempfile.mkstemp(
                 prefix=f".{path.name}.",
                 suffix=".tmp",
                 dir=str(path.parent),
             )
+        except OSError:
+            _logger.warning("caché TMDB: no se pudo crear el archivo temporal")
+            return False
+        try:
             try:
-                with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                with fdopen_owning(descriptor, "w", encoding="utf-8") as handle:
                     handle.write(text)
-                os.replace(temporary, path)
-            finally:
+                    handle.flush()
+                    os.fsync(handle.fileno())
+            except OSError:
+                _logger.warning("caché TMDB: fallo al escribir el archivo temporal")
+                return False
+            if os.name != "nt":
                 try:
-                    if os.path.exists(temporary):
-                        os.unlink(temporary)
+                    os.chmod(temporary, 0o600)
                 except OSError:
                     pass
-        except OSError:
-            return
+            try:
+                os.replace(temporary, path)
+            except OSError:
+                _logger.warning("caché TMDB: fallo al reemplazar el archivo")
+                return False
+            _fsync_parent_dir(path.parent)
+            if os.name != "nt":
+                try:
+                    path.chmod(0o600)
+                except OSError:
+                    pass
+        finally:
+            try:
+                if os.path.exists(temporary):
+                    os.unlink(temporary)
+            except OSError:
+                pass
         global _TMDB_MEMORY_CACHE, _TMDB_MEMORY_STAT, _TMDB_MEMORY_PATH
         _TMDB_MEMORY_CACHE = updated
         _TMDB_MEMORY_STAT = _tmdb_cache_signature(path)
         _TMDB_MEMORY_PATH = str(path)
+        return True
 
 
 def apply_tmdb_record(item: dict[str, Any], record: dict[str, Any]) -> bool:
@@ -1576,7 +1709,7 @@ class MediaManager:
             dir=str(self.path.parent),
         )
         try:
-            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            with fdopen_owning(descriptor, "w", encoding="utf-8") as handle:
                 handle.write(payload)
                 handle.flush()
                 os.fsync(handle.fileno())

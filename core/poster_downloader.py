@@ -331,16 +331,19 @@ class PosterDownloader(QObject):
             }
             # H4/H6: persistencia condicional atómica frente a invalidación.
             # Si la clave se invalidó mientras se procesaba este elemento,
-            # se descarta sin persistir ni aplicar nada.
-            applied: dict[str, bool] = {}
+            # se descarta sin persistir ni aplicar nada. Si la escritura
+            # de caché falla, se informa en errores sin fingir éxito.
+            meta_saved: dict[str, bool] = {"ok": True}
             def _persist_meta() -> None:
                 if item_id:
-                    save_tmdb_record(item_id, record)
+                    if not save_tmdb_record(item_id, record):
+                        meta_saved["ok"] = False
                 apply_tmdb_record(item, record)
-                applied["ok"] = True
             if not self._store.persist_if_fresh(generation, _persist_meta):
                 self._note_stopped()
                 return False
+            if not meta_saved["ok"]:
+                errors.append(f"{title}: no se pudo guardar la caché TMDB")
             title = item.get("title", title)
 
         # Posters already on disk are kept (metadata above is now correct).
@@ -464,18 +467,21 @@ class PosterDownloader(QObject):
                 "genres": details.get("genres"),
                 "poster_url": details.get("poster_url"),
             }
-            applied: dict[str, bool] = {}
+            meta_saved: dict[str, bool] = {"ok": True}
             def _persist_meta() -> None:
-                save_tmdb_record(cache_key, record)
+                if not save_tmdb_record(cache_key, record):
+                    meta_saved["ok"] = False
                 for ep in episodes:
                     if ep.get("id"):
-                        save_tmdb_record(ep["id"], record)
+                        if not save_tmdb_record(ep["id"], record):
+                            meta_saved["ok"] = False
                     apply_tmdb_record(ep, record)
                     ep["show"] = ep.get("title", ep.get("show"))
-                applied["ok"] = True
             if not self._store.persist_if_fresh(generation, _persist_meta):
                 self._note_stopped()
                 return False
+            if not meta_saved["ok"]:
+                errors.append(f"{display}: no se pudo guardar la caché TMDB")
             display = str(record.get("title") or display)
 
         # Shared poster already on disk: reuse it, metadata now corrected.
@@ -676,9 +682,6 @@ class PosterDownloader(QObject):
         resultado se descarta y se informa ``stale`` (nunca error de red).
         """
         from core.media_manager import (
-            apply_tmdb_record,
-            get_tmdb_record,
-            save_tmdb_record,
             show_cache_key,
             show_poster_path,
             show_search_title,
@@ -726,12 +729,15 @@ class PosterDownloader(QObject):
                 "genres": details.get("genres"),
                 "poster_url": details.get("poster_url"),
             }
-            saved: dict[str, bool] = {}
+            saved: dict[str, bool] = {"ok": True}
             def _persist_meta() -> None:
-                save_tmdb_record(cache_key, record)
-                saved["ok"] = True
+                if not save_tmdb_record(cache_key, record):
+                    saved["ok"] = False
             if not store.persist_if_fresh(generation, _persist_meta):
                 return _abort_result("stale")
+            if not saved.get("ok"):
+                return {"error": f"{show_title}: no se pudo guardar la caché TMDB",
+                        "downloaded": False}
 
         poster_url = (record or {}).get("poster_url")
         if not poster_url:
@@ -834,13 +840,17 @@ class PosterDownloader(QObject):
                 "genres": details.get("genres"),
                 "poster_url": details.get("poster_url"),
             }
-            saved: dict[str, bool] = {}
+            saved: dict[str, bool] = {"ok": True}
             def _persist_meta() -> None:
-                save_tmdb_record(item.get("id", ""), record)
+                if item.get("id"):
+                    if not save_tmdb_record(item["id"], record):
+                        saved["ok"] = False
                 apply_tmdb_record(item, record)
-                saved["ok"] = True
             if not store.persist_if_fresh(generation, _persist_meta):
                 return _abort_result("stale")
+            if not saved.get("ok"):
+                return {"error": f"{title}: no se pudo guardar la caché TMDB",
+                        "downloaded": False}
             title = item.get("title", title)
 
         poster_url = (record or {}).get("poster_url")

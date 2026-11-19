@@ -14,7 +14,7 @@ from __future__ import annotations
 import contextlib
 import os
 from pathlib import Path
-from typing import Iterator
+from typing import Any, Iterator
 
 try:  # POSIX
     import fcntl  # type: ignore[import-not-found]
@@ -76,3 +76,46 @@ def file_lock(lock_path: Path | str) -> Iterator[int]:
             _unlock_fd(descriptor)
         finally:
             os.close(descriptor)
+
+
+def fsync_parent_dir(path: Path | str) -> None:
+    """fsync best-effort del directorio tras ``os.replace``.
+
+    En Windows (o filesystems sin soporte) se omite silenciosamente:
+    la escritura sigue siendo atómica, solo con menor garantía de
+    durabilidad ante caída del SO. Nunca lanza.
+    """
+    try:
+        fd = os.open(str(path), os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        try:
+            os.fsync(fd)
+        except OSError:
+            pass
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
+@contextlib.contextmanager
+def fdopen_owning(fd: int, *args: Any, **kwargs: Any) -> Iterator[Any]:
+    """``os.fdopen`` que no fuga el descriptor si falla.
+
+    Si ``os.fdopen`` lanza, el descriptor sigue siendo nuestro y debe
+    cerrarse; sin este guardado quedaría abierto. El error original se
+    propaga sin cambios.
+    """
+    try:
+        handle = os.fdopen(fd, *args, **kwargs)
+    except Exception:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        raise
+    with handle:
+        yield handle
