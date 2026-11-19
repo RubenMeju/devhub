@@ -300,12 +300,19 @@ class VaultManager:
     def _read_envelope(self) -> tuple[bytes, int, bytes]:
         try:
             text = self.vault_path.read_text(encoding="utf-8")
-        except OSError as exc:
+        except (OSError, UnicodeDecodeError) as exc:
+            # UnicodeDecodeError (subclase de ValueError, no de OSError):
+            # un vault.enc con bytes no UTF-8 debe tratarse como bóveda
+            # dañada con feedback visual, nunca como excepción silenciosa
+            # en el slot de desbloqueo. Captura precisa: no oculta otros
+            # errores de programación.
             raise VaultCorruptedError(f"No se pudo leer la bóveda: {exc}") from exc
 
         try:
             envelope = json.loads(text)
-        except json.JSONDecodeError as exc:
+        except (json.JSONDecodeError, RecursionError) as exc:
+            # RecursionError: JSON patológicamente anidado. Se trata
+            # como sobre inválido con la misma semántica fail-closed.
             raise VaultCorruptedError("El archivo de la bóveda no es válido.") from exc
 
         if not isinstance(envelope, dict):
