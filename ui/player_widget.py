@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ui.player_overlay import HIDE_DELAY_MS
+from ui.player_overlay import HIDE_DELAY_MS, POLL_INTERVAL_MS, TRACKED_PROP
 from ui.theme import ACCENT, ACCENT_HOVER, BG, BORDER, SURFACE, TEXT, TEXT_MUTED
 
 try:  # Import opcional: las distribuciones oficiales no incluyen Multimedia.
@@ -130,6 +130,18 @@ class PlayerWidget(QWidget):
         self._hide_timer.setSingleShot(True)
         self._hide_timer.setInterval(HIDE_DELAY_MS)
         self._hide_timer.timeout.connect(self._on_hide_timeout)
+        # Sondeo de respaldo (B): periódico, solo muestra.
+        # Activo exclusivamente en fullscreen; nunca oculta controles.
+        self._poll_timer = QTimer(self)
+        self._poll_timer.setInterval(POLL_INTERVAL_MS)
+        self._poll_timer.timeout.connect(self._on_fs_poll)
+        self._fs_last_cursor_pos = None
+        # Sin filtros colgando: al morir el widget se retiran filtros,
+        # se paran timers y se destruyen las ventanas fs/OSD.
+        try:
+            self.destroyed.connect(self._cleanup_fs)
+        except Exception:
+            pass
 
         self._build_ui()
         if HAS_MULTIMEDIA:
@@ -438,18 +450,11 @@ class PlayerWidget(QWidget):
             self.stop_and_save()
         except Exception:
             pass
-        # Nunca dejar la ventana fullscreen huérfana al cerrar DevHub.
+        # Nunca dejar ventanas huérfanas ni filtros colgando al cerrar.
         try:
-            if self._hide_timer is not None:
-                self._hide_timer.stop()
+            self._cleanup_fs()
         except Exception:
             pass
-        try:
-            if self._fs_window is not None:
-                self._fs_window.hide()
-        except Exception:
-            pass
-        self._is_fullscreen = False
         try:
             if self._player is not None:
                 self._player.setSource(QUrl())
@@ -544,11 +549,23 @@ class PlayerWidget(QWidget):
                     self._hide_timer.stop()
                 except Exception:
                     pass
+            if self._poll_timer is not None:
+                try:
+                    self._poll_timer.stop()
+                except Exception:
+                    pass
+            self._fs_last_cursor_pos = None
             # Restaurar el sumidero original ANTES de ocultar: el backend
             # sigue reproduciendo sin pausa ni pérdida de posición.
             if self._player is not None and self._video is not None:
                 try:
                     self._player.setVideoOutput(self._video)
+                except Exception:
+                    pass
+            # La OSD es top-level: no se oculta con la ventana, hacerlo aquí.
+            if self._fs_overlay is not None:
+                try:
+                    self._fs_overlay.setVisible(False)
                 except Exception:
                     pass
             if self._fs_window is not None:
@@ -579,14 +596,17 @@ class PlayerWidget(QWidget):
         if not HAS_MULTIMEDIA or self._player is None:
             return False
         try:
-            from ui.player_overlay import FullscreenWindow
+            from ui.player_overlay import ControlOverlay, FullscreenWindow
         except Exception:
             return False
         try:
             fs_window = FullscreenWindow()
+            # OSD top-level (no hija): la ventana nativa del vídeo tapa
+            # a cualquier hermana en el servidor X.
+            overlay = ControlOverlay(None, top_level=True)
+            fs_window.overlay = overlay
         except Exception:
             return False
-        overlay = fs_window.overlay
         try:
             overlay.play_toggled.connect(self.toggle_play)
             overlay.seek_requested.connect(self._on_fs_seek)
@@ -597,28 +617,144 @@ class PlayerWidget(QWidget):
             fs_window.exit_requested.connect(self.exit_fullscreen)
             fs_window.key_value.connect(self._on_fs_key_value)
             fs_window.key_action.connect(self._on_fs_key_action)
-            # El QVideoWidget nativo puede no propagar mouseMove a la
-            # ventana: filtrar movimientos en ventana, vídeo y overlay
-            # (incluidos sus hijos) para no perder la aparición.
-            for watched in [fs_window, fs_window.video_widget, overlay]:
-                try:
-                    if watched is not None:
-                        watched.setMouseTracking(True)
-                        watched.installEventFilter(self)
-                except Exception:
-                    pass
+            # El QVideoWidget de Qt6 renderiza en un hijo interno
+            # (contenedor de QVideoWindow, detalle de implementación de
+            # Qt) que recibe el cursor en lugar del propio QVideoWidget.
+            # Sin tracking en ESE hijo no se genera ningún MouseMove.
+            # Se rastrea ventana + vídeo (+ sus descendientes) + overlay.
             try:
-                for child in overlay.findChildren(QWidget):
-                    child.setMouseTracking(True)
-                    child.installEventFilter(self)
+                fs_window.destroyed.connect(self._on_fs_window_destroyed)
             except Exception:
                 pass
+            for watched in [fs_window, fs_window.video_widget, overlay]:
+                self._install_fs_tracking(watched)
+            try:
+                for child in overlay.findChildren(QWidget):
+                    self._install_fs_tracking(child)
+            except Exception:
+                pass
+            self._track_fs_video_children()
         except Exception:
             pass
         self._fs_window = fs_window
         self._fs_overlay = overlay
         self._fs_connected = True
         return True
+
+    def _install_fs_tracking(self, obj) -> None:
+        """Activa tracking e instala el filtro UNA sola vez por widget.
+
+        Sin lista de referencias: la marca viaja en el propio widget
+        (propiedad dinámica) y Qt retira filtros de objetos destruidos.
+        """
+        if obj is None:
+            return
+        try:
+            if bool(obj.property(TRACKED_PROP)):
+                return
+            obj.setMouseTracking(True)
+            obj.installEventFilter(self)
+            obj.setProperty(TRACKED_PROP, True)
+        except Exception:
+            pass
+
+    def _track_fs_video_children(self) -> None:
+        """Rastrea los descendientes del vídeo (hijo interno de Qt6).
+
+        El hijo interno puede crearse tarde (tras show/play), por eso se
+        re-escanea al entrar en fullscreen, al empezar a reproducir y ante
+        cada ChildAdded. Idempotente gracias a la marca TRACKED_PROP.
+        """
+        if self._fs_window is None:
+            return
+        try:
+            video = self._fs_window.video_widget
+        except Exception:
+            return
+        self._install_fs_tracking(video)
+        try:
+            for child in video.findChildren(QWidget):
+                self._install_fs_tracking(child)
+        except Exception:
+            pass
+
+    def _cleanup_fs(self) -> None:
+        """Limpieza total del modo fullscreen (sin filtros ni ventanas colgadas).
+
+        - Retira este eventFilter de la ventana, el vídeo, sus hijos y la OSD.
+        - Para los timers de ocultación y sondeo.
+        - Oculta y destruye la ventana fullscreen y la OSD top-level.
+        Se llama desde shutdown(), desde destroyed() y si la ventana muere
+        sola: un filtro hacia un PlayerWidget destruido = segfault.
+        """
+        try:
+            if self._hide_timer is not None:
+                self._hide_timer.stop()
+        except Exception:
+            pass
+        try:
+            if self._poll_timer is not None:
+                self._poll_timer.stop()
+        except Exception:
+            pass
+        watched: list = []
+        try:
+            if self._fs_window is not None:
+                watched.append(self._fs_window)
+                try:
+                    watched.extend(self._fs_window.findChildren(QWidget))
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        try:
+            if self._fs_overlay is not None:
+                watched.append(self._fs_overlay)
+                try:
+                    watched.extend(self._fs_overlay.findChildren(QWidget))
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        for obj in watched:
+            try:
+                obj.removeEventFilter(self)
+            except Exception:
+                pass
+        # Devolver el sumidero al vídeo embebido ANTES de destruir la
+        # ventana fs: nunca destruir un VideoOutput en uso por el player.
+        try:
+            if (
+                self._is_fullscreen
+                and self._player is not None
+                and self._video is not None
+            ):
+                self._player.setVideoOutput(self._video)
+        except Exception:
+            pass
+        try:
+            if self._fs_overlay is not None:
+                self._fs_overlay.hide()
+                self._fs_overlay.deleteLater()
+        except Exception:
+            pass
+        try:
+            if self._fs_window is not None:
+                self._fs_window.hide()
+                self._fs_window.deleteLater()
+        except Exception:
+            pass
+        self._fs_last_cursor_pos = None
+        self._fs_window = None
+        self._fs_overlay = None
+        self._is_fullscreen = False
+
+    def _on_fs_window_destroyed(self, _obj=None) -> None:
+        """La ventana murió fuera de exit_fullscreen: limpiar todo."""
+        try:
+            self._cleanup_fs()
+        except Exception:
+            pass
 
     def _enter_fullscreen(self) -> None:
         if self._video is None or self._player is None:
@@ -640,18 +776,34 @@ class PlayerWidget(QWidget):
         self.status_label.setText("Pantalla completa (Esc para salir)")
         try:
             self._fs_window.showFullScreen()
-            self._fs_window.overlay.raise_()
         except Exception:
             pass
         self._show_fs_controls()
+        # El hijo interno puede aparecer con show/play: re-escanear y
+        # arrancar el sondeo de respaldo con la posición actual.
+        self._track_fs_video_children()
+        try:
+            from PySide6.QtGui import QCursor
+
+            self._fs_last_cursor_pos = QCursor.pos()
+        except Exception:
+            self._fs_last_cursor_pos = None
+        try:
+            if not self._poll_timer.isActive():
+                self._poll_timer.start()
+        except Exception:
+            pass
 
     def _show_fs_controls(self) -> None:
         if self._fs_overlay is None or self._fs_window is None:
             return
         try:
+            self._fs_window.place_overlay(self._fs_overlay)
+        except Exception:
+            pass
+        try:
             if not self._fs_overlay.isVisible():
                 self._fs_overlay.setVisible(True)
-            self._fs_overlay.raise_()
         except Exception:
             pass
         try:
@@ -698,10 +850,66 @@ class PlayerWidget(QWidget):
             pass
         self._hide_fs_controls()
 
+    def _on_fs_poll(self) -> None:
+        """Sondeo de respaldo (B): si el cursor cambió, mostrar controles.
+
+        Inmune a la entrega de eventos (hijo interno nativo de Qt6):
+        compara la posición global con la última conocida. Con el cursor
+        quieto no hace NADA: nunca oculta ni reinicia la ocultación.
+        """
+        if not self._is_fullscreen or self._fs_window is None:
+            return
+        try:
+            from PySide6.QtGui import QCursor
+
+            pos = QCursor.pos()
+        except Exception:
+            return
+        if self._fs_last_cursor_pos is None:
+            self._fs_last_cursor_pos = pos
+            return
+        try:
+            moved = pos != self._fs_last_cursor_pos
+        except Exception:
+            return
+        if moved:
+            self._fs_last_cursor_pos = pos
+            self._on_fs_activity()
+
     def eventFilter(self, watched, event) -> bool:  # noqa: N802 (firma Qt)
         try:
             from PySide6.QtCore import QEvent
 
+            if event is not None and event.type() == QEvent.Type.ChildAdded:
+                # Hijo tardío (p. ej. el contenedor interno de Qt6 al
+                # empezar a reproducir): rastrearlo al instante.
+                try:
+                    if (
+                        self._fs_window is not None
+                        and watched
+                        in (
+                            self._fs_window,
+                            self._fs_window.video_widget,
+                            self._fs_overlay,
+                        )
+                    ):
+                        self._install_fs_tracking(event.child())
+                except Exception:
+                    pass
+            if (
+                event is not None
+                and self._fs_window is not None
+                and watched is self._fs_window
+                and event.type()
+                in (QEvent.Type.Resize, QEvent.Type.Move, QEvent.Type.Show)
+                and self._fs_overlay is not None
+                and self._fs_overlay.isVisible()
+            ):
+                # La OSD es top-level: sigue la geometría de la ventana.
+                try:
+                    self._fs_window.place_overlay(self._fs_overlay)
+                except Exception:
+                    pass
             if (
                 self._is_fullscreen
                 and self._fs_window is not None
@@ -928,6 +1136,10 @@ class PlayerWidget(QWidget):
         if playing:
             # Nueva reproducción en marcha: volver a aceptar guardados.
             self._stopping = False
+            # El hijo interno de Qt6 puede crearse al empezar a
+            # reproducir: re-escanear si estamos en fullscreen.
+            if self._is_fullscreen:
+                self._track_fs_video_children()
         self.btn_play.setText("⏸" if playing else "▶")
         if self._fs_overlay is not None:
             try:

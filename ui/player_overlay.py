@@ -39,6 +39,27 @@ except ImportError:  # pragma: no cover - depende del entorno
 # Inactividad antes de auto-ocultar controles + cursor (ms).
 HIDE_DELAY_MS = 3000
 
+# Intervalo del sondeo de respaldo de la posición del cursor (ms).
+# Solo activo en fullscreen; solo MUESTRA controles, nunca los oculta.
+POLL_INTERVAL_MS = 200
+
+# Propiedad dinámica que marca widgets ya rastreados (tracking + filtro).
+# Evita instalaciones duplicadas sin mantener listas con referencias.
+TRACKED_PROP = "devhubFsTracked"
+
+# Flags de la ventana OSD top-level: herramienta sin marco que nunca
+# roba el foco (el teclado sigue en FullscreenWindow) y que el gestor
+# de ventanas NO gestiona (override-redirect): así queda por encima
+# también de la ventana fullscreen (Mutter/Muffin la eleva por encima
+# de las _NET_WM_STATE_ABOVE normales). Visibilidad 100% manual.
+OSD_WINDOW_FLAGS = (
+    Qt.WindowType.Tool
+    | Qt.WindowType.FramelessWindowHint
+    | Qt.WindowType.WindowStaysOnTopHint
+    | Qt.WindowType.WindowDoesNotAcceptFocus
+    | Qt.WindowType.X11BypassWindowManagerHint
+)
+
 
 def _mk_button(text: str, tooltip: str = "") -> QPushButton:
     btn = QPushButton(text)
@@ -63,8 +84,14 @@ class ControlOverlay(QWidget):
     mute_toggled = Signal()
     exit_requested = Signal()
 
-    def __init__(self, parent: QWidget | None = None):
-        super().__init__(parent)
+    def __init__(self, parent: QWidget | None = None, top_level: bool = False):
+        if top_level:
+            super().__init__(None, OSD_WINDOW_FLAGS)
+            # No activar al mostrar: el foco de teclado se queda en
+            # FullscreenWindow (Esc/Espacio/flechas/M intactos).
+            self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        else:
+            super().__init__(parent)
         self._interacting = False
         self._build_ui()
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -238,8 +265,10 @@ class FullscreenWindow(QWidget):
             placeholder.setStyleSheet("color: #5b6b82; font-size: 18px;")
             self.video_widget = placeholder
 
-        self.overlay = ControlOverlay(self)
-        self.overlay.setMouseTracking(True)
+        # El overlay es una ventana OSD TOP-LEVEL (la crea PlayerWidget):
+        # como hijo, la ventana nativa del vídeo siempre lo tapa en el
+        # servidor X por mucho raise_() que se haga (comprobado en real).
+        self.overlay: ControlOverlay | None = None
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -247,27 +276,42 @@ class FullscreenWindow(QWidget):
         assert self.video_widget is not None
         layout.addWidget(self.video_widget, 1)
 
-        self._layout_overlay()
-        self.overlay.raise_()
-
-    # -- geometría adaptativa ------------------------------------------
-    def _layout_overlay(self) -> None:
-        w = max(320, self.width())
-        h = self.OVERLAY_HEIGHT
-        m = self.OVERLAY_MARGIN
-        bar_w = max(280, w - 2 * m)
-        x = (w - bar_w) // 2
-        y = max(0, self.height() - h - m)
-        self.overlay.setGeometry(x, y, bar_w, h)
+    # -- geometría adaptativa (la aplica PlayerWidget a la OSD) --------
+    def place_overlay(self, overlay: ControlOverlay) -> None:
+        """Posiciona la OSD top-level sobre la zona inferior del vídeo."""
+        try:
+            geo = self.geometry()
+            w = max(320, geo.width())
+            bar_w = max(280, w - 2 * self.OVERLAY_MARGIN)
+            x = geo.x() + (w - bar_w) // 2
+            y = geo.y() + max(0, geo.height() - self.OVERLAY_HEIGHT - self.OVERLAY_MARGIN)
+            overlay.setGeometry(x, y, bar_w, self.OVERLAY_HEIGHT)
+        except Exception:
+            pass
 
     def resizeEvent(self, event) -> None:  # noqa: N802 (firma Qt)
         super().resizeEvent(event)
-        self._layout_overlay()
+        try:
+            if self.overlay is not None and self.overlay.isVisible():
+                self.place_overlay(self.overlay)
+        except Exception:
+            pass
 
     def showEvent(self, event) -> None:  # noqa: N802 (firma Qt)
         super().showEvent(event)
-        self._layout_overlay()
-        self.overlay.raise_()
+        try:
+            if self.overlay is not None and self.overlay.isVisible():
+                self.place_overlay(self.overlay)
+        except Exception:
+            pass
+
+    def moveEvent(self, event) -> None:  # noqa: N802 (firma Qt)
+        super().moveEvent(event)
+        try:
+            if self.overlay is not None and self.overlay.isVisible():
+                self.place_overlay(self.overlay)
+        except Exception:
+            pass
 
     # -- ratón ----------------------------------------------------------
     def mouseMoveEvent(self, event) -> None:  # noqa: N802 (firma Qt)
@@ -283,6 +327,15 @@ class FullscreenWindow(QWidget):
             self.exit_requested.emit()
         except Exception:
             pass
+
+    def closeEvent(self, event) -> None:  # noqa: N802 (firma Qt)
+        # Cierre por el gestor de ventanas (p. ej. Alt+F4): salir por la
+        # vía oficial para que PlayerWidget detenga timers y restaure vídeo.
+        try:
+            self.exit_requested.emit()
+        except Exception:
+            pass
+        super().closeEvent(event)
 
     # -- teclado ----------------------------------------------------------
     def keyPressEvent(self, event) -> None:  # noqa: N802 (firma Qt)
