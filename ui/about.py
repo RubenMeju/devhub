@@ -89,14 +89,28 @@ def build_about_text() -> str:
     )
 
 
-def show_about(parent: Any = None) -> None:
-    """Muestra el Acerca de (QMessageBox modal, sin side-effects)."""
+def show_about(parent: Any = None, on_check_updates: Any = None) -> None:
+    """Muestra el Acerca de (QMessageBox modal, sin side-effects).
+
+    Si se pasa ``on_check_updates``, añade un botón «Buscar
+    actualizaciones» que lo invoca al pulsarlo.
+    """
     from PySide6.QtWidgets import QMessageBox
 
     from core.version import __version__
 
-    QMessageBox.about(
-        parent,
-        f"Acerca de DevHub {__version__}",
-        build_about_text(),
-    )
+    box = QMessageBox(parent)
+    box.setWindowTitle(f"Acerca de DevHub {__version__}")
+    box.setText(build_about_text())
+    check_btn = None
+    if on_check_updates is not None:
+        check_btn = box.addButton(
+            "Buscar actualizaciones", QMessageBox.ButtonRole.ActionRole
+        )
+    box.addButton(QMessageBox.StandardButton.Close)
+    box.exec()
+    if check_btn is not None and box.clickedButton() is check_btn:
+        try:
+            on_check_updates()
+        except Exception:
+            pass

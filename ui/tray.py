@@ -69,6 +69,10 @@ class DevHubTray:
         about_action.triggered.connect(self.show_about)
         menu.addAction(about_action)
 
+        check_action = QAction("Buscar actualizaciones…", menu)
+        check_action.triggered.connect(self.check_updates)
+        menu.addAction(check_action)
+
         menu.addSeparator()
 
         quit_action = QAction("Salir completamente", menu)
@@ -126,7 +130,13 @@ class DevHubTray:
         except Exception:
             return
         try:
-            show_about(self.window)
+            show_about(self.window, on_check_updates=self.check_updates)
+        except Exception:
+            pass
+
+    def check_updates(self) -> None:
+        try:
+            self.window.check_updates_manual()
         except Exception:
             pass
 
