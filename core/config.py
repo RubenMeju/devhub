@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
 import os
 import stat
 import threading
@@ -57,6 +58,9 @@ __all__ = [
     "canonical_key",
     "ensure_directories",
     "load_config",
+    "load_config_ex",
+    "ConfigLoadResult",
+    "ConfigLoadStatus",
     "purge_legacy_key_from_memory",
     "sanitize_vault_backup_settings",
     "save_config",
@@ -113,6 +117,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "series_folder": "",
         "scan_on_startup": True,
         "history_limit": 200,
+        # Legado: las bóvedas antiguas guardaban la key aquí en claro.
+        # Siempre se purga al leer/escribir (L1); solo existe para que la
+        # migración la detecte y la traslade a la bóveda. No documentar
+        # como ubicación válida: la fuente única es app_data.tmdb.
         "tmdb_api_key": "",
         "download_posters": True,
     },
@@ -172,23 +180,110 @@ def ensure_directories() -> None:
         _platform.ensure_private_dir(directory)
 
 
-def load_config() -> dict[str, Any]:
+ConfigLoadStatus = Literal[
+    "MISSING", "OK", "UNKNOWN_VERSION",
+]
+
+_logger = logging.getLogger(__name__)
+
+#: Claves que indican versionado de esquema. DEFAULT_CONFIG no versiona;
+#: cualquier presencia se trata como versión desconocida (se preserva).
+_VERSION_KEYS = ("version", "config_version", "schema_version")
+
+
+@dataclass(frozen=True)
+class ConfigLoadResult:
+    """Resultado estructurado de lectura de configuración (P3).
+
+    * MISSING: archivo inexistente, ``config`` son los defaults.
+    * OK: JSON válido (incluye campos ausentes fusionados y tipos
+      conservados por compatibilidad).
+    * UNKNOWN_VERSION: JSON válido con clave de versión desconocida;
+      ``config`` fusiona y preserva las claves extra sin migrar.
+
+    Los errores (JSON corrupto, codificación inválida, E/S) no se
+    representan con estado: lanzan ``ConfigMalformedError`` o
+    ``ConfigReadError`` para no confundir corrupción con inexistencia.
+    Esta función nunca escribe, renombra ni mueve el original.
+    """
+
+    config: dict[str, Any]
+    status: ConfigLoadStatus
+    message: str | None = None
+
+
+def load_config_ex(path: Path | str | None = None) -> ConfigLoadResult:
+    """Lee ``config.json`` distinguiendo inexistente/válido problemático.
+
+    Lanza ``ConfigMalformedError`` ante JSON corrupto/vacío/raíz no-objeto
+    o codificación no UTF-8, y ``ConfigReadError`` ante errores de E/S o
+    permisos. Nunca modifica el archivo original.
+    """
+    cfg_path = Path(path) if path is not None else CONFIG_FILE
+    try:
+        raw_bytes = Path(cfg_path).read_bytes()
+    except FileNotFoundError:
+        return ConfigLoadResult(
+            config=copy.deepcopy(DEFAULT_CONFIG),
+            status="MISSING",
+            message="Archivo de configuración inexistente; se usan valores por defecto.",
+        )
+    except OSError as exc:
+        raise ConfigReadError(
+            "No se pudo leer la configuración."
+        ) from exc
+    try:
+        text = raw_bytes.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ConfigMalformedError(
+            "La configuración no tiene una codificación válida (se esperaba UTF-8)."
+        ) from exc
+    if not text.strip():
+        raise ConfigMalformedError(
+            "La configuración está vacía o no contiene datos."
+        )
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ConfigMalformedError(
+            "La configuración no es un JSON válido."
+        ) from exc
+    if not isinstance(data, dict):
+        raise ConfigMalformedError(
+            "La configuración raíz no es un objeto."
+        )
+    merged = _deep_merge(copy.deepcopy(DEFAULT_CONFIG), data)
+    for key in _VERSION_KEYS:
+        if key in data:
+            _logger.warning(
+                "configuración con clave de versión desconocida %r; "
+                "se conserva sin migrar",
+                key,
+            )
+            return ConfigLoadResult(
+                config=merged,
+                status="UNKNOWN_VERSION",
+                message=(
+                    f"Versión de configuración desconocida (clave {key!r}); "
+                    "se conserva sin migrar."
+                ),
+            )
+    return ConfigLoadResult(config=merged, status="OK", message=None)
+
+
+def load_config(path: Path | str | None = None) -> dict[str, Any]:
     """Load ``config.json`` merged over the built-in defaults.
+
+    Compatible: inexistente → defaults; válido → merge. A diferencia de
+    la versión anterior, el JSON corrupto/vacío/raíz no-objeto, la
+    codificación inválida y los errores de E/S/permisos lanzan
+    ``ConfigMalformedError`` / ``ConfigReadError`` en lugar de devolverse
+    como defaults silenciosos. Nunca escribe ni altera el original.
 
     Lectura optimista sin locks (tolerante al arranque). Nunca se usa
     dentro de ``_persist_gate`` con locks de escritura.
     """
-    config = copy.deepcopy(DEFAULT_CONFIG)
-    try:
-        raw = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return config
-    except (OSError, json.JSONDecodeError):
-        return config
-
-    if isinstance(raw, dict):
-        config = _deep_merge(config, raw)
-    return config
+    return load_config_ex(path).config
 
 
 # ----------------------------------------------------------------------

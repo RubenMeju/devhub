@@ -15,6 +15,7 @@ if str(PROJECT_ROOT) not in sys.path:
 from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
 from core.config import ensure_directories, load_config  # noqa: E402
+from core.config_lock import ConfigError  # noqa: E402
 from core.platform_utils import (  # noqa: E402
     is_windows,
     set_windows_app_id,
@@ -26,7 +27,6 @@ from ui.theme import apply_theme  # noqa: E402
 
 def main() -> int:
     ensure_directories()
-    config = load_config()
 
     app = QApplication(sys.argv)
     app.setApplicationName("devhub")
@@ -38,6 +38,18 @@ def main() -> int:
         app.setDesktopFileName("devhub")
     app.setQuitOnLastWindowClosed(False)
     apply_theme(app)
+
+    try:
+        config = load_config()
+    except ConfigError as exc:
+        QMessageBox.critical(
+            None,
+            "devhub — Configuración",
+            "No se pudo cargar la configuración:\n"
+            f"{exc}\n\n"
+            "El archivo original se conserva sin cambios.",
+        )
+        return 1
 
     minimized = "--minimized" in sys.argv
 
