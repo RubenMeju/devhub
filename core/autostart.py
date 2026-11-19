@@ -152,12 +152,13 @@ def _quote_executable(executable: str) -> str:
 
 
 def _desktop_entry(target: str) -> str:
+    quoted = _quote_executable(target)
     return (
         "[Desktop Entry]\n"
         "Type=Application\n"
         "Name=DevHub\n"
         "Comment=Developer Hub (inicio automatico)\n"
-        f"Exec={target} {MINIMIZED_FLAG}\n"
+        f"Exec={quoted} {MINIMIZED_FLAG}\n"
         "Icon=devhub\n"
         "Terminal=false\n"
         "Categories=Development;Utility;\n"

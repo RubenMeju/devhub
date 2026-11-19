@@ -48,6 +48,19 @@ class AutostartLinuxTests(unittest.TestCase):
         self.assertIn("method", status)
         self.assertIn("executable", status)
 
+    def test_enable_quotes_paths_with_spaces(self) -> None:
+        if pu.is_windows():
+            self.skipTest("Solo Linux")
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": tmp}):
+                target = Path(tmp) / "autostart" / "devhub.desktop"
+                exe = str(Path(tmp) / "Mi App" / "DevHub.AppImage")
+                self.assertTrue(autostart.set_enabled(True, executable=exe))
+                content = target.read_text(encoding="utf-8")
+                self.assertIn(f'Exec="{exe}" --minimized', content)
+                self.assertTrue(autostart.set_enabled(False, executable=exe))
+                self.assertFalse(target.exists())
+
 
 class FakeWinreg:
     """Simulación mínima de winreg sobre un dict (sin tocar HKCU real)."""
