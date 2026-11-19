@@ -921,12 +921,36 @@ class VaultTab(QWidget):
 
     def showEvent(self, event) -> None:  # noqa: N802 - Qt API
         super().showEvent(event)
-        # Al volver a la pestaña Bóveda se refresca el estado TMDB sin
-        # diálogos ni red. Seguro si la UI aún no construyó la tarjeta.
+        # Al volver a la pestaña Bóveda se sincroniza la vista con el
+        # estado real del gestor (sin diálogos ni red) y se refresca
+        # el estado TMDB. Corrige la vista obsoleta: un desbloqueo
+        # externo tras ``_startup`` dejaba ``stack==0`` con
+        # ``vault.is_unlocked==True``.
+        try:
+            self.sync_vault_view()
+        except Exception:
+            pass
         try:
             self.refresh_tmdb_status()
         except Exception:
             pass
+
+    def sync_vault_view(self) -> None:
+        """Sincroniza la vista con ``vault.is_unlocked`` sin dialogar.
+
+        Solo actúa ante desincronización real (evita parpadeos y
+        señales duplicadas; ``_emit_vault_state`` ya filtra
+        transiciones). Nunca abre diálogos ni toca red: es seguro
+        llamarlo desde ``showEvent`` o al cambiar de pestaña.
+        """
+        if not _receiver_alive(self):
+            return
+        if self.vault.is_unlocked:
+            if self.stack.currentIndex() != 1:
+                self._show_unlocked()
+        else:
+            if self.stack.currentIndex() != 0:
+                self._show_locked()
 
     # ------------------------------------------------------------------
     # Startup / lock state

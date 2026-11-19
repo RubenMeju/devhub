@@ -192,6 +192,14 @@ class MainWindow(QMainWindow):
     def _on_tab_changed(self, index: int) -> None:
         if index == self._tasks_tab_index:
             self.tasks_tab.mark_seen()
+        # Sincroniza Bóveda al seleccionarla: si el gestor ya está
+        # desbloqueado (p. ej. diálogo inicial) la vista no debe seguir
+        # mostrando «Desbloquear bóveda». Sin diálogos ni red.
+        try:
+            if index == self.tabs.indexOf(self.vault_tab):
+                self.vault_tab.sync_vault_view()
+        except Exception:
+            pass
 
     # ------------------------------------------------------------------
     # Bandeja / visibilidad
