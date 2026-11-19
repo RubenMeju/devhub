@@ -458,9 +458,22 @@ class H1OpenPreservesProgressTests(unittest.TestCase):
             self.assertEqual(saves[0]["progress_ms"], 2000)
             self.assertEqual(saves[0]["duration_ms"], 9999)
             self.assertTrue(_wait_for(lambda: widget._duration_ms > 0))
+            # La restauración es sincronizada: el seek se confirma con eco
+            # y solo entonces se reproduce y se guarda. Ningún save
+            # posterior a la restauración puede llevar un transitorio.
+            self.assertTrue(
+                _wait_for(lambda: not widget._seeking_resume, timeout_ms=25000),
+                "el seek de reanudación debe confirmarse",
+            )
             real_saves = [s for s in saves if s["duration_ms"] == widget._duration_ms]
             self.assertTrue(real_saves, "el backend debe imponer su duración real")
-            self.assertGreaterEqual(real_saves[-1]["progress_ms"], 0)
+            for payload in real_saves:
+                self.assertLessEqual(
+                    abs(payload["progress_ms"] - 2000), 1000,
+                    "el save post-restauración debe llevar el resume, nunca un transitorio",
+                )
+            self.assertLessEqual(abs(widget._position_ms - 2000), 1000)
+            self.assertTrue(widget._seek_issued, "el seek debe haberse enviado una vez")
             for payload in saves:
                 self.assertNotEqual(
                     (payload["progress_ms"], payload["duration_ms"]), (0, None),

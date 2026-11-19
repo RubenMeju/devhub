@@ -50,6 +50,13 @@ except ImportError:  # pragma: no cover - depende del entorno
 # Intervalo mínimo entre escrituras periódicas de progreso (ms de reloj).
 SAVE_INTERVAL_MS = 7000
 
+# Tolerancia para confirmar que el seek de reanudación surtió efecto:
+# un eco de posición dentro de este margen del objetivo cuenta como
+# confirmación. Suficiente para granularidad del backend, estricta para
+# no confundir un eco transitorio (0…) con la posición recuperada.
+RESUME_CONFIRM_TOLERANCE_MS = 500
+RESUME_CONFIRM_RATIO = 0.02
+
 
 def format_time_ms(value_ms: int | None) -> str:
     """Formatea milisegundos como ``m:ss`` o ``h:mm:ss`` (``—`` sin datos)."""
@@ -109,6 +116,21 @@ class PlayerWidget(QWidget):
         self._position_ms = 0
         self._ended = False
         self._pending_resume_ms: int | None = None
+        # Restauración de posición en curso (seek sincronizado):
+        # - ``_seeking_resume``: hay un resume pendiente de aplicar/confirmar.
+        #   Mientras está activo NO se reproduce (el ``play()`` se difiere
+        #   hasta confirmar el seek) y los ecos transitorios de posición
+        #   (0, primeros ms) se ignoran: ni machacan ``_position_ms`` ni
+        #   generan guardados. Así la reapertura nunca suena desde 00:00
+        #   ni persiste valores transitorios.
+        # - ``_resume_target_ms``: objetivo protegido que se muestra y guarda.
+        # - ``_seek_issued``: el ``setPosition()`` ya se envió una sola vez.
+        # - ``_media_loaded``: el backend informa de medio cargado
+        #   (``LoadedMedia``/``BufferedMedia``), condición para seekear.
+        self._seeking_resume = False
+        self._resume_target_ms: int | None = None
+        self._seek_issued = False
+        self._media_loaded = False
         # H1: duración válida conocida (del historial) para no destruirla
         # mientras el backend aún no informa de la duración real.
         self._known_duration_ms: int | None = None
@@ -337,6 +359,12 @@ class PlayerWidget(QWidget):
             pass
         self._ended = False
         self._stopping = False
+        # Toda restauración anterior queda cancelada: el nuevo item trae
+        # su propio resume (o ninguno).
+        self._seeking_resume = False
+        self._resume_target_ms = None
+        self._seek_issued = False
+        self._media_loaded = False
         self.btn_next.setVisible(False)
         self._next_item = dict(next_item) if next_item else None
         self._item = dict(item)
@@ -372,9 +400,38 @@ class PlayerWidget(QWidget):
         # inicial conserve el progreso previo en lugar de ponerlo a cero.
         if self._pending_resume_ms:
             self._position_ms = self._pending_resume_ms
+            # Restauración sincronizada: cargar sin reproducir desde cero.
+            # El ``play()`` se difiere hasta que el backend confirma el
+            # seek (ver ``_try_apply_resume``); mientras tanto los ecos
+            # transitorios se ignoran y nada se persiste.
+            self._resume_target_ms = self._pending_resume_ms
+            self._seeking_resume = True
+            self.time_current.setText(format_time_ms(self._position_ms))
+            self.status_label.setText(
+                f"Reanudando desde {format_time_ms(self._position_ms)}…"
+            )
         try:
-            self._player.setSource(QUrl.fromLocalFile(path))
-            self._player.play()
+            new_source = QUrl.fromLocalFile(path)
+            try:
+                same_source = self._player.source() == new_source
+            except Exception:
+                same_source = False
+            if same_source:
+                # Qt omite la recarga cuando la URL no cambia: sin este
+                # paso no habría durationChanged ni medio cargado y la
+                # restauración quedaría bloqueada (ni seek, ni play).
+                try:
+                    self._player.setSource(QUrl())
+                except Exception:
+                    pass
+            self._player.setSource(new_source)
+            if self._seeking_resume:
+                # El backend aún no es seekeable: intentarlo ya sería
+                # prematuro; ``durationChanged`` / medio cargado lo
+                # dispararán. No reproducir desde cero.
+                self._try_apply_resume()
+            else:
+                self._player.play()
         except Exception as exc:
             self.error_message.emit(f"No se pudo iniciar la reproducción: {exc}")
             return False
@@ -419,6 +476,98 @@ class PlayerWidget(QWidget):
         except Exception:
             pass
 
+    def _resume_tolerance_ms(self) -> int:
+        """Margen para dar por confirmado el seek de reanudación."""
+        try:
+            target = int(self._resume_target_ms or 0)
+        except (TypeError, ValueError):
+            return RESUME_CONFIRM_TOLERANCE_MS
+        return max(RESUME_CONFIRM_TOLERANCE_MS, int(target * RESUME_CONFIRM_RATIO))
+
+    def _try_apply_resume(self) -> bool:
+        """Envía el ``setPosition()`` pendiente una sola vez.
+
+        Solo cuando el backend es seekeable (duración válida conocida Y
+        medio cargado): ``durationChanged`` por sí solo no garantiza que
+        el seek surta efecto. Devuelve ``True`` si el seek se envió; la
+        confirmación llega por eco de posición (ver
+        :meth:`_on_position_changed`). Sin temporizadores ni reintentos:
+        un solo envío controlado por ``_seek_issued``.
+        """
+        if not self._seeking_resume or self._seek_issued:
+            return False
+        if self._pending_resume_ms is None or self._player is None:
+            return False
+        if self._duration_ms <= 0 or not self._media_loaded:
+            return False
+        try:
+            target = min(int(self._pending_resume_ms), int(self._duration_ms))
+        except (TypeError, ValueError):
+            self._abandon_resume(start_playback=False)
+            return False
+        if target <= 0:
+            self._abandon_resume(start_playback=False)
+            return False
+        try:
+            self._player.setPosition(target)
+        except Exception:
+            # El backend rechaza el seek: no destruir el progreso
+            # guardado; reproducir desde el inicio como medio nuevo.
+            self._abandon_resume(start_playback=True)
+            return False
+        self._seek_issued = True
+        return True
+
+    def _abandon_resume(self, *, start_playback: bool) -> None:
+        """Cancela la restauración sin tocar el historial.
+
+        Se usa cuando el resume no es aplicable (duración desconocida
+        con medio ya cargado, seek rechazado, error): el progreso previo
+        queda intacto en disco porque aquí nunca se emite guardado.
+        """
+        self._seeking_resume = False
+        self._seek_issued = False
+        self._pending_resume_ms = None
+        self._resume_target_ms = None
+        self.status_label.setText("")
+        if start_playback and self._player is not None:
+            self._position_ms = 0
+            self.time_current.setText(format_time_ms(0))
+            try:
+                self._player.play()
+            except Exception:
+                pass
+
+    def _confirm_resume(self, position: int) -> None:
+        """El eco de posición coincide con el objetivo: reanudar.
+
+        Limpia el estado de restauración, arranca la reproducción desde
+        la posición recuperada y persiste la posición confirmada (nunca
+        un transitorio).
+        """
+        self._seeking_resume = False
+        self._seek_issued = False
+        self._pending_resume_ms = None
+        self._resume_target_ms = None
+        self._position_ms = max(0, int(position))
+        self.status_label.setText("")
+        if not self.seek_slider.isSliderDown() and self._duration_ms > 0:
+            self.seek_slider.setValue(self._position_ms)
+        self.time_current.setText(format_time_ms(self._position_ms))
+        if self._fs_overlay is not None and self._is_fullscreen:
+            try:
+                self._fs_overlay.set_position(
+                    self._position_ms, int(self._duration_ms or 0)
+                )
+            except Exception:
+                pass
+        if self._player is not None:
+            try:
+                self._player.play()
+            except Exception:
+                pass
+        self._emit_save(force=True)
+
     def stop_and_save(self) -> dict | None:
         """Detiene la reproducción guardando el progreso. Idempotente.
 
@@ -426,10 +575,17 @@ class PlayerWidget(QWidget):
         ``_stopping`` para que las señales tardías del backend (posición
         reseteada a 0, estado Stopped) no la sobrescriban. No emite
         ``stopped``: Volver/cerrar conservan la reanudación (H6).
+        Si hay una restauración en curso, lo guardado es el objetivo
+        protegido (``_position_ms`` conserva el resume mientras dura el
+        seek), nunca un eco transitorio.
         """
         if self._item is None:
             return None
         self._emit_save(force=True)
+        self._seeking_resume = False
+        self._seek_issued = False
+        self._pending_resume_ms = None
+        self._resume_target_ms = None
         if self._player is not None:
             self._stopping = True
             try:
@@ -476,6 +632,12 @@ class PlayerWidget(QWidget):
                 self._player.pause()
                 self._emit_save(force=True)
             else:
+                if self._seeking_resume:
+                    # El usuario toma el control durante la restauración:
+                    # intentar honrar el resume ahora y reproducir; la
+                    # maquinaria pendiente confirma o persiste sin
+                    # transitorios.
+                    self._try_apply_resume()
                 self._player.play()
         except Exception:
             pass
@@ -490,6 +652,15 @@ class PlayerWidget(QWidget):
         """
         if self._player is None:
             return
+        # Seek manual del usuario durante una restauración: manda el
+        # usuario; se abandona la maquinaria de resume y se persiste su
+        # decisión como hasta ahora.
+        if self._seeking_resume:
+            self._seeking_resume = False
+            self._seek_issued = False
+            self._pending_resume_ms = None
+            self._resume_target_ms = None
+            self.status_label.setText("")
         self._emit_save(force=True)
         self._stopping = True
         try:
@@ -1033,6 +1204,15 @@ class PlayerWidget(QWidget):
     def _on_slider_moved(self, value: int) -> None:
         if self._player is None:
             return
+        # Seek manual del usuario durante una restauración: manda el
+        # usuario; se abandona la maquinaria de resume y se persiste su
+        # decisión como hasta ahora.
+        if self._seeking_resume:
+            self._seeking_resume = False
+            self._seek_issued = False
+            self._pending_resume_ms = None
+            self._resume_target_ms = None
+            self.status_label.setText("")
         try:
             self._player.setPosition(int(value))
             self._position_ms = max(0, int(value))
@@ -1073,6 +1253,33 @@ class PlayerWidget(QWidget):
         # por stop() no debe tocar ni la posición ni el historial).
         if self._stopping:
             return
+        # Restauración en curso: los ecos previos a la confirmación del
+        # seek son transitorios (0, primeros ms). Se ignoran para no
+        # machacar el objetivo protegido ni persistirlo.
+        if self._seeking_resume and self._resume_target_ms is not None:
+            try:
+                target = int(self._resume_target_ms)
+                echo = int(position)
+            except (TypeError, ValueError):
+                return
+            if abs(echo - target) <= self._resume_tolerance_ms():
+                self._confirm_resume(echo)
+                return
+            # Aún no confirmado: mostrar el objetivo (el contador nace
+            # cerca de la posición recuperada) sin guardar nada; el save
+            # inicial de open_item ya persiste el resume.
+            self.time_current.setText(format_time_ms(target))
+            if not self.seek_slider.isSliderDown() and self._duration_ms > 0:
+                try:
+                    self.seek_slider.setValue(min(target, int(self._duration_ms)))
+                except (TypeError, ValueError):
+                    pass
+            if self._fs_overlay is not None and self._is_fullscreen:
+                try:
+                    self._fs_overlay.set_position(target, int(self._duration_ms or 0))
+                except Exception:
+                    pass
+            return
         try:
             self._position_ms = max(0, int(position))
         except (TypeError, ValueError):
@@ -1108,16 +1315,14 @@ class PlayerWidget(QWidget):
                 self._fs_overlay.set_duration(self._duration_ms)
             except Exception:
                 pass
-        # Aplicar reanudación pendiente cuando ya hay duración válida.
-        if self._pending_resume_ms and self._duration_ms > 0 and self._player is not None:
-            try:
-                target = min(int(self._pending_resume_ms), self._duration_ms)
-                if target > 0:
-                    self._player.setPosition(target)
-            except Exception:
-                pass
-            finally:
-                self._pending_resume_ms = None
+        # Aplicar reanudación pendiente cuando el backend ya es seekeable
+        # (duración válida + medio cargado). El save inicial de open_item
+        # ya persiste el resume: aquí NO se guarda nada hasta que el eco
+        # de posición confirme el seek (ver _on_position_changed). Así un
+        # ``durationChanged`` nunca persiste valores transitorios.
+        if self._seeking_resume:
+            self._try_apply_resume()
+            return
         self._emit_save(force=True)
 
     def _on_state_changed(self, _state: object) -> None:
@@ -1160,6 +1365,20 @@ class PlayerWidget(QWidget):
         try:
             from PySide6.QtMultimedia import QMediaPlayer as _P
 
+            if status in (_P.MediaStatus.LoadedMedia, _P.MediaStatus.BufferedMedia):
+                # Medio cargado: el backend ya es seekeable. Si hay un
+                # resume pendiente, este es el momento fiable (más que
+                # durationChanged solo) para enviar el setPosition una vez.
+                self._media_loaded = True
+                if self._seeking_resume:
+                    if self._duration_ms > 0:
+                        self._try_apply_resume()
+                    else:
+                        # Cargado pero sin duración: no se puede honrar el
+                        # resume; reproducir desde cero como medio nuevo,
+                        # sin destruir el progreso guardado.
+                        self._abandon_resume(start_playback=True)
+                return
             if status == _P.MediaStatus.EndOfMedia:
                 self._ended = True
                 # R4: llegar al final es verlo hasta el final aunque la
@@ -1174,6 +1393,12 @@ class PlayerWidget(QWidget):
                         )
                 except (TypeError, ValueError):
                     pass
+                # Un fin durante la restauración la cancela: ya terminó.
+                self._seeking_resume = False
+                self._seek_issued = False
+                self._pending_resume_ms = None
+                self._resume_target_ms = None
+                self.status_label.setText("")
                 self._emit_save(force=True)
                 if self._next_item is not None:
                     self.btn_next.setVisible(True)
@@ -1185,6 +1410,11 @@ class PlayerWidget(QWidget):
 
     def _on_player_error(self, error: object, error_string: str = "") -> None:
         message = str(error_string or "Formato no compatible o archivo dañado.")
+        # Un error cancela cualquier restauración: no insistir con seeks.
+        self._seeking_resume = False
+        self._seek_issued = False
+        self._pending_resume_ms = None
+        self._resume_target_ms = None
         # Volver a vista normal para que el error sea visible (el overlay
         # fullscreen no tiene etiqueta de estado).
         try:
