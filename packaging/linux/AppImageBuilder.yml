@@ -133,19 +133,10 @@ AppDir:
     - mkdir -p AppDir/usr/lib/qt6
     - ln -sfn ../python3.10/site-packages/PySide6/Qt/plugins AppDir/usr/lib/qt6/plugins
     # Guarda LGPL: requirements.txt fija PySide6_Essentials + PySide6_Addons
-    # (sin metapaquete PySide6, sin WebEngine ni Pdf). Addons se instala
-    # SOLO por QtMultimedia/QtMultimediaWidgets (reproductor integrado,
-    # LGPL): el resto de sus bindings se poda abajo y fallar aquí si
-    # reaparecen. Si algún día vuelve el metapaquete PySide6 completo,
-    # los bindings excluidos volverían a colarse: fallar aquí también.
-    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtCharts.abi3.so
-    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtGraphs.abi3.so
-    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtDataVisualization.abi3.so
-    # NOTA: QtVirtualKeyboard no trae binding .abi3.so en el wheel 6.12
-    # (solo libs); se poda la lib abajo y se guarda la ausencia del binding.
-    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtVirtualKeyboard.abi3.so
-    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtHttpServer.abi3.so
-    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtNetworkAuth.abi3.so
+    # (sin metapaquete PySide6, sin WebEngine ni Pdf). WebEngine/Pdf nunca
+    # se instalan: fallar aquí si aparecen. Los bindings de Addons no usados
+    # existen tras el pip y se podan abajo; sus guardas de ausencia están
+    # al final, tras la poda.
     - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtWebEngineCore.abi3.so
     - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtPdf.abi3.so
     # Reproductor integrado: estos bindings/libs/plugins DEBEN existir.
@@ -188,6 +179,15 @@ AppDir:
     # Se conservan QtMultimedia y Qt5Compat.
     - rm -rf AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/Qt3D AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtCharts AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtDataVisualization AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtGraphs AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtLocation AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtPositioning AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtQuick3D AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtRemoteObjects AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtScxml AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtSensors AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtTextToSpeech AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtWebChannel AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtWebSockets AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtWebView
     # Guardas: fallar si reaparece cualquier fichero podado de Addons.
+    # NOTA: QtVirtualKeyboard no trae binding .abi3.so en el wheel 6.12
+    # (solo libs); se poda la lib abajo y se guarda la ausencia del binding.
+    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtCharts.abi3.so
+    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtGraphs.abi3.so
+    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtGraphsWidgets.abi3.so
+    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtDataVisualization.abi3.so
+    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtVirtualKeyboard.abi3.so
+    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtHttpServer.abi3.so
+    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtNetworkAuth.abi3.so
     - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtSpatialAudio.abi3.so
     - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6SpatialAudio.so.6
     - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6Charts.so.6
