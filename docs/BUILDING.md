@@ -125,7 +125,7 @@ cd devhub
 python3 -m venv venv
 venv/bin/pip install -r requirements.txt
 venv/bin/python main.py                 # ejecutar
-venv/bin/python -m unittest discover -s tests -v   # 75 tests
+venv/bin/python -m unittest discover -s tests -v
 ```
 
 Comprobación de versión Qt tras instalar:

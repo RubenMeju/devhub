@@ -15,7 +15,7 @@ import tempfile
 import threading
 import uuid
 
-from core.filelock import file_lock
+from core.filelock import fdopen_owning, file_lock
 from core.platform_utils import is_windows
 from collections.abc import Callable, Iterable
 from collections import Counter
@@ -238,7 +238,7 @@ class TaskManager:
             dir=str(self.path.parent),
         )
         try:
-            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            with fdopen_owning(descriptor, "w", encoding="utf-8") as handle:
                 handle.write(payload)
                 handle.flush()
                 os.fsync(handle.fileno())

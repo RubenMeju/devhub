@@ -19,7 +19,7 @@ DevHub es un proyecto personal abierto a la colaboración de quien quiera formar
 ## Características
 
 - **Dashboard**: métricas en vivo de CPU / RAM / GPU, top de procesos y contenedores Docker (si está disponible).
-- **Tareas**: lista de tareas con watcher en segundo plano, historial y notificaciones de escritorio (`bin/devhub-task`, `bin/devhub-notify`).
+- **Actividad**: experiencia OpenCode (sesiones, tareas `todo` por sesión, uso de suscripción Go). Privacidad: solo metadatos y agregados; nunca prompts, transcripciones, argumentos ni diffs. La CLI `bin/devhub-task` sigue disponible para tareas manuales.
 - **Bóveda**: gestor local de contraseñas cifrado con Fernet (PBKDF2-HMAC-SHA256, 390 000 iteraciones). La contraseña maestra nunca se guarda en disco; el archivo `vault.enc` se escribe de forma atómica y con permisos privados (`0600` en Linux, ACL solo-usuario en Windows).
 - **Ocio**: biblioteca visual de películas/series locales con escaneo en segundo plano, pósters, búsqueda, historial de reproducidos y descarga opcional de pósters desde TMDB.
 - Ventana sin bordes con title-bar propia, tema oscuro y bandeja del sistema.
@@ -84,7 +84,8 @@ DevHub separa estrictamente **programa** y **datos personales**. Los instaladore
 
 Ficheros: `config.json`, `vault.enc` (bóveda cifrada), `tasks.json`,
 `media_history.json`, `media_tmdb_cache.json`, `media_posters/`,
-`migration_backup/`, `migration_report*.json`.
+`migration_backup/`, `migration_report*.json`, `vault_backups/` (copias
+automáticas verificadas de la bóveda).
 
 Nunca copies tu `vault.enc` ni tu `config.json` al repositorio. Están cubiertos por `.gitignore`.
 
@@ -102,7 +103,7 @@ Los pósters se descargan de [TMDB](https://www.themoviedb.org/) solo si tú lo 
 
 1. Consigue una API key gratuita en [TMDB API settings](https://www.themoviedb.org/settings/api).
 2. En DevHub ve a **Ocio → ajustes**, pega la key y activa la descarga.
-3. La key se guarda únicamente en tu `config.json` local (`media.tmdb_api_key`) y solo se envía a `api.themoviedb.org`. Nunca se incluye en el repositorio.
+3. La key se guarda cifrada dentro de tu bóveda (`vault.enc`, sección privada `app_data.tmdb.api_key`) y solo se envía a `api.themoviedb.org`. Nunca se incluye en el repositorio ni se guarda en `config.json` (las versiones antiguas que la guardaban en `config.json` se migran automáticamente).
 
 Atribución: este producto utiliza la API de TMDB pero no está respaldado ni certificado por TMDB. Los pósters y metadatos pertenecen a sus respectivos propietarios.
 
@@ -118,19 +119,22 @@ Atribución: este producto utiliza la API de TMDB pero no está respaldado ni ce
 devhub/
 ├── main.py              # entry point Qt (QApplication + MainWindow)
 ├── core/
-│   ├── config.py        # rutas XDG/APPDATA + load/save config
+│   ├── config.py config_lock.py  # rutas XDG/APPDATA + load/save config + lock
 │   ├── monitor.py       # hilo de monitor CPU/RAM/GPU/Docker
-│   ├── task_manager.py  # modelo de tareas
-│   ├── tasks_watcher.py # watcher en segundo plano
-│   ├── vault_manager.py # bóveda Fernet + PBKDF2
-│   ├── media_manager.py # escaneo y agrupado de pelis/series
-│   ├── tmdb_client.py   # cliente TMDB
+│   ├── task_manager.py tasks_watcher.py  # modelo de tareas manuales (headless)
+│   ├── vault_manager.py vault_backup.py  # bóveda Fernet + PBKDF2 + backups
+│   ├── media_manager.py # escaneo y agrupado de pelis/series + historial + caché TMDB
+│   ├── tmdb_client.py tmdb_provider.py tmdb_key_store.py  # TMDB (clave en bóveda)
+│   ├── tmdb_legacy_migration.py tmdb_worker_registry.py
 │   ├── poster_downloader.py
+│   ├── opencode_source.py opencode_cache.py opencode_usage.py  # Actividad (solo metadatos)
 │   ├── notifications.py
 │   ├── platform_utils.py # rutas/terminal/shell por SO
 │   ├── autostart.py singleinstance.py filelock.py
 │   ├── migration.py update_check.py version.py
-├── ui/                  # MainWindow, tabs, diálogos, tray, theme
+│   ├── history_progress.py
+├── ui/                  # MainWindow, Actividad (opencode_tab), Bóveda, Ocio,
+│                        # Dashboard, diálogos, tray, theme (+ tasks_components)
 ├── bin/
 │   ├── devhub-task      # CLI de tareas
 │   └── devhub-notify    # helper de notificaciones

@@ -52,4 +52,4 @@ Docker), driver NVIDIA opcional (métricas GPU).
 - Crea tu **contraseña maestra** de la bóveda (mínimo 8 caracteres).
   No se guarda en disco: si la olvidas, el contenido cifrado es irrecuperable.
 - En *Ocio → ajustes* puedes pegar tu API key de TMDB para pósters
-  (se guarda en tu `config.json` local, nunca sale salvo a api.themoviedb.org).
+  (se guarda cifrada en tu bóveda `vault.enc`, nunca sale salvo a api.themoviedb.org).
