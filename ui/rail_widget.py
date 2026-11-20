@@ -1,0 +1,647 @@
+"""Filas horizontales y parrillas con virtualización real (Fase 1 + 1.1).
+
+El modelo conserva todos los elementos; solo existen QWidget para la
+ventana visible más un margen de anticipación (prefetch). Al desplazar,
+las tarjetas se reciclan con ``bind()`` (el token anterior se cancela y
+la generación invalida resultados antiguos).
+
+Límite de widgets (Fase 1.1, P5): ``MAX_POOL = 48`` es un máximo **por
+instancia** de rail o parrilla (cada ``RailWidget`` y cada
+``VirtualCardGrid`` tiene su propio pool), **no** un máximo global de la
+aplicación. El total de widgets vivos es la suma de todos los rails y
+parrillas montados (filas del Home + páginas de Películas/Series/Buscar)
+y por tanto puede superar 48 con muchas filas. Ninguna afirmación de
+esta fase debe leerse como un techo global de 48 widgets.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ui.media_card import MediaCard
+from ui.theme import OCIO_HOME_QSS
+
+SPACING = 12
+DEFAULT_PREFETCH = 3
+# Fase 1.1 (P5): techo por instancia de pool (rail o parrilla). No es un
+# techo global: cada RailWidget/VirtualCardGrid posee su propio _CardPool
+# con este máximo. Ver docstring del módulo.
+MAX_POOL = 48
+
+
+def _item_id(item: dict[str, Any]) -> str:
+    try:
+        return str(item.get("id") or item.get("path") or "")
+    except Exception:
+        return ""
+
+
+def _bind_card(
+    card: MediaCard,
+    item: dict[str, Any],
+    progress_of: Any = None,
+) -> None:
+    """Recicla una tarjeta para un elemento (textos + imagen + progreso)."""
+    title = str(item.get("title") or "Sin título")
+    kind = str(item.get("kind") or "movie")
+    subtitle = item.get("subtitle")
+    if subtitle is None:
+        subtitle = "🎬 Película" if kind == "movie" else "📺 Serie"
+    card.set_content(title, kind, str(subtitle))
+    percent = None
+    if progress_of is not None:
+        try:
+            percent = progress_of(item)
+        except Exception:
+            percent = None
+    card.set_progress(percent)
+    poster = item.get("poster")
+    card.bind(_item_id(item), str(poster) if poster else None)
+    if not poster:
+        # Sin póster: placeholder acorde al nuevo contenido.
+        try:
+            card._title = title
+            card._generate_placeholder()
+        except (RuntimeError, AttributeError):
+            pass
+
+
+class _CardPool:
+    """Pool reutilizable de MediaCard con límite explícito por instancia.
+
+    El máximo (``MAX_POOL``) se aplica a este pool concreto, no a toda la
+    aplicación: N rails/parrillas pueden sumar N×MAX_POOL widgets vivos.
+    """
+
+    def __init__(
+        self,
+        parent: QWidget,
+        layout: Any,
+        card_width: int,
+        image_service: Any | None,
+        on_click,
+        on_double_click,
+        max_size: int = MAX_POOL,
+    ) -> None:
+        self._cards: list[MediaCard] = []
+        self._parent = parent
+        self._layout = layout
+        self._card_width = card_width
+        self._image_service = image_service
+        self._on_click = on_click
+        self._on_double_click = on_double_click
+        self._max_size = max(1, int(max_size))
+
+    def __len__(self) -> int:
+        return len(self._cards)
+
+    def ensure(self, count: int) -> list[MediaCard]:
+        count = min(max(0, count), self._max_size)
+        while len(self._cards) < count:
+            card = MediaCard(
+                item_id="",
+                title="",
+                kind="movie",
+                poster_path=None,
+                parent=self._parent,
+                card_width=self._card_width,
+                image_service=self._image_service,
+            )
+            card.clicked.connect(self._on_click)
+            card.double_clicked.connect(self._on_double_click)
+            self._cards.append(card)
+            # Insertar antes del último elemento (espaciador final).
+            try:
+                position = max(0, self._layout.count() - 1)
+                self._layout.insertWidget(position, card)
+            except (RuntimeError, TypeError):
+                self._layout.addWidget(card)
+        return self._cards
+
+    def release_extra(self, keep: int) -> None:
+        while len(self._cards) > max(0, keep):
+            card = self._cards.pop()
+            try:
+                card.unbind()
+                self._layout.removeWidget(card)
+                card.deleteLater()
+            except RuntimeError:
+                pass
+
+
+class RailWidget(QFrame):
+    """Fila horizontal virtualizada: título + tarjetas visibles + flechas.
+
+    Pool propio con techo ``MAX_POOL`` por rail (no global). La ventana
+    efectiva siempre se recorta a lo representable por el pool.
+    """
+
+    clicked = Signal(dict)
+    card_double_clicked = Signal(dict)
+
+    def __init__(
+        self,
+        title: str = "",
+        card_width: int = 200,
+        prefetch: int = DEFAULT_PREFETCH,
+        image_service: Any | None = None,
+        progress_of: Any | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("railWidget")
+        self.setStyleSheet(OCIO_HOME_QSS)
+        self._card_width = max(120, int(card_width))
+        self._prefetch = max(0, int(prefetch))
+        self._image_service = image_service
+        self._progress_of = progress_of
+        self._model: list[dict[str, Any]] = []
+        self._bound_items: list[dict[str, Any]] = []
+        self._window_start = 0
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(6)
+
+        head = QHBoxLayout()
+        head.setSpacing(8)
+        self.title_label = QLabel(title)
+        self.title_label.setObjectName("railTitle")
+        head.addWidget(self.title_label)
+        head.addStretch(1)
+        self.btn_left = QPushButton("‹")
+        self.btn_left.setObjectName("railArrow")
+        self.btn_left.setFixedSize(34, 34)
+        self.btn_left.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_left.clicked.connect(self._scroll_left)
+        head.addWidget(self.btn_left)
+        self.btn_right = QPushButton("›")
+        self.btn_right.setObjectName("railArrow")
+        self.btn_right.setFixedSize(34, 34)
+        self.btn_right.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_right.clicked.connect(self._scroll_right)
+        head.addWidget(self.btn_right)
+        outer.addLayout(head)
+
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(False)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+
+        self.container = QWidget()
+        self.row_layout = QHBoxLayout(self.container)
+        self.row_layout.setContentsMargins(0, 0, 0, 0)
+        self.row_layout.setSpacing(SPACING)
+        self.row_layout.setAlignment(Qt.AlignmentFlag.AlignLeft)
+
+        self._lead_spacer = QWidget()
+        self._lead_spacer.setFixedWidth(0)
+        self._trail_spacer = QWidget()
+        self._trail_spacer.setFixedWidth(0)
+        self.row_layout.addWidget(self._lead_spacer)
+
+        self._pool = _CardPool(
+            self.container,
+            self.row_layout,
+            self._card_width,
+            self._image_service,
+            self._forward_click,
+            self._forward_double_click,
+        )
+        self.row_layout.addWidget(self._trail_spacer)
+
+        self.scroll.setWidget(self.container)
+        outer.addWidget(self.scroll)
+
+        self.scroll.horizontalScrollBar().valueChanged.connect(lambda _v: self._layout_window())
+        # La altura del área debe abrazar la tarjeta: con
+        # setWidgetResizable(False) el QScrollArea colapsa a su sizeHint
+        # (~40px) y recorta las tarjetas. Se reajusta al contenido y a la
+        # visibilidad de la barra horizontal.
+        try:
+            self.scroll.horizontalScrollBar().rangeChanged.connect(
+                lambda lo, hi: self._fit_height(need_bar=hi > lo)
+            )
+        except (RuntimeError, TypeError):
+            pass
+        self._fit_height()
+        self._pending_layout = False
+
+    # ------------------------------------------------------------------
+    # API pública
+    # ------------------------------------------------------------------
+    def set_title(self, title: str) -> None:
+        self.title_label.setText(title)
+
+    def set_model(self, items: list[dict[str, Any]]) -> None:
+        self._model = [it for it in (items or []) if isinstance(it, dict)]
+        self._window_start = 0
+        try:
+            self.scroll.horizontalScrollBar().setValue(0)
+        except RuntimeError:
+            pass
+        self._layout_window()
+
+    def visible_count(self) -> int:
+        return len(self._bound_items)
+
+    def alive_widgets(self) -> int:
+        return len(self._pool)
+
+    def model_size(self) -> int:
+        return len(self._model)
+
+    # ------------------------------------------------------------------
+    # Ventana virtual
+    # ------------------------------------------------------------------
+    def _item_stride(self) -> int:
+        return self._card_width + SPACING
+
+    def _window_capacity(self) -> int:
+        try:
+            viewport = max(1, self.scroll.viewport().width())
+        except RuntimeError:
+            viewport = 800
+        visible = max(1, viewport // self._item_stride() + 1)
+        return visible + 2 * self._prefetch + 1
+
+    def _layout_window(self) -> None:
+        if self._pending_layout:
+            return
+        self._pending_layout = True
+        try:
+            self._apply_window()
+        finally:
+            self._pending_layout = False
+
+    def _apply_window(self) -> None:
+        n = len(self._model)
+        if n == 0:
+            for card in self._pool._cards:
+                try:
+                    card.unbind()
+                    card.setVisible(False)
+                except RuntimeError:
+                    pass
+            self._bound_items = []
+            self._lead_spacer.setFixedWidth(0)
+            self._trail_spacer.setFixedWidth(0)
+            return
+        try:
+            value = self.scroll.horizontalScrollBar().value()
+        except RuntimeError:
+            value = 0
+        stride = self._item_stride()
+        capacity = min(self._window_capacity(), MAX_POOL)
+        start = max(0, (value // stride) - self._prefetch)
+        start = min(start, max(0, n - 1))
+        end = min(n, start + capacity)
+        # Anclar al final si la ventana recorta la cola.
+        if end == n:
+            start = max(0, end - capacity)
+        window = self._model[start:end]
+
+        cards = self._pool.ensure(len(window))
+        self._bound_items = []
+        for index, card in enumerate(self._pool._cards):
+            if index < len(window):
+                _bind_card(card, window[index], self._progress_of)
+                card.setVisible(True)
+                self._bound_items.append(window[index])
+            else:
+                try:
+                    card.unbind()
+                    card.setVisible(False)
+                except RuntimeError:
+                    pass
+        self._window_start = start
+        self._lead_spacer.setFixedWidth(start * stride)
+        self._trail_spacer.setFixedWidth(max(0, (n - end) * stride))
+        self._update_container_width(n)
+
+    def _card_content_height(self) -> int:
+        """Altura real de una tarjeta (sonda viva o fórmula de MediaCard)."""
+        try:
+            if self._pool._cards:
+                return int(self._pool._cards[0].sizeHint().height())
+        except RuntimeError:
+            pass
+        return (self._card_width * 3) // 2 + 62 + 2
+
+    def _fit_height(self, need_bar: bool | None = None) -> None:
+        """Abraza el contenido: tarjeta + barra horizontal si hace falta.
+
+        ``rangeChanged`` avisa antes de que ``isVisible()`` se actualice,
+        así que se usa el rango nuevo (``hi > lo``) cuando se conoce.
+        """
+        base = self._card_content_height()
+        extra = 0
+        try:
+            bar = self.scroll.horizontalScrollBar()
+            if need_bar is None:
+                try:
+                    need_bar = int(bar.maximum()) > int(bar.minimum())
+                except RuntimeError:
+                    need_bar = False
+            if need_bar:
+                extra = max(0, int(bar.sizeHint().height()))
+        except RuntimeError:
+            pass
+        try:
+            self.scroll.setFixedHeight(max(1, base + extra))
+        except RuntimeError:
+            pass
+
+    def _update_container_width(self, n: int) -> None:
+        stride = self._item_stride()
+        total = n * stride
+        card_h = self._card_content_height()
+        self.container.setFixedWidth(max(self.scroll.viewport().width(), total))
+        self.container.setMinimumHeight(card_h)
+        self._fit_height()
+
+    def _scroll_left(self) -> None:
+        try:
+            bar = self.scroll.horizontalScrollBar()
+            bar.setValue(bar.value() - max(1, self.scroll.viewport().width() - 100))
+        except RuntimeError:
+            pass
+
+    def _scroll_right(self) -> None:
+        try:
+            bar = self.scroll.horizontalScrollBar()
+            bar.setValue(bar.value() + max(1, self.scroll.viewport().width() - 100))
+        except RuntimeError:
+            pass
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().resizeEvent(event)
+        self._layout_window()
+
+    # ------------------------------------------------------------------
+    # Reenvío de señales con el dict vigente (no el id obsoleto)
+    # ------------------------------------------------------------------
+    def _forward_click(self, item_id: str) -> None:
+        try:
+            sender = self.sender()
+        except RuntimeError:
+            return
+        for card, item in zip(self._pool._cards, self._bound_items):
+            if card is sender and _item_id(item) == str(item_id):
+                self.clicked.emit(dict(item))
+                return
+
+    def _forward_double_click(self, item_id: str) -> None:
+        try:
+            sender = self.sender()
+        except RuntimeError:
+            return
+        for card, item in zip(self._pool._cards, self._bound_items):
+            if card is sender and _item_id(item) == str(item_id):
+                self.card_double_clicked.emit(dict(item))
+                return
+
+
+class VirtualCardGrid(QWidget):
+    """Parrilla vertical virtualizada para Películas / Series / Buscar.
+
+    Mismo contrato de reciclaje que ``RailWidget`` transpuesto a flujo
+    vertical con columnas calculadas del ancho disponible. Pool propio
+    con techo ``MAX_POOL`` por parrilla (no global).
+
+    Ventanas extremas (Fase 1.1, P5): si la ventana visible + prefetch
+    supera lo representable por el pool, se recorta primero el prefetch
+    (cola y luego cabecera) hasta encajar; solo si lo estrictamente
+    visible ya supera el techo se sirve el tramo visible inicial
+    anclado al scroll, sin crear widgets ilimitados y sin dejar la
+    ventana calculada a medias (nunca se trunca ``model[start:end]``
+    contra un pool insuficiente).
+    """
+
+    clicked = Signal(dict)
+    card_double_clicked = Signal(dict)
+
+    ROW_SPACING = 16
+
+    def __init__(
+        self,
+        card_width: int = 200,
+        prefetch_rows: int = 2,
+        image_service: Any | None = None,
+        progress_of: Any | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._card_width = max(120, int(card_width))
+        self._prefetch_rows = max(0, int(prefetch_rows))
+        self._image_service = image_service
+        self._progress_of = progress_of
+        self._model: list[dict[str, Any]] = []
+        self._bound_items: list[dict[str, Any]] = []
+        self._pending = False
+
+        from PySide6.QtWidgets import QGridLayout, QScrollArea
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(False)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        outer.addWidget(self.scroll, 1)
+
+        self.container = QWidget()
+        self.grid = QGridLayout(self.container)
+        self.grid.setContentsMargins(0, 0, 0, 0)
+        self.grid.setHorizontalSpacing(SPACING)
+        self.grid.setVerticalSpacing(self.ROW_SPACING)
+        self.grid.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        self.scroll.setWidget(self.container)
+
+        self._pool = _CardPool(
+            self.container,
+            _GridEndAnchor(self.grid),
+            self._card_width,
+            self._image_service,
+            self._forward_click,
+            self._forward_double_click,
+        )
+
+        self.scroll.verticalScrollBar().valueChanged.connect(lambda _v: self._schedule())
+        self.scroll.horizontalScrollBar().valueChanged.connect(lambda _v: self._schedule())
+
+    # ------------------------------------------------------------------
+    # API pública
+    # ------------------------------------------------------------------
+    def set_model(self, items: list[dict[str, Any]]) -> None:
+        self._model = [it for it in (items or []) if isinstance(it, dict)]
+        try:
+            self.scroll.verticalScrollBar().setValue(0)
+        except RuntimeError:
+            pass
+        self._layout_window()
+
+    def model_size(self) -> int:
+        return len(self._model)
+
+    def alive_widgets(self) -> int:
+        return len(self._pool)
+
+    def visible_count(self) -> int:
+        return len(self._bound_items)
+
+    # ------------------------------------------------------------------
+    # Ventana virtual
+    # ------------------------------------------------------------------
+    def _columns(self) -> int:
+        try:
+            viewport = max(1, self.scroll.viewport().width())
+        except RuntimeError:
+            viewport = 800
+        return max(1, viewport // (self._card_width + SPACING))
+
+    def _card_height(self) -> int:
+        return (self._card_width * 3) // 2 + 62
+
+    def _schedule(self) -> None:
+        if self._pending:
+            return
+        self._pending = True
+        try:
+            self._layout_window()
+        finally:
+            self._pending = False
+
+    def _layout_window(self) -> None:
+        n = len(self._model)
+        for card in self._pool._cards:
+            try:
+                card.setVisible(False)
+            except RuntimeError:
+                pass
+        self._bound_items = []
+        if n == 0:
+            return
+        columns = self._columns()
+        row_h = self._card_height() + self.ROW_SPACING
+        try:
+            value = self.scroll.verticalScrollBar().value()
+            viewport_h = max(1, self.scroll.viewport().height())
+        except RuntimeError:
+            value, viewport_h = 0, 600
+        # Ventana visible estricta (sin prefetch) y ventana con prefetch.
+        # Fase 1.1 (P5): la ventana efectiva nunca supera lo representable
+        # por el pool. Se recorta prefetch (cola primero, luego cabecera)
+        # hasta encajar en MAX_POOL; si lo visible ya lo supera, se sirve
+        # el tramo visible inicial anclado al scroll.
+        first_visible = max(0, value // row_h)
+        last_visible_excl = (value + viewport_h) // row_h + 1
+        first_row = max(0, first_visible - self._prefetch_rows)
+        last_row_excl = last_visible_excl + self._prefetch_rows
+        while (last_row_excl - first_row) * columns > MAX_POOL:
+            if last_row_excl > last_visible_excl:
+                last_row_excl -= 1
+            elif first_row < first_visible:
+                first_row += 1
+            else:
+                break
+        if (last_visible_excl - first_visible) * columns > MAX_POOL:
+            # Ni lo visible cabe: tramo inicial anclado al scroll.
+            first_row = first_visible
+            last_row_excl = first_row + max(1, MAX_POOL // columns)
+        start = first_row * columns
+        end = min(n, last_row_excl * columns)
+        start = min(start, max(0, n - 1))
+        if end < start:
+            end = start
+        # Rejilla completa bajo la ventana para no dejar huecos visuales.
+        self._pool.ensure(end - start)
+        cards = self._pool._cards
+        # Limpiar la rejilla y recolocar solo la ventana.
+        while self.grid.count():
+            try:
+                self.grid.takeAt(0)
+            except RuntimeError:
+                break
+        for pos, item in enumerate(self._model[start:end]):
+            card = cards[pos] if pos < len(cards) else None
+            if card is None:
+                break
+            _bind_card(card, item, self._progress_of)
+            self.grid.addWidget(card, pos // columns, pos % columns)
+            card.setVisible(True)
+            self._bound_items.append(item)
+        total_rows = (n + columns - 1) // columns
+        self.container.setFixedWidth(max(1, columns * (self._card_width + SPACING)))
+        # Altura fija (no mínima): con widgetResizable=False el scroll
+        # dimensiona por sizeHint y el mínimo no genera rango de scroll.
+        self.container.setFixedHeight(max(viewport_h, total_rows * row_h))
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().resizeEvent(event)
+        self._schedule()
+
+    def _forward_click(self, item_id: str) -> None:
+        try:
+            sender = self.sender()
+        except RuntimeError:
+            return
+        for card, item in zip(self._pool._cards, self._bound_items):
+            if card is sender and _item_id(item) == str(item_id):
+                self.clicked.emit(dict(item))
+                return
+
+    def _forward_double_click(self, item_id: str) -> None:
+        try:
+            sender = self.sender()
+        except RuntimeError:
+            return
+        for card, item in zip(self._pool._cards, self._bound_items):
+            if card is sender and _item_id(item) == str(item_id):
+                self.card_double_clicked.emit(dict(item))
+                return
+
+
+class _GridEndAnchor:
+    """Adaptador: _CardPool espera un layout con addWidget/insertWidget.
+
+    Para la rejilla, las tarjetas se recolocan en cada ventana, así que
+    aquí solo se añade al contenedor como hijo (la rejilla las posiciona).
+    """
+
+    def __init__(self, grid) -> None:
+        self._grid = grid
+
+    def addWidget(self, card) -> None:  # noqa: N802 - duck-typing
+        try:
+            self._grid.addWidget(card, 0, 0)
+        except RuntimeError:
+            pass
+
+    def insertWidget(self, _position: int, card) -> None:  # noqa: N802 - duck-typing
+        self.addWidget(card)
+
+    def count(self) -> int:
+        try:
+            return self._grid.count()
+        except RuntimeError:
+            return 0
+
+    def removeWidget(self, card) -> None:  # noqa: N802 - duck-typing
+        try:
+            self._grid.removeWidget(card)
+        except RuntimeError:
+            pass

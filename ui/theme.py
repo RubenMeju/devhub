@@ -573,3 +573,69 @@ def placeholder_font(point_size: int, bold: bool = False) -> QFont:
         font.setBold(bool(bold))
         _font_cache[key] = font
     return font
+
+
+# Tokens del Home cinematográfico (Fase 1). Aditivos: no alteran la base.
+HERO_HEIGHT = 380
+HERO_GRADIENT_TOP = "rgba(10, 12, 20, 0)"
+HERO_GRADIENT_BOTTOM = "rgba(10, 12, 20, 235)"
+HERO_TITLE_SIZE = 30
+HERO_META_SIZE = 13
+HERO_OVERVIEW_SIZE = 13
+RAIL_CARD_WIDTH = 200
+RAIL_CARD_WIDTH_COMPACT = 160
+RAIL_TITLE_SIZE = 15
+RAIL_ARROW_SIZE = 34
+TOPBAR_HEIGHT = 46
+
+OCIO_HOME_QSS = f"""
+QFrame#ocioTopBar {{
+    background-color: {SURFACE};
+    border: 1px solid {BORDER};
+    border-radius: 10px;
+}}
+QPushButton#topBarButton {{
+    background-color: transparent;
+    border: none;
+    border-radius: 8px;
+    color: {TEXT_MUTED};
+    font-size: 13px;
+    font-weight: 600;
+    padding: 8px 14px;
+}}
+QPushButton#topBarButton:hover {{
+    color: {TEXT};
+    background-color: {SURFACE_HOVER};
+}}
+QPushButton#topBarButton[active="true"] {{
+    color: {TEXT};
+    background-color: {SURFACE_ALT};
+    border-bottom: 2px solid {ACCENT};
+}}
+QFrame#heroBanner {{
+    background-color: #0a0c14;
+    border: 1px solid {BORDER};
+    border-radius: 14px;
+}}
+QFrame#railWidget {{
+    background-color: transparent;
+    border: none;
+}}
+QLabel#railTitle {{
+    color: {TEXT};
+    font-size: {RAIL_TITLE_SIZE}px;
+    font-weight: 700;
+}}
+QPushButton#railArrow {{
+    background-color: {SURFACE_ALT};
+    border: 1px solid {BORDER};
+    border-radius: {RAIL_ARROW_SIZE // 2}px;
+    color: {TEXT};
+    font-size: 15px;
+    font-weight: 700;
+}}
+QPushButton#railArrow:hover {{
+    background-color: {SURFACE_HOVER};
+    border-color: {ACCENT};
+}}
+"""

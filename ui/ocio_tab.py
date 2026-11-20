@@ -22,6 +22,7 @@ from PySide6.QtCore import Qt, QTimer, Signal, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QFileDialog,
     QFrame,
     QGridLayout,
@@ -86,6 +87,7 @@ class LibraryGridWidget(QWidget):
         self._all_items: list[dict[str, Any]] = []
         self._cards: list[MediaCard] = []
         self._last_columns = 1
+        self._last_term = ""
 
         self._build_ui()
 
@@ -123,11 +125,20 @@ class LibraryGridWidget(QWidget):
 
     def _apply_filter(self, term: str) -> None:
         term = term.strip().lower()
+        self._last_term = term
         filtered = [
             item for item in self._all_items
             if (self._kind_filter is None or item.get("kind") == self._kind_filter)
             and (not term or term in item.get("title", "").lower())
         ]
+
+        if not self.isVisible():
+            # Fase 1 (Home): las rejillas clásicas quedan ocultas como
+            # almacén de datos; no se crean tarjetas hasta volver a verse.
+            self._clear_grid()
+            self._hide_empty_state()
+            self._last_columns = 1
+            return
 
         if not filtered:
             self._clear_grid()
@@ -182,8 +193,15 @@ class LibraryGridWidget(QWidget):
         if self._all_items:
             cols = max(1, self.scroll.width() // (MediaCard.POSTER_WIDTH + 20))
             if cols != self._last_columns:
-                self._apply_filter("")
+                self._apply_filter(self._last_term)
                 self._last_columns = cols
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().showEvent(event)
+        # Al volver a verse (tras estar oculta como almacén), reconstruir
+        # con el último filtro aplicado.
+        if not self._cards and self._all_items:
+            self._apply_filter(self._last_term)
 
 
 class HistoryTableWidget(QTableWidget):
@@ -413,7 +431,27 @@ class OcioTab(QWidget):
         self._history_poster_cache: dict[str, str | None] = {}
         # Reproducción integrada (Fase 14): un solo player activo.
         self._player_widget: PlayerWidget | None = None
+        # Fase 1 (Home): servicio de imágenes con vida de aplicación.
+        # Se crea aquí con padre QApplication y se conecta una sola vez
+        # al coordinador de cierre en el primer showEvent.
+        try:
+            app_instance = QApplication.instance()
+        except RuntimeError:
+            app_instance = None
+        self._image_service = None
+        self._image_service_attached = False
+        try:
+            if app_instance is not None:
+                from core.image_pipeline import ImagePipelineService
+
+                self._image_service = ImagePipelineService(app_instance)
+        except Exception:
+            self._image_service = None
         self._player_item: dict[str, Any] | None = None
+        # Fase 2A: store de Mi lista perezoso (los tests pueden inyectar
+        # uno temporal en ``_mylist_store_inst``) y caché del modelo.
+        self._mylist_store_inst = None
+        self._home_mylist: list[dict[str, Any]] = []
         # H6: rutas detenidas expresamente (Detener = reiniciar): la
         # siguiente reproducción empieza desde cero (solo en memoria).
         self._restart_paths: set[str] = set()
@@ -425,6 +463,13 @@ class OcioTab(QWidget):
         self._restore_folders()
         # Fase 2D.2-c: estado inicial de indicadores (solo lectura local).
         self.refresh_tmdb_state()
+        # Fase 1: la pestaña nace oculta (Dashboard es la inicial), así que
+        # el showEvent puede tardar. Reintentar el attach al arrancar, una
+        # vez que el loop ya conoce a la ventana propietaria.
+        try:
+            QTimer.singleShot(0, self._try_attach_service)
+        except (RuntimeError, TypeError):
+            pass
 
     # ------------------------------------------------------------------
     # TMDB store (Fase 2B: plumbing mínimo)
@@ -723,6 +768,35 @@ class OcioTab(QWidget):
 
         self.main_tabs.addTab(self.history_widget, "Últimos Vistos")
 
+        # Fase 1 (Home cinematográfico): la navegación clásica por pestañas
+        # queda oculta como almacén de datos compatible; la interfaz visible
+        # es la barra superior interna + el stack persistente de vistas.
+        self.main_tabs.setVisible(False)
+        try:
+            from ui.ocio_home import OcioStack
+            from ui.ocio_topbar import OcioTopBar
+
+            self._home_topbar = OcioTopBar()
+            self._home_topbar.home_requested.connect(self._show_home_view)
+            self._home_topbar.movies_requested.connect(self._show_movies_view)
+            self._home_topbar.series_requested.connect(self._show_series_view)
+            self._home_topbar.mylist_requested.connect(self._show_mylist_view)
+            self._home_topbar.search_changed.connect(self._on_home_search)
+            library_page_layout.addWidget(self._home_topbar)
+            self._home_stack = OcioStack(image_service=self._image_service)
+            self._home_stack.card_clicked.connect(self._on_card_clicked)
+            self._home_stack.card_double_clicked.connect(self._on_card_double_clicked)
+            self._home_stack.hero_play_requested.connect(self._on_card_double_clicked)
+            self._home_stack.hero_info_requested.connect(self._on_card_clicked)
+            library_page_layout.addWidget(self._home_stack, 1)
+            self._search_debounce = QTimer(self)
+            self._search_debounce.setSingleShot(True)
+            self._search_debounce.setInterval(250)
+            self._search_debounce.timeout.connect(self._apply_home_search)
+            self._home_ready = True
+        except Exception:
+            self._home_ready = False
+
         self.view_stack.addWidget(self.library_page)
 
         # ---- Vista 2: Reproductor integrado ----
@@ -742,6 +816,424 @@ class OcioTab(QWidget):
 
         # Load initial history
         self._load_history()
+
+    # ------------------------------------------------------------------
+    # Home cinematográfico (Fase 1)
+    # ------------------------------------------------------------------
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().showEvent(event)
+        self._try_attach_service()
+
+    def _try_attach_service(self) -> None:
+        """Conecta el servicio una sola vez al coordinador de cierre."""
+        if getattr(self, "_image_service_attached", False):
+            return
+        try:
+            service = getattr(self, "_image_service", None)
+            if service is None:
+                return
+            window = self.window()
+            attach = getattr(window, "attach_image_pipeline", None)
+            if callable(attach):
+                attach(service)
+                self._image_service_attached = True
+        except (RuntimeError, TypeError, AttributeError):
+            pass
+
+    def _show_home_view(self) -> None:
+        stack = getattr(self, "_home_stack", None)
+        bar = getattr(self, "_home_topbar", None)
+        if bar is not None:
+            bar.set_section("home")
+        if stack is not None:
+            try:
+                stack.show_home()
+            except RuntimeError:
+                pass
+
+    def _show_movies_view(self) -> None:
+        stack = getattr(self, "_home_stack", None)
+        bar = getattr(self, "_home_topbar", None)
+        if bar is not None:
+            bar.set_section("movies")
+        if stack is not None:
+            try:
+                stack.show_movies()
+            except RuntimeError:
+                pass
+
+    def _show_series_view(self) -> None:
+        stack = getattr(self, "_home_stack", None)
+        bar = getattr(self, "_home_topbar", None)
+        if bar is not None:
+            bar.set_section("series")
+        if stack is not None:
+            try:
+                stack.show_series()
+            except RuntimeError:
+                pass
+
+    def _show_mylist_view(self) -> None:
+        stack = getattr(self, "_home_stack", None)
+        bar = getattr(self, "_home_topbar", None)
+        if bar is not None:
+            bar.set_section("mylist")
+        if stack is not None:
+            try:
+                stack.show_mylist()
+            except RuntimeError:
+                pass
+
+    # ------------------------------------------------------------------
+    # Mi lista (Fase 2A). Independiente del historial: ver nunca añade.
+    # ------------------------------------------------------------------
+    def _mylist_store(self):  # type: ignore[no-untyped-def]
+        """Store perezoso; los tests pueden inyectar uno temporal."""
+        store = getattr(self, "_mylist_store_inst", None)
+        if store is None:
+            try:
+                from core.mylist_store import MyListStore
+
+                store = MyListStore()
+            except Exception:
+                return None
+            self._mylist_store_inst = store
+        return store
+
+    def _is_mylist_member(self, item: dict[str, Any]) -> bool:
+        try:
+            store = self._mylist_store()
+            if store is None or not isinstance(item, dict):
+                return False
+            entry_id = item.get("mylist_entry_id")
+            if entry_id and store.get(str(entry_id)) is not None:
+                return True
+            kind = "series" if ("seasons" in item or item.get("kind") == "series") else "movie"
+            tmdb_id = item.get("tmdb_id")
+            if tmdb_id is not None and store.find_by_tmdb(kind, tmdb_id) is not None:
+                return True
+            path = item.get("path")
+            if path and store.find_by_path(str(path)) is not None:
+                return True
+            return False
+        except Exception:
+            return False
+
+    def add_to_mylist(self, item: dict[str, Any]) -> dict[str, Any] | None:
+        """Añade una película o serie. Idempotente. Nunca desde ver."""
+        try:
+            store = self._mylist_store()
+            if store is None or not isinstance(item, dict):
+                return None
+            if item.get("mylist_entry_id"):
+                return None  # ya es una entrada
+            kind = "series" if ("seasons" in item or item.get("kind") == "series") else "movie"
+            paths: list[str] = []
+            series_key = None
+            if kind == "series":
+                try:
+                    seasons = item.get("seasons") or {}
+                    if isinstance(seasons, dict):
+                        for episodes in seasons.values():
+                            if isinstance(episodes, list):
+                                for ep in episodes:
+                                    if isinstance(ep, dict) and ep.get("path"):
+                                        paths.append(str(ep["path"]))
+                    series_key = item.get("show_key")
+                except (AttributeError, TypeError):
+                    pass
+            elif item.get("path"):
+                paths = [str(item["path"])]
+            entry = store.add(
+                kind,
+                title=item.get("title"),
+                year=item.get("year"),
+                poster=item.get("poster"),
+                paths=paths,
+                tmdb_id=item.get("tmdb_id"),
+                tmdb_kind="tv" if kind == "series" else "movie",
+                series_key=series_key,
+            )
+            self._refresh_home()
+            return entry
+        except Exception:
+            return None
+
+    def remove_from_mylist(self, item: Any) -> bool:
+        """Quita por acción explícita. Acepta item o entry_id."""
+        try:
+            store = self._mylist_store()
+            if store is None:
+                return False
+            entry_id = item.get("mylist_entry_id") if isinstance(item, dict) else None
+            if not entry_id and isinstance(item, str):
+                entry_id = item
+            if not entry_id:
+                # Resolver por identidad canónica antes de rendirse.
+                if isinstance(item, dict):
+                    kind = "series" if ("seasons" in item or item.get("kind") == "series") else "movie"
+                    found = None
+                    if item.get("tmdb_id") is not None:
+                        found = store.find_by_tmdb(kind, item.get("tmdb_id"))
+                    if found is None and item.get("path"):
+                        found = store.find_by_path(str(item["path"]))
+                    if found is not None:
+                        entry_id = found.get("entry_id")
+            if not entry_id:
+                return False
+            removed = store.remove(str(entry_id))
+            if removed:
+                self._refresh_home()
+            return removed
+        except Exception:
+            return False
+
+    def toggle_mylist(self, item: dict[str, Any]) -> bool:
+        """True si tras la operación el elemento está en Mi lista."""
+        if self._is_mylist_member(item):
+            self.remove_from_mylist(item)
+            return False
+        return self.add_to_mylist(item) is not None
+
+    def _mylist_items(self) -> list[dict[str, Any]]:
+        try:
+            store = self._mylist_store()
+            if store is None:
+                return []
+            try:
+                from core.mylist_store import entry_to_item
+
+                store.refresh_availability()
+                return [entry_to_item(e) for e in store.list_entries()]
+            except Exception:
+                return []
+        except Exception:
+            return []
+
+    def _resolve_mylist_item(self, item: dict[str, Any]) -> dict[str, Any]:
+        """Resuelve una tarjeta de Mi lista a su dict de biblioteca.
+
+        Permite reutilizar los manejadores existentes (clic/doble clic).
+        Si la entrada desapareció del store o no hay equivalente local,
+        devuelve el propio item para un manejo degradado.
+        """
+        try:
+            if not isinstance(item, dict) or not item.get("mylist_entry_id"):
+                return item
+            store = self._mylist_store()
+            entry = store.get(str(item["mylist_entry_id"])) if store else None
+            if entry is None:
+                return item
+            paths = entry.get("paths") or []
+            if entry.get("kind") == "series":
+                skey = entry.get("series_key")
+                for group in (getattr(self, "_home_shows", None) or []):
+                    try:
+                        if isinstance(group, dict) and skey and group.get("show_key") == skey:
+                            return group
+                    except (AttributeError, TypeError):
+                        continue
+                for path in paths:
+                    for group in (getattr(self, "_home_shows", None) or []):
+                        try:
+                            seasons = group.get("seasons") or {}
+                            if any(
+                                isinstance(ep, dict) and ep.get("path") == path
+                                for eps in seasons.values()
+                                if isinstance(eps, list)
+                                for ep in eps
+                            ):
+                                return group
+                        except (AttributeError, TypeError):
+                            continue
+            else:
+                for path in paths:
+                    for movie in (getattr(self, "_home_movies", None) or []):
+                        try:
+                            if isinstance(movie, dict) and movie.get("path") == path:
+                                return movie
+                        except (AttributeError, TypeError):
+                            continue
+            return item
+        except Exception:
+            return item
+
+    def _on_home_search(self, _text: str) -> None:
+        bar = getattr(self, "_home_topbar", None)
+        if bar is not None:
+            try:
+                if bar.current_section() != "search":
+                    bar.set_section("search")
+            except RuntimeError:
+                pass
+        timer = getattr(self, "_search_debounce", None)
+        if timer is not None:
+            try:
+                timer.start()
+            except RuntimeError:
+                self._apply_home_search()
+
+    def _apply_home_search(self) -> None:
+        stack = getattr(self, "_home_stack", None)
+        bar = getattr(self, "_home_topbar", None)
+        if stack is None or bar is None:
+            return
+        try:
+            term = bar.search_text().strip().lower()
+        except RuntimeError:
+            return
+        if not term:
+            try:
+                stack.search_page.set_model([])
+                stack.show_search()
+            except RuntimeError:
+                pass
+            return
+        movies = getattr(self, "_home_movies", None) or []
+        shows = getattr(self, "_home_shows", None) or []
+        matches: list[dict[str, Any]] = []
+        for item in list(movies) + list(shows):
+            try:
+                if term in str(item.get("title", "")).lower():
+                    matches.append(item)
+            except (AttributeError, TypeError):
+                continue
+        try:
+            stack.search_page.set_model(matches)
+            stack.show_search()
+        except RuntimeError:
+            pass
+
+    def _hero_meta_line(self, item: dict[str, Any]) -> str:
+        parts: list[str] = []
+        try:
+            year = item.get("year")
+            if isinstance(year, int) and not isinstance(year, bool):
+                parts.append(str(year))
+            rating = item.get("rating")
+            if isinstance(rating, (int, float)) and not isinstance(rating, bool):
+                parts.append(f"★ {float(rating):.1f}")
+            genres = item.get("genres")
+            if isinstance(genres, list):
+                names = [str(g).strip() for g in genres[:3] if str(g).strip()]
+                if names:
+                    parts.append(" · ".join(names))
+            if "seasons" in item:
+                try:
+                    seasons = item.get("seasons") or {}
+                    episodes = sum(len(v) for v in seasons.values() if isinstance(v, list))
+                    parts.append(f"{episodes} episodios · {len(seasons)} temp.")
+                except (AttributeError, TypeError):
+                    pass
+        except AttributeError:
+            pass
+        return "  ·  ".join(parts)
+
+    def _refresh_home(self, history: list[dict[str, Any]] | None = None) -> None:
+        """Reconstruye el Home desde los modelos canónicos (sin rebuilds)."""
+        try:
+            self._try_attach_service()
+        except Exception:
+            pass
+        if not getattr(self, "_home_ready", False):
+            return
+        stack = getattr(self, "_home_stack", None)
+        if stack is None:
+            return
+        try:
+            from core.row_model import Row, build_rows, select_hero
+
+            movies = [
+                m for m in (getattr(self.movies_grid, "_all_items", None) or [])
+                if isinstance(m, dict) and m.get("kind", "movie") == "movie"
+            ]
+            shows = build_series_groups(list(getattr(self, "_series_episodes", None) or []))
+            for group in shows:
+                try:
+                    count = group.get("episode_count", 0)
+                    seasons = group.get("season_count", 0)
+                    group["subtitle"] = f"📺 {count} episodios · {seasons} temp."
+                except (AttributeError, TypeError):
+                    pass
+            if history is None:
+                try:
+                    media_config = self.config.get("media", {})
+                    limit = int(media_config.get("history_limit", 200))
+                except (AttributeError, TypeError, ValueError):
+                    limit = 200
+                history = self._media_manager.get_history(limit=limit)
+            recent: list[dict[str, Any]] = []
+            for record in (history or [])[:20]:
+                if not isinstance(record, dict):
+                    continue
+                enriched = dict(record)
+                try:
+                    if not enriched.get("poster"):
+                        poster = self._resolve_history_poster(record)
+                        if poster:
+                            enriched["poster"] = poster
+                except Exception:
+                    pass
+                recent.append(enriched)
+            self._home_movies = movies
+            self._home_shows = shows
+            # Fase 2A: fila Mi lista en cabeza cuando tiene contenido.
+            mylist_items = self._mylist_items()
+            self._home_mylist = mylist_items
+            rows = build_rows(movies, shows, recent)
+            if mylist_items:
+                rows.insert(0, Row("mylist", "Mi lista", list(mylist_items)))
+            hero = select_hero(movies, shows)
+            stack.home.set_hero(hero, self._hero_meta_line(hero) if hero else "")
+            stack.home.set_rows(rows)
+            try:
+                from core.row_model import norm_title
+
+                stack.movies_page.set_model(
+                    sorted(movies, key=lambda m: (norm_title(m.get("title")), str(m.get("id"))))
+                )
+                stack.series_page.set_model(
+                    sorted(shows, key=lambda s: (norm_title(s.get("title")), str(s.get("id"))))
+                )
+                stack.mylist_page.set_model(
+                    sorted(mylist_items, key=lambda m: (norm_title(m.get("title")), str(m.get("id"))))
+                )
+            except RuntimeError:
+                pass
+            try:
+                from ui.ocio_home import refresh_mylist_context
+
+                refresh_mylist_context(
+                    stack,
+                    is_member=self._is_mylist_member,
+                    on_add=self.add_to_mylist,
+                    on_remove=self.remove_from_mylist,
+                )
+            except (RuntimeError, AttributeError, TypeError):
+                pass
+            # Reaplicar la búsqueda activa sobre el modelo nuevo.
+            try:
+                bar = getattr(self, "_home_topbar", None)
+                if bar is not None and bar.current_section() == "search" and bar.search_text().strip():
+                    self._apply_home_search()
+            except RuntimeError:
+                pass
+        except RuntimeError:
+            pass
+        except Exception:
+            pass
+
+    def _invalidate_home_posters(self, paths: list[Any]) -> None:
+        service = getattr(self, "_image_service", None)
+        if service is None:
+            return
+        for path in paths or []:
+            if not path or not isinstance(path, str):
+                continue
+            try:
+                service.invalidate(path)
+            except (RuntimeError, TypeError, ValueError, OSError, AttributeError):
+                continue
 
     # ------------------------------------------------------------------
     # Ajustes globales
@@ -1110,6 +1602,8 @@ class OcioTab(QWidget):
         return ctx, "ok"
 
     def _on_card_clicked(self, item: dict[str, Any]) -> None:
+        if isinstance(item, dict) and item.get("mylist_entry_id"):
+            item = self._resolve_mylist_item(item)
         if "seasons" in item:
             self._open_series_dialog(item)
             return
@@ -1177,6 +1671,8 @@ class OcioTab(QWidget):
             QMessageBox.critical(self, "Error", f"No se pudo abrir la ficha: {exc}")
 
     def _on_card_double_clicked(self, item: dict[str, Any]) -> None:
+        if isinstance(item, dict) and item.get("mylist_entry_id"):
+            item = self._resolve_mylist_item(item)
         if "seasons" in item:
             episode = self._first_unwatched_episode(item)
             if episode is None:
@@ -1223,6 +1719,9 @@ class OcioTab(QWidget):
                 return
             if result.get("downloaded"):
                 self._refresh_series_grid()
+                # Fase 1: invalidar la entrada y regenerar el Home.
+                self._invalidate_home_posters([item.get("poster")])
+                self._refresh_home()
                 if self._active_series_dialog is not None:
                     try:
                         self._active_series_dialog.accept()
@@ -1252,6 +1751,9 @@ class OcioTab(QWidget):
                     items[i] = item
                     break
             grid.set_items(items)
+            # Fase 1: invalidar la entrada y regenerar el Home.
+            self._invalidate_home_posters([item.get("poster")])
+            self._refresh_home()
             QMessageBox.information(self, "Re-descargar póster", "Póster actualizado correctamente.")
 
     def _on_play_requested(self, item: dict[str, Any]) -> None:
@@ -1765,11 +2267,20 @@ class OcioTab(QWidget):
         history = self._media_manager.get_history(limit=limit)
         self._rebuild_history_library_index()
         self.history_list.set_items([self._history_display(record) for record in history])
+        # Fase 1: el Home consume el mismo historial (Vistos recientemente).
+        try:
+            self._refresh_home(history)
+        except Exception:
+            pass
 
     def _clear_history(self) -> None:
         removed = self._media_manager.clear_history()
         if removed:
             self._load_history()
+            try:
+                self._refresh_home([])
+            except Exception:
+                pass
 
     # ------------------------------------------------------------------
     # Poster downloads
@@ -1939,6 +2450,13 @@ class OcioTab(QWidget):
         if error and (cancelled or stale):
             summary_parts.insert(0, str(error))
 
+        # Fase 1: invalidar los pósteres descargados antes de recargar,
+        # para que el Home no sirva imágenes obsoletas de la caché.
+        try:
+            self._invalidate_home_posters(downloaded_paths)
+        except Exception:
+            pass
+
         # Reload items with updated posters (series grouped per show)
         self.movies_grid.set_items(movies)
         self._series_episodes = series
@@ -1977,6 +2495,19 @@ class OcioTab(QWidget):
     # Cleanup
     # ------------------------------------------------------------------
     def cleanup(self) -> None:
+        # Fase 1.1 (P6): cancelar solo las suscripciones propias de Ocio
+        # (tarjetas + héroe del stack). Idempotente, sin drenar ni destruir
+        # el servicio compartido de la aplicación; las cargas compartidas
+        # con otros receptores continúan.
+        try:
+            service = getattr(self, "_image_service", None)
+            stack = getattr(self, "_home_stack", None)
+            if service is not None and stack is not None:
+                from ui.ocio_home import cancel_stack_subscriptions
+
+                cancel_stack_subscriptions(stack, service)
+        except Exception:
+            pass
         # Guardar el progreso y liberar el reproductor antes que los hilos.
         player = getattr(self, "_player_widget", None)
         if player is not None:

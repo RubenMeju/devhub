@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer, qWarning
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QMainWindow,
@@ -105,6 +105,14 @@ class MainWindow(QMainWindow):
         else:
             self.tmdb_workers = TmdbWorkerRegistry(self)
         self._deferred_quit = False
+        # Coordinador de cierre (TMDB + futuro ImagePipeline): el servicio
+        # de imágenes se conecta de forma opcional vía
+        # attach_image_pipeline() con contrato duck-typed
+        # (is_empty/begin_drain/drained). Sin servicio conectado, el flujo
+        # TMDB queda intacto (drained True por defecto).
+        self._image_pipeline = None
+        self._image_pipeline_drained = True
+        self._tmdb_drained = True
         # Fase 2D.2-a: misma instancia compartida de TmdbKeyStore en
         # Bóveda y Ocio (sin crear otra dentro de VaultTab).
         self.vault_tab = VaultTab(vault=self.vault, tmdb_store=self.tmdb_store)
@@ -144,12 +152,12 @@ class MainWindow(QMainWindow):
             )
         try:
             self.tmdb_workers.drained.connect(
-                self._finish_deferred_quit,
+                self._on_tmdb_drained,
                 Qt.ConnectionType.UniqueConnection,
             )
         except (TypeError, RuntimeError):
             try:
-                self.tmdb_workers.drained.connect(self._finish_deferred_quit)
+                self.tmdb_workers.drained.connect(self._on_tmdb_drained)
             except RuntimeError:
                 pass
         self.tasks_tab.start()
@@ -392,8 +400,18 @@ class MainWindow(QMainWindow):
             pass
         # Fase 2C: pedir cancelación cooperativa primero (no espera aquí;
         # el apagado diferido la gestiona). Nunca terminate().
+        # Tampoco waitForDone() bloqueante en el hilo GUI.
         try:
             self.tmdb_workers.cancel_all()
+        except RuntimeError:
+            pass
+        # ImagePipeline futuro (opcional, duck-typed): solo cancelación
+        # cooperativa, sin esperas. Sin servicio conectado es no-op.
+        try:
+            service = getattr(self, "_image_pipeline", None)
+            cancel = getattr(service, "cancel_all", None)
+            if callable(cancel):
+                cancel()
         except RuntimeError:
             pass
         try:
@@ -413,40 +431,196 @@ class MainWindow(QMainWindow):
         except RuntimeError:
             pass
 
-    def request_quit(self) -> None:
-        """Salida diferida segura (Fase 2C, C3).
+    # --------------------------------------------------------------
+    # Coordinador de cierre diferido (TMDB + futuro ImagePipeline)
+    # --------------------------------------------------------------
+    # Contrato duck-typed del servicio de imágenes (sin importarlo para
+    # evitar dependencias circulares con componentes inexistentes):
+    # - is_empty / isEmpty -> bool (sin trabajo pendiente)
+    # - begin_drain() -> bool (True si ya vacío; inicia cancelación si no)
+    # - cancel_all() (opcional, cooperativo, no bloqueante)
+    # - drained: Signal emitida una sola vez al vaciarse en drenaje
+    # El servicio vive con padre QApplication y sobrevive a MainWindow
+    # durante el drenaje; MainWindow solo conserva una referencia fuerte.
+    def attach_image_pipeline(self, service) -> object | None:
+        """Conecta el futuro ImagePipelineService al coordinador de cierre.
 
-        Si hay trabajadores TMDB activos, oculta la ventana e inicia el
-        drenaje asíncrono (sin bloquear la GUI); el ``quit()`` definitivo
-        llega vía ``drained``. Sin trabajadores, salida inmediata.
-        Idempotente.
+        Sin servicio (None) el flujo TMDB queda intacto. Si se conecta
+        durante un drenaje ya en curso, se incorpora a la espera.
+        """
+        self._image_pipeline = service
+        if service is None:
+            self._image_pipeline_drained = True
+            return None
+        self._image_pipeline_drained = self._service_is_empty(service)
+        try:
+            drained = getattr(service, "drained", None)
+            if drained is not None:
+                drained.connect(
+                    self._on_image_pipeline_drained,
+                    Qt.ConnectionType.UniqueConnection,
+                )
+        except (TypeError, RuntimeError):
+            try:
+                service.drained.connect(self._on_image_pipeline_drained)
+            except (AttributeError, RuntimeError):
+                pass
+        if self._deferred_quit and not self._image_pipeline_drained:
+            if self._begin_service_drain(service):
+                self._image_pipeline_drained = True
+                self._maybe_finish_deferred_quit()
+            else:
+                self._start_drain_diagnostics()
+        return service
+
+    @staticmethod
+    def _service_is_empty(service) -> bool:
+        if service is None:
+            return True
+        for attr in ("is_empty", "isEmpty"):
+            try:
+                value = getattr(service, attr, None)
+            except (RuntimeError, AttributeError):
+                continue
+            if value is None:
+                continue
+            try:
+                return bool(value() if callable(value) else value)
+            except (RuntimeError, TypeError, ValueError):
+                continue
+        return True
+
+    def _begin_service_drain(self, service) -> bool:
+        """Inicia el drenaje cooperativo; True si ya está vacío."""
+        if service is None:
+            return True
+        begin = getattr(service, "begin_drain", None)
+        if callable(begin):
+            try:
+                return bool(begin())
+            except RuntimeError:
+                return True
+        cancel = getattr(service, "cancel_all", None)
+        if callable(cancel):
+            try:
+                cancel()
+            except RuntimeError:
+                pass
+        return self._service_is_empty(service)
+
+    def _on_tmdb_drained(self) -> None:
+        self._tmdb_drained = True
+        self._maybe_finish_deferred_quit()
+
+    def _on_image_pipeline_drained(self) -> None:
+        self._image_pipeline_drained = True
+        self._maybe_finish_deferred_quit()
+
+    def _maybe_finish_deferred_quit(self) -> None:
+        if not self._deferred_quit:
+            return
+        if not getattr(self, "_tmdb_drained", True):
+            return
+        if not getattr(self, "_image_pipeline_drained", True):
+            return
+        self._finish_deferred_quit()
+
+    def _start_drain_diagnostics(self) -> None:
+        """Alarma no bloqueante a los 5s: registra estado y sigue esperando."""
+        try:
+            QTimer.singleShot(5000, self._log_drain_diagnostics)
+        except RuntimeError:
+            pass
+
+    def _log_drain_diagnostics(self) -> None:
+        if not getattr(self, "_deferred_quit", False):
+            return  # ya terminó: no hay nada que diagnosticar
+        parts: list[str] = []
+        workers = getattr(self, "tmdb_workers", None)
+        try:
+            if workers is not None:
+                parts.append(
+                    f"tmdb_empty={bool(workers.is_empty)}"
+                    f" draining={bool(getattr(workers, 'is_draining', False))}"
+                    f" active={getattr(workers, 'active_count', '?')}"
+                )
+        except RuntimeError:
+            pass
+        service = getattr(self, "_image_pipeline", None)
+        try:
+            if service is not None:
+                try:
+                    stats = service.stats() if callable(
+                        getattr(service, "stats", None)) else None
+                except (RuntimeError, TypeError, ValueError):
+                    stats = None
+                parts.append(
+                    f"image_empty={self._service_is_empty(service)}"
+                    f" stats={stats if stats is not None else '?'}"
+                )
+            else:
+                parts.append("image=none")
+        except RuntimeError:
+            pass
+        try:
+            qWarning(f"devhub: drain diagnóstico (5s, sin bloqueo): {'; '.join(parts)}")
+        except RuntimeError:
+            pass
+
+    def request_quit(self) -> None:
+        """Salida diferida segura (Fase 2C, C3 + ImagePipeline).
+
+        Si TMDB o ImagePipeline tienen trabajo pendiente, oculta la ventana
+        e inicia el drenaje asíncrono de ambos (sin bloquear la GUI, sin
+        waitForDone, sin terminate); el ``quit()`` definitivo llega cuando
+        ambos emiten ``drained``. Sin trabajo pendiente, salida inmediata.
+        Idempotente. Sin servicio de imágenes conectado, equivale al flujo
+        TMDB anterior.
         """
         from PySide6.QtWidgets import QApplication
 
         if self._deferred_quit or self._shutting_down:
             return
         workers = getattr(self, "tmdb_workers", None)
-        if workers is not None and not workers.is_empty:
-            self._deferred_quit = True
-            try:
-                self.hide()
-            except RuntimeError:
-                pass
-            if workers.begin_drain():
-                self._finish_deferred_quit()
+        service = getattr(self, "_image_pipeline", None)
+        tmdb_empty = self._service_is_empty(workers)
+        # Compatibilidad: el registro TMDB expone is_empty como propiedad.
+        try:
+            if workers is not None:
+                tmdb_empty = bool(workers.is_empty)
+        except RuntimeError:
+            tmdb_empty = True
+        image_empty = self._service_is_empty(service)
+        if tmdb_empty and image_empty:
+            self.shutdown()
+            app = QApplication.instance()
+            if app is not None:
+                try:
+                    app.quit()
+                except RuntimeError:
+                    pass
             return
-        self.shutdown()
-        app = QApplication.instance()
-        if app is not None:
+        self._deferred_quit = True
+        self._tmdb_drained = bool(tmdb_empty)
+        self._image_pipeline_drained = bool(image_empty)
+        try:
+            self.hide()
+        except RuntimeError:
+            pass
+        self._start_drain_diagnostics()
+        if not tmdb_empty and workers is not None:
             try:
-                app.quit()
+                if workers.begin_drain():
+                    self._tmdb_drained = True
             except RuntimeError:
-                pass
+                self._tmdb_drained = True
+        if not image_empty and service is not None:
+            if self._begin_service_drain(service):
+                self._image_pipeline_drained = True
+        self._maybe_finish_deferred_quit()
 
     def _finish_deferred_quit(self) -> None:
-        """Completa el apagado diferido cuando el registro queda vacío."""
-        from PySide6.QtCore import QTimer
-
+        """Completa el apagado diferido cuando ambos servicios drenaron."""
         if not self._deferred_quit:
             return
         self._deferred_quit = False  # consumir una sola vez (idempotente)
