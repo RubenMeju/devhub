@@ -65,6 +65,10 @@ class DevHubTray:
         self.close_to_tray_action.triggered.connect(self._on_close_to_tray_toggled)
         menu.addAction(self.close_to_tray_action)
 
+        settings_action = QAction("Ajustes…", menu)
+        settings_action.triggered.connect(self.show_settings)
+        menu.addAction(settings_action)
+
         about_action = QAction("Acerca de DevHub", menu)
         about_action.triggered.connect(self.show_about)
         menu.addAction(about_action)
@@ -123,6 +127,14 @@ class DevHubTray:
                 self.hide()
             except RuntimeError:
                 pass
+
+    def show_settings(self) -> None:
+        try:
+            opener = getattr(self.window, "open_settings", None)
+            if callable(opener):
+                opener()
+        except Exception:
+            pass
 
     def show_about(self) -> None:
         try:

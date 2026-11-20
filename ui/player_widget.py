@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (
 )
 
 from ui.player_overlay import HIDE_DELAY_MS, POLL_INTERVAL_MS, TRACKED_PROP
-from ui.theme import ACCENT, ACCENT_HOVER, BG, BORDER, SURFACE, TEXT, TEXT_MUTED
+from ui.theme import ACCENT, ACCENT_HOVER, BG, BORDER, SURFACE, SURFACE_ALT, TEXT, TEXT_MUTED
 
 try:  # Import opcional: las distribuciones oficiales no incluyen Multimedia.
     from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
@@ -49,6 +49,42 @@ except ImportError:  # pragma: no cover - depende del entorno
 
 # Intervalo mínimo entre escrituras periódicas de progreso (ms de reloj).
 SAVE_INTERVAL_MS = 7000
+
+# Paleta de acciones del reproductor: cada función evoca su color.
+# Reproducir = verde, pausar = ámbar, detener = rojo, siguiente = violeta,
+# pantalla completa = azul. Mute/volumen quedan neutros (secundarios).
+PLAY_BASE, PLAY_HOVER = "#16a34a", "#22c55e"
+PAUSE_BASE, PAUSE_HOVER = "#d97706", "#f59e0b"
+STOP_BASE, STOP_HOVER = "#dc2626", "#ef4444"
+NEXT_BASE, NEXT_HOVER = "#7c3aed", "#8b5cf6"
+FS_BASE, FS_HOVER = "#2563eb", "#3b82f6"
+
+
+def _action_style(base: str, hover: str, *, text: str = "#ffffff") -> str:
+    """QSS para un botón de acción sólido y llamativo."""
+    return (
+        "QPushButton {"
+        f" background-color: {base}; color: {text};"
+        " border: none; border-radius: 9px;"
+        " padding: 9px 14px; font-size: 15px; font-weight: 700; }"
+        f"QPushButton:hover {{ background-color: {hover}; color: {text}; }}"
+        "QPushButton:pressed { background-color: rgba(0,0,0,40); }"
+        "QPushButton:disabled {"
+        " background-color: #2a2a2e; color: #6c6c75; border: 1px solid #38383e; }"
+    )
+
+
+def _ghost_style() -> str:
+    """QSS para el botón pequeño de carpeta (secundario, con borde acento)."""
+    return (
+        "QPushButton {"
+        f" background-color: transparent; color: {TEXT_MUTED};"
+        f" border: 1px solid {BORDER}; border-radius: 8px;"
+        " padding: 6px 10px; font-size: 13px; }"
+        f"QPushButton:hover {{ color: {TEXT}; border-color: {ACCENT};"
+        f" background-color: {SURFACE_ALT}; }}"
+        "QPushButton:disabled { color: #6c6c75; border-color: #38383e; }"
+    )
 
 # Tolerancia para confirmar que el seek de reanudación surtió efecto:
 # un eco de posición dentro de este margen del objetivo cuenta como
@@ -193,6 +229,12 @@ class PlayerWidget(QWidget):
         self.title_label.setWordWrap(True)
         self.title_label.setStyleSheet(f"color: {TEXT}; font-size: 15px; font-weight: 700;")
         top.addWidget(self.title_label, 1)
+        self.btn_folder = self._btn("📁", "Abrir la carpeta del archivo en el explorador")
+        self.btn_folder.setStyleSheet(_ghost_style())
+        self.btn_folder.setFixedWidth(40)
+        self.btn_folder.setEnabled(False)
+        self.btn_folder.clicked.connect(self._open_item_folder)
+        top.addWidget(self.btn_folder, 0)
         self.btn_back = self._btn("← Volver", "Volver a la biblioteca")
         self.btn_back.setObjectName("ghostButton")
         self.btn_back.clicked.connect(self._on_back)
@@ -218,23 +260,9 @@ class PlayerWidget(QWidget):
         outer.addWidget(self.video_container, 1)
 
         # Botón de siguiente episodio (solo visible al terminar).
-        self.btn_next = self._btn("▶ Reproducir siguiente episodio")
+        self.btn_next = self._btn("⏭ Reproducir siguiente episodio")
         self.btn_next.setToolTip("Reproduce el siguiente episodio identificado en la biblioteca")
-        self.btn_next.setStyleSheet(f"""
-            QPushButton {{
-                background-color: transparent;
-                color: {ACCENT};
-                border: 1px solid {ACCENT};
-                border-radius: 6px;
-                padding: 7px 12px;
-                font-weight: 700;
-                font-size: 12px;
-            }}
-            QPushButton:hover {{
-                background-color: {ACCENT};
-                color: #08111c;
-            }}
-        """)
+        self.btn_next.setStyleSheet(_action_style(NEXT_BASE, NEXT_HOVER))
         self.btn_next.setVisible(False)
         self.btn_next.clicked.connect(self._on_next_clicked)
         outer.addWidget(self.btn_next)
@@ -256,18 +284,32 @@ class PlayerWidget(QWidget):
         seek_row.addWidget(self.time_total)
         outer.addLayout(seek_row)
 
-        # Controles.
+        # Controles: cada acción con su color (verde/ámbar/rojo/violeta/azul).
         controls = QHBoxLayout()
         controls.setSpacing(8)
-        self.btn_play = self._btn("▶", "Reproducir / pausar")
-        self.btn_play.setObjectName("primaryButton")
-        self.btn_play.setFixedWidth(64)
+        self.btn_play = self._btn("▶ Reproducir", "Reproducir / pausar (Espacio)")
+        self.btn_play.setStyleSheet(_action_style(PLAY_BASE, PLAY_HOVER))
+        self.btn_play.setFixedHeight(44)
+        self.btn_play.setMinimumWidth(150)
         self.btn_play.clicked.connect(self.toggle_play)
         controls.addWidget(self.btn_play)
-        self.btn_stop = self._btn("⏹", "Detener y guardar el progreso")
+        self.btn_stop = self._btn("⏹ Detener", "Detener y guardar el progreso (la próxima vez empieza desde cero)")
+        self.btn_stop.setToolTip("Detener y guardar el progreso")
+        self.btn_stop.setStyleSheet(_action_style(STOP_BASE, STOP_HOVER))
+        self.btn_stop.setFixedHeight(44)
+        self.btn_stop.setMinimumWidth(120)
         self.btn_stop.clicked.connect(self.stop)
         controls.addWidget(self.btn_stop)
+        self.btn_next_inline = self._btn("⏭ Siguiente", "Reproducir el siguiente episodio")
+        self.btn_next_inline.setStyleSheet(_action_style(NEXT_BASE, NEXT_HOVER))
+        self.btn_next_inline.setFixedHeight(44)
+        self.btn_next_inline.setMinimumWidth(130)
+        self.btn_next_inline.setVisible(False)
+        self.btn_next_inline.clicked.connect(self._on_next_clicked)
+        controls.addWidget(self.btn_next_inline)
         self.btn_mute = self._btn("🔊", "Silenciar / activar sonido")
+        self.btn_mute.setFixedHeight(44)
+        self.btn_mute.setFixedWidth(52)
         self.btn_mute.clicked.connect(self.toggle_mute)
         controls.addWidget(self.btn_mute)
         self.volume_slider = QSlider(Qt.Orientation.Horizontal)
@@ -277,7 +319,10 @@ class PlayerWidget(QWidget):
         self.volume_slider.setToolTip("Volumen")
         self.volume_slider.valueChanged.connect(self._on_volume_changed)
         controls.addWidget(self.volume_slider)
-        self.btn_fullscreen = self._btn("⛶", "Pantalla completa (Esc para salir)")
+        self.btn_fullscreen = self._btn("⛶ Pantalla completa", "Pantalla completa (Esc para salir)")
+        self.btn_fullscreen.setStyleSheet(_action_style(FS_BASE, FS_HOVER))
+        self.btn_fullscreen.setFixedHeight(44)
+        self.btn_fullscreen.setMinimumWidth(170)
         self.btn_fullscreen.clicked.connect(self.toggle_fullscreen)
         controls.addWidget(self.btn_fullscreen)
         controls.addStretch(1)
@@ -329,6 +374,8 @@ class PlayerWidget(QWidget):
         self.fallback_label.setVisible(True)
         self.btn_play.setEnabled(False)
         self.btn_stop.setEnabled(False)
+        self.btn_next_inline.setEnabled(False)
+        self.btn_fullscreen.setEnabled(False)
         self.seek_slider.setEnabled(False)
 
     # ------------------------------------------------------------------
@@ -368,6 +415,8 @@ class PlayerWidget(QWidget):
         self.btn_next.setVisible(False)
         self._next_item = dict(next_item) if next_item else None
         self._item = dict(item)
+        self._refresh_series_buttons()
+        self._refresh_file_buttons()
         path = str(item.get("path") or "")
         title = str(item.get("title") or "Sin título")
         subtitle = str(item.get("episode_label") or item.get("subtitle") or "").strip()
@@ -438,6 +487,90 @@ class PlayerWidget(QWidget):
         # Registro de inicio (abierta, nunca vista por abrir): lo pide OcioTab.
         self._emit_save(force=True)
         return True
+
+    # ------------------------------------------------------------------
+    # Estilos y botones contextuales
+    # ------------------------------------------------------------------
+    def _refresh_play_button(self, playing: bool) -> None:
+        """Texto + color del botón principal según estado.
+
+        Reproducir = verde (▶), en reproducción = ámbar (⏸ Pausa).
+        Los textos se conservan ("▶"/"⏸" incluidos) por compatibilidad.
+        """
+        try:
+            if playing:
+                if "⏸" not in self.btn_play.text():
+                    self.btn_play.setText("⏸ Pausa")
+                self.btn_play.setStyleSheet(_action_style(PAUSE_BASE, PAUSE_HOVER))
+            else:
+                if "▶" not in self.btn_play.text():
+                    self.btn_play.setText("▶ Reproducir")
+                self.btn_play.setStyleSheet(_action_style(PLAY_BASE, PLAY_HOVER))
+        except Exception:
+            pass
+
+    def _refresh_series_buttons(self) -> None:
+        """Botón 'Siguiente' visible solo para series con siguiente conocido."""
+        try:
+            item = self._item or {}
+            show = bool(self._next_item) and str(item.get("kind") or "") == "series"
+            self.btn_next_inline.setVisible(show)
+            if self._fs_overlay is not None:
+                try:
+                    self._fs_overlay.set_series_next_visible(show)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+    def _refresh_file_buttons(self) -> None:
+        """Habilita el botón de carpeta cuando hay un archivo en reproducción."""
+        try:
+            item = self._item or {}
+            path = str(item.get("path") or "")
+            self.btn_folder.setEnabled(bool(path))
+            if path:
+                self.btn_folder.setToolTip(f"Abrir la carpeta de:\n{path}")
+            else:
+                self.btn_folder.setToolTip("Abrir la carpeta del archivo en el explorador")
+        except Exception:
+            pass
+
+    def _open_item_folder(self) -> None:
+        """Abre la carpeta que contiene el archivo en el explorador del SO."""
+        item = self._item or {}
+        path = str(item.get("path") or "")
+        if not path:
+            return
+        folder = str(Path(path).parent) if Path(path).parent else ""
+        if not folder:
+            return
+        opened = False
+        try:
+            from PySide6.QtCore import QUrl
+            from PySide6.QtGui import QDesktopServices
+
+            opened = bool(QDesktopServices.openUrl(QUrl.fromLocalFile(folder)))
+        except Exception:
+            opened = False
+        if not opened:
+            try:
+                import os as _os
+
+                from core.platform_utils import is_windows, launch_detached
+
+                if is_windows():
+                    _os.startfile(folder)  # noqa: S606
+                else:
+                    launch_detached(["xdg-open", folder])
+                opened = True
+            except Exception:
+                opened = False
+        if not opened:
+            try:
+                self.status_label.setText("No se pudo abrir la carpeta del archivo.")
+            except Exception:
+                pass
 
     def _emit_save(self, force: bool = False) -> None:
         """Emite ``save_progress`` con throttling salvo ``force=True``.
@@ -618,6 +751,14 @@ class PlayerWidget(QWidget):
             pass
         self._item = None
         self._next_item = None
+        try:
+            self.btn_next_inline.setVisible(False)
+        except Exception:
+            pass
+        try:
+            self.btn_folder.setEnabled(False)
+        except Exception:
+            pass
 
     # ------------------------------------------------------------------
     # Controles
@@ -784,6 +925,14 @@ class PlayerWidget(QWidget):
             overlay.volume_changed.connect(self._on_fs_volume)
             overlay.mute_toggled.connect(self.toggle_mute)
             overlay.exit_requested.connect(self.exit_fullscreen)
+            try:
+                overlay.next_requested.connect(self._on_next_clicked)
+            except Exception:
+                pass
+            try:
+                overlay.folder_requested.connect(self._open_item_folder)
+            except Exception:
+                pass
             fs_window.mouse_moved.connect(self._on_fs_activity)
             fs_window.exit_requested.connect(self.exit_fullscreen)
             fs_window.key_value.connect(self._on_fs_key_value)
@@ -1173,6 +1322,10 @@ class PlayerWidget(QWidget):
             playing = False
         try:
             self._fs_overlay.set_playing(bool(playing))
+            item = self._item or {}
+            self._fs_overlay.set_series_next_visible(
+                bool(self._next_item) and str(item.get("kind") or "") == "series"
+            )
             self._fs_overlay.set_duration(int(self._duration_ms or 0))
             self._fs_overlay.set_position(
                 int(self._position_ms or 0), int(self._duration_ms or 0)
@@ -1345,7 +1498,7 @@ class PlayerWidget(QWidget):
             # reproducir: re-escanear si estamos en fullscreen.
             if self._is_fullscreen:
                 self._track_fs_video_children()
-        self.btn_play.setText("⏸" if playing else "▶")
+        self._refresh_play_button(bool(playing))
         if self._fs_overlay is not None:
             try:
                 self._fs_overlay.set_playing(bool(playing))

@@ -70,6 +70,29 @@ def _mk_button(text: str, tooltip: str = "") -> QPushButton:
     return btn
 
 
+def _solid_style(base: str, hover: str, *, text: str = "#ffffff") -> str:
+    """QSS para un botón de acción sólido (llamativo, con su color propio)."""
+    return (
+        "QPushButton {"
+        f" background-color: {base}; color: {text};"
+        " border: none; border-radius: 8px;"
+        " padding: 6px 10px; font-size: 14px; font-weight: 700; }"
+        "QPushButton:hover { background-color: " + hover + "; color: " + text + "; }"
+        "QPushButton:pressed { background-color: rgba(0,0,0,45); }"
+        "QPushButton:disabled {"
+        " background-color: rgba(255,255,255,8); color: #6c6c75; }"
+    )
+
+
+# Paleta de acciones del reproductor (coherente con la vista embebida):
+# reproducir = verde, pausar = ámbar, detener/salir = rojo,
+# siguiente capítulo = violeta, pantalla completa = azul, carpeta = fantasma.
+PLAY_BASE, PLAY_HOVER = "#16a34a", "#22c55e"
+PAUSE_BASE, PAUSE_HOVER = "#d97706", "#f59e0b"
+NEXT_BASE, NEXT_HOVER = "#7c3aed", "#8b5cf6"
+EXIT_BASE, EXIT_HOVER = "#dc2626", "#ef4444"
+
+
 class ControlOverlay(QWidget):
     """Barra inferior semitransparente con los controles de reproducción.
 
@@ -83,6 +106,8 @@ class ControlOverlay(QWidget):
     volume_changed = Signal(int)
     mute_toggled = Signal()
     exit_requested = Signal()
+    next_requested = Signal()
+    folder_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None, top_level: bool = False):
         if top_level:
@@ -117,8 +142,16 @@ class ControlOverlay(QWidget):
 
         self.btn_play = _mk_button("▶", "Reproducir / pausar (Espacio)")
         self.btn_play.setFixedWidth(56)
+        self.btn_play.setStyleSheet(_solid_style(PLAY_BASE, PLAY_HOVER))
         self.btn_play.clicked.connect(self.play_toggled.emit)
         outer.addWidget(self.btn_play)
+
+        self.btn_next = _mk_button("⏭", "Reproducir el siguiente episodio")
+        self.btn_next.setFixedWidth(48)
+        self.btn_next.setStyleSheet(_solid_style(NEXT_BASE, NEXT_HOVER))
+        self.btn_next.setVisible(False)
+        self.btn_next.clicked.connect(self.next_requested.emit)
+        outer.addWidget(self.btn_next)
 
         self.time_current = QLabel("0:00")
         outer.addWidget(self.time_current)
@@ -150,7 +183,13 @@ class ControlOverlay(QWidget):
         self.volume_slider.sliderReleased.connect(self._on_slider_released)
         outer.addWidget(self.volume_slider)
 
+        self.btn_folder = _mk_button("📁", "Abrir la carpeta del archivo en el explorador")
+        self.btn_folder.setFixedWidth(44)
+        self.btn_folder.clicked.connect(self.folder_requested.emit)
+        outer.addWidget(self.btn_folder)
+
         self.btn_exit = _mk_button("✕ Salir", "Salir de pantalla completa (Esc)")
+        self.btn_exit.setStyleSheet(_solid_style(EXIT_BASE, EXIT_HOVER))
         self.btn_exit.clicked.connect(self.exit_requested.emit)
         outer.addWidget(self.btn_exit)
 
@@ -183,6 +222,20 @@ class ControlOverlay(QWidget):
     # -- sincronización (llamadas desde PlayerWidget, sin señales) -----
     def set_playing(self, playing: bool) -> None:
         self.btn_play.setText("⏸" if playing else "▶")
+        try:
+            if playing:
+                self.btn_play.setStyleSheet(_solid_style(PAUSE_BASE, PAUSE_HOVER))
+            else:
+                self.btn_play.setStyleSheet(_solid_style(PLAY_BASE, PLAY_HOVER))
+        except Exception:
+            pass
+
+    def set_series_next_visible(self, visible: bool) -> None:
+        """Muestra u oculta el botón de siguiente episodio."""
+        try:
+            self.btn_next.setVisible(bool(visible))
+        except Exception:
+            pass
 
     def set_muted(self, muted: bool) -> None:
         self.btn_mute.setText("🔇" if muted else "🔊")

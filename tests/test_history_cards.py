@@ -1,8 +1,8 @@
 """Tests for the Fase 8 "Últimos vistos" redesign (Ocio tab).
 
 Covers posters (local/cache/missing/corrupt/reuse), the next-episode
-button (opens without recording) and the card list behaviour. Uses only
-temporary directories and fictitious data; never touches the real vault,
+button (delegates to integrated playback) and the card list behaviour. Uses
+only temporary directories and fictitious data; never touches the real vault,
 user config or ``media_history.json``. Qt runs offscreen.
 """
 
@@ -253,27 +253,18 @@ class NextEpisodeButtonTests(unittest.TestCase):
         self.assertIsNone(display["next_item"])
         self.assertEqual(display["series"]["tracking"]["state"], "desconocido")
 
-    def test_boton_abre_sin_registrar_y_no_toca_historial(self) -> None:
-        history_file = self.root / "media_history.json"
-        manager = MediaManager(history_path=history_file)
-        watched = _write(self.root / "visto.mkv", b"video")
-        manager.mark_watched(path=str(watched), title="Visto", kind="movie")
-        before = history_file.read_bytes()
-
+    def test_boton_siguiente_delega_en_reproductor_integrado(self) -> None:
         nxt = _write(self.root / "Show.S02E05.mkv", b"video")
         tab = _make_tab()
-        tab._media_manager = manager
         opened: list[str] = []
         tab._open_media_file = lambda p: opened.append(p) or True  # type: ignore[method-assign]
-        tab._load_history = mock.Mock()  # type: ignore[method-assign]
+        played: list[dict] = []
+        tab._play_item = lambda item, **kw: played.append(dict(item))  # type: ignore[method-assign]
 
         ocio_mod.OcioTab._on_next_requested(tab, {"path": str(nxt), "kind": "series"})
 
-        self.assertEqual(opened, [str(nxt)])
-        # No new record, no watched_at change, file untouched.
-        self.assertEqual(history_file.read_bytes(), before)
-        self.assertEqual(len(manager.get_history()), 1)
-        tab._load_history.assert_not_called()
+        self.assertEqual(played, [{"path": str(nxt), "kind": "series"}])
+        self.assertEqual(opened, [])
 
     def test_play_normal_sigue_registrando(self) -> None:
         history_file = self.root / "media_history2.json"

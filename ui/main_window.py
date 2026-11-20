@@ -65,6 +65,10 @@ class MainWindow(QMainWindow):
 
         self.title_bar = TitleBar(self)
         outer.addWidget(self.title_bar)
+        try:
+            self.title_bar.settings_requested.connect(self.open_settings)
+        except Exception:
+            pass
 
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
@@ -226,6 +230,23 @@ class MainWindow(QMainWindow):
             self._tasks_tab_index,
             f"Actividad ({unread})" if unread > 0 else "Actividad",
         )
+
+    def open_settings(self) -> None:
+        """Abre el diálogo global de Ajustes (Multimedia + General)."""
+        try:
+            from ui.settings_dialog import SettingsDialog
+        except Exception:
+            return
+        try:
+            dlg = SettingsDialog(
+                parent=self,
+                config=self.config,
+                ocio_tab=getattr(self, "ocio_tab", None),
+                on_config_fresh=self._on_ocio_config_fresh,
+            )
+            dlg.exec()
+        except Exception:
+            pass
 
     def _on_tab_changed(self, index: int) -> None:
         if index == self._tasks_tab_index:

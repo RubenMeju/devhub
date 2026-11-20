@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPoint, QRectF, Qt
+from PySide6.QtCore import QPoint, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (
     QFrame,
@@ -105,6 +105,8 @@ class CircularGauge(QFrame):
 class TitleBar(QWidget):
     """Custom frameless title bar with drag and window controls."""
 
+    settings_requested = Signal()
+
     def __init__(self, window: QWidget, parent: QWidget | None = None):
         super().__init__(parent)
         self._window = window
@@ -125,6 +127,10 @@ class TitleBar(QWidget):
         layout.addWidget(subtitle)
         layout.addStretch(1)
 
+        self.btn_settings = self._make_button("\u2699", "settings")
+        self.btn_settings.setToolTip("Ajustes")
+        self.btn_settings.clicked.connect(self.settings_requested.emit)
+
         self.btn_min = self._make_button("\u2013", "min")
         self.btn_max = self._make_button("\u25a1", "max")
         self.btn_close = self._make_button("\u2715", "close")
@@ -137,6 +143,7 @@ class TitleBar(QWidget):
         self.btn_max.clicked.connect(self._toggle_maximize)
         self.btn_close.clicked.connect(self._window.close)
 
+        layout.addWidget(self.btn_settings)
         layout.addWidget(self.btn_min)
         layout.addWidget(self.btn_max)
         layout.addWidget(self.btn_close)

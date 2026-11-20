@@ -535,7 +535,10 @@ class OcioTab(QWidget):
         outer.setContentsMargins(16, 16, 16, 16)
         outer.setSpacing(12)
 
-        # Header with folder selectors
+        # Cabecera simplificada: título + estado TMDB + acceso a Ajustes.
+        # La configuración (carpetas, escanear, portadas) vive en el diálogo
+        # global de Ajustes (ui/settings_dialog.py). Aquí solo queda lo de
+        # uso diario: título, buscador (dentro de Biblioteca) y reproductor.
         header = QHBoxLayout()
         header.setSpacing(12)
 
@@ -551,50 +554,66 @@ class OcioTab(QWidget):
         header.addLayout(titles)
         header.addStretch(1)
 
-        # Folder labels
-        self.movies_folder_label = QLabel("Películas: —")
-        self.movies_folder_label.setObjectName("muted")
-        self.movies_folder_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
-        header.addWidget(self.movies_folder_label)
-
-        self.series_folder_label = QLabel("Series: —")
-        self.series_folder_label.setObjectName("muted")
-        self.series_folder_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
-        header.addWidget(self.series_folder_label)
-
-        outer.addLayout(header)
-
-        # Buttons row
-        btn_row = QHBoxLayout()
-        btn_row.setSpacing(8)
-
-        self.btn_select_movies = QPushButton("📁 Carpeta de películas")
-        self.btn_select_movies.setToolTip("Selecciona la carpeta donde están tus películas")
-        self.btn_select_movies.clicked.connect(self._select_movies_folder)
-        btn_row.addWidget(self.btn_select_movies)
-
-        self.btn_select_series = QPushButton("📁 Carpeta de series")
-        self.btn_select_series.setToolTip("Selecciona la carpeta donde están tus series")
-        self.btn_select_series.clicked.connect(self._select_series_folder)
-        btn_row.addWidget(self.btn_select_series)
-
-        btn_row.addStretch(1)
-
-        self.btn_scan = QPushButton("🔄 Escanear bibliotecas")
-        self.btn_scan.clicked.connect(self._start_scan)
-        btn_row.addWidget(self.btn_scan)
-
-        self.btn_posters = QPushButton("🖼️ Descargar portadas")
-        self.btn_posters.setToolTip("Busca en TMDB las portadas que falten")
-        self.btn_posters.clicked.connect(self._download_missing_posters)
-        btn_row.addWidget(self.btn_posters)
-
         # Fase 2D.2-c: indicador online/local (solo lectura local).
         self.tmdb_status_label = QLabel("")
         self.tmdb_status_label.setObjectName("muted")
         self.tmdb_status_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
-        btn_row.addWidget(self.tmdb_status_label)
+        header.addWidget(self.tmdb_status_label)
 
+        self.btn_settings = QPushButton("⚙")
+        self.btn_settings.setToolTip("Abrir Ajustes (carpetas, escaneo, portadas, general)")
+        self.btn_settings.setFixedWidth(36)
+        self.btn_settings.clicked.connect(self._open_settings)
+        header.addWidget(self.btn_settings)
+
+        outer.addLayout(header)
+
+        # Compatibilidad: los controles de configuración siguen existiendo
+        # como objetos (tests + lógica delegada desde Ajustes) pero ya no
+        # ocupan la cabecera. Se mantienen ocultos.
+        self.movies_folder_label = QLabel("Películas: —")
+        self.movies_folder_label.setVisible(False)
+        self.series_folder_label = QLabel("Series: —")
+        self.series_folder_label.setVisible(False)
+
+        self.btn_select_movies = QPushButton("📁 Carpeta de películas")
+        self.btn_select_movies.setToolTip("Selecciona la carpeta donde están tus películas")
+        self.btn_select_movies.clicked.connect(self._select_movies_folder)
+        self.btn_select_movies.setVisible(False)
+
+        self.btn_select_series = QPushButton("📁 Carpeta de series")
+        self.btn_select_series.setToolTip("Selecciona la carpeta donde están tus series")
+        self.btn_select_series.clicked.connect(self._select_series_folder)
+        self.btn_select_series.setVisible(False)
+
+        self.btn_scan = QPushButton("🔄 Escanear bibliotecas")
+        self.btn_scan.clicked.connect(self._start_scan)
+        self.btn_scan.setVisible(False)
+
+        self.btn_posters = QPushButton("🖼️ Descargar portadas")
+        self.btn_posters.setToolTip("Busca en TMDB las portadas que falten")
+        self.btn_posters.clicked.connect(self._download_missing_posters)
+        self.btn_posters.setVisible(False)
+
+        # Aviso discreto cuando no hay carpetas (con acceso a Ajustes)
+        self._folders_banner = QLabel("")
+        self._folders_banner.setWordWrap(True)
+        self._folders_banner.setStyleSheet(
+            f"color: {TEXT_MUTED}; font-size: 12px; "
+            f"background-color: {SURFACE}; border: 1px solid {BORDER}; "
+            "border-radius: 8px; padding: 8px 12px;"
+        )
+        self._folders_banner.setVisible(False)
+        outer.addWidget(self._folders_banner)
+        self._btn_banner_settings = QPushButton("Abrir Ajustes…")
+        self._btn_banner_settings.setToolTip("Configurar carpetas de películas y series")
+        self._btn_banner_settings.clicked.connect(self._open_settings)
+        self._btn_banner_settings.setVisible(False)
+        outer.addWidget(self._btn_banner_settings)
+
+        # Estado de progreso (solo visible durante escaneo/descarga)
+        status_row = QHBoxLayout()
+        status_row.setSpacing(8)
         self.progress_bar = QProgressBar()
         self.progress_bar.setVisible(False)
         self.progress_bar.setMaximumWidth(400)
@@ -612,23 +631,23 @@ class OcioTab(QWidget):
                 border-radius: 5px;
             }}
         """)
+        self.progress_bar.setMaximum(100)
+        self.progress_bar.setValue(0)
         self.progress_label = QLabel("")
         self.progress_label.setWordWrap(True)
         self.progress_label.setAlignment(Qt.AlignmentFlag.AlignCenter | Qt.AlignmentFlag.AlignVCenter)
         self.progress_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
-        self.progress_bar.setVisible(False)
-        self.progress_bar.setMaximum(100)
-        self.progress_bar.setValue(0)
 
         self.scan_label = QLabel("")
         self.scan_label.setWordWrap(True)
         self.scan_label.setAlignment(Qt.AlignmentFlag.AlignCenter | Qt.AlignmentFlag.AlignVCenter)
         self.scan_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
-        btn_row.addWidget(self.progress_bar)
-        btn_row.addWidget(self.progress_label)
-        btn_row.addWidget(self.scan_label)
+        status_row.addStretch(1)
+        status_row.addWidget(self.progress_bar)
+        status_row.addWidget(self.progress_label)
+        status_row.addWidget(self.scan_label)
 
-        outer.addLayout(btn_row)
+        outer.addLayout(status_row)
 
         # Vista conmutada (Fase 14): 0 = biblioteca/historial, 1 = reproductor.
         # El reproductor vive dentro de Ocio: no hay ventana externa ni
@@ -725,6 +744,36 @@ class OcioTab(QWidget):
         self._load_history()
 
     # ------------------------------------------------------------------
+    # Ajustes globales
+    # ------------------------------------------------------------------
+    def _open_settings(self) -> None:
+        """Abre el diálogo global de Ajustes (delegando a MainWindow si existe)."""
+        try:
+            window = self.window()
+            opener = getattr(window, "open_settings", None)
+            if callable(opener):
+                opener()
+                return
+        except Exception:
+            pass
+        try:
+            from ui.settings_dialog import SettingsDialog
+
+            dlg = SettingsDialog(
+                parent=self,
+                config=self.config,
+                ocio_tab=self,
+                on_config_fresh=self._notify_config_fresh,
+            )
+            dlg.exec()
+            try:
+                self._restore_folders()
+            except Exception:
+                pass
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------------
     # Folder handling
     # ------------------------------------------------------------------
     def _restore_folders(self) -> None:
@@ -744,8 +793,29 @@ class OcioTab(QWidget):
         else:
             self.series_folder_label.setText("Series: —")
 
-        # Auto-scan if folders exist
-        if movies_folder or series_folder:
+        # Banner discreto solo cuando no hay nada configurado
+        try:
+            banner = getattr(self, "_folders_banner", None)
+            btn = getattr(self, "_btn_banner_settings", None)
+            if banner is not None:
+                if not movies_folder and not series_folder:
+                    banner.setText(
+                        "Sin carpetas configuradas. Abre Ajustes para elegir "
+                        "dónde están tus películas y series."
+                    )
+                    banner.setVisible(True)
+                    if btn is not None:
+                        btn.setVisible(True)
+                else:
+                    banner.setVisible(False)
+                    if btn is not None:
+                        btn.setVisible(False)
+        except Exception:
+            pass
+
+        # Auto-scan if folders exist (respeta scan_on_startup)
+        scan_on_startup = media_config.get("scan_on_startup", True)
+        if (movies_folder or series_folder) and scan_on_startup:
             self._start_scan()
 
     def _select_movies_folder(self) -> None:
@@ -1190,9 +1260,10 @@ class OcioTab(QWidget):
     def _open_media_file(self, path: str) -> bool:
         """Open a media file with the system default app (multiplataforma Qt).
 
-        Shared by normal playback and the "next episode" button. It only
-        launches the external player; recording the visionado is a separate
-        step done by :meth:`_play_item`.
+        Fallback externo cuando el reproductor integrado no está disponible
+        (sin Qt Multimedia o reproducción sin registro). Solo lanza el
+        reproductor externo; registrar el visionado es responsabilidad de
+        :meth:`_play_item`.
         """
         file_path = Path(path)
         if not file_path.is_file():
@@ -1517,11 +1588,11 @@ class OcioTab(QWidget):
             pass
 
     def _on_next_requested(self, next_item: dict[str, Any]) -> None:
-        """Open the next episode WITHOUT recording a visionado.
+        """Abre el siguiente episodio en el reproductor integrado.
 
-        Pulsar "Siguiente episodio" solo abre el archivo con el reproductor
-        externo: no llama a ``mark_watched()``, no modifica
-        ``media_history.json`` ni toca ``watched_at``.
+        Usa el mismo flujo que «Reproducir»: con Qt Multimedia disponible
+        se abre dentro de DevHub y se registra el progreso como cualquier
+        reproducción normal; sin Multimedia conserva el fallback externo.
         """
         path = str(next_item.get("path") or "")
         if not path or not Path(path).is_file():
@@ -1532,7 +1603,7 @@ class OcioTab(QWidget):
             )
             self._load_history()
             return
-        self._open_media_file(path)
+        self._play_item(dict(next_item))
 
     # ------------------------------------------------------------------
     # History
