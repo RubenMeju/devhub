@@ -41,6 +41,7 @@ __all__ = [
     "DATA_DIR",
     "DEFAULT_CONFIG",
     "MEDIA_HISTORY_FILE",
+    "MEDIA_MYLIST_FILE",
     "MEDIA_POSTERS_DIR",
     "MEDIA_TMDB_CACHE_FILE",
     "TASKS_FILE",
@@ -89,6 +90,8 @@ TASKS_FILE = DATA_DIR / "tasks.json"
 MEDIA_HISTORY_FILE = DATA_DIR / "media_history.json"
 MEDIA_POSTERS_DIR = DATA_DIR / "media_posters"
 MEDIA_TMDB_CACHE_FILE = DATA_DIR / "media_tmdb_cache.json"
+# Mi lista (Fase 2A): persistencia independiente del historial y del progreso.
+MEDIA_MYLIST_FILE = DATA_DIR / "media_mylist.json"
 
 # Backups automáticos de la bóveda (Oleada 1): núcleo en vault_backup.py.
 # Directorio fijo DATA_DIR/vault_backups/, sin ruta configurable.
