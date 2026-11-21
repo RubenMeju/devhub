@@ -2229,7 +2229,11 @@ class OcioTab(QWidget):
             "year": record.get("year"),
             "date_text": format_history_date(record.get("watched_at")),
             "poster": self._resolve_history_poster(record),
-            "progress": None,
+            "progress": movie_progress(
+                record.get("progress_ms"),
+                record.get("duration_ms"),
+                record.get("watched_at"),
+            ),
             "series": None,
             "next_item": None,
         }
@@ -2251,12 +2255,6 @@ class OcioTab(QWidget):
                     info["next_text"] = None
                 display["next_item"] = next_ep
             display["series"] = info
-        else:
-            display["progress"] = movie_progress(
-                record.get("progress_ms"),
-                record.get("duration_ms"),
-                record.get("watched_at"),
-            )
         return display
 
     def _load_history(self) -> None:

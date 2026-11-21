@@ -141,6 +141,26 @@ class MediaDetailFetchThread(QThread):
             return None
 
 
+def _play_action_text(item: dict[str, Any]) -> str:
+    """Texto del botón principal según el estado real de progreso.
+
+    Fuente única ``core.history_progress.movie_progress``: solo
+    ``en_progreso`` muestra «Continuar viendo». Pendiente, abierta,
+    vista (>=95 %) y neutral conservan «Reproducir».
+    """
+    try:
+        from core.history_progress import movie_progress
+
+        state = movie_progress(
+            item.get("progress_ms"),
+            item.get("duration_ms"),
+            item.get("watched_at"),
+        ).get("state")
+    except Exception:
+        state = None
+    return "▶ Continuar viendo" if state == "en_progreso" else "▶ Reproducir"
+
+
 class MediaDetailDialog(QDialog):
     """Diálogo bonito con póster, sinopsis, géneros, tráiler y botones de acción."""
 
@@ -309,7 +329,7 @@ class MediaDetailDialog(QDialog):
         btn_row = QHBoxLayout()
         btn_row.setSpacing(10)
 
-        self.btn_play = QPushButton("▶ Reproducir")
+        self.btn_play = QPushButton(_play_action_text(self._item if isinstance(self._item, dict) else {}))
         self.btn_play.setObjectName("primary")
         self.btn_play.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_play.clicked.connect(self._on_play)

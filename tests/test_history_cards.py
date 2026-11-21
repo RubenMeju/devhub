@@ -361,7 +361,8 @@ class HistoryListWidgetTests(unittest.TestCase):
             for card in cards:
                 self.assertLessEqual(card.minimumHeight(), 140)
             buttons = [b.text() for b in widget.findChildren(QPushButton)]
-            self.assertEqual(buttons.count("▶ Reproducir"), 2)
+            self.assertEqual(buttons.count("▶ Reproducir"), 1)
+            self.assertEqual(buttons.count("▶ Continuar viendo"), 1)
             self.assertEqual(buttons.count("▶ Siguiente episodio"), 1)
             self.assertEqual(len(widget.findChildren(QProgressBar)), 1)
         finally:

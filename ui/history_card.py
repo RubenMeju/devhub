@@ -150,6 +150,33 @@ def _state_pill(label: str, state: str) -> QLabel:
     return _pill(label, background, foreground)
 
 
+def action_text_for(display: dict[str, Any]) -> str:
+    """Texto de acción según el estado real de progreso (fuente única).
+
+    Reutiliza ``core.history_progress.movie_progress``: solo el estado
+    ``en_progreso`` (progreso guardado y no completado, <95 %) muestra
+    «Continuar viendo». El resto (pendiente, abierta, vista >=95 %,
+    neutral) conserva «Reproducir», incluido el contenido completado.
+    """
+    progress = display.get("progress") if isinstance(display, dict) else None
+    state = progress.get("state") if isinstance(progress, dict) else None
+    if state is None:
+        try:
+            from core.history_progress import movie_progress
+
+            item = display.get("item") if isinstance(display, dict) else None
+            if not isinstance(item, dict):
+                item = {}
+            state = movie_progress(
+                item.get("progress_ms"),
+                item.get("duration_ms"),
+                item.get("watched_at"),
+            ).get("state")
+        except Exception:
+            state = None
+    return "▶ Continuar viendo" if state == "en_progreso" else "▶ Reproducir"
+
+
 class HistoryCard(QFrame):
     """A single compact horizontal history entry.
 
@@ -284,7 +311,7 @@ class HistoryCard(QFrame):
         right.addWidget(date_label)
         right.addStretch(1)
 
-        btn_play = QPushButton("▶ Reproducir")
+        btn_play = QPushButton(action_text_for(display))
         btn_play.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_play.setStyleSheet(f"""
             QPushButton {{
