@@ -24,9 +24,11 @@ from typing import Any
 
 from PySide6.QtCore import Qt, QTimer, Signal, QUrl
 from PySide6.QtWidgets import (
+    QComboBox,
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QSizePolicy,
     QSlider,
     QVBoxLayout,
     QWidget,
@@ -310,6 +312,40 @@ class PlayerWidget(QWidget):
         seek_row.addWidget(self.time_total)
         outer.addLayout(seek_row)
 
+        # Pistas de audio y subtítulos (Fase 3): solo informa y permite
+        # elegir entre lo que el backend expone realmente. Sin pistas,
+        # con una sola opción o sin Multimedia, muestra «No disponible»
+        # y queda deshabilitado (nunca inventa pistas ni idiomas).
+        track_row = QHBoxLayout()
+        track_row.setSpacing(8)
+        self.audio_label = QLabel("Audio:")
+        self.audio_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
+        track_row.addWidget(self.audio_label)
+        self.audio_combo = QComboBox()
+        self.audio_combo.setAccessibleName("Pista de audio")
+        self.audio_combo.setToolTip("Pista de audio del archivo en reproducción")
+        self.audio_combo.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
+        self.audio_combo.setEnabled(False)
+        self.audio_combo.addItem("No disponible", -1)
+        self.audio_combo.currentIndexChanged.connect(self._on_audio_track_chosen)
+        track_row.addWidget(self.audio_combo, 1)
+        self.subs_label = QLabel("Subtítulos:")
+        self.subs_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
+        track_row.addWidget(self.subs_label)
+        self.subs_combo = QComboBox()
+        self.subs_combo.setAccessibleName("Pista de subtítulos")
+        self.subs_combo.setToolTip("Pista de subtítulos del archivo en reproducción")
+        self.subs_combo.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
+        self.subs_combo.setEnabled(False)
+        self.subs_combo.addItem("No disponible", -1)
+        self.subs_combo.currentIndexChanged.connect(self._on_subs_track_chosen)
+        track_row.addWidget(self.subs_combo, 1)
+        outer.addLayout(track_row)
+
         # Controles: cada acción con su color (verde/ámbar/rojo/violeta/azul).
         controls = QHBoxLayout()
         controls.setSpacing(8)
@@ -401,6 +437,10 @@ class PlayerWidget(QWidget):
             self._player.playbackStateChanged.connect(self._on_state_changed)
             self._player.mediaStatusChanged.connect(self._on_media_status)
             self._player.errorOccurred.connect(self._on_player_error)
+            # Pistas disponibles (Fase 3): el backend avisa al cargar.
+            tracks_changed = getattr(self._player, "tracksChanged", None)
+            if tracks_changed is not None:
+                tracks_changed.connect(self._on_tracks_changed)
         except Exception:
             pass
 
@@ -474,6 +514,12 @@ class PlayerWidget(QWidget):
         self._last_save_wall_ms = None
         self._pending_resume_ms = None
         self._known_duration_ms = None
+        # Nuevo contenido: los selectores vuelven a «No disponible»
+        # hasta que el backend informe de sus pistas reales.
+        try:
+            self._reset_track_combos()
+        except Exception:
+            pass
         if known_duration_ms is not None:
             try:
                 known = int(known_duration_ms)
@@ -647,6 +693,231 @@ class PlayerWidget(QWidget):
         }
         try:
             self.save_progress.emit(dict(payload))
+        except Exception:
+            pass
+
+    def save_progress_now(self) -> None:
+        """Guardado pasivo del progreso (Fase 3: pestaña/minimizar).
+
+        Persiste la posición actual sin detener la reproducción, sin
+        destruir la sesión (``_item``) ni el ``VideoOutput``. Nunca
+        lanza. Distinto de :meth:`stop`/:meth:`stop_and_save`, que sí
+        detienen el backend.
+        """
+        try:
+            if self._item is None:
+                return
+            self._emit_save(force=True)
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------------
+    # Pistas de audio y subtítulos (Fase 3)
+    # ------------------------------------------------------------------
+    NO_TRACKS_TEXT = "No disponible"
+
+    @staticmethod
+    def _track_label(track: object, index: int, kind: str) -> str:
+        """Etiqueta honesta para una pista del backend (sin inventar).
+
+        Prueba ``label``/idioma/``id`` de forma defensiva; si la pista
+        no expone nada útil, cae a ``"Pista N"`` numerada. ``kind`` es
+        ``"audio"`` o ``"subs"`` para el fallback.
+        """
+        prefix = "Audio" if kind == "audio" else "Subtítulo"
+        try:
+            for attr in ("label", "description", "name", "title"):
+                value = getattr(track, attr, None)
+                if callable(value):
+                    try:
+                        value = value()
+                    except Exception:
+                        continue
+                if isinstance(value, str) and value.strip():
+                    return value.strip()
+        except Exception:
+            pass
+        try:
+            lang = getattr(track, "language", None)
+            if callable(lang):
+                try:
+                    lang = lang()
+                except Exception:
+                    lang = None
+            if lang is not None:
+                text = str(lang).strip()
+                if text:
+                    return f"{prefix} {index + 1} ({text})"
+        except Exception:
+            pass
+        try:
+            track_id = getattr(track, "id", None)
+            if callable(track_id):
+                try:
+                    track_id = track_id()
+                except Exception:
+                    track_id = None
+            if isinstance(track_id, int) and track_id >= 0:
+                return f"{prefix} {index + 1} (id {track_id})"
+        except Exception:
+            pass
+        return f"{prefix} {index + 1}"
+
+    def _reset_track_combos(self) -> None:
+        """Vuelve ambos selectores a «No disponible» deshabilitado."""
+        for combo in (
+            getattr(self, "audio_combo", None),
+            getattr(self, "subs_combo", None),
+        ):
+            if combo is None:
+                continue
+            try:
+                combo.blockSignals(True)
+                combo.clear()
+                combo.addItem(self.NO_TRACKS_TEXT, -1)
+                combo.setCurrentIndex(0)
+                combo.setEnabled(False)
+                combo.setToolTip("Sin pistas disponibles para este contenido.")
+            except Exception:
+                pass
+            finally:
+                try:
+                    combo.blockSignals(False)
+                except Exception:
+                    pass
+
+    def _fill_track_combo(
+        self, combo: QComboBox, entries: list[tuple[int, str]], active: int | None,
+        allow_off: bool, off_text: str = "Desactivados",
+    ) -> None:
+        """Rellena un selector con las pistas reales (o lo deshabilita).
+
+        ``entries``: ``[(track_index, label)]``. ``allow_off`` añade la
+        opción de desactivar (subtítulos, índice -1). Sin entradas
+        muestra «No disponible» deshabilitado. Nunca lanza.
+        """
+        try:
+            combo.blockSignals(True)
+            combo.clear()
+            if not entries:
+                combo.addItem(self.NO_TRACKS_TEXT, -1)
+                combo.setCurrentIndex(0)
+                combo.setEnabled(False)
+                combo.setToolTip("Sin pistas disponibles para este contenido.")
+                return
+            if allow_off:
+                combo.addItem(off_text, -1)
+            for track_index, label in entries:
+                combo.addItem(str(label), int(track_index))
+            target = -1 if active is None else int(active)
+            row = combo.findData(target)
+            if row < 0 and allow_off:
+                row = combo.findData(-1)
+            if row < 0:
+                row = 0 if allow_off else 0
+            combo.setCurrentIndex(max(0, row))
+            combo.setEnabled(True)
+            combo.setToolTip(
+                "Pistas del archivo en reproducción (datos del backend)."
+            )
+        except Exception:
+            pass
+        finally:
+            try:
+                combo.blockSignals(False)
+            except Exception:
+                pass
+
+    def _refresh_track_combos(self) -> None:
+        """Sincroniza los selectores con las pistas reales del backend.
+
+        Se llama al cargar el medio y ante ``tracksChanged``. Sin
+        Multimedia, sin player o sin pistas: ambos quedan en
+        «No disponible» deshabilitado. Nunca lanza ni persiste nada.
+        """
+        if not HAS_MULTIMEDIA or self._player is None:
+            self._reset_track_combos()
+            return
+        try:
+            audio_tracks = list(self._player.audioTracks() or [])
+        except Exception:
+            audio_tracks = []
+        try:
+            subs_tracks = list(self._player.subtitleTracks() or [])
+        except Exception:
+            subs_tracks = []
+        try:
+            active_audio: int | None = int(self._player.activeAudioTrack())
+        except (TypeError, ValueError):
+            active_audio = None
+        except Exception:
+            active_audio = None
+        try:
+            active_subs: int | None = int(self._player.activeSubtitleTrack())
+        except (TypeError, ValueError):
+            active_subs = None
+        except Exception:
+            active_subs = None
+        # activeTrack() puede devolver -1/None cuando no hay selección.
+        if active_audio is not None and active_audio < 0:
+            active_audio = None
+        if active_subs is not None and active_subs < 0:
+            active_subs = None
+        audio_entries = [
+            (i, self._track_label(t, i, "audio"))
+            for i, t in enumerate(audio_tracks)
+        ]
+        subs_entries = [
+            (i, self._track_label(t, i, "subs"))
+            for i, t in enumerate(subs_tracks)
+        ]
+        try:
+            self._fill_track_combo(
+                self.audio_combo, audio_entries, active_audio,
+                allow_off=False,
+            )
+        except Exception:
+            pass
+        try:
+            self._fill_track_combo(
+                self.subs_combo, subs_entries, active_subs, allow_off=True,
+            )
+        except Exception:
+            pass
+
+    def _on_tracks_changed(self) -> None:
+        try:
+            self._refresh_track_combos()
+        except Exception:
+            pass
+
+    def _on_audio_track_chosen(self, combo_row: int) -> None:
+        if not HAS_MULTIMEDIA or self._player is None:
+            return
+        try:
+            track_index = int(self.audio_combo.itemData(combo_row))
+        except (TypeError, ValueError):
+            return
+        except Exception:
+            return
+        if track_index < 0:
+            return
+        try:
+            self._player.setActiveAudioTrack(track_index)
+        except Exception:
+            pass
+
+    def _on_subs_track_chosen(self, combo_row: int) -> None:
+        if not HAS_MULTIMEDIA or self._player is None:
+            return
+        try:
+            track_index = int(self.subs_combo.itemData(combo_row))
+        except (TypeError, ValueError):
+            return
+        except Exception:
+            return
+        try:
+            self._player.setActiveSubtitleTrack(int(track_index))
         except Exception:
             pass
 
@@ -1674,6 +1945,11 @@ class PlayerWidget(QWidget):
                 # resume pendiente, este es el momento fiable (más que
                 # durationChanged solo) para enviar el setPosition una vez.
                 self._media_loaded = True
+                # Pistas reales disponibles a partir de aquí (Fase 3).
+                try:
+                    self._refresh_track_combos()
+                except Exception:
+                    pass
                 if self._seeking_resume:
                     if self._duration_ms > 0:
                         self._try_apply_resume()

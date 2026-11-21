@@ -782,6 +782,9 @@ class OcioTab(QWidget):
         self.history_list = HistoryListWidget()
         self.history_list.play_requested.connect(self._on_play_requested)
         self.history_list.next_requested.connect(self._on_next_requested)
+        # Fase 3: gestión explícita del progreso (reiniciar/marcar).
+        self.history_list.restart_requested.connect(self._on_history_restart)
+        self.history_list.mark_seen_requested.connect(self._on_history_mark_seen)
         history_layout.addWidget(self.history_list, 1)
 
         history_toolbar = QHBoxLayout()
@@ -2245,6 +2248,120 @@ class OcioTab(QWidget):
     def _on_player_next(self, next_item: dict[str, Any]) -> None:
         """El usuario pulsa «Reproducir siguiente»: decisión manual explícita."""
         self._play_item(dict(next_item))
+
+    def save_player_progress(self) -> None:
+        """Guardado pasivo del progreso (Fase 3: pestaña/minimizar).
+
+        Persiste la posición actual sin detener la reproducción, sin
+        destruir la sesión ni conmutar el ``VideoOutput``. Nunca lanza
+        ni muestra diálogos.
+        """
+        try:
+            player = getattr(self, "_player_widget", None)
+            if player is None or getattr(player, "_item", None) is None:
+                return
+            save = getattr(player, "save_progress_now", None)
+            if callable(save):
+                save()
+        except Exception:
+            pass
+
+    def _history_item_path(self, item: dict[str, Any]) -> str:
+        try:
+            return str((item or {}).get("path") or "")
+        except Exception:
+            return ""
+
+    def _reload_history_views(self) -> None:
+        """Recarga Últimos vistos + Home + marcas de series (best-effort)."""
+        try:
+            self._load_history()
+        except Exception:
+            pass
+        try:
+            if self._active_series_dialog is not None:
+                self._active_series_dialog.refresh_watched(
+                    self._watched_paths()
+                )
+        except Exception:
+            pass
+
+    def _on_history_restart(self, item: dict[str, Any]) -> None:
+        """«Reiniciar progreso»: borra el registro con confirmación.
+
+        Acción explícita del usuario: la próxima reproducción de ese
+        contenido empieza desde cero. No toca ningún otro registro.
+        """
+        path = self._history_item_path(item)
+        if not path:
+            return
+        try:
+            answer = QMessageBox.question(
+                self,
+                "Reiniciar progreso",
+                "¿Borrar el progreso guardado de este contenido?\n"
+                "La próxima vez empezará desde el principio.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+        except Exception:
+            return
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            removed = bool(self._media_manager.delete_history_entry(path))
+        except Exception:
+            return
+        if removed:
+            try:
+                self._restart_paths.discard(path)
+            except Exception:
+                pass
+            self._reload_history_views()
+
+    def _on_history_mark_seen(self, item: dict[str, Any]) -> None:
+        """«Marcar como visto»: fija el progreso a la duración conocida.
+
+        Solo cuando el historial conserva una duración válida (> 0);
+        sin duración conocida no se inventa ningún «visto» y se informa.
+        """
+        path = self._history_item_path(item)
+        if not path:
+            return
+        record = self._history_record_for(path)
+        duration: int | None = None
+        if record is not None:
+            try:
+                raw = record.get("duration_ms")
+                duration = int(raw) if raw is not None else None
+            except (TypeError, ValueError):
+                duration = None
+        if duration is None or duration <= 0:
+            try:
+                QMessageBox.information(
+                    self,
+                    "Marcar como visto",
+                    "Este contenido no tiene una duración conocida, "
+                    "así que no se puede marcar como visto sin inventar datos.",
+                )
+            except Exception:
+                pass
+            return
+        try:
+            self._media_manager.mark_watched(
+                path=path,
+                title=str((item or {}).get("title") or (record or {}).get("title") or ""),
+                kind=str((item or {}).get("kind") or (record or {}).get("kind") or "movie"),
+                progress_ms=int(duration),
+                duration_ms=int(duration),
+                year=(item or {}).get("year", (record or {}).get("year")),
+                subtitle=(item or {}).get("episode_label")
+                or (item or {}).get("subtitle")
+                or (record or {}).get("subtitle"),
+            )
+        except Exception:
+            return
+        self._reload_history_views()
 
     def _hide_player(self) -> None:
         """Detiene, guarda y vuelve a la vista de biblioteca/historial."""

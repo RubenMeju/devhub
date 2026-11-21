@@ -188,6 +188,9 @@ class HistoryCard(QFrame):
 
     play_requested = Signal(dict)
     next_requested = Signal(dict)
+    # Fase 3: gestión explícita del progreso (Ocio confirma y persiste).
+    restart_requested = Signal(dict)
+    mark_seen_requested = Signal(dict)
 
     def __init__(self, display: dict[str, Any], parent: QWidget | None = None):
         super().__init__(parent)
@@ -330,6 +333,60 @@ class HistoryCard(QFrame):
         btn_play.clicked.connect(lambda _checked=False, it=item: self.play_requested.emit(dict(it)))
         right.addWidget(btn_play)
 
+        # Fase 3: gestión explícita del progreso. «Reiniciar» borra el
+        # registro (con confirmación en Ocio); «Visto» solo aparece
+        # cuando el estado real no es ya «vista».
+        manage_row = QHBoxLayout()
+        manage_row.setContentsMargins(0, 0, 0, 0)
+        manage_row.setSpacing(6)
+        ghost_style = f"""
+            QPushButton {{
+                background-color: transparent;
+                color: {TEXT_MUTED};
+                border: 1px solid {BORDER};
+                border-radius: 6px;
+                padding: 6px 10px;
+                font-size: 11px;
+            }}
+            QPushButton:hover {{
+                color: {TEXT};
+                border-color: {ACCENT};
+                background-color: {SURFACE_ALT};
+            }}
+        """
+        btn_restart = QPushButton("↺ Reiniciar")
+        btn_restart.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_restart.setToolTip(
+            "Borra el progreso guardado (confirmación). "
+            "La próxima vez empezará desde el principio."
+        )
+        btn_restart.setStyleSheet(ghost_style)
+        btn_restart.clicked.connect(
+            lambda _checked=False, it=item: self.restart_requested.emit(dict(it))
+        )
+        manage_row.addWidget(btn_restart, 1)
+        try:
+            _state = str((display.get("progress") or {}).get("state") or "")
+        except Exception:
+            _state = ""
+        if _state != "vista":
+            btn_seen = QPushButton("✓ Visto")
+            btn_seen.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_seen.setToolTip(
+                "Marca como visto usando la duración conocida. "
+                "Sin duración conocida no se aplica."
+            )
+            btn_seen.setStyleSheet(ghost_style)
+            btn_seen.clicked.connect(
+                lambda _checked=False, it=item: self.mark_seen_requested.emit(
+                    dict(it)
+                )
+            )
+            manage_row.addWidget(btn_seen, 1)
+        manage_wrap = QWidget()
+        manage_wrap.setLayout(manage_row)
+        right.addWidget(manage_wrap)
+
         next_item = display.get("next_item")
         if next_item is not None:
             btn_next = QPushButton("▶ Siguiente episodio")
@@ -380,6 +437,9 @@ class HistoryListWidget(QScrollArea):
 
     play_requested = Signal(dict)
     next_requested = Signal(dict)
+    # Fase 3: re-emisión de las acciones de gestión del progreso.
+    restart_requested = Signal(dict)
+    mark_seen_requested = Signal(dict)
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -409,6 +469,8 @@ class HistoryListWidget(QScrollArea):
             card = HistoryCard(display, parent=self.container)
             card.play_requested.connect(self.play_requested.emit)
             card.next_requested.connect(self.next_requested.emit)
+            card.restart_requested.connect(self.restart_requested.emit)
+            card.mark_seen_requested.connect(self.mark_seen_requested.emit)
             self._cards.append(card)
             self.layout.addWidget(card)
         self.layout.addStretch(1)

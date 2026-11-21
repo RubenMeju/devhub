@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from PySide6.QtCore import Qt, QTimer, qWarning
+from PySide6.QtCore import QEvent, Qt, QTimer, qWarning
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QMainWindow,
@@ -147,6 +147,7 @@ class MainWindow(QMainWindow):
 
         self._tasks_tab_index = self.tabs.indexOf(self.tasks_tab)
         self.tasks_tab.unread_changed.connect(self._update_tasks_badge)
+        self._previous_tab_index = self.tabs.currentIndex()
         self.tabs.currentChanged.connect(self._on_tab_changed)
         try:
             self.vault_tab.vaultStateChanged.connect(
@@ -410,6 +411,23 @@ class MainWindow(QMainWindow):
             pass
 
     def _on_tab_changed(self, index: int) -> None:
+        # Fase 3: al abandonar Ocio con reproducción activa, guardado
+        # pasivo: persiste la posición sin detener, sin destruir la
+        # sesión y sin conmutar el VideoOutput.
+        try:
+            previous = getattr(self, "_previous_tab_index", None)
+            ocio_index = self.tabs.indexOf(self.ocio_tab)
+            if previous == ocio_index and index != ocio_index:
+                try:
+                    self.ocio_tab.save_player_progress()
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        try:
+            self._previous_tab_index = int(index)
+        except Exception:
+            pass
         if index == self._tasks_tab_index:
             self.tasks_tab.mark_seen()
         # Sincroniza Bóveda al seleccionarla: si el gestor ya está
@@ -801,6 +819,20 @@ class MainWindow(QMainWindow):
                 app.quit()
             except RuntimeError:
                 pass
+
+    def changeEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().changeEvent(event)
+        # Fase 3: minimizar guarda el progreso sin interrumpir la
+        # reproducción (pasivo: sin detener ni destruir la sesión).
+        try:
+            if event.type() == QEvent.Type.WindowStateChange:
+                if self.isMinimized():
+                    try:
+                        self.ocio_tab.save_player_progress()
+                    except Exception:
+                        pass
+        except Exception:
+            pass
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API
         if self._shutting_down or self._deferred_quit:
