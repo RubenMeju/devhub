@@ -167,6 +167,11 @@ class MediaDetailDialog(QDialog):
         self._local_poster = item.get("poster")
         self._trailer_url: str | None = None
         self._fetch_thread: MediaDetailFetchThread | None = None
+        # Handles QMetaObject.Connection de ready/error/stale del hilo
+        # en curso. La desconexión es SIEMPRE por handle
+        # (QObject.disconnect(handle)): disconnect(callable) drena el
+        # refcount de True en PySide6 6.12.0/CPython 3.10 hasta SIGABRT.
+        self._fetch_conns: list = []
 
         self.setWindowTitle(self._title)
         self.setModal(True)
@@ -359,9 +364,15 @@ class MediaDetailDialog(QDialog):
         self.overview_label.setText("Cargando información de TMDB…")
 
         thread = MediaDetailFetchThread(self._tmdb, self._kind, self._title, self._year, self)
-        thread.ready.connect(self._on_details_ready)
-        thread.error.connect(self._on_details_error)
-        thread.stale.connect(self._on_details_stale)
+        self._drop_fetch_conns()
+        try:
+            self._fetch_conns = [
+                thread.ready.connect(self._on_details_ready),
+                thread.error.connect(self._on_details_error),
+                thread.stale.connect(self._on_details_stale),
+            ]
+        except RuntimeError:
+            self._fetch_conns = []
         if self._worker_registry is not None:
             try:
                 if not self._worker_registry.track(thread):
@@ -422,19 +433,29 @@ class MediaDetailDialog(QDialog):
             thread.abort()
         except RuntimeError:
             pass
-        for signal, slot in (
-            (thread.ready, self._on_details_ready),
-            (thread.error, self._on_details_error),
-            (thread.stale, self._on_details_stale),
-        ):
-            try:
-                signal.disconnect(slot)
-            except (RuntimeError, TypeError):
-                pass
+        # Desconexión por handle (nunca por callable): conserva la
+        # semántica (los slots dejan de recibir) sin tocar refcounts.
+        self._drop_fetch_conns()
         try:
             thread.setParent(None)
         except RuntimeError:
             pass
+
+    def _drop_fetch_conns(self) -> None:
+        """Desconecta por handle las señales del fetch en curso (idempotente).
+
+        Seguro si el hilo ya terminó o fue destruido: Qt retira las
+        conexiones al destruirse y ``QObject.disconnect(handle)`` sobre
+        un handle inválido es un no-op.
+        """
+        from PySide6.QtCore import QObject as _QObject
+
+        conns, self._fetch_conns = list(self._fetch_conns), []
+        for conn in conns:
+            try:
+                _QObject.disconnect(conn)
+            except (RuntimeError, TypeError, AttributeError):
+                pass
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API
         self._abort_fetch()

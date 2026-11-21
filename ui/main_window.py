@@ -447,7 +447,14 @@ class MainWindow(QMainWindow):
 
         Sin servicio (None) el flujo TMDB queda intacto. Si se conecta
         durante un drenaje ya en curso, se incorpora a la espera.
+
+        Idempotente para el mismo servicio: re-adjuntar el ya conectado
+        es no-op (evita duplicar la conexión ``drained`` y, sobre todo,
+        evita sustituir el servicio en drenaje por otro vacío que
+        completaría el quit diferido con trabajo aún pendiente).
         """
+        if service is not None and service is self._image_pipeline:
+            return service
         self._image_pipeline = service
         if service is None:
             self._image_pipeline_drained = True
