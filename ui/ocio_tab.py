@@ -52,7 +52,13 @@ from core.history_progress import (
     series_line,
     series_tracking,
 )
-from core.media_manager import MediaManager, MediaScanThread, build_series_groups, show_key
+from core.media_manager import (
+    PARTIAL_PREFIX,
+    MediaManager,
+    MediaScanThread,
+    build_series_groups,
+    show_key,
+)
 from core.poster_downloader import PosterDownloaderThread
 from ui.history_card import HistoryListWidget, format_history_date
 from ui.media_card import MediaCard
@@ -421,6 +427,20 @@ class OcioTab(QWidget):
         self._scan_thread: MediaScanThread | None = None
         self._poster_thread: PosterDownloaderThread | None = None
         self._is_scanning = False
+        # Fase 1 (F2): último resultado conocido para mantener un resumen
+        # visible y ofrecer reintento tras un fallo. `error` es el mensaje
+        # público (sin rutas); `partial` indica resultados conservados con
+        # aviso. `pending_partial` acumula el aviso de la fase de
+        # películas cuando el modo "both" encadena el escaneo de series.
+        self._last_scan: dict[str, Any] = {
+            "movies": 0,
+            "series": 0,
+            "at": None,
+            "error": None,
+            "partial": False,
+            "note": "",
+        }
+        self._pending_partial: str | None = None
         # Raw series episodes (the series grid shows one card per show).
         self._series_episodes: list[dict[str, Any]] = []
         self._active_series_dialog = None
@@ -567,7 +587,7 @@ class OcioTab(QWidget):
         label = getattr(self, "tmdb_status_label", None)
         if label is not None:
             label.setText(status_text)
-            label.setToolTip("")
+            label.setToolTip(tip)
         btn = getattr(self, "btn_posters", None)
         if btn is not None:
             btn.setToolTip(tip)
@@ -691,6 +711,13 @@ class OcioTab(QWidget):
         status_row.addWidget(self.progress_bar)
         status_row.addWidget(self.progress_label)
         status_row.addWidget(self.scan_label)
+        # Fase 1 (F2): reintento visible solo tras fallo o aviso parcial.
+        # No inicia un segundo worker: _retry_scan respeta _is_scanning.
+        self._btn_scan_retry = QPushButton("Reintentar")
+        self._btn_scan_retry.setToolTip("Volver a escanear las carpetas configuradas")
+        self._btn_scan_retry.setVisible(False)
+        self._btn_scan_retry.clicked.connect(self._retry_scan)
+        status_row.addWidget(self._btn_scan_retry)
 
         outer.addLayout(status_row)
 
@@ -1411,9 +1438,16 @@ class OcioTab(QWidget):
     # ------------------------------------------------------------------
     # Scanning
     # ------------------------------------------------------------------
-    def _start_scan(self) -> None:
+    def _start_scan(self) -> bool:
+        """Inicia el escaneo si no hay otro en curso (Fase 1, F2).
+
+        Retorna True si se inició un worker, False si no (ya en curso o
+        sin carpetas). Los llamantes (Ajustes) usan el retorno para no
+        dejar «Escaneando…» congelado cuando nada se inició.
+        """
         if self._is_scanning:
-            return
+            self._set_scan_busy_note()
+            return False
 
         media_config = self.config.get("media", {})
         if not isinstance(media_config, dict):
@@ -1423,7 +1457,8 @@ class OcioTab(QWidget):
         series_folder = media_config.get("series_folder", "")
 
         if not movies_folder and not series_folder:
-            return
+            self._set_scan_no_folders_note()
+            return False
 
         self._is_scanning = True
         self.btn_scan.setEnabled(False)
@@ -1448,24 +1483,49 @@ class OcioTab(QWidget):
             self.btn_scan.setEnabled(True)
             self.btn_scan.setText("🔄 Escanear bibliotecas")
             self.progress_bar.setVisible(False)
-            return
+            return False
 
-        # Clear existing items before scan
-        if self._scan_mode == "both" or self._scan_mode == "movies":
-            self.movies_grid.set_items([])
-        if self._scan_mode == "both" or self._scan_mode == "series":
-            self.series_grid.set_items([])
-            self._series_episodes = []
+        # H6: no se limpia la biblioteca anterior al iniciar. Los grids
+        # solo se actualizan al recibir resultados (éxito: reemplazo;
+        # parcial: fusión sin duplicados). Ante fallo se conserva todo.
 
         # Start scanning
+        self._pending_partial = None
+        self._scan_movies_seen = 0
+        self._scan_series_seen = 0
+        try:
+            self._btn_scan_retry.setVisible(False)
+        except RuntimeError:
+            pass
         if self._scan_mode == "both":
             # We'll scan movies first, then series
             self._scan_one(Path(movies_folder), "movies")
         else:
             self._scan_one(self._scan_target, self._scan_mode)
+        return True
 
     def _scan_one(self, folder: Path, mode: str) -> None:
         kind = "movie" if mode == "movies" else "series"
+        # No sobrescribir un worker en marcha: retirarlo y conservar la
+        # referencia hasta finished evita destruir un QThread en run().
+        old = getattr(self, "_scan_thread", None)
+        try:
+            if old is not None and old.isRunning():
+                retired = getattr(self, "_retired_scan_threads", None)
+                if not isinstance(retired, list):
+                    retired = []
+                    self._retired_scan_threads = retired
+                try:
+                    old.requestInterruption()
+                except Exception:
+                    pass
+                retired.append(old)
+                try:
+                    old.finished.connect(lambda _r=retired, _t=old: _r.remove(_t) if _t in _r else None)
+                except Exception:
+                    pass
+        except Exception:
+            pass
         self._scan_thread = MediaScanThread(self._media_manager, folder, kind=kind, parent=self)
         self._scan_thread.progress.connect(self._on_scan_progress)
         self._scan_thread.scan_completed.connect(
@@ -1480,6 +1540,58 @@ class OcioTab(QWidget):
         self.progress_bar.setFormat(f"Escaneando... {files_seen} archivos")
         self.scan_label.setText(f"{movies_count} películas · {series_count} series")
 
+    def _retry_scan(self) -> None:
+        """Reintento explícito tras fallo o aviso parcial (Fase 1, F2).
+
+        Nunca duplica workers: si ya hay uno activo solo informa.
+        """
+        if self._is_scanning:
+            self._set_scan_busy_note()
+            return
+        self._start_scan()
+
+    def _set_scan_busy_note(self) -> None:
+        """Avisa de que ya hay un escaneo en curso (sin tocar el progreso)."""
+        try:
+            self.scan_label.setText("Ya hay un escaneo en curso…")
+        except RuntimeError:
+            pass
+
+    def _set_scan_no_folders_note(self) -> None:
+        """Indica cómo configurar carpetas en vez de terminar en silencio."""
+        try:
+            self.scan_label.setText(
+                "Sin carpetas configuradas. Abre Ajustes para elegir "
+                "dónde están tus películas y series."
+            )
+        except RuntimeError:
+            pass
+        try:
+            banner = getattr(self, "_folders_banner", None)
+            btn = getattr(self, "_btn_banner_settings", None)
+            if banner is not None:
+                banner.setText(
+                    "Sin carpetas configuradas. Abre Ajustes para elegir "
+                    "dónde están tus películas y series."
+                )
+                banner.setVisible(True)
+            if btn is not None:
+                btn.setVisible(True)
+        except RuntimeError:
+            pass
+
+    def _scan_summary_text(self, movies: int, series: int, partial: bool = False) -> str:
+        """Resumen persistente del último escaneo (Fase 1, F2)."""
+        stamp = datetime.now().strftime("%H:%M")
+        base = (
+            f"{movies} película{'s' if movies != 1 else ''} · "
+            f"{series} serie{'s' if series != 1 else ''} · "
+            f"actualizado {stamp}"
+        )
+        if partial:
+            return f"⚠ Escaneo parcial: {base}"
+        return base
+
     def _on_scan_completed(
         self,
         error: str | None,
@@ -1493,41 +1605,104 @@ class OcioTab(QWidget):
         if error is None and results is None:
             error = "Escaneo sin resultados (hilo interrumpido)."
 
+        # Aviso parcial: conserva resultados válidos (prefijo PARTIAL_PREFIX).
+        partial_note: str | None = None
+        if isinstance(error, str) and error.startswith(PARTIAL_PREFIX):
+            partial_note = error[len(PARTIAL_PREFIX):].strip() or "algunas carpetas no se pudieron leer"
+            error = None
+
         # Handle errors
         if error:
             self.progress_bar.setVisible(False)
             self.progress_bar.setValue(0)
-            self.scan_label.setText("")
+            try:
+                self.scan_label.setText(f"No se pudo escanear: {error}")
+                self._btn_scan_retry.setVisible(True)
+            except RuntimeError:
+                pass
             self.btn_scan.setEnabled(True)
             self.btn_scan.setText("🔄 Escanear bibliotecas")
             self._is_scanning = False
+            self._pending_partial = None
+            self._last_scan = {
+                "movies": getattr(self, "_scan_movies_seen", 0),
+                "series": getattr(self, "_scan_series_seen", 0),
+                "at": datetime.now().isoformat(timespec="seconds"),
+                "error": str(error),
+                "partial": False,
+                "note": "",
+            }
             return
 
         movies: list[dict[str, Any]] = results[0] if results else []
         series: list[dict[str, Any]] = results[1] if results else []
+        self._scan_movies_seen = getattr(self, "_scan_movies_seen", 0) + len(movies)
+        self._scan_series_seen = getattr(self, "_scan_series_seen", 0) + len(series)
 
-        # Add items to appropriate grids based on scan mode.
-        # Series are shown grouped: one card per show.
+        # H6: la vista solo se actualiza con resultados en mano. Éxito
+        # completo: reemplazo (lo eliminado desaparece). Parcial: fusión
+        # sin duplicados (lo anterior no comprobado se conserva). Las
+        # películas y las series nunca se mezclan: cada fase toca su grid.
+        movies_partial = partial_note is not None
         if mode == "movies" or mode == "both":
-            self.movies_grid.add_items(movies)
+            if movies_partial:
+                self.movies_grid.add_items(movies)
+            else:
+                self.movies_grid.set_items(movies)
+        series_pending = getattr(self, "_pending_partial", None)
         if mode == "series" or mode == "both":
-            for item in series:
-                if item not in self._series_episodes:
-                    self._series_episodes.append(item)
+            if partial_note is None and not series_pending:
+                self._series_episodes = list(series)
+            else:
+                for item in series:
+                    if item not in self._series_episodes:
+                        self._series_episodes.append(item)
             self._refresh_series_grid()
 
         # If scanning "both" (movies then series), start series scan after movies
         if mode == "movies" and hasattr(self, "_series_folder"):
+            if partial_note:
+                self._pending_partial = partial_note
+            try:
+                self.scan_label.setText("Películas listas… escaneando series…")
+            except RuntimeError:
+                pass
             self._scan_one(self._series_folder, "series")
             return
 
-        # Scan completed: reset UI state
+        # Scan completed: reset UI state, keep persistent summary (F2).
+        notes = []
+        if getattr(self, "_pending_partial", None):
+            notes.append(self._pending_partial)
+            self._pending_partial = None
+        if partial_note:
+            notes.append(partial_note)
+        combined_note = "; ".join(n for n in notes if n)
+        is_partial = bool(combined_note)
+        total_movies = getattr(self, "_scan_movies_seen", 0)
+        total_series = getattr(self, "_scan_series_seen", 0)
+        try:
+            text = self._scan_summary_text(total_movies, total_series, is_partial)
+            if is_partial and combined_note:
+                text += f" ({combined_note})"
+            self.scan_label.setText(text)
+            self.scan_label.setToolTip(combined_note if is_partial else "")
+            self._btn_scan_retry.setVisible(is_partial)
+        except RuntimeError:
+            pass
         self.progress_bar.setVisible(False)
         self.progress_bar.setValue(0)
-        self.scan_label.setText("")
         self.btn_scan.setEnabled(True)
         self.btn_scan.setText("🔄 Escanear bibliotecas")
         self._is_scanning = False
+        self._last_scan = {
+            "movies": total_movies,
+            "series": total_series,
+            "at": datetime.now().isoformat(timespec="seconds"),
+            "error": None,
+            "partial": is_partial,
+            "note": combined_note,
+        }
         # The library is now known: refresh history cards so series can
         # resolve posters and "next episode" actions.
         try:
@@ -2355,6 +2530,14 @@ class OcioTab(QWidget):
 
         poster_dir = Path(MEDIA_POSTERS_DIR)
 
+        # No duplicar workers: si ya hay uno en marcha se informa y se sale.
+        old_poster = getattr(self, "_poster_thread", None)
+        try:
+            if old_poster is not None and old_poster.isRunning():
+                return
+        except Exception:
+            pass
+
         # Solo si el usuario marcó missing-only: filtramos dentro del
         # descargador (que omite pósteres locales existentes).
         only_missing = selections.get("only_missing", True)
@@ -2542,10 +2725,26 @@ class OcioTab(QWidget):
             # run() no entra en exec(): quit() sería no-op. La cancelación
             # es cooperativa (isInterruptionRequested en scan_folder).
             self._scan_thread.requestInterruption()
-            self._scan_thread.wait(2000)
+            stopped = self._scan_thread.wait(2000)
+            if not stopped:
+                # No destruir un QThread en marcha al morir el padre:
+                # se desvincula para que sobreviva al teardown.
+                try:
+                    self._scan_thread.setParent(None)
+                except Exception:
+                    pass
         if self._poster_thread and self._poster_thread.isRunning():
+            try:
+                self._poster_thread.cancel()
+            except Exception:
+                pass
             self._poster_thread.quit()
-            self._poster_thread.wait(3000)
+            stopped = self._poster_thread.wait(3000)
+            if not stopped:
+                try:
+                    self._poster_thread.setParent(None)
+                except Exception:
+                    pass
         # Fase 2B: soltar referencias transitorias locales sin invalidar
         # el store compartido (prohibido: clear_memory(),
         # invalidate_app_generations(), lock()).

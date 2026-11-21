@@ -345,6 +345,47 @@ class SettingsDialog(QDialog):
             self._trigger_scan()
 
     def _save_media(self, **kwargs: Any) -> bool:
+        # Endurecimiento: no permitir carpetas dentro de config/datos
+        # (evita escaneos de vault.enc/config.json y bucles).
+        try:
+            for key in ("movies_folder", "series_folder"):
+                if key in kwargs and kwargs[key] not in (None, ""):
+                    from pathlib import Path as _P
+
+                    from core.config import get_config_dir, get_data_dir
+
+                    cand = _P(str(kwargs[key])).expanduser()
+                    try:
+                        resolved = cand.resolve()
+                    except OSError:
+                        QMessageBox.warning(
+                            self, "Ajustes",
+                            "La carpeta indicada no es válida.",
+                        )
+                        return False
+                    if resolved.is_symlink():
+                        QMessageBox.warning(
+                            self, "Ajustes",
+                            "La carpeta no puede ser un enlace simbólico.",
+                        )
+                        return False
+                    for _root_fn in (get_config_dir, get_data_dir):
+                        try:
+                            _root = _P(str(_root_fn())).resolve()
+                        except Exception:
+                            continue
+                        try:
+                            resolved.relative_to(_root)
+                            QMessageBox.warning(
+                                self, "Ajustes",
+                                "La carpeta no puede estar dentro de "
+                                "la configuración o los datos de DevHub.",
+                            )
+                            return False
+                        except ValueError:
+                            pass
+        except Exception:
+            pass
         try:
             from core.config import update_media_preferences
 
@@ -388,22 +429,53 @@ class SettingsDialog(QDialog):
             self.refresh()
 
     def _trigger_scan(self) -> None:
-        if self._ocio is not None:
-            try:
-                self._ocio._start_scan()
+        if self._ocio is None:
+            self.media_status.setText("Ocio no disponible en este momento.")
+            return
+        try:
+            started = self._ocio._start_scan()
+        except Exception:
+            return
+        # Fase 1 (F2): no dejar «Escaneando…» congelado si nada se inició
+        # (otro escaneo en curso o sin carpetas configuradas).
+        try:
+            if started:
                 self.media_status.setText("Escaneando bibliotecas…")
-            except Exception:
-                pass
+            elif getattr(self._ocio, "_is_scanning", False):
+                self.media_status.setText(
+                    "Ya hay un escaneo en curso. Espera a que termine."
+                )
+            else:
+                self.media_status.setText(
+                    "Sin carpetas configuradas. Elige primero "
+                    "dónde están tus películas y series."
+                )
+        except Exception:
+            pass
 
     def _on_scan_now(self) -> None:
         if self._ocio is None:
             self.media_status.setText("Ocio no disponible en este momento.")
             return
         try:
-            self._ocio._start_scan()
-            self.media_status.setText("Escaneando bibliotecas…")
+            started = self._ocio._start_scan()
         except Exception as exc:
             self.media_status.setText(f"No se pudo iniciar el escaneo: {exc}")
+            return
+        try:
+            if started:
+                self.media_status.setText("Escaneando bibliotecas…")
+            elif getattr(self._ocio, "_is_scanning", False):
+                self.media_status.setText(
+                    "Ya hay un escaneo en curso. Espera a que termine."
+                )
+            else:
+                self.media_status.setText(
+                    "Sin carpetas configuradas. Elige primero "
+                    "dónde están tus películas y series."
+                )
+        except Exception:
+            pass
 
     def _on_posters_now(self) -> None:
         if self._ocio is None:

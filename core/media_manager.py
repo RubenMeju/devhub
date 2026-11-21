@@ -1638,6 +1638,37 @@ class _ScanCancelled(Exception):
     """El escaneo se canceló cooperativamente (requestInterruption)."""
 
 
+class _ScanError(Exception):
+    """Fallo fatal del escaneo (Fase 1, F2).
+
+    ``code``: "missing" (no existe) | "not_dir" (no es carpeta) |
+    "unreadable" (no se puede leer ni el primer nivel) |
+    "permission" (sin permiso) | "io" (error de E/S).
+    ``public_message`` ya está saneado para la UI: solo el nombre base
+    de la carpeta, nunca rutas absolutas ni trazas.
+    """
+
+    def __init__(self, code: str, public_message: str):
+        super().__init__(public_message)
+        self.code = code
+        self.public_message = public_message
+
+
+#: Prefijo que distingue un escaneo parcial (resultados válidos pero con
+#: subdirectorios ilegibles) de un error fatal. Viaja en
+#: ``MediaScanThread.results[2]`` y en la señal ``scan_completed``.
+PARTIAL_PREFIX = "partial:"
+
+
+def _scan_public_name(folder: Path) -> str:
+    """Nombre base seguro para mensajes (sin rutas absolutas)."""
+    try:
+        name = folder.name or str(folder)
+    except OSError:
+        name = "la carpeta"
+    return name or "la carpeta"
+
+
 class MediaManager:
     """Scan a media folder and keep a JSON watch history."""
 
@@ -1785,10 +1816,46 @@ class MediaManager:
         ``kind`` fuerza cada archivo encontrado a un tipo específico ("movie" o
         "series"), ignorando el detector por nombre de archivo ``is_episode``.
         Si es ``None``, se mantiene la detección normal de episodios.
+
+        Fase 1 (F2): la carpeta inexistente / no-carpeta / ilegible lanza
+        :class:`_ScanError` (no se confunde con carpeta vacía, que retorna
+        ``([], [])``). Los subdirectorios ilegibles no descartan lo válido:
+        se conservan los resultados y el llamante puede consultar el
+        informe con :meth:`scan_folder_with_report`.
+        """
+        movies, series, _report = self.scan_folder_with_report(
+            folder, on_progress=on_progress, kind=kind,
+            is_cancelled=is_cancelled,
+        )
+        return movies, series
+
+    def scan_folder_with_report(
+        self,
+        folder: str | Path,
+        on_progress=None,
+        kind: str | None = None,
+        is_cancelled=None,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
+        """Como :meth:`scan_folder` más informe ``report`` (Fase 1, F2).
+
+        ``report``: ``{"partial": bool, "error_count": int,
+        "errors": [mensajes públicos sin rutas absolutas],
+        "files_seen": int}``. ``partial`` es True cuando hubo
+        subdirectorios ilegibles pero se conservaron resultados válidos.
+        El caso fatal (nada legible) lanza :class:`_ScanError`.
         """
         root = Path(folder).expanduser()
+        short = _scan_public_name(root)
+        if not root.exists():
+            raise _ScanError("missing", f"«{short}» ya no existe o no es accesible.")
         if not root.is_dir():
-            return [], []
+            raise _ScanError("not_dir", f"«{short}» no es una carpeta válida.")
+        try:
+            probe = os.access(str(root), os.R_OK | os.X_OK)
+        except OSError:
+            probe = False
+        if not probe:
+            raise _ScanError("permission", f"Sin permiso de lectura en «{short}».")
 
         history_by_path = {
             str(record.get("path")): record
@@ -1798,8 +1865,19 @@ class MediaManager:
         movies: list[dict[str, Any]] = []
         series: list[dict[str, Any]] = []
         files_seen = 0
+        partial_errors: list[str] = []
 
-        for directory, _, files in os.walk(root):
+        def _on_walk_error(exc: OSError) -> None:
+            # os.walk delega aquí los directorios ilegibles: se registran
+            # con el nombre base (sin rutas absolutas) y el escaneo continúa.
+            try:
+                culprit = getattr(exc, "filename", "") or ""
+                base = Path(str(culprit)).name if culprit else short
+            except OSError:
+                base = short
+            partial_errors.append(f"no se pudo leer «{base or short}»")
+
+        for directory, _, files in os.walk(root, onerror=_on_walk_error):
             if is_cancelled is not None and is_cancelled():
                 raise _ScanCancelled()
             try:
@@ -1873,10 +1951,23 @@ class MediaManager:
                     else:
                         series.append(item)
             except OSError:
+                # Fichero ilegible a mitad del escaneo: no se descarta lo
+                # válido; se cuenta como parcial con nombre base (sin rutas).
+                try:
+                    culprit = Path(directory) / name
+                    base = culprit.name or short
+                except OSError:
+                    base = short
+                partial_errors.append(f"no se pudo leer «{base}»")
                 continue
 
             if on_progress is not None:
                 on_progress(files_seen, len(movies), len(series))
+
+        # Nada legible y hubo errores: fatal (no confundir con vacía).
+        if not movies and not series and partial_errors:
+            first = partial_errors[0]
+            raise _ScanError("io", first)
 
         _finalize_series_episodes(series)
 
@@ -1891,7 +1982,13 @@ class MediaManager:
             )
 
         series.sort(key=_series_order)
-        return movies, series
+        report = {
+            "partial": bool(partial_errors and (movies or series)),
+            "error_count": len(partial_errors),
+            "errors": list(partial_errors[:5]),
+            "files_seen": files_seen,
+        }
+        return movies, series, report
 
     # ------------------------------------------------------------------
     # History API
@@ -2039,7 +2136,7 @@ class MediaScanThread(QThread):
 
     def run(self) -> None:  # noqa: D401 - QThread entry point
         try:
-            movies, series = self._manager.scan_folder(
+            movies, series, report = self._manager.scan_folder_with_report(
                 self._folder,
                 on_progress=lambda seen, m, s: self.progress.emit(seen, m, s),
                 kind=self._kind,
@@ -2049,6 +2146,13 @@ class MediaScanThread(QThread):
             # Cancelación cooperativa (p. ej. cleanup durante el apagado):
             # no emitir resultados parciales a una UI en desmontaje.
             return
+        except _ScanError as exc:
+            # Error fatal tipado: mensaje público ya saneado (sin rutas).
+            # Detalle técnico limitado al código (sin rutas) en el registro.
+            _logger.warning("escaneo fallido [%s]", exc.code)
+            self.results = ([], [], str(exc.public_message))
+            self.scan_completed.emit(self.results[2])
+            return
         except Exception as exc:  # pragma: no cover - defensive
             self.results = ([], [], f"Error al escanear la carpeta: {exc}")
             self.scan_completed.emit(self.results[2])
@@ -2056,5 +2160,16 @@ class MediaScanThread(QThread):
 
         if self.isInterruptionRequested():
             return
-        self.results = (movies, series, None)
-        self.scan_completed.emit(None)
+        # Parcial: se conservan los resultados y el aviso viaja con el
+        # prefijo PARTIAL_PREFIX (los resultados siguen en .results).
+        partial_msg: str | None = None
+        try:
+            if isinstance(report, dict) and report.get("partial"):
+                errors = report.get("errors") or []
+                first = str(errors[0]) if errors else "algunas carpetas no se pudieron leer"
+                extra = "" if len(errors) <= 1 else f" (+{len(errors) - 1} más)"
+                partial_msg = f"{PARTIAL_PREFIX} {first}{extra}"
+        except Exception:
+            partial_msg = None
+        self.results = (movies, series, partial_msg)
+        self.scan_completed.emit(partial_msg)
