@@ -50,6 +50,9 @@ except ImportError:  # pragma: no cover - depende del entorno
 # Intervalo mínimo entre escrituras periódicas de progreso (ms de reloj).
 SAVE_INTERVAL_MS = 7000
 
+# Desplazamiento de los botones de salto rápido (ms).
+SKIP_MS = 20000
+
 # Paleta de acciones del reproductor: cada función evoca su color.
 # Reproducir = verde, pausar = ámbar, detener = rojo, siguiente = violeta,
 # pantalla completa = azul. Mute/volumen quedan neutros (secundarios).
@@ -58,6 +61,7 @@ PAUSE_BASE, PAUSE_HOVER = "#d97706", "#f59e0b"
 STOP_BASE, STOP_HOVER = "#dc2626", "#ef4444"
 NEXT_BASE, NEXT_HOVER = "#7c3aed", "#8b5cf6"
 FS_BASE, FS_HOVER = "#2563eb", "#3b82f6"
+SKIP_BASE, SKIP_HOVER = "#0e7490", "#0891b2"
 
 
 def _action_style(base: str, hover: str, *, text: str = "#ffffff") -> str:
@@ -293,6 +297,18 @@ class PlayerWidget(QWidget):
         self.btn_play.setMinimumWidth(150)
         self.btn_play.clicked.connect(self.toggle_play)
         controls.addWidget(self.btn_play)
+        self.btn_back20 = self._btn("⏪ −20 s", "Retroceder 20 segundos")
+        self.btn_back20.setStyleSheet(_action_style(SKIP_BASE, SKIP_HOVER))
+        self.btn_back20.setFixedHeight(44)
+        self.btn_back20.setMinimumWidth(110)
+        self.btn_back20.clicked.connect(lambda: self.seek_by(-SKIP_MS))
+        controls.addWidget(self.btn_back20)
+        self.btn_fwd20 = self._btn("⏩ +20 s", "Adelantar 20 segundos")
+        self.btn_fwd20.setStyleSheet(_action_style(SKIP_BASE, SKIP_HOVER))
+        self.btn_fwd20.setFixedHeight(44)
+        self.btn_fwd20.setMinimumWidth(110)
+        self.btn_fwd20.clicked.connect(lambda: self.seek_by(SKIP_MS))
+        controls.addWidget(self.btn_fwd20)
         self.btn_stop = self._btn("⏹ Detener", "Detener y guardar el progreso (la próxima vez empieza desde cero)")
         self.btn_stop.setToolTip("Detener y guardar el progreso")
         self.btn_stop.setStyleSheet(_action_style(STOP_BASE, STOP_HOVER))
@@ -373,6 +389,8 @@ class PlayerWidget(QWidget):
         )
         self.fallback_label.setVisible(True)
         self.btn_play.setEnabled(False)
+        self.btn_back20.setEnabled(False)
+        self.btn_fwd20.setEnabled(False)
         self.btn_stop.setEnabled(False)
         self.btn_next_inline.setEnabled(False)
         self.btn_fullscreen.setEnabled(False)
@@ -815,6 +833,41 @@ class PlayerWidget(QWidget):
             except Exception:
                 pass
 
+    def seek_by(self, delta_ms: int) -> None:
+        """Desplaza la posición en ``delta_ms`` (p. ej. ±``SKIP_MS``).
+
+        Reutiliza la vía de búsqueda existente (``_on_slider_moved``):
+        un solo ``setPosition()``, sincronización normal/fullscreen y
+        guardado forzado. No altera reproducción ni volumen.
+
+        Protecciones: sin player o sin item no hace nada; durante la
+        restauración (``_seeking_resume``) o la parada (``_stopping``)
+        la pulsación se ignora para no interferir con la confirmación
+        del resume ni persistir valores prematuros.
+        """
+        if self._player is None or self._item is None:
+            return
+        if self._seeking_resume or self._stopping:
+            return
+        try:
+            delta = int(delta_ms)
+        except (TypeError, ValueError):
+            return
+        if not delta:
+            return
+        try:
+            base = int(self._position_ms or 0)
+        except (TypeError, ValueError):
+            return
+        try:
+            if self._duration_ms > 0:
+                target = max(0, min(int(self._duration_ms), base + delta))
+            else:
+                target = max(0, base + delta)
+        except (TypeError, ValueError):
+            return
+        self._on_slider_moved(target)
+
     def toggle_mute(self) -> None:
         if self._audio is None:
             return
@@ -922,6 +975,7 @@ class PlayerWidget(QWidget):
         try:
             overlay.play_toggled.connect(self.toggle_play)
             overlay.seek_requested.connect(self._on_fs_seek)
+            overlay.skip_requested.connect(self._on_fs_skip)
             overlay.volume_changed.connect(self._on_fs_volume)
             overlay.mute_toggled.connect(self.toggle_mute)
             overlay.exit_requested.connect(self.exit_fullscreen)
@@ -1253,6 +1307,10 @@ class PlayerWidget(QWidget):
     # -- slots del overlay (reutilizan la lógica existente) ------------
     def _on_fs_seek(self, value: int) -> None:
         self._on_slider_moved(value)
+        self._on_fs_activity()
+
+    def _on_fs_skip(self, delta: int) -> None:
+        self.seek_by(delta)
         self._on_fs_activity()
 
     def _on_fs_volume(self, value: int) -> None:

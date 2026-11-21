@@ -87,10 +87,12 @@ def _solid_style(base: str, hover: str, *, text: str = "#ffffff") -> str:
 # Paleta de acciones del reproductor (coherente con la vista embebida):
 # reproducir = verde, pausar = ámbar, detener/salir = rojo,
 # siguiente capítulo = violeta, pantalla completa = azul, carpeta = fantasma.
+# Saltos ±20 s = cian (coherente con la vista embebida).
 PLAY_BASE, PLAY_HOVER = "#16a34a", "#22c55e"
 PAUSE_BASE, PAUSE_HOVER = "#d97706", "#f59e0b"
 NEXT_BASE, NEXT_HOVER = "#7c3aed", "#8b5cf6"
 EXIT_BASE, EXIT_HOVER = "#dc2626", "#ef4444"
+SKIP_BASE, SKIP_HOVER = "#0e7490", "#0891b2"
 
 
 class ControlOverlay(QWidget):
@@ -103,6 +105,7 @@ class ControlOverlay(QWidget):
 
     play_toggled = Signal()
     seek_requested = Signal(int)
+    skip_requested = Signal(int)
     volume_changed = Signal(int)
     mute_toggled = Signal()
     exit_requested = Signal()
@@ -145,6 +148,16 @@ class ControlOverlay(QWidget):
         self.btn_play.setStyleSheet(_solid_style(PLAY_BASE, PLAY_HOVER))
         self.btn_play.clicked.connect(self.play_toggled.emit)
         outer.addWidget(self.btn_play)
+
+        self.btn_back20 = _mk_button("⏪ −20 s", "Retroceder 20 segundos")
+        self.btn_back20.setStyleSheet(_solid_style(SKIP_BASE, SKIP_HOVER))
+        self.btn_back20.clicked.connect(lambda: self.skip_requested.emit(-20000))
+        outer.addWidget(self.btn_back20)
+
+        self.btn_fwd20 = _mk_button("⏩ +20 s", "Adelantar 20 segundos")
+        self.btn_fwd20.setStyleSheet(_solid_style(SKIP_BASE, SKIP_HOVER))
+        self.btn_fwd20.clicked.connect(lambda: self.skip_requested.emit(20000))
+        outer.addWidget(self.btn_fwd20)
 
         self.btn_next = _mk_button("⏭", "Reproducir el siguiente episodio")
         self.btn_next.setFixedWidth(48)
