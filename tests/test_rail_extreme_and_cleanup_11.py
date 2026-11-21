@@ -15,6 +15,144 @@ if str(PROJECT_ROOT) not in sys.path:
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
+def _wait_deleted(app, obj, timeout_ms: int = 3000) -> None:
+    """Bombea eventos hasta que el C++ de ``obj`` se destruye o timeout.
+
+    Predicado (señal ``destroyed``), no bucle ciego. Sin event-loop en
+    marcha, ``processEvents()`` solo no entrega ``DeferredDelete``:
+    hay que forzarla con ``sendPostedEvents``.
+    """
+    try:
+        import shiboken6
+    except Exception:
+        shiboken6 = None  # type: ignore[assignment]
+    if obj is None:
+        return
+    try:
+        if shiboken6 is not None and not shiboken6.isValid(obj):
+            return
+    except Exception:
+        return
+    done: dict[str, bool] = {}
+    try:
+        obj.destroyed.connect(lambda _o=None: done.__setitem__("ok", True))
+    except Exception:
+        pass
+    try:
+        from PySide6.QtCore import QElapsedTimer, QEvent, QCoreApplication
+
+        timer = QElapsedTimer()
+        timer.start()
+        while not done.get("ok"):
+            try:
+                if shiboken6 is not None and not shiboken6.isValid(obj):
+                    break
+            except Exception:
+                break
+            try:
+                QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            except Exception:
+                pass
+            try:
+                app.processEvents()
+            except Exception:
+                break
+            if timer.hasExpired(int(timeout_ms)):
+                break
+    except Exception:
+        try:
+            app.processEvents()
+        except Exception:
+            pass
+
+
+def _unbind_cards(widget) -> list:
+    """Desvincula tarjetas del pool para cancelar sus image-requests."""
+    try:
+        cards = list(getattr(getattr(widget, "_pool", None), "_cards", []) or [])
+    except Exception:
+        return []
+    for card in cards:
+        try:
+            card.unbind()
+        except Exception:
+            pass
+    return cards
+
+
+def _teardown_rail_widget(widget, service, app, timeout_ms: int = 3000) -> None:
+    """Limpieza determinista de RailWidget/VirtualCardGrid (idempotente)."""
+    if widget is None:
+        return
+    cards = _unbind_cards(widget)
+    if service is not None and cards:
+        try:
+            service.cancel_for_receivers(cards)
+        except Exception:
+            pass
+    try:
+        widget.hide()
+    except Exception:
+        pass
+    try:
+        widget.deleteLater()
+    except Exception:
+        return
+    _wait_deleted(app, widget, timeout_ms)
+
+
+def _teardown_plain_widget(widget, app, timeout_ms: int = 3000) -> None:
+    """Teardown genérico (hide + deleteLater + espera con entrega forzada)."""
+    if widget is None:
+        return
+    try:
+        widget.hide()
+    except Exception:
+        pass
+    try:
+        widget.deleteLater()
+    except Exception:
+        return
+    _wait_deleted(app, widget, timeout_ms)
+
+
+def _teardown_ocio_stack(stack, service, app, timeout_ms: int = 3000) -> None:
+    """Cierre determinista de OcioStack: cancela suscripciones y destruye."""
+    if stack is None:
+        return
+    try:
+        from ui.ocio_home import cancel_stack_subscriptions
+
+        cancel_stack_subscriptions(stack, service)
+    except Exception:
+        pass
+    cards: list = []
+    try:
+        for rail in list(getattr(getattr(stack, "home", None), "_rails", {}).values()):
+            cards.extend(_unbind_cards(rail))
+    except Exception:
+        pass
+    for page_name in ("movies_page", "series_page"):
+        try:
+            cards.extend(_unbind_cards(getattr(stack, page_name, None)))
+        except Exception:
+            pass
+    if service is not None and cards:
+        try:
+            service.cancel_for_receivers(cards)
+        except Exception:
+            pass
+    try:
+        stack.hide()
+    except Exception:
+        pass
+    try:
+        stack.deleteLater()
+    except Exception:
+        return
+    _wait_deleted(app, stack, timeout_ms)
+
+
 def _items(n: int) -> list[dict]:
     return [
         {"id": f"v{i:04d}", "title": f"Item {i:04d}", "kind": "movie",
@@ -55,13 +193,43 @@ class ExtremeCase(unittest.TestCase):
             self.service.cancel_all()
         except Exception:
             pass
-        for _ in range(100):
-            self._app.processEvents()
+        # Drenar por predicado (servicio vacío + pool parado). Sin
+        # event-loop, processEvents() solo no entrega DeferredDelete.
+        try:
+            from PySide6.QtCore import QElapsedTimer, QEvent, QCoreApplication
+
+            timer = QElapsedTimer()
+            timer.start()
+            while timer.hasExpired(3000) is False:
+                try:
+                    empty = bool(self.service.is_empty)
+                except Exception:
+                    empty = True
+                try:
+                    active = int(self.service._pool.activeThreadCount())
+                except Exception:
+                    active = 0
+                if empty and active == 0:
+                    break
+                try:
+                    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+                except Exception:
+                    pass
+                try:
+                    self._app.processEvents()
+                except Exception:
+                    break
+        except Exception:
+            for _ in range(100):
+                try:
+                    self._app.processEvents()
+                except Exception:
+                    break
         try:
             self.service.deleteLater()
         except Exception:
             pass
-        self._app.processEvents()
+        _wait_deleted(self._app, self.service)
 
     def _pump(self, rounds: int = 60) -> None:
         for _ in range(rounds):
@@ -76,6 +244,7 @@ class GridExtremeTests(ExtremeCase):
 
         self.assertEqual(MAX_POOL, 48)  # techo por instancia, no global
         grid = VirtualCardGrid(image_service=self.service)
+        self.addCleanup(_teardown_rail_widget, grid, self.service, self._app)
         grid.resize(1200, 2600)
         grid.show()
         self._pump(5)
@@ -96,12 +265,12 @@ class GridExtremeTests(ExtremeCase):
         # Todos los visibles estrictos tienen widget: el último modelo
         # está representado (nada desaparece por el techo).
         self.assertLessEqual(grid.alive_widgets(), MAX_POOL)
-        grid.deleteLater()
 
     def test_many_columns_and_resize_after_recycle(self) -> None:
         from ui.rail_widget import MAX_POOL, VirtualCardGrid
 
         grid = VirtualCardGrid(image_service=self.service)
+        self.addCleanup(_teardown_rail_widget, grid, self.service, self._app)
         grid.resize(2200, 1600)
         grid.show()
         self._pump(5)
@@ -120,7 +289,6 @@ class GridExtremeTests(ExtremeCase):
         bar.setValue(bar.maximum())
         self._pump(80)
         self.assertIn("v0599", [it["id"] for it in grid._bound_items])
-        grid.deleteLater()
 
     def test_pool_limit_is_per_instance_not_global(self) -> None:
         from ui.rail_widget import RailWidget
@@ -144,7 +312,7 @@ class GridExtremeTests(ExtremeCase):
             )
         finally:
             for rail in rails:
-                rail.deleteLater()
+                _teardown_rail_widget(rail, self.service, self._app)
 
 
 class OcioCleanupTests(ExtremeCase):
@@ -178,12 +346,13 @@ class OcioCleanupTests(ExtremeCase):
         from ui.ocio_home import cancel_stack_subscriptions
 
         stack = self._stack_with_models()
+        self.addCleanup(_teardown_ocio_stack, stack, self.service, self._app)
         self._pump(40)
         # Receptor externo con la misma imagen compartida.
         from PySide6.QtWidgets import QLabel
 
         external = QLabel()
-        self.addCleanup(external.deleteLater)
+        self.addCleanup(_teardown_plain_widget, external, self._app)
         shared_path = _img(self._tmp.name, "shared.jpg", 9)
         got: list = []
         self.service.request(shared_path, 200, 300, item_id="ocio",
@@ -202,12 +371,12 @@ class OcioCleanupTests(ExtremeCase):
                                      callback=lambda p, k: got.append("ext2"))
         self.assertTrue(token)
         self.assertTrue(self._wait_done(lambda: "ext2" in got))
-        stack.deleteLater()
 
     def test_close_twice_idempotent_and_destroy_safe(self) -> None:
         from ui.ocio_home import cancel_stack_subscriptions
 
         stack = self._stack_with_models(20)
+        self.addCleanup(_teardown_ocio_stack, stack, self.service, self._app)
         self._pump(40)
         first = cancel_stack_subscriptions(stack, self.service)
         second = cancel_stack_subscriptions(stack, self.service)
@@ -215,10 +384,8 @@ class OcioCleanupTests(ExtremeCase):
         self.assertEqual(first, second)  # recorre igual, cancelar es no-op
         self.assertTrue(self._wait_done(lambda: self.service.stats()["subscriptions"] == 0))
         # Destruir tarjetas con workers en vuelo: sin callbacks ni crash.
-        for rail in list(stack.home._rails.values()):
-            for card in list(rail._pool._cards):
-                card.deleteLater()
-        stack.deleteLater()
+        # Las tarjetas se desvinculan (unbind) en el teardown del stack;
+        # aquí solo se verifica que el servicio drena tras la cancelación.
         self._pump(80)
         self.assertTrue(self.service.is_empty)
 

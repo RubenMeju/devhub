@@ -59,16 +59,81 @@ def _fetch_image_bytes(
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             if resp.status != 200:
                 return None
-            return resp.read()
+            ctype = ""
+            try:
+                ctype = (resp.headers.get_content_type() or "").lower()
+            except Exception:
+                ctype = ""
+            if ctype and not ctype.startswith("image/"):
+                return None
+            try:
+                data = resp.read(10 * 1024 * 1024 + 1)
+            except TypeError:
+                # Fakes de pruebas sin parámetro de límite.
+                data = resp.read()
+            try:
+                if len(data) > 10 * 1024 * 1024 + 1:
+                    return None
+            except Exception:
+                return None
+            return data
     except Exception:
         return None
 
 
 def _write_image_bytes(data: bytes, dest_path: Path) -> bool:
     """Write image bytes atomically-ish to disk. Local only, no network."""
+    import os as _os
+    import tempfile as _tempfile
+
     try:
+        if not isinstance(data, (bytes, bytearray)) or not data:
+            return False
+        if len(data) > 10 * 1024 * 1024 + 1:
+            return False
+        head = bytes(data[:4])
+        is_image = (
+            head[:2] == b"\xff\xd8"
+            or head == b"\x89PNG"
+            or head[:3] == b"GIF"
+            or head == b"RIFF"
+        )
+        if not is_image:
+            return False
+        dest_path = Path(dest_path)
         dest_path.parent.mkdir(parents=True, exist_ok=True)
-        dest_path.write_bytes(data)
+        fd, tmp_name = _tempfile.mkstemp(
+            prefix=".poster-", suffix=".tmp", dir=str(dest_path.parent)
+        )
+        try:
+            try:
+                _os.fchmod(fd, 0o600)
+            except OSError:
+                pass
+            with _os.fdopen(fd, "wb") as fh:
+                fd = -1
+                fh.write(data)
+                try:
+                    fh.flush()
+                    _os.fsync(fh.fileno())
+                except OSError:
+                    pass
+            _os.replace(tmp_name, dest_path)
+            try:
+                _os.chmod(dest_path, 0o600)
+            except OSError:
+                pass
+        finally:
+            try:
+                if fd is not None and fd >= 0:
+                    _os.close(fd)
+            except OSError:
+                pass
+            try:
+                if Path(tmp_name).exists():
+                    _os.unlink(tmp_name)
+            except OSError:
+                pass
         return True
     except Exception:
         return False

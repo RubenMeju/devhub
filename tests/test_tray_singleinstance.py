@@ -127,40 +127,55 @@ class SingleInstanceTests(unittest.TestCase):
 
         cls._app = QApplication.instance() or QApplication([])
 
-    def test_second_instance_raises_busy_then_release_allows_new(self) -> None:
-        from core.singleinstance import SingleInstance, SingleInstanceBusy
+    # Socket exclusivo de pruebas: el nombre de producción
+    # ("devhub-single-instance") puede estar ocupado por una instancia
+    # real de DevHub en el equipo. Parchear el atributo del módulo (sin
+    # tocar producción) aísla ambos tests sin interferir con la app viva.
+    _TEST_SERVER_NAME = "devhub-test-single-instance"
 
-        first = SingleInstance()
-        try:
-            with self.assertRaises(SingleInstanceBusy):
-                SingleInstance()
-        finally:
-            first.release()
-        # Tras liberar, se puede crear otra.
-        third = SingleInstance()
-        third.release()
+    def test_second_instance_raises_busy_then_release_allows_new(self) -> None:
+        from unittest import mock
+
+        import core.singleinstance as _singleinstance
+
+        with mock.patch.object(_singleinstance, "SERVER_NAME",
+                               self._TEST_SERVER_NAME):
+            first = _singleinstance.SingleInstance()
+            try:
+                with self.assertRaises(
+                        _singleinstance.SingleInstanceBusy):
+                    _singleinstance.SingleInstance()
+            finally:
+                first.release()
+            # Tras liberar, se puede crear otra.
+            third = _singleinstance.SingleInstance()
+            third.release()
 
     def test_set_on_show_registers_callback(self) -> None:
+        from unittest import mock
+
         from PySide6.QtNetwork import QLocalSocket
 
-        from core.singleinstance import SERVER_NAME, SingleInstance
+        import core.singleinstance as _singleinstance
 
-        first = SingleInstance()
-        try:
-            called: list[str] = []
-            first.set_on_show(lambda: called.append("show"))
-            # Conexión real de loopback contra el servidor del test.
-            probe = QLocalSocket()
-            probe.connectToServer(SERVER_NAME)
-            self.assertTrue(probe.waitForConnected(2000))
-            probe.write(b"show\n")
-            probe.waitForBytesWritten(2000)
-            self._app.processEvents()
-            first._handle_connection()
-            self._app.processEvents()
-            self.assertEqual(called, ["show"])
-        finally:
-            first.release()
+        with mock.patch.object(_singleinstance, "SERVER_NAME",
+                               self._TEST_SERVER_NAME):
+            first = _singleinstance.SingleInstance()
+            try:
+                called: list[str] = []
+                first.set_on_show(lambda: called.append("show"))
+                # Conexión real de loopback contra el servidor del test.
+                probe = QLocalSocket()
+                probe.connectToServer(_singleinstance.SERVER_NAME)
+                self.assertTrue(probe.waitForConnected(2000))
+                probe.write(b"show\n")
+                probe.waitForBytesWritten(2000)
+                self._app.processEvents()
+                first._handle_connection()
+                self._app.processEvents()
+                self.assertEqual(called, ["show"])
+            finally:
+                first.release()
 
 
 class CloseToTrayConfigTests(unittest.TestCase):

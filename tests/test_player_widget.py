@@ -47,6 +47,170 @@ def _app() -> QApplication:
     return app
 
 
+def _wait_deleted(app, obj, timeout_ms: int = 3000) -> None:
+    """Bombea eventos hasta destruir el C++ de ``obj`` o agotar timeout."""
+    try:
+        import shiboken6
+    except Exception:
+        shiboken6 = None  # type: ignore[assignment]
+    if obj is None:
+        return
+    try:
+        if shiboken6 is not None and not shiboken6.isValid(obj):
+            return
+    except Exception:
+        return
+    done: dict[str, bool] = {}
+    try:
+        obj.destroyed.connect(lambda _o=None: done.__setitem__("ok", True))
+    except Exception:
+        pass
+    try:
+        from PySide6.QtCore import QElapsedTimer, QEvent, QCoreApplication
+
+        timer = QElapsedTimer()
+        timer.start()
+        while not done.get("ok"):
+            try:
+                if shiboken6 is not None and not shiboken6.isValid(obj):
+                    break
+            except Exception:
+                break
+            try:
+                QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            except Exception:
+                pass
+            try:
+                app.processEvents()
+            except Exception:
+                break
+            if timer.hasExpired(int(timeout_ms)):
+                break
+    except Exception:
+        try:
+            app.processEvents()
+        except Exception:
+            pass
+
+
+def _teardown_player_widget(widget, app=None) -> None:
+    """Cierre determinista de PlayerWidget (idempotente, sin doble-free)."""
+    if widget is None:
+        return
+    if app is None:
+        app = _app()
+    try:
+        import shiboken6
+
+        if not shiboken6.isValid(widget):
+            return
+    except Exception:
+        pass
+    try:
+        from unittest.mock import Mock as _Mock
+
+        is_mock_player = isinstance(getattr(widget, "_player", None), _Mock)
+    except Exception:
+        is_mock_player = False
+    if is_mock_player:
+        try:
+            widget._player = None
+        except Exception:
+            pass
+    else:
+        try:
+            widget.shutdown()
+        except Exception:
+            pass
+        try:
+            if getattr(widget, "_hide_timer", None) is not None:
+                widget._hide_timer.stop()
+        except Exception:
+            pass
+        try:
+            if getattr(widget, "_poll_timer", None) is not None:
+                widget._poll_timer.stop()
+        except Exception:
+            pass
+        try:
+            player = getattr(widget, "_player", None)
+            if player is not None:
+                try:
+                    player.stop()
+                except Exception:
+                    pass
+                try:
+                    player.setVideoOutput(None)
+                except Exception:
+                    pass
+                try:
+                    from PySide6.QtCore import QUrl
+
+                    player.setSource(QUrl())
+                except Exception:
+                    pass
+        except Exception:
+            pass
+    try:
+        widget.hide()
+    except Exception:
+        pass
+    try:
+        widget.deleteLater()
+    except Exception:
+        return
+    _wait_deleted(app, widget)
+
+
+def _teardown_tab(tab, app=None) -> None:
+    """Limpieza determinista de _make_player_tab: player, stack y tab."""
+    if tab is None:
+        return
+    if app is None:
+        app = _app()
+    try:
+        tab.cleanup()
+    except Exception:
+        pass
+    player = getattr(tab, "_player_widget", None)
+    try:
+        if isinstance(player, PlayerWidget):
+            _teardown_player_widget(player, app)
+        elif player is not None:
+            try:
+                player.deleteLater()
+            except Exception:
+                pass
+            try:
+                _wait_deleted(app, player)
+            except Exception:
+                pass
+    except Exception:
+        pass
+    try:
+        tab._player_widget = None
+    except Exception:
+        pass
+    stack = getattr(tab, "view_stack", None)
+    if stack is not None:
+        try:
+            stack.hide()
+        except Exception:
+            pass
+        try:
+            stack.deleteLater()
+        except Exception:
+            pass
+        _wait_deleted(app, stack)
+    # tab se creó vía __new__ sin __init__: deleteLater no existe para
+    # él (RuntimeError); basta romper referencias para que el GC lo recoja.
+    try:
+        tab.deleteLater()
+    except Exception:
+        pass
+    _wait_deleted(app, tab)
+
+
 def _clips_available() -> bool:
     return pw.has_multimedia() and all((CLIP_DIR / name).is_file() for name in FORMATS)
 
@@ -136,8 +300,7 @@ class RealBackendFormatTests(unittest.TestCase):
                     self.assertGreater(payload["duration_ms"] or 0, 1000)
                     self.assertTrue(saves, "opening must emit an initial save")
                 finally:
-                    widget.shutdown()
-                    widget.deleteLater()
+                    _teardown_player_widget(widget)
 
     def test_pause_resume_seek_volume(self) -> None:
         widget = PlayerWidget()
@@ -162,8 +325,7 @@ class RealBackendFormatTests(unittest.TestCase):
             widget.toggle_mute()
             self.assertEqual(widget.btn_mute.text(), "🔊")
         finally:
-            widget.shutdown()
-            widget.deleteLater()
+            _teardown_player_widget(widget)
 
     def test_corrupt_file_reports_error(self) -> None:
         widget = PlayerWidget()
@@ -179,8 +341,7 @@ class RealBackendFormatTests(unittest.TestCase):
             loop.exec()
             self.assertTrue(errors, "backend error must surface a message, not crash")
         finally:
-            widget.shutdown()
-            widget.deleteLater()
+            _teardown_player_widget(widget)
 
 
 class SimulatedWidgetTests(unittest.TestCase):
@@ -205,7 +366,7 @@ class SimulatedWidgetTests(unittest.TestCase):
             self.assertFalse(widget.open_item({"path": "/no/existe.mp4", "title": "X"}))
             self.assertTrue(errors)
         finally:
-            widget.deleteLater()
+            _teardown_player_widget(widget)
 
     def test_without_multimedia_open_fails_gracefully(self) -> None:
         widget = PlayerWidget()
@@ -224,7 +385,7 @@ class SimulatedWidgetTests(unittest.TestCase):
         finally:
             pw.HAS_MULTIMEDIA = old_flag  # type: ignore[assignment]
             widget._player = old_player
-            widget.deleteLater()
+            _teardown_player_widget(widget)
 
     def test_forced_save_bypasses_throttle(self) -> None:
         widget = PlayerWidget()
@@ -243,7 +404,7 @@ class SimulatedWidgetTests(unittest.TestCase):
             self.assertEqual(len(saves), 2)
             self.assertEqual(saves[0]["progress_ms"], 1234)
         finally:
-            widget.deleteLater()
+            _teardown_player_widget(widget)
 
     def test_end_of_media_shows_manual_next(self) -> None:
         if not pw.has_multimedia():
@@ -264,7 +425,7 @@ class SimulatedWidgetTests(unittest.TestCase):
             self.assertEqual(len(nxt), 1)
             self.assertEqual(nxt[0]["path"], "/tmp/b.mp4")
         finally:
-            widget.deleteLater()
+            _teardown_player_widget(widget)
 
 
 class OcioPlayerIntegrationTests(unittest.TestCase):
@@ -296,7 +457,7 @@ class OcioPlayerIntegrationTests(unittest.TestCase):
             self.assertEqual(records[0]["duration_ms"], 100000)
             self.assertEqual(movie_progress(30000, 100000, "x")["state"], "en_progreso")
         finally:
-            tab._player_widget.deleteLater()
+            _teardown_tab(tab)
 
     def test_resume_position_and_finished_restart(self) -> None:
         tab = _make_player_tab(self.root)
@@ -316,7 +477,7 @@ class OcioPlayerIntegrationTests(unittest.TestCase):
             )
             self.assertIsNone(tab._resume_position_ms(item))
         finally:
-            tab._player_widget.deleteLater()
+            _teardown_tab(tab)
 
     def test_next_for_player_finds_e02(self) -> None:
         tab = _make_player_tab(self.root)
@@ -343,7 +504,7 @@ class OcioPlayerIntegrationTests(unittest.TestCase):
                 tab._next_for_player({"path": e01, "title": "X", "kind": "movie"})
             )
         finally:
-            tab._player_widget.deleteLater()
+            _teardown_tab(tab)
 
     def test_on_player_next_plays_explicitly(self) -> None:
         tab = _make_player_tab(self.root)
@@ -353,7 +514,7 @@ class OcioPlayerIntegrationTests(unittest.TestCase):
                 play.assert_called_once()
                 self.assertEqual(play.call_args[0][0]["path"], "/tmp/e02.mp4")
         finally:
-            tab._player_widget.deleteLater()
+            _teardown_tab(tab)
 
     def test_fallback_without_multimedia_keeps_external(self) -> None:
         tab = _make_player_tab(self.root)
@@ -370,10 +531,11 @@ class OcioPlayerIntegrationTests(unittest.TestCase):
                 self.assertEqual(len(records), 1)
                 self.assertEqual(records[0]["progress_ms"], 0)
         finally:
-            tab._player_widget.deleteLater()
+            _teardown_tab(tab)
 
     def test_record_false_never_touches_player_or_history(self) -> None:
         tab = _make_player_tab(self.root)
+        orig_player = tab._player_widget
         video = self.root / "otro.mp4"
         video.write_bytes(b"fake")
         try:
@@ -390,10 +552,16 @@ class OcioPlayerIntegrationTests(unittest.TestCase):
                 tab._player_widget.open_item.assert_not_called()
                 self.assertEqual(tab._media_manager.get_history(), [])
         finally:
-            pass
+            try:
+                tab._player_widget = orig_player
+            except Exception:
+                pass
+            _teardown_tab(tab)
 
     def test_integrated_path_used_when_available(self) -> None:
         tab = _make_player_tab(self.root)
+        orig_player = tab._player_widget
+        orig_stack = tab.view_stack
         video = self.root / "peli.mp4"
         video.write_bytes(b"fake")
         try:
@@ -408,10 +576,19 @@ class OcioPlayerIntegrationTests(unittest.TestCase):
                 player.open_item.assert_called_once()
                 self.assertEqual(opened, [])
         finally:
-            pass
+            try:
+                tab._player_widget = orig_player
+            except Exception:
+                pass
+            try:
+                tab.view_stack = orig_stack
+            except Exception:
+                pass
+            _teardown_tab(tab)
 
     def test_hide_player_stops_and_returns(self) -> None:
         tab = _make_player_tab(self.root)
+        orig_player = tab._player_widget
         try:
             player = mock.Mock()
             tab._player_widget = player
@@ -422,16 +599,28 @@ class OcioPlayerIntegrationTests(unittest.TestCase):
             self.assertIs(tab.view_stack.currentWidget(), tab.library_page)
             tab._load_history.assert_called()
         finally:
-            pass
+            try:
+                tab._player_widget = orig_player
+            except Exception:
+                pass
+            _teardown_tab(tab)
 
     def test_cleanup_shuts_down_player(self) -> None:
         tab = _make_player_tab(self.root)
+        orig_player = tab._player_widget
         tab._scan_thread = None
         tab._poster_thread = None
         player = mock.Mock()
         tab._player_widget = player
-        tab.cleanup()
-        player.shutdown.assert_called_once()
+        try:
+            tab.cleanup()
+            player.shutdown.assert_called_once()
+        finally:
+            try:
+                tab._player_widget = orig_player
+            except Exception:
+                pass
+            _teardown_tab(tab)
 
 
 class H1OpenPreservesProgressTests(unittest.TestCase):
@@ -480,8 +669,7 @@ class H1OpenPreservesProgressTests(unittest.TestCase):
                     "ningún save debe degradar a apertura vacía",
                 )
         finally:
-            widget.shutdown()
-            widget.deleteLater()
+            _teardown_player_widget(widget)
 
     def test_open_without_resume_starts_zero_but_keeps_format(self) -> None:
         widget = PlayerWidget()
@@ -495,8 +683,7 @@ class H1OpenPreservesProgressTests(unittest.TestCase):
             self.assertIn("path", saves[0])
             self.assertIn("duration_ms", saves[0])
         finally:
-            widget.shutdown()
-            widget.deleteLater()
+            _teardown_player_widget(widget)
 
 
 class H2NoZeroOverwriteTests(unittest.TestCase):
@@ -539,8 +726,7 @@ class H2NoZeroOverwriteTests(unittest.TestCase):
                 )
             self.assertEqual(len(stopped), 1, "stop() expreso emite stopped una vez")
         finally:
-            widget.shutdown()
-            widget.deleteLater()
+            _teardown_player_widget(widget)
 
     def test_pause_does_not_zero_and_resume_continues(self) -> None:
         widget = PlayerWidget()
@@ -559,8 +745,7 @@ class H2NoZeroOverwriteTests(unittest.TestCase):
                 self.assertGreaterEqual(payload["progress_ms"], 0)
             self.assertNotIn(0, [s["progress_ms"] for s in saves])
         finally:
-            widget.shutdown()
-            widget.deleteLater()
+            _teardown_player_widget(widget)
 
 
 class H6StopRestartsVolverKeepsTests(unittest.TestCase):
@@ -604,11 +789,7 @@ class H6StopRestartsVolverKeepsTests(unittest.TestCase):
             records = tab._media_manager.get_history()
             self.assertTrue(records, "Detener guarda el progreso anterior")
         finally:
-            try:
-                tab._player_widget.shutdown()
-            except Exception:
-                pass
-            tab._player_widget.deleteLater()
+            _teardown_tab(tab)
 
     def test_volver_preserves_position(self) -> None:
         tab = _make_player_tab(self.root)
@@ -633,11 +814,7 @@ class H6StopRestartsVolverKeepsTests(unittest.TestCase):
             self.assertEqual(tab._resume_position_ms(item), 1500)
             self.assertGreater(tab._load_history.call_count, saves_before)
         finally:
-            try:
-                tab._player_widget.shutdown()
-            except Exception:
-                pass
-            tab._player_widget.deleteLater()
+            _teardown_tab(tab)
 
     def test_close_preserves_position(self) -> None:
         tab = _make_player_tab(self.root)
@@ -660,10 +837,7 @@ class H6StopRestartsVolverKeepsTests(unittest.TestCase):
             self.assertTrue(records)
             self.assertEqual(records[0]["progress_ms"], 1500)
         finally:
-            try:
-                tab._player_widget.deleteLater()
-            except Exception:
-                pass
+            _teardown_tab(tab)
 
 
 class H3NoFallbackAfterHandledErrorTests(unittest.TestCase):
@@ -686,10 +860,11 @@ class H3NoFallbackAfterHandledErrorTests(unittest.TestCase):
             self.assertEqual(opened, [])
             self.assertEqual(tab._media_manager.get_history(), [])
         finally:
-            tab._player_widget.deleteLater()
+            _teardown_tab(tab)
 
     def test_handled_open_failure_never_opens_externally(self) -> None:
         tab = _make_player_tab(self.root)
+        orig_player = tab._player_widget
         video = self.root / "peli.mp4"
         video.write_bytes(b"fake")
         try:
@@ -704,7 +879,11 @@ class H3NoFallbackAfterHandledErrorTests(unittest.TestCase):
                 self.assertEqual(opened, [], "sin fallback externo tras fallo gestionado")
                 self.assertEqual(tab._media_manager.get_history(), [])
         finally:
-            pass
+            try:
+                tab._player_widget = orig_player
+            except Exception:
+                pass
+            _teardown_tab(tab)
 
     def test_save_skips_missing_file(self) -> None:
         widget = PlayerWidget()
@@ -716,7 +895,7 @@ class H3NoFallbackAfterHandledErrorTests(unittest.TestCase):
             widget._emit_save(force=True)
             self.assertEqual(saves, [])
         finally:
-            widget.deleteLater()
+            _teardown_player_widget(widget)
 
 
 class H4RapidSwitchTests(unittest.TestCase):
@@ -758,11 +937,7 @@ class H4RapidSwitchTests(unittest.TestCase):
             self.assertEqual(tab._player_item["path"], clip_b)
             self.assertIs(tab.view_stack.currentWidget(), tab.player_page)
         finally:
-            try:
-                tab._player_widget.shutdown()
-            except Exception:
-                pass
-            tab._player_widget.deleteLater()
+            _teardown_tab(tab)
 
 
 class H5UiThrottleTests(unittest.TestCase):
@@ -791,7 +966,7 @@ class H5UiThrottleTests(unittest.TestCase):
             tab._hide_player()  # volver sí refresca
             self.assertEqual(tab._load_history.call_count, 2)
         finally:
-            tab._player_widget.deleteLater()
+            _teardown_tab(tab)
 
 
 class H612ManualNextTests(unittest.TestCase):
@@ -821,7 +996,7 @@ class H612ManualNextTests(unittest.TestCase):
             self.assertEqual(nxt, [], "sin click no hay siguiente")
             self.assertEqual(opened_calls, [], "sin autoplay: no se abre nada solo")
         finally:
-            widget.deleteLater()
+            _teardown_player_widget(widget)
 
 
 if __name__ == "__main__":

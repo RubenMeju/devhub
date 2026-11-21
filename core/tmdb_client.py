@@ -146,11 +146,15 @@ class TMDBClient:
     # ------------------------------------------------------------------
     def get_movie_details(self, movie_id: int) -> dict[str, Any] | None:
         """Get full movie details including poster_path, overview, year, rating, runtime, genres."""
+        if isinstance(movie_id, bool) or not isinstance(movie_id, int) or movie_id <= 0:
+            raise TMDBError("movie_id inválido")
         data = self._request(self._build_url(f"/movie/{movie_id}"))
         return data if data else None
 
     def get_tv_details(self, tv_id: int) -> dict[str, Any] | None:
         """Get full TV series details including poster_path, overview, year, rating, seasons, episodes."""
+        if isinstance(tv_id, bool) or not isinstance(tv_id, int) or tv_id <= 0:
+            raise TMDBError("tv_id inválido")
         data = self._request(self._build_url(f"/tv/{tv_id}"))
         return data if data else None
 
@@ -172,13 +176,25 @@ class TMDBClient:
     # ------------------------------------------------------------------
     def get_poster_url(self, poster_path: str | None, size: str = DEFAULT_POSTER_SIZE) -> str | None:
         """Build full poster image URL from TMDB poster_path."""
-        if not poster_path:
+        if not poster_path or not isinstance(poster_path, str):
+            return None
+        import re as _re
+
+        if not _re.fullmatch(r"/[A-Za-z0-9/._-]+", poster_path):
+            return None
+        if ".." in poster_path or "?" in poster_path or "#" in poster_path:
             return None
         return f"{IMAGE_BASE_URL}/{size}{poster_path}"
 
     def get_backdrop_url(self, backdrop_path: str | None, size: str = DEFAULT_BACKDROP_SIZE) -> str | None:
         """Build full backdrop image URL from TMDB backdrop_path."""
-        if not backdrop_path:
+        if not backdrop_path or not isinstance(backdrop_path, str):
+            return None
+        import re as _re
+
+        if not _re.fullmatch(r"/[A-Za-z0-9/._-]+", backdrop_path):
+            return None
+        if ".." in backdrop_path or "?" in backdrop_path or "#" in backdrop_path:
             return None
         return f"{IMAGE_BASE_URL}/{size}{backdrop_path}"
 
@@ -309,14 +325,80 @@ class TMDBClient:
 
 def download_image(url: str, dest_path: Path, timeout: float = 15.0) -> bool:
     """Download an image from URL to dest_path. Returns True on success."""
+    import os as _os
+    import tempfile as _tempfile
+
+    _MAX_IMAGE_BYTES = 10 * 1024 * 1024
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "devhub/1.0"})
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             if resp.status != 200:
                 return False
-            data = resp.read()
-        dest_path.parent.mkdir(parents=True, exist_ok=True)
-        dest_path.write_bytes(data)
+            ctype = ""
+            try:
+                ctype = (resp.headers.get_content_type() or "").lower()
+            except Exception:
+                ctype = ""
+            if ctype and not ctype.startswith("image/"):
+                return False
+            try:
+                data = resp.read(_MAX_IMAGE_BYTES + 1)
+            except TypeError:
+                data = resp.read()
+            if len(data) > _MAX_IMAGE_BYTES:
+                return False
+        if len(data) < 4:
+            return False
+        # Magic bytes mínimos (JPEG/PNG/GIF/WebP) para no guardar HTML/errores.
+        head = bytes(data[:4])
+        is_image = (
+            head[:2] == b"\xff\xd8"
+            or head == b"\x89PNG"
+            or head[:3] == b"GIF"
+            or head == b"RIFF"
+        )
+        if not is_image:
+            return False
+        dest_path = Path(dest_path)
+        try:
+            dest_path.parent.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            return False
+        fd = None
+        tmp_name = ""
+        try:
+            fd, tmp_name = _tempfile.mkstemp(
+                prefix=".poster-", suffix=".tmp", dir=str(dest_path.parent)
+            )
+            try:
+                _os.fchmod(fd, 0o600)
+            except OSError:
+                pass
+            with _os.fdopen(fd, "wb") as fh:
+                fd = None
+                fh.write(data)
+                try:
+                    fh.flush()
+                    _os.fsync(fh.fileno())
+                except OSError:
+                    pass
+            _os.replace(tmp_name, dest_path)
+            try:
+                _os.chmod(dest_path, 0o600)
+            except OSError:
+                pass
+        except Exception:
+            try:
+                if fd is not None:
+                    _os.close(fd)
+            except OSError:
+                pass
+            try:
+                if tmp_name:
+                    _os.unlink(tmp_name)
+            except OSError:
+                pass
+            return False
         return True
     except Exception:
         return False

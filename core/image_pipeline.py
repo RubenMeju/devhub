@@ -474,8 +474,14 @@ class ImagePipelineService(QObject):
             pass
 
     def _req_key(self, req_id: str) -> str:
-        req = self._reqs.get(req_id)
-        return str(req.get("key", "")) if req else ""
+        try:
+            with self._lock:
+                req = self._reqs.get(req_id)
+                if req is None:
+                    return ""
+                return str(req.get("key", ""))
+        except Exception:
+            return ""
 
     def _emit_task_finished(self, req_id: str) -> None:
         try:
@@ -579,7 +585,10 @@ class ImagePipelineService(QObject):
         try:
             slot = lambda _=None, _rid=receiver_id: self._receiver_destroyed(_rid)  # noqa: E731
             conn = receiver.destroyed.connect(slot)  # type: ignore[union-attr]
-            self._receiver_slots[receiver_id] = conn
+            # Retener el slot además del handle: si PySide no retiene el
+            # callable, el GC lo liberaría y ``destroyed`` dejaría de
+            # limpiar tokens (fuga + ``drained`` que nunca llega).
+            self._receiver_slots[receiver_id] = (conn, slot)
         except (RuntimeError, TypeError, AttributeError):
             self._receiver_slots.pop(receiver_id, None)
             self._receiver_refs.pop(receiver_id, None)
@@ -588,7 +597,8 @@ class ImagePipelineService(QObject):
     def _disconnect_handle(conn: Any) -> None:
         """Desconecta por handle, nunca por callable (ver arriba)."""
         try:
-            QObject.disconnect(conn)  # type: ignore[arg-type]
+            handle = conn[0] if isinstance(conn, tuple) else conn
+            QObject.disconnect(handle)  # type: ignore[arg-type]
         except (RuntimeError, TypeError, AttributeError):
             pass
 

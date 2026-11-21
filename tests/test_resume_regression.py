@@ -84,6 +84,174 @@ def _make_tab(tmp: Path) -> ocio_mod.OcioTab:
     return tab
 
 
+def _wait_deleted(app, obj, timeout_ms: int = 3000) -> None:
+    """Bombea eventos hasta destruir el C++ de ``obj`` o agotar timeout."""
+    try:
+        import shiboken6
+    except Exception:
+        shiboken6 = None  # type: ignore[assignment]
+    if obj is None:
+        return
+    try:
+        if shiboken6 is not None and not shiboken6.isValid(obj):
+            return
+    except Exception:
+        return
+    done: dict[str, bool] = {}
+    try:
+        obj.destroyed.connect(lambda _o=None: done.__setitem__("ok", True))
+    except Exception:
+        pass
+    try:
+        from PySide6.QtCore import QElapsedTimer, QEvent, QCoreApplication
+
+        timer = QElapsedTimer()
+        timer.start()
+        while not done.get("ok"):
+            try:
+                if shiboken6 is not None and not shiboken6.isValid(obj):
+                    break
+            except Exception:
+                break
+            # Sin event-loop en marcha, processEvents() solo no entrega
+            # DeferredDelete (comprobado). Forzar la entrega primero.
+            try:
+                QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            except Exception:
+                pass
+            try:
+                app.processEvents()
+            except Exception:
+                break
+            if timer.hasExpired(int(timeout_ms)):
+                break
+    except Exception:
+        try:
+            app.processEvents()
+        except Exception:
+            pass
+
+
+def _teardown_player_widget(widget, app=None) -> None:
+    """Cierre determinista de PlayerWidget (idempotente, sin doble-free)."""
+    if widget is None:
+        return
+    if app is None:
+        app = _app()
+    try:
+        import shiboken6
+
+        if not shiboken6.isValid(widget):
+            return
+    except Exception:
+        pass
+    try:
+        widget.shutdown()
+    except Exception:
+        pass
+    try:
+        if getattr(widget, "_hide_timer", None) is not None:
+            widget._hide_timer.stop()
+    except Exception:
+        pass
+    try:
+        if getattr(widget, "_poll_timer", None) is not None:
+            widget._poll_timer.stop()
+    except Exception:
+        pass
+    # Los tests simulados sustituyen ``widget._player`` por un Mock: no
+    # tocar el backend real en ese caso, solo soltar la referencia.
+    try:
+        player = getattr(widget, "_player", None)
+        from unittest.mock import Mock as _Mock
+
+        is_mock = isinstance(player, _Mock)
+    except Exception:
+        is_mock = False
+        player = None
+    if is_mock:
+        try:
+            widget._player = None
+        except Exception:
+            pass
+    else:
+        try:
+            player = getattr(widget, "_player", None)
+            if player is not None:
+                try:
+                    player.stop()
+                except Exception:
+                    pass
+                try:
+                    player.setVideoOutput(None)
+                except Exception:
+                    pass
+                try:
+                    from PySide6.QtCore import QUrl
+
+                    player.setSource(QUrl())
+                except Exception:
+                    pass
+        except Exception:
+            pass
+    try:
+        widget.hide()
+    except Exception:
+        pass
+    try:
+        widget.deleteLater()
+    except Exception:
+        return
+    _wait_deleted(app, widget)
+
+
+def _teardown_tab(tab, app=None) -> None:
+    """Limpieza determinista de _make_tab: player, stack y tab propio."""
+    if tab is None:
+        return
+    if app is None:
+        app = _app()
+    try:
+        tab.cleanup()
+    except Exception:
+        pass
+    player = getattr(tab, "_player_widget", None)
+    try:
+        if isinstance(player, PlayerWidget):
+            _teardown_player_widget(player, app)
+        elif player is not None:
+            try:
+                player.deleteLater()
+            except Exception:
+                pass
+            try:
+                _wait_deleted(app, player)
+            except Exception:
+                pass
+    except Exception:
+        pass
+    try:
+        tab._player_widget = None
+    except Exception:
+        pass
+    stack = getattr(tab, "view_stack", None)
+    if stack is not None:
+        try:
+            stack.hide()
+        except Exception:
+            pass
+        try:
+            stack.deleteLater()
+        except Exception:
+            pass
+        _wait_deleted(app, stack)
+    try:
+        tab.deleteLater()
+    except Exception:
+        pass
+    _wait_deleted(app, tab)
+
+
 class _IsolatedEnv(unittest.TestCase):
     def setUp(self) -> None:
         _app()
@@ -148,11 +316,7 @@ class VolverReabreTests(_IsolatedEnv):
             self.assertEqual(records[0]["progress_ms"], 120000)
             self.assertEqual(tab._resume_position_ms(item), 120000)
         finally:
-            try:
-                tab._player_widget.shutdown()
-            except Exception:
-                pass
-            tab._player_widget.deleteLater()
+            _teardown_tab(tab)
 
 
 class CierreReaperturaTests(_IsolatedEnv):
@@ -170,10 +334,7 @@ class CierreReaperturaTests(_IsolatedEnv):
             tab.cleanup()  # Cerrar DevHub: conserva para reanudar
             _app().processEvents()
         finally:
-            try:
-                tab._player_widget.deleteLater()
-            except Exception:
-                pass
+            _teardown_tab(tab)
 
         # "Reabrir": nueva instancia sobre el mismo JSON temporal.
         fresh = MediaManager(history_path=self.root / "media_history.json")
@@ -189,6 +350,7 @@ class RestartConsumeTests(_IsolatedEnv):
 
     def test_restart_flag_consumed_on_successful_open(self) -> None:
         tab = _make_tab(self.root)
+        orig_player = tab._player_widget
         try:
             clip = str(self._write_fake("peli.mp4"))
             self._seed(tab, clip, 60000, 300000)
@@ -216,16 +378,17 @@ class RestartConsumeTests(_IsolatedEnv):
             # Segunda reapertura: continúa desde la nueva posición.
             self.assertEqual(tab._resume_position_ms(item), 30000)
         finally:
-            widget = getattr(tab, "_player_widget", None)
+            # Restaurar el widget real sustituido por el mock: si no, el
+            # PlayerWidget original queda huérfano hasta Py_Finalize.
             try:
-                if isinstance(widget, PlayerWidget):
-                    widget.shutdown()
-                    widget.deleteLater()
+                tab._player_widget = orig_player
             except Exception:
                 pass
+            _teardown_tab(tab)
 
     def test_failed_open_keeps_restart_pending(self) -> None:
         tab = _make_tab(self.root)
+        orig_player = tab._player_widget
         try:
             clip = str(self._write_fake("peli.mp4"))
             item = {"path": clip, "title": "Clip", "kind": "movie"}
@@ -238,7 +401,11 @@ class RestartConsumeTests(_IsolatedEnv):
                 self.assertTrue(tab._open_in_player(dict(item)))
             self.assertIn(clip, tab._restart_paths)
         finally:
-            pass
+            try:
+                tab._player_widget = orig_player
+            except Exception:
+                pass
+            _teardown_tab(tab)
 
 
 class IndependentPositionsTests(_IsolatedEnv):
@@ -263,7 +430,7 @@ class IndependentPositionsTests(_IsolatedEnv):
             self.assertEqual(by_path[clip_a]["progress_ms"], 60000)
             self.assertEqual(by_path[clip_b]["progress_ms"], 240000)
         finally:
-            tab._player_widget.deleteLater()
+            _teardown_tab(tab)
 
 
 class NoDowngradeTests(_IsolatedEnv):
@@ -303,7 +470,7 @@ class NoDowngradeTests(_IsolatedEnv):
             item = {"path": clip, "title": "Peli", "kind": "movie"}
             self.assertEqual(tab._resume_position_ms(item), 120000)
         finally:
-            tab._player_widget.deleteLater()
+            _teardown_tab(tab)
 
     def test_explicit_zero_with_duration_still_resets(self) -> None:
         # El reinicio explícito lleva duración conocida: sí resetea.
@@ -339,7 +506,7 @@ class ExternalPathTests(_IsolatedEnv):
             self.assertEqual(record["duration_ms"], 300000)
             self.assertEqual(tab._resume_position_ms(item), 120000)
         finally:
-            tab._player_widget.deleteLater()
+            _teardown_tab(tab)
 
     def test_external_first_open_records_entry(self) -> None:
         tab = _make_tab(self.root)
@@ -353,7 +520,7 @@ class ExternalPathTests(_IsolatedEnv):
             self.assertEqual(record["path"], clip)
             self.assertEqual(record["progress_ms"], 0)
         finally:
-            tab._player_widget.deleteLater()
+            _teardown_tab(tab)
 
 
 class FinishedVideoTests(_IsolatedEnv):
@@ -372,7 +539,7 @@ class FinishedVideoTests(_IsolatedEnv):
             item = {"path": clip, "title": "Peli", "kind": "movie"}
             self.assertIsNone(tab._resume_position_ms(item))
         finally:
-            tab._player_widget.deleteLater()
+            _teardown_tab(tab)
 
     def test_end_of_media_clamps_to_duration(self) -> None:
         if not pw.has_multimedia():
@@ -393,11 +560,7 @@ class FinishedVideoTests(_IsolatedEnv):
             state = movie_progress(100000, 100000, "x")
             self.assertEqual(state["state"], "vista")
         finally:
-            try:
-                widget.shutdown()
-            except Exception:
-                pass
-            widget.deleteLater()
+            _teardown_player_widget(widget)
 
 
 class FullscreenSafetyTests(_IsolatedEnv):
@@ -422,11 +585,7 @@ class FullscreenSafetyTests(_IsolatedEnv):
                     (payload["progress_ms"], payload.get("duration_ms")), (0, None)
                 )
         finally:
-            try:
-                widget.shutdown()
-            except Exception:
-                pass
-            widget.deleteLater()
+            _teardown_player_widget(widget)
 
 
 class ShutdownSaveTests(_IsolatedEnv):
@@ -446,10 +605,7 @@ class ShutdownSaveTests(_IsolatedEnv):
             self.assertEqual(record["progress_ms"], 7777)
             self.assertEqual(record["duration_ms"], 300000)
         finally:
-            try:
-                tab._player_widget.deleteLater()
-            except Exception:
-                pass
+            _teardown_tab(tab)
 
 
 class HistoryDeleteTests(_IsolatedEnv):

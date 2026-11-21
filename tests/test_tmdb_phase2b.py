@@ -22,6 +22,160 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 FAKE_PASSWORD = "ficticia-2b-maestra-harness"
 FAKE_KEY = "tmdb-ficticia-2b-aaaa-harness"
 
+
+def _wait_deleted(app, obj, timeout_ms: int = 3000) -> None:
+    """Bombea eventos hasta destruir el C++ de ``obj`` o agotar timeout."""
+    try:
+        import shiboken6
+    except Exception:
+        shiboken6 = None  # type: ignore[assignment]
+    if obj is None:
+        return
+    try:
+        if shiboken6 is not None and not shiboken6.isValid(obj):
+            return
+    except Exception:
+        return
+    done: dict[str, bool] = {}
+    try:
+        obj.destroyed.connect(lambda _o=None: done.__setitem__("ok", True))
+    except Exception:
+        pass
+    try:
+        from PySide6.QtCore import QElapsedTimer, QEvent, QCoreApplication
+
+        timer = QElapsedTimer()
+        timer.start()
+        while not done.get("ok"):
+            try:
+                if shiboken6 is not None and not shiboken6.isValid(obj):
+                    break
+            except Exception:
+                break
+            # Sin event-loop, processEvents() solo no entrega DeferredDelete.
+            try:
+                QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            except Exception:
+                pass
+            try:
+                app.processEvents()
+            except Exception:
+                break
+            if timer.hasExpired(int(timeout_ms)):
+                break
+    except Exception:
+        try:
+            app.processEvents()
+        except Exception:
+            pass
+
+
+def _teardown_window(window, app, timeout_ms: int = 5000) -> None:
+    """Cierre determinista de MainWindow: shutdown + delete + espera."""
+    if window is None:
+        return
+    try:
+        import shiboken6
+
+        if not shiboken6.isValid(window):
+            return
+    except Exception:
+        pass
+    try:
+        window.shutdown()
+    except Exception:
+        pass
+    try:
+        window.hide()
+    except Exception:
+        pass
+    try:
+        window.deleteLater()
+    except Exception:
+        return
+    _wait_deleted(app, window, timeout_ms)
+    # Los slots con bound-methods (p. ej. OcioTab) forman ciclos Python
+    # que retienen huérfanos sin padre C++; romperlos de forma
+    # determinista en lugar de esperar al GC cíclico.
+    try:
+        import gc
+
+        gc.collect()
+    except Exception:
+        pass
+
+
+def _teardown_halfbuilt_window(window, app, timeout_ms: int = 5000) -> None:
+    """Destruye una MainWindow cuyo __init__ lanzó a medio construir.
+
+    El ValueError salta tras crear dashboard/tasks sin padre C++ (se
+    añaden al layout después): borrar solo la ventana deja esos huérfanos
+    vivos. Se destruyen primero los QWidget retenidos en atributos.
+    """
+    if window is None:
+        return
+    try:
+        from PySide6.QtWidgets import QWidget
+    except Exception:
+        QWidget = None  # type: ignore[assignment]
+    seen: set[int] = set()
+
+    def _collect(obj) -> None:
+        if obj is None or id(obj) in seen:
+            return
+        seen.add(id(obj))
+        try:
+            if QWidget is not None and isinstance(obj, QWidget):
+                _teardown_widget(obj, app, timeout_ms)
+                return
+        except Exception:
+            return
+        if isinstance(obj, dict):
+            for v in list(obj.values()):
+                _collect(v)
+        elif isinstance(obj, (list, tuple, set, frozenset)):
+            for v in list(obj):
+                _collect(v)
+
+    try:
+        for value in list(vars(window).values()):
+            _collect(value)
+    except Exception:
+        pass
+    _teardown_window(window, app, timeout_ms)
+    try:
+        vars(window).clear()
+    except Exception:
+        pass
+    try:
+        import gc
+
+        gc.collect()
+    except Exception:
+        pass
+
+
+def _teardown_widget(widget, app, timeout_ms: int = 3000) -> None:
+    """Teardown genérico (hide + deleteLater + entrega forzada)."""
+    if widget is None:
+        return
+    try:
+        import shiboken6
+
+        if not shiboken6.isValid(widget):
+            return
+    except Exception:
+        pass
+    try:
+        widget.hide()
+    except Exception:
+        pass
+    try:
+        widget.deleteLater()
+    except Exception:
+        return
+    _wait_deleted(app, widget, timeout_ms)
+
 MAX_RETRIES_BOUND = 4
 
 
@@ -233,16 +387,12 @@ class InjectionTests(unittest.TestCase):
             manager = _make_vault(tmp)
             store = TmdbKeyStore(manager)
             window = self._make_window(manager, store)
-            try:
-                self.assertIs(window.vault_tab.vault, window.vault)
-                self.assertIs(window.ocio_tab._tmdb_store, window.tmdb_store)
-                self.assertIs(window.tmdb_store.vault, window.vault)
-                self.assertIs(window.tmdb_store, store)
-                self.assertIs(window.vault, manager)
-            finally:
-                window.shutdown()
-                window.deleteLater()
-                self._app.processEvents()
+            self.addCleanup(_teardown_window, window, self._app)
+            self.assertIs(window.vault_tab.vault, window.vault)
+            self.assertIs(window.ocio_tab._tmdb_store, window.tmdb_store)
+            self.assertIs(window.tmdb_store.vault, window.vault)
+            self.assertIs(window.tmdb_store, store)
+            self.assertIs(window.vault, manager)
 
     def test_mismatched_store_rejected(self) -> None:
         from core.tmdb_key_store import TmdbKeyStore
@@ -264,12 +414,18 @@ class InjectionTests(unittest.TestCase):
                     "ui.tasks_tab.TasksTab.start", lambda self: None
                 ),
             ):
+                # Construir vía __new__ para conservar la referencia: el
+                # ValueError salta tras super().__init__(), con el subárbol
+                # C++ ya creado. Sin referencia, esa ventana huérfana
+                # sobreviviría hasta Py_Finalize (mismo crash nativo).
+                window = MainWindow.__new__(MainWindow)
                 with self.assertRaises(ValueError):
-                    MainWindow(
+                    window.__init__(
                         config={"close_to_tray": False, "window": {}},
                         vault=manager,
                         tmdb_store=other_store,
                     )
+                _teardown_halfbuilt_window(window, self._app)
 
 
 class SignalCleanupTests(unittest.TestCase):
@@ -313,8 +469,7 @@ class SignalCleanupTests(unittest.TestCase):
                 tab.lock_vault()
                 self.assertEqual(seen, [True, False])
             finally:
-                tab.deleteLater()
-                self._app.processEvents()
+                _teardown_widget(tab, self._app)
 
     def test_ocio_receives_state_and_cleanup_safe(self) -> None:
         from ui import ocio_tab as mod

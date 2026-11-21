@@ -8,6 +8,7 @@ requires-python = ">=3.10"
 # (PySide6_Essentials==6.11.3, etc.). Ver docs/BUILDING.md §1.
 dependencies = [
     "PySide6_Essentials>=6.5",
+    "PySide6_Addons>=6.5",
     "psutil>=5.9",
     "cryptography>=41.0",
 ]

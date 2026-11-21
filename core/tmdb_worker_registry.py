@@ -144,18 +144,18 @@ class TmdbWorkerRegistry(QObject):
             if callable(cancel):
                 try:
                     cancel()
-                except RuntimeError:
+                except Exception:
                     pass
             abort = getattr(thread, "abort", None)
             if callable(abort):
                 try:
                     abort()
-                except RuntimeError:
+                except Exception:
                     pass
             if isinstance(thread, QThread):
                 try:
                     thread.requestInterruption()
-                except RuntimeError:
+                except Exception:
                     pass
 
     def begin_drain(self) -> bool:

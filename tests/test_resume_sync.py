@@ -74,6 +74,173 @@ def _wait_for(predicate, timeout_ms: int = 6000) -> bool:
     return done.get("ok", False)
 
 
+def _wait_deleted(app, obj, timeout_ms: int = 3000) -> None:
+    """Bombea eventos hasta destruir el C++ de ``obj`` o agotar timeout."""
+    try:
+        import shiboken6
+    except Exception:
+        shiboken6 = None  # type: ignore[assignment]
+    if obj is None:
+        return
+    try:
+        if shiboken6 is not None and not shiboken6.isValid(obj):
+            return
+    except Exception:
+        return
+    done: dict[str, bool] = {}
+    try:
+        obj.destroyed.connect(lambda _o=None: done.__setitem__("ok", True))
+    except Exception:
+        pass
+    try:
+        from PySide6.QtCore import QElapsedTimer, QEvent, QCoreApplication
+
+        timer = QElapsedTimer()
+        timer.start()
+        while not done.get("ok"):
+            try:
+                if shiboken6 is not None and not shiboken6.isValid(obj):
+                    break
+            except Exception:
+                break
+            try:
+                QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            except Exception:
+                pass
+            try:
+                app.processEvents()
+            except Exception:
+                break
+            if timer.hasExpired(int(timeout_ms)):
+                break
+    except Exception:
+        try:
+            app.processEvents()
+        except Exception:
+            pass
+
+
+def _teardown_player_widget(widget, app=None) -> None:
+    """Cierre determinista de PlayerWidget (idempotente, sin doble-free)."""
+    if widget is None:
+        return
+    if app is None:
+        app = _app()
+    try:
+        import shiboken6
+
+        if not shiboken6.isValid(widget):
+            return
+    except Exception:
+        pass
+    # Los tests simulados sustituyen ``widget._player`` por un Mock: no
+    # tocar el backend real en ese caso, solo soltar la referencia.
+    try:
+        player = getattr(widget, "_player", None)
+        from unittest.mock import Mock as _Mock
+
+        is_mock = isinstance(player, _Mock)
+    except Exception:
+        is_mock = False
+        player = None
+    if not is_mock:
+        try:
+            widget.shutdown()
+        except Exception:
+            pass
+        try:
+            if getattr(widget, "_hide_timer", None) is not None:
+                widget._hide_timer.stop()
+        except Exception:
+            pass
+        try:
+            if getattr(widget, "_poll_timer", None) is not None:
+                widget._poll_timer.stop()
+        except Exception:
+            pass
+        try:
+            if player is not None:
+                try:
+                    player.stop()
+                except Exception:
+                    pass
+                try:
+                    player.setVideoOutput(None)
+                except Exception:
+                    pass
+                try:
+                    from PySide6.QtCore import QUrl
+
+                    player.setSource(QUrl())
+                except Exception:
+                    pass
+        except Exception:
+            pass
+    else:
+        try:
+            widget._player = None
+        except Exception:
+            pass
+    try:
+        widget.hide()
+    except Exception:
+        pass
+    try:
+        widget.deleteLater()
+    except Exception:
+        return
+    _wait_deleted(app, widget)
+
+
+def _teardown_tab(tab, app=None) -> None:
+    """Limpieza determinista de _make_tab: player, stack y tab propio."""
+    if tab is None:
+        return
+    if app is None:
+        app = _app()
+    try:
+        tab.cleanup()
+    except Exception:
+        pass
+    player = getattr(tab, "_player_widget", None)
+    try:
+        if isinstance(player, PlayerWidget):
+            _teardown_player_widget(player, app)
+        elif player is not None:
+            try:
+                player.deleteLater()
+            except Exception:
+                pass
+            try:
+                _wait_deleted(app, player)
+            except Exception:
+                pass
+    except Exception:
+        pass
+    try:
+        tab._player_widget = None
+    except Exception:
+        pass
+    stack = getattr(tab, "view_stack", None)
+    if stack is not None:
+        try:
+            stack.hide()
+        except Exception:
+            pass
+        try:
+            stack.deleteLater()
+        except Exception:
+            pass
+        _wait_deleted(app, stack)
+    # tab se creó vía __new__ sin __init__: deleteLater no existe para
+    # él (RuntimeError); basta romper referencias para que el GC lo recoja.
+    try:
+        tab.deleteLater()
+    except Exception:
+        pass
+    _wait_deleted(app, tab)
+
+
 def _clips_available() -> bool:
     return pw.has_multimedia() and (CLIP_DIR / "clip_mp4.mp4").is_file()
 
@@ -210,11 +377,7 @@ class ResumeSyncSimulatedTests(_IsolatedEnv):
             (record,) = tab._media_manager.get_history()
             self.assertEqual(record["progress_ms"], 120000)
         finally:
-            try:
-                tab._player_widget.shutdown()
-            except Exception:
-                pass
-            tab._player_widget.deleteLater()
+            _teardown_tab(tab)
 
     def test_manual_seek_abandons_restore(self) -> None:
         widget = PlayerWidget()
@@ -227,7 +390,7 @@ class ResumeSyncSimulatedTests(_IsolatedEnv):
             self.assertIsNone(widget._pending_resume_ms)
             self.assertEqual(widget._position_ms, 5000)
         finally:
-            widget.deleteLater()
+            _teardown_player_widget(widget)
 
     def test_volver_during_restore_saves_target(self) -> None:
         tab = _make_tab(self.root)
@@ -245,7 +408,7 @@ class ResumeSyncSimulatedTests(_IsolatedEnv):
                 120000,
             )
         finally:
-            tab._player_widget.deleteLater()
+            _teardown_tab(tab)
 
 
 class RealBackendCycleTests(_IsolatedEnv):
@@ -307,11 +470,7 @@ class RealBackendCycleTests(_IsolatedEnv):
             )
             self.assertTrue(converged2, f"third cycle must converge near {saved2}")
         finally:
-            try:
-                tab._player_widget.shutdown()
-            except Exception:
-                pass
-            tab._player_widget.deleteLater()
+            _teardown_tab(tab)
 
     def test_reopen_under_path_with_spaces(self) -> None:
         tab = _make_tab(self.root)
@@ -334,11 +493,7 @@ class RealBackendCycleTests(_IsolatedEnv):
             )
             self.assertTrue(converged, f"spaced path must converge near {saved}")
         finally:
-            try:
-                tab._player_widget.shutdown()
-            except Exception:
-                pass
-            tab._player_widget.deleteLater()
+            _teardown_tab(tab)
 
     def test_new_media_without_resume_autoplays(self) -> None:
         tab = _make_tab(self.root)
@@ -352,11 +507,7 @@ class RealBackendCycleTests(_IsolatedEnv):
                 "new media must start playing normally",
             )
         finally:
-            try:
-                tab._player_widget.shutdown()
-            except Exception:
-                pass
-            tab._player_widget.deleteLater()
+            _teardown_tab(tab)
 
 
 def _make_long_clip(target: Path, seconds: int = 30) -> bool:
@@ -432,11 +583,7 @@ class LongClipEvidenceTests(_IsolatedEnv):
             (record,) = tab._media_manager.get_history()
             self.assertLess(abs(record["progress_ms"] - resume), 5000)
         finally:
-            try:
-                tab._player_widget.shutdown()
-            except Exception:
-                pass
-            tab._player_widget.deleteLater()
+            _teardown_tab(tab)
 
     def _probe_duration(self, tab: ocio_mod.OcioTab, clip: str) -> int:
         tab._play_item({"path": clip, "title": "Larga", "kind": "movie"})
@@ -454,11 +601,9 @@ class LongClipEvidenceTests(_IsolatedEnv):
         fresh.error_message.connect(tab._on_player_error)
         fresh.next_requested.connect(tab._on_player_next)
         fresh.stopped.connect(tab._on_player_stopped)
-        try:
-            tab._player_widget.deleteLater()
-        except Exception:
-            pass
+        old = tab._player_widget
         tab._player_widget = fresh
+        _teardown_player_widget(old)
         _app().processEvents()
         return duration
 

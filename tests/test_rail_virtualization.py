@@ -15,6 +15,88 @@ if str(PROJECT_ROOT) not in sys.path:
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
+def _wait_deleted(app, obj, timeout_ms: int = 3000) -> None:
+    """Bombea eventos hasta que el C++ de ``obj`` se destruye o timeout.
+
+    Predicado (señal ``destroyed``), no bucle ciego: evita dejar widgets
+    vivos hasta ``Py_Finalize`` (teardown nativo).
+    """
+    try:
+        import shiboken6
+    except Exception:
+        shiboken6 = None  # type: ignore[assignment]
+    if obj is None:
+        return
+    try:
+        if shiboken6 is not None and not shiboken6.isValid(obj):
+            return
+    except Exception:
+        return
+    done: dict[str, bool] = {}
+    try:
+        obj.destroyed.connect(lambda _o=None: done.__setitem__("ok", True))
+    except Exception:
+        pass
+    try:
+        from PySide6.QtCore import QElapsedTimer, QEvent, QCoreApplication
+
+        timer = QElapsedTimer()
+        timer.start()
+        while not done.get("ok"):
+            try:
+                if shiboken6 is not None and not shiboken6.isValid(obj):
+                    break
+            except Exception:
+                break
+            # Sin event-loop en marcha, processEvents() solo no entrega
+            # DeferredDelete (comprobado: millones de iteraciones sin
+            # destruir ni un QWidget). Forzar la entrega primero.
+            try:
+                QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            except Exception:
+                pass
+            try:
+                app.processEvents()
+            except Exception:
+                break
+            if timer.hasExpired(int(timeout_ms)):
+                break
+    except Exception:
+        try:
+            app.processEvents()
+        except Exception:
+            pass
+
+
+def _teardown_rail_widget(widget, service, app, timeout_ms: int = 3000) -> None:
+    """Limpieza determinista de RailWidget/VirtualCardGrid (idempotente)."""
+    if widget is None:
+        return
+    try:
+        cards = list(getattr(getattr(widget, "_pool", None), "_cards", []) or [])
+    except Exception:
+        cards = []
+    for card in cards:
+        try:
+            card.unbind()
+        except Exception:
+            pass
+    if service is not None and cards:
+        try:
+            service.cancel_for_receivers(cards)
+        except Exception:
+            pass
+    try:
+        widget.hide()
+    except Exception:
+        pass
+    try:
+        widget.deleteLater()
+    except Exception:
+        return
+    _wait_deleted(app, widget, timeout_ms)
+
+
 def _items(n: int, posters: dict[int, str] | None = None) -> list[dict]:
     items = []
     for i in range(n):
@@ -53,13 +135,45 @@ class RailCase(unittest.TestCase):
             self.service.cancel_all()
         except Exception:
             pass
-        for _ in range(100):
-            self._app.processEvents()
+        # Drenar por predicado (servicio vacío + pool parado), no por
+        # conteo ciego: evita dejar tareas/señales encoladas al teardown.
+        # sendPostedEvents: sin event-loop, processEvents() solo no
+        # entrega DeferredDelete.
+        try:
+            from PySide6.QtCore import QElapsedTimer, QEvent, QCoreApplication
+
+            timer = QElapsedTimer()
+            timer.start()
+            while timer.hasExpired(3000) is False:
+                try:
+                    empty = bool(self.service.is_empty)
+                except Exception:
+                    empty = True
+                try:
+                    active = int(self.service._pool.activeThreadCount())
+                except Exception:
+                    active = 0
+                if empty and active == 0:
+                    break
+                try:
+                    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+                except Exception:
+                    pass
+                try:
+                    self._app.processEvents()
+                except Exception:
+                    break
+        except Exception:
+            for _ in range(100):
+                try:
+                    self._app.processEvents()
+                except Exception:
+                    break
         try:
             self.service.deleteLater()
         except Exception:
             pass
-        self._app.processEvents()
+        _wait_deleted(self._app, self.service)
 
     def _img(self, name: str) -> str:
         from PySide6.QtGui import QColor, QImage
@@ -80,6 +194,7 @@ class RailVirtualizationTests(RailCase):
         from ui.rail_widget import RailWidget
 
         rail = RailWidget(title="T", image_service=self.service)
+        self.addCleanup(_teardown_rail_widget, rail, self.service, self._app)
         rail.resize(1200, 420)
         rail.show()
         self._pump(5)
@@ -89,12 +204,12 @@ class RailVirtualizationTests(RailCase):
         self.assertLessEqual(rail.alive_widgets(), 48)
         self.assertLess(rail.alive_widgets(), 100)
         self.assertGreater(rail.visible_count(), 0)
-        rail.deleteLater()
 
     def test_scroll_recycles_and_reaches_tail(self) -> None:
         from ui.rail_widget import RailWidget
 
         rail = RailWidget(title="T", image_service=self.service)
+        self.addCleanup(_teardown_rail_widget, rail, self.service, self._app)
         rail.resize(1200, 420)
         rail.show()
         self._pump(5)
@@ -108,12 +223,12 @@ class RailVirtualizationTests(RailCase):
         self.assertLessEqual(rail.alive_widgets(), before + 8)
         bound_ids = [it["id"] for it in rail._bound_items]
         self.assertIn("v0999", bound_ids)
-        rail.deleteLater()
 
     def test_search_over_full_model_without_1000_widgets(self) -> None:
         from ui.rail_widget import RailWidget
 
         rail = RailWidget(title="T", image_service=self.service)
+        self.addCleanup(_teardown_rail_widget, rail, self.service, self._app)
         rail.resize(1200, 420)
         rail.show()
         self._pump(5)
@@ -126,7 +241,6 @@ class RailVirtualizationTests(RailCase):
         self.assertEqual(rail.model_size(), 1)
         self.assertLessEqual(rail.alive_widgets(), 4)
         self.assertEqual(rail._bound_items[0]["id"], "v0999")
-        rail.deleteLater()
 
     def test_stale_results_never_paint_recycled_card(self) -> None:
         from ui.media_card import MediaCard
@@ -134,6 +248,7 @@ class RailVirtualizationTests(RailCase):
 
         posters = {0: self._img("a.jpg"), 1: self._img("b.jpg")}
         rail = RailWidget(title="T", image_service=self.service)
+        self.addCleanup(_teardown_rail_widget, rail, self.service, self._app)
         rail.resize(1200, 420)
         rail.show()
         self._pump(5)
@@ -147,7 +262,6 @@ class RailVirtualizationTests(RailCase):
         for card, item in zip(rail._pool._cards, rail._bound_items):
             self.assertIsInstance(card, MediaCard)
             self.assertEqual(card._bound_item_id, item["id"])
-        rail.deleteLater()
 
 
 class GridVirtualizationTests(RailCase):
@@ -155,6 +269,7 @@ class GridVirtualizationTests(RailCase):
         from ui.rail_widget import VirtualCardGrid
 
         grid = VirtualCardGrid(image_service=self.service)
+        self.addCleanup(_teardown_rail_widget, grid, self.service, self._app)
         grid.resize(1200, 800)
         grid.show()
         self._pump(5)
@@ -169,7 +284,6 @@ class GridVirtualizationTests(RailCase):
         self.assertLess(grid.alive_widgets(), 200)
         bound_ids = [it["id"] for it in grid._bound_items]
         self.assertIn("v0999", bound_ids)
-        grid.deleteLater()
 
 
 if __name__ == "__main__":
