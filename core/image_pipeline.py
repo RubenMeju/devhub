@@ -37,7 +37,7 @@ from collections import OrderedDict
 from typing import Any, Callable
 from weakref import WeakMethod
 
-from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
+from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QImage
 
 DEFAULT_CACHE_BUDGET_BYTES = 120 * 1024 * 1024
@@ -69,7 +69,15 @@ class _LoadTask(QRunnable):
         generation: int,
     ) -> None:
         super().__init__()
-        self.setAutoDelete(True)
+        # autoDelete=False, liberación explícita en el hilo GUI: el
+        # servicio conserva el wrapper en _tasks hasta recibir
+        # task_finished/result_ready y lo suelta entonces. Motivo: con
+        # autoDelete=True el pool destruye el C++ y el GC posterior del
+        # wrapper toca un objeto ya destruido; en PySide6 6.12.0 / 3.10
+        # ese doble-destrucción drena el refcount de True (~-1.5 por
+        # tarea) hasta SIGABRT. Con retención explícita el C++ se destruye
+        # una sola vez, en el hilo GUI, tras terminar run().
+        self.setAutoDelete(False)
         self._service_ref = service_ref
         self._req_id = req_id
         self._path = path
@@ -149,8 +157,13 @@ class ImagePipelineService(QObject):
         self._receiver_tokens: dict[int, set[str]] = {}
         # Fase 1.1 (P3): una sola conexión ``destroyed`` por receptor vivo
         # con suscripciones. Sin referencias fuertes: el servicio conserva
-        # solo un weakref (para poder desconectar al vaciarse) y el slot
-        # conectado (para desconectar exactamente esa conexión).
+        # solo un weakref y el handle de conexión. IMPORTANTE (SIGABRT en
+        # Ocio, PySide6 6.12.0 / CPython 3.10): jamás llamar a
+        # ``destroyed.disconnect(callable)``: resta 1 al refcount del
+        # singleton True por llamada hasta ``free(_Py_TrueStruct)``. Las
+        # desconexiones usan el handle QMetaObject.Connection, vía
+        # ``QObject.disconnect(handle)``, que no presenta el defecto.
+        # Qt además retira las conexiones al destruirse el objeto.
         self._receiver_slots: dict[int, Any] = {}
         self._receiver_refs: dict[int, Any] = {}
         self._cache: OrderedDict[str, Any] = OrderedDict()
@@ -163,6 +176,7 @@ class ImagePipelineService(QObject):
         self._pending_results = 0
         self._draining = False
         self._drained_emitted = False
+        self._drain_recheck_armed = False
         self._stats = {
             "requests": 0,
             "cache_hits": 0,
@@ -410,10 +424,8 @@ class ImagePipelineService(QObject):
         # a este punto puede ser aceptada.
         self._draining = True
         self.cancel_all()
-        if not self._has_pending_work():
-            self._emit_drained()
-            return True
-        return False
+        self._check_drained()
+        return self._drained_emitted
 
     def cancel_all(self) -> None:
         with self._lock:
@@ -421,25 +433,14 @@ class ImagePipelineService(QObject):
         tokens = list(self._subscriptions.keys())
         self._subscriptions.clear()
         self._receiver_tokens.clear()
-        # Desconectar todas las conexiones destroyed: ya no hay
-        # suscripciones que proteger. La destrucción posterior de un
-        # receptor es no-op (Qt ya desconectó y el mapa está vacío).
-        slots = dict(self._receiver_slots)
-        refs = dict(self._receiver_refs)
+        # Desconexiones por handle (seguras: ver _track_receiver_token).
+        # El receptor puede estar ya destruido (Qt ya retiró su conexión):
+        # disconnect(handle) en ese caso es un no-op seguro.
+        conns = list(self._receiver_slots.values())
         self._receiver_slots.clear()
         self._receiver_refs.clear()
-        for rid, slot in slots.items():
-            try:
-                ref = refs.get(rid)
-                receiver = ref() if callable(ref) else None
-            except Exception:
-                receiver = None
-            if receiver is None or slot is None:
-                continue
-            try:
-                receiver.destroyed.disconnect(slot)  # type: ignore[union-attr]
-            except (RuntimeError, TypeError, AttributeError):
-                pass
+        for conn in conns:
+            self._disconnect_handle(conn)
         self._stats["cancelled"] += len(tokens)
 
     def stats(self) -> dict[str, Any]:
@@ -494,8 +495,10 @@ class ImagePipelineService(QObject):
         with self._lock:
             self._dead_reqs.discard(req_id)
         if task is not None:
-            # El QRunnable es autoDelete: el pool ya destruyó el objeto C++;
-            # aquí solo se suelta la referencia Python sin tocarlo.
+            # autoDelete=False: el wrapper retenido en _tasks mantiene vivo
+            # el C++ durante run(); al soltarlo aquí (run ya terminó: la
+            # señal se emitió en su finally) el C++ se destruye una sola
+            # vez, en el hilo GUI, sin doble-destrucción del pool.
             _ = task
         if (
             req is None
@@ -549,7 +552,17 @@ class ImagePipelineService(QObject):
     def _track_receiver_token(
         self, receiver: QObject | None, receiver_id: int, token: str
     ) -> None:
-        """Registra un token y garantiza una sola conexión destroyed."""
+        """Registra un token y garantiza una sola conexión destroyed.
+
+        La conexión se guarda como handle (QMetaObject.Connection) y se
+        desconecta por handle cuando ya no quedan tokens. Motivo: en
+        PySide6 6.12.0 con CPython 3.10, ``destroyed.disconnect(callable)``
+        resta 1 al refcount del singleton ``True``; repetirlo por cada
+        bind/unbind drena ese refcount hasta ``free(_Py_TrueStruct)`` y
+        SIGABRT. ``QObject.disconnect(handle)`` no presenta el defecto
+        (verificado empíricamente). El número de conexiones queda acotado
+        por receptores vivos, no por operaciones acumuladas.
+        """
         tokens = self._receiver_tokens.get(receiver_id)
         if tokens is None:
             tokens = set()
@@ -565,14 +578,22 @@ class ImagePipelineService(QObject):
             self._receiver_refs[receiver_id] = None
         try:
             slot = lambda _=None, _rid=receiver_id: self._receiver_destroyed(_rid)  # noqa: E731
-            self._receiver_slots[receiver_id] = slot
-            receiver.destroyed.connect(slot)  # type: ignore[union-attr]
+            conn = receiver.destroyed.connect(slot)  # type: ignore[union-attr]
+            self._receiver_slots[receiver_id] = conn
         except (RuntimeError, TypeError, AttributeError):
             self._receiver_slots.pop(receiver_id, None)
             self._receiver_refs.pop(receiver_id, None)
 
+    @staticmethod
+    def _disconnect_handle(conn: Any) -> None:
+        """Desconecta por handle, nunca por callable (ver arriba)."""
+        try:
+            QObject.disconnect(conn)  # type: ignore[arg-type]
+        except (RuntimeError, TypeError, AttributeError):
+            pass
+
     def _untrack_receiver_token(self, receiver_id: int, token: str) -> None:
-        """Olvida un token y desconecta destroyed si ya no quedan."""
+        """Olvida un token y desconecta por handle si ya no quedan."""
         tokens = self._receiver_tokens.get(receiver_id)
         if tokens is None:
             return
@@ -580,20 +601,10 @@ class ImagePipelineService(QObject):
         if tokens:
             return
         self._receiver_tokens.pop(receiver_id, None)
-        slot = self._receiver_slots.pop(receiver_id, None)
-        ref = self._receiver_refs.pop(receiver_id, None)
-        if slot is None:
-            return
-        try:
-            receiver = ref() if callable(ref) else None
-        except Exception:
-            receiver = None
-        if receiver is None:
-            return  # destruido o sin ref: Qt ya desconectó
-        try:
-            receiver.destroyed.disconnect(slot)  # type: ignore[union-attr]
-        except (RuntimeError, TypeError, AttributeError):
-            pass
+        conn = self._receiver_slots.pop(receiver_id, None)
+        self._receiver_refs.pop(receiver_id, None)
+        if conn is not None:
+            self._disconnect_handle(conn)
 
     def _deliver(self, token: str, pixmap: Any, key: str) -> None:
         sub = self._subscriptions.pop(token, None)
@@ -695,16 +706,74 @@ class ImagePipelineService(QObject):
             self._cache_bytes = max(0, self._cache_bytes)
             self._stats["evictions"] += 1
 
+    def _only_pool_threads_pending(self) -> bool:
+        """True si todo el estado propio está vacío y solo quedan hilos.
+
+        Carrera conocida (B2): ``task_finished`` puede procesarse en el
+        hilo GUI antes de que el worker salga del pool. En ese momento
+        los contadores ya están a cero pero ``activeThreadCount() != 0``
+        y ningún otro slot volverá a llamar a ``_check_drained``: sin
+        reintento, ``drained`` no se emitiría nunca.
+        """
+        try:
+            if self._reqs or self._tasks:
+                return False
+            if self._inflight > 0 or self._pending_results > 0:
+                return False
+            if self._subscriptions or self._receiver_tokens:
+                return False
+            try:
+                return self._pool.activeThreadCount() != 0
+            except RuntimeError:
+                return False
+        except (RuntimeError, AttributeError):
+            return False
+
+    def _arm_drain_recheck(self) -> None:
+        """Programa un re-chequeo diferido del drenaje (solo drenando).
+
+        No es un sleep arbitrario ni oculta trabajo: ``drained`` solo se
+        emite cuando el predicado único queda realmente vacío; el timer
+        de un solo disparo (30 ms) simplemente vuelve a evaluar el
+        predicado en el event loop, después de que los hilos en salida
+        hayan tenido oportunidad de terminar. Sin llamadas bloqueantes
+        en el hilo GUI y sin espera indefinida: los workers siempre
+        terminan (``run()`` emite ``task_finished`` en ``finally``).
+        """
+        if self._drain_recheck_armed or self._drained_emitted:
+            return
+        if not self._draining:
+            return
+        self._drain_recheck_armed = True
+        try:
+            QTimer.singleShot(30, self._drain_recheck)
+        except (RuntimeError, TypeError, AttributeError):
+            self._drain_recheck_armed = False
+
+    def _drain_recheck(self) -> None:
+        """Slot del timer de re-chequeo: reevalúa y rearma si procede."""
+        self._drain_recheck_armed = False
+        try:
+            self._check_drained()
+        except (RuntimeError, AttributeError):
+            pass
+
     def _check_drained(self) -> None:
         if not self._draining or self._drained_emitted:
             return
         if not self._has_pending_work():
             self._emit_drained()
+            return
+        # Solo quedan hilos en salida: reevaluar en el event loop para
+        # no perder el drenaje cuando ya no llegue otra señal.
+        if self._only_pool_threads_pending():
+            self._arm_drain_recheck()
 
     def _emit_drained(self) -> None:
         if self._drained_emitted:
             return
         self._drained_emitted = True
+        self._drain_recheck_armed = False
         try:
             self.drained.emit()
         except RuntimeError:
