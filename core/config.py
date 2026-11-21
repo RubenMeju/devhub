@@ -63,6 +63,7 @@ __all__ = [
     "ConfigLoadResult",
     "ConfigLoadStatus",
     "purge_legacy_key_from_memory",
+    "sanitize_vault_autolock_settings",
     "sanitize_vault_backup_settings",
     "save_config",
     "update_config",
@@ -100,10 +101,23 @@ BACKUP_DEFAULT_COUNT = 5
 BACKUP_MIN_COUNT = 1
 BACKUP_MAX_COUNT = 20
 
+# Bloqueo automático de la bóveda por inactividad (Fase 1, F3).
+# Desactivado por defecto: solo se activa si el usuario lo solicita.
+# Intervalo configurable entre AUTOLOCK_MIN_MINUTES y AUTOLOCK_MAX_MINUTES.
+AUTOLOCK_DEFAULT_ENABLED = False
+AUTOLOCK_DEFAULT_MINUTES = 10
+AUTOLOCK_MIN_MINUTES = 1
+AUTOLOCK_MAX_MINUTES = 120
+
+
 DEFAULT_CONFIG: dict[str, Any] = {
     "vault_backup": {
         "enabled": BACKUP_DEFAULT_ENABLED,
         "count": BACKUP_DEFAULT_COUNT,
+    },
+    "vault_autolock": {
+        "enabled": AUTOLOCK_DEFAULT_ENABLED,
+        "minutes": AUTOLOCK_DEFAULT_MINUTES,
     },
     "monitor_interval_ms": 1500,
     "task_poll_interval_ms": 1000,
@@ -230,6 +244,13 @@ def load_config_ex(path: Path | str | None = None) -> ConfigLoadResult:
     """
     cfg_path = Path(path) if path is not None else CONFIG_FILE
     try:
+        try:
+            if Path(cfg_path).stat().st_size > 10 * 1024 * 1024:
+                raise ConfigMalformedError(
+                    "La configuración supera el tamaño máximo (10 MiB)."
+                )
+        except OSError:
+            pass
         raw_bytes = Path(cfg_path).read_bytes()
     except FileNotFoundError:
         return ConfigLoadResult(
@@ -492,11 +513,15 @@ def _atomic_write_config(path: Path, data: dict[str, Any]) -> WriteResult:
     payload = (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
     directory = Path(path).parent
     try:
-        directory.mkdir(parents=True, exist_ok=True)
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     except OSError as exc:
         raise ConfigWriteError(
             "No se pudo crear el directorio de configuración."
         ) from exc
+    try:
+        os.chmod(directory, 0o700)
+    except OSError:
+        pass
     tmp_name = f"{Path(path).name}.tmp-{os.getpid()}-{threading.get_ident()}"
     tmp_path = directory / tmp_name
     try:
@@ -787,3 +812,31 @@ def sanitize_vault_backup_settings(raw: Any) -> tuple[bool, int]:
     if count < BACKUP_MIN_COUNT or count > BACKUP_MAX_COUNT:
         count = BACKUP_DEFAULT_COUNT
     return enabled, count
+
+
+def sanitize_vault_autolock_settings(raw: Any) -> tuple[bool, int]:
+    """Sanea la sección ``vault_autolock`` con valores seguros (Fase 1, F3).
+
+    Desactivado por defecto; el intervalo se limita a
+    ``[AUTOLOCK_MIN_MINUTES, AUTOLOCK_MAX_MINUTES]``. Cualquier valor
+    ausente o inválido cae al valor por defecto seguro.
+    """
+    enabled = AUTOLOCK_DEFAULT_ENABLED
+    minutes = AUTOLOCK_DEFAULT_MINUTES
+    if isinstance(raw, dict):
+        raw_enabled = raw.get("enabled", enabled)
+        if isinstance(raw_enabled, bool):
+            enabled = raw_enabled
+        raw_minutes = raw.get("minutes", minutes)
+        if isinstance(raw_minutes, bool):
+            pass
+        else:
+            try:
+                minutes = int(raw_minutes)
+            except (TypeError, ValueError, OverflowError):
+                minutes = AUTOLOCK_DEFAULT_MINUTES
+    if minutes < AUTOLOCK_MIN_MINUTES or minutes > AUTOLOCK_MAX_MINUTES:
+        minutes = AUTOLOCK_DEFAULT_MINUTES
+    return enabled, minutes
+
+

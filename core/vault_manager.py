@@ -572,6 +572,321 @@ class VaultManager:
         self._credentials = credentials
         self._app_data = raw_app_data
 
+    # ------------------------------------------------------------------
+    # Restore from backup (Fase 1, F1)
+    # ------------------------------------------------------------------
+    def restore_from_backup(
+        self, backup_path: str | Path, master_password: str
+    ) -> Path | None:
+        """Restaura ``vault.enc`` desde una copia verificada (Fase 1, F1).
+
+        Garantías (en este orden):
+
+        1. Exige bóveda bloqueada: si está desbloqueada lanza ``VaultError``
+           sin tocar nada.
+        2. Lee la copia UNA sola vez y verifica, descifra y sustituye
+           exactamente esos bytes (H2, sin TOCTOU): estructural con
+           :func:`core.vault_backup.verify_envelope_bytes` y después
+           criptográfica con ``master_password`` (la de la copia, que puede
+           diferir de la actual). La contraseña solo vive en memoria.
+        3. Copia previa de la bóveda actual con
+           :func:`core.vault_backup.create_backup`; si no se crea o no
+           verifica, se aborta sin sustituir nada.
+        4. Sustitución atómica bajo ``_locked()`` (``_persist_gate`` +
+           ``file_lock``): escribe los bytes verificados en temporal +
+           ``fsync`` + ``0600`` + ``os.replace`` + ``fsync`` del directorio,
+           relee el resultado y exige igualdad de bytes + descifrado con la
+           contraseña de la copia. Ante fallo revierte desde la copia
+           previa y VERIFICA la reversión (H1): nunca se afirma una
+           reversión no comprobada y los archivos de recuperación se
+           conservan siempre.
+        5. Al terminar (éxito o fallo) la bóveda queda bloqueada y la
+           generación se invalida (``lock()``), de modo que snapshots y
+           datos en memoria dejan de ser válidos. El usuario debe
+           desbloquear con la contraseña de la copia restaurada.
+
+        Retorna la ruta de la copia previa (``None`` si no había bóveda
+        activa). Nunca guarda contraseñas en disco, registros ni errores.
+        """
+        if self.is_unlocked:
+            raise VaultError(
+                "Bloquea la bóveda antes de restaurar una copia."
+            )
+        if not isinstance(master_password, str) or not master_password:
+            raise VaultError("Introduce la contraseña de la copia.")
+
+        from core import vault_backup as _backup
+
+        candidate = Path(backup_path)
+        # H2: lectura ÚNICA. Todo lo que sigue (verificar, descifrar,
+        # sustituir) opera sobre estos bytes; el fichero no se relee.
+        try:
+            candidate_bytes = candidate.read_bytes()
+        except OSError:
+            candidate_bytes = b""
+        if not candidate_bytes:
+            raise VaultError("La copia seleccionada ya no existe o no se puede leer.")
+
+        # 2a. Estructural (sin contraseña, sin PBKDF2) sobre los bytes.
+        try:
+            _backup.verify_envelope_bytes(candidate_bytes)
+        except _backup.BackupIncompatibleError as exc:
+            raise VaultError(
+                "La copia usa una versión o KDF no soportada."
+            ) from exc
+        except _backup.BackupVerifyError as exc:
+            raise VaultCorruptedError(
+                "La copia está dañada y no se puede restaurar."
+            ) from exc
+
+        # 2b. Criptográfica con la contraseña de LA COPIA (memoria solo).
+        try:
+            envelope = json.loads(candidate_bytes.decode("utf-8"))
+            salt = base64.b64decode(str(envelope["salt"]), validate=True)
+            iterations = int(envelope.get("iterations", KDF_ITERATIONS))
+            token = str(envelope["token"]).encode("ascii")
+        except (UnicodeDecodeError, ValueError, KeyError, TypeError) as exc:
+            raise VaultCorruptedError(
+                "La copia está dañada y no se puede restaurar."
+            ) from exc
+        if len(salt) < SALT_BYTES or not (
+            MIN_ITERATIONS <= iterations <= MAX_ITERATIONS
+        ):
+            raise VaultCorruptedError(
+                "La copia está dañada y no se puede restaurar."
+            )
+        candidate_fernet = self._build_fernet(master_password, salt, iterations)
+        try:
+            plaintext = candidate_fernet.decrypt(token)
+            payload = json.loads(plaintext.decode("utf-8"))
+        except InvalidToken as exc:
+            raise WrongMasterPasswordError(
+                "La contraseña no corresponde a esta copia."
+            ) from exc
+        except (UnicodeDecodeError, ValueError) as exc:
+            raise VaultCorruptedError(
+                "La copia está dañada y no se puede restaurar."
+            ) from exc
+        creds = payload.get("credentials", []) if isinstance(payload, dict) else []
+        if not isinstance(creds, list):
+            raise VaultCorruptedError(
+                "La copia está dañada y no se puede restaurar."
+            )
+
+        # 3+4. Copia previa y sustitución bajo bloqueo total.
+        with self._locked():
+            pre_path: Path | None = None
+            pre_bytes: bytes | None = None
+            if self.vault_path.is_file():
+                try:
+                    result = _backup.create_backup(self.vault_path)
+                except Exception as exc:
+                    raise VaultError(
+                        "No se pudo crear la copia previa; "
+                        "restauración abortada."
+                    ) from exc
+                if result.status not in ("created", "identical"):
+                    reason = getattr(result, "reason", "") or ""
+                    detail = getattr(result, "detail", "") or ""
+                    raise VaultError(
+                        "No se pudo crear la copia previa "
+                        f"({reason}): {detail}. Restauración abortada."
+                    )
+                pre_path = result.path
+                if pre_path is None:
+                    raise VaultError(
+                        "No se pudo verificar la copia previa; "
+                        "restauración abortada."
+                    )
+                try:
+                    pre_bytes = pre_path.read_bytes()
+                except OSError as exc:
+                    raise VaultError(
+                        "No se pudo releer la copia previa; "
+                        "restauración abortada sin sustituir nada."
+                    ) from exc
+            try:
+                self._atomic_write_bytes(candidate_bytes)
+            except VaultError as exc:
+                # H1: reversión con verificación; nunca se afirma lo no
+                # comprobado y la copia previa se conserva siempre.
+                self._revert_or_raise(
+                    pre_path, pre_bytes,
+                    "La restauración falló al sustituir la bóveda.",
+                    exc,
+                )
+                raise  # inalcanzable: _revert_or_raise siempre lanza.
+            # 4c. Verificación final: los bytes escritos deben ser
+            # EXACTAMENTE los verificados (H2) y descifrar con la
+            # contraseña de la copia.
+            try:
+                final_bytes = self.vault_path.read_bytes()
+            except OSError as exc:
+                self._revert_or_raise(
+                    pre_path, pre_bytes,
+                    "La restauración no dejó un archivo legible.",
+                    exc,
+                )
+                raise  # inalcanzable.
+            if final_bytes != candidate_bytes:
+                self._revert_or_raise(
+                    pre_path, pre_bytes,
+                    "El archivo final no coincide con la copia verificada.",
+                    VaultCorruptedError("divergencia de bytes tras sustituir"),
+                )
+                raise  # inalcanzable.
+            try:
+                final_raw = json.loads(final_bytes.decode("utf-8"))
+                final_token = str(final_raw["token"]).encode("ascii")
+                final_plain = candidate_fernet.decrypt(final_token)
+                final_payload = json.loads(final_plain.decode("utf-8"))
+                final_creds = (
+                    final_payload.get("credentials", [])
+                    if isinstance(final_payload, dict)
+                    else []
+                )
+                if not isinstance(final_creds, list):
+                    raise VaultCorruptedError("contenido inválido")
+            except (InvalidToken, UnicodeDecodeError, ValueError, KeyError) as exc:
+                self._revert_or_raise(
+                    pre_path, pre_bytes,
+                    "La copia restaurada no verifica.",
+                    exc,
+                )
+                raise  # inalcanzable.
+        # 5. Bloqueada + generación invalidada (aunque ya lo estaba, el
+        # bump invalida snapshots entregados: TMDB, cachés de la UI).
+        try:
+            self.lock()
+        except Exception:
+            pass
+        try:
+            del candidate_fernet
+            del plaintext
+        except NameError:
+            pass
+        return pre_path
+
+    def _try_rollback_verified(
+        self, pre_path: Path, pre_bytes: bytes
+    ) -> bool:
+        """Reintenta la copia previa y COMPRUEBA el resultado (H1).
+
+        Retorna True solo si los bytes resultantes coinciden con la copia
+        previa. Nunca lanza y nunca borra archivos de recuperación.
+        """
+        try:
+            self._atomic_replace_with(pre_path)
+        except VaultError:
+            return False
+        try:
+            current = self.vault_path.read_bytes()
+        except OSError:
+            return False
+        return current == pre_bytes
+
+    def _revert_or_raise(
+        self,
+        pre_path: Path | None,
+        pre_bytes: bytes | None,
+        reason: str,
+        cause: BaseException,
+    ) -> None:
+        """Revierte con verificación y lanza el error final exacto (H1).
+
+        Nunca retorna: siempre lanza, conservando ``cause`` como causa.
+        Distingue sin copia previa / reversión verificada / reversión no
+        garantizada, e indica la copia previa por nombre (sin rutas
+        absolutas ni secretos).
+        """
+        if pre_path is None or pre_bytes is None:
+            raise VaultError(
+                f"{reason} No había copia previa disponible: no se afirma "
+                "ningún estado de la bóveda; verifícala antes de usarla y "
+                "no la consideres operativa."
+            ) from cause
+        if self._try_rollback_verified(pre_path, pre_bytes):
+            raise VaultCorruptedError(
+                f"{reason} La bóveda anterior se ha restaurado y verificado: "
+                f"su contenido coincide con la copia previa ({pre_path.name}), "
+                "que se conserva. Consérvala antes de reintentar."
+            ) from cause
+        raise VaultError(
+            f"{reason} La reversión automática NO está garantizada: el "
+            "estado de la bóveda es incierto y no debe considerarse "
+            "operativa. "
+            f"Copia previa conservada en {pre_path.name}; no la borres y "
+            "pide revisión antes de reintentar."
+        ) from cause
+
+    def _atomic_write_bytes(self, data: bytes) -> None:
+        """Escribe ``data`` como nuevo ``vault_path`` (atómico).
+
+        Temporal + ``fsync`` + ``0600`` + ``os.replace`` + ``fsync`` del
+        directorio + protección best-effort. Lanza ``VaultError`` con
+        mensajes sin rutas absolutas. No borra ningún archivo existente
+        salvo el temporal propio ante fallo.
+        """
+        parent = self.vault_path.parent
+        try:
+            parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        except OSError as exc:
+            raise VaultError(
+                "No se pudo preparar el directorio de la bóveda."
+            ) from exc
+        temp_path: Path | None = None
+        try:
+            fd, temp_name = tempfile.mkstemp(
+                prefix=".vault-restore-", suffix=".tmp", dir=str(parent)
+            )
+            temp_path = Path(temp_name)
+            with os.fdopen(fd, "wb") as fout:
+                fout.write(data)
+                fout.flush()
+                os.fsync(fout.fileno())
+            if not _is_windows():
+                try:
+                    os.chmod(temp_path, 0o600)
+                except OSError:
+                    pass
+            os.replace(temp_path, self.vault_path)
+            self._fsync_parent_dir(self.vault_path)
+        except OSError as exc:
+            if temp_path is not None:
+                try:
+                    temp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            raise VaultError(
+                "No se pudo sustituir la bóveda de forma segura."
+            ) from exc
+        try:
+            from core.platform_utils import secure_vault_file
+
+            protected, message = secure_vault_file(self.vault_path)
+        except Exception as exc:  # defensa: la sustitución YA fue correcta
+            protected, message = False, f"Error al proteger vault.enc: {exc}"
+        self._protection_ok = protected
+        self._protection_message = message
+
+    def _atomic_replace_with(self, src: Path) -> None:
+        """Sustituye ``vault_path`` por los bytes de ``src`` (atómico).
+
+        Lee ``src`` una vez y delega en :meth:`_atomic_write_bytes`.
+        Lanza ``VaultError`` con mensajes sin rutas absolutas.
+        """
+        try:
+            data = src.read_bytes()
+        except OSError as exc:
+            raise VaultError(
+                "No se pudo leer el archivo de origen para sustituir."
+            ) from exc
+        if not data:
+            raise VaultError(
+                "El archivo de origen está vacío; no se sustituye nada."
+            )
+        self._atomic_write_bytes(data)
+
     @staticmethod
     def _normalize_entry(raw: dict[str, Any]) -> dict[str, str]:
         timestamp = _now()

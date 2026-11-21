@@ -236,6 +236,20 @@ def validate_envelope_file(path: Path) -> tuple[int | None, int]:
     return _validate_envelope_dict(envelope)
 
 
+def verify_envelope_bytes(data: bytes) -> tuple[int | None, int]:
+    """Valida estructuralmente un envelope ya leído en memoria (Fase 1, H2).
+
+    Sin contraseña y sin E/S: permite verificar, descifrar y sustituir
+    exactamente los mismos bytes (sin TOCTOU entre lecturas). Lanza
+    :class:`BackupVerifyError` o :class:`BackupIncompatibleError`.
+    """
+    try:
+        envelope = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise BackupVerifyError("no es JSON válido") from exc
+    return _validate_envelope_dict(envelope)
+
+
 def verify_backup(path: Path, *, fernet: Any | None = None) -> BackupInfo:
     """Verifica una copia y describe su estado.
 
@@ -568,13 +582,21 @@ def _create_backup_locked(src: Path, dest_dir: Path, count: int,
 def _try_nb_interprocess_lock(lock_path: Path):
     """Lock multiproceso no bloqueante. Retorna handle o None si ocupado."""
     try:
-        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        lock_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     except OSError:
         return None
+    try:
+        os.chmod(lock_path.parent, 0o700)
+    except OSError:
+        pass
     try:
         fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o600)
     except OSError:
         return None
+    try:
+        os.fchmod(fd, 0o600)
+    except OSError:
+        pass
     try:
         import fcntl  # type: ignore[import-not-found]
 

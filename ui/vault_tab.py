@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QFontDatabase
+from PySide6.QtCore import Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QFontDatabase
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -180,6 +181,345 @@ class TmdbKeyInputDialog(QDialog):
         return self.key_edit.text().strip()
 
 
+def _format_backup_size(size: int | None) -> str:
+    """Tamaño legible para la tabla de copias (sin precisión falsa)."""
+    try:
+        from core.storage_info import format_bytes
+    except Exception:
+        return "—"
+    try:
+        return format_bytes(size)
+    except Exception:
+        return "—"
+
+
+def _format_backup_date(info: object) -> str:
+    """Fecha UTC legible o '—' (nunca localiza ni inventa)."""
+    created = getattr(info, "created_at", None)
+    if created is None:
+        return "—"
+    try:
+        return created.strftime("%Y-%m-%d %H:%M UTC")
+    except Exception:
+        return "—"
+
+
+_BACKUP_STATUS_TEXT = {
+    "ok": "Estructura correcta",
+    "corrupt": "Dañada",
+    "incompatible": "Incompatible",
+    "unchecked": "Sin verificar",
+}
+
+
+class BackupRestoreDialog(QDialog):
+    """Gestiona copias de seguridad: lista, verifica y restaura (F1).
+
+    Solo lectura salvo restauración. La restauración exige bóveda
+    bloqueada y se aborta en caso contrario; pide confirmación explícita
+    y la contraseña DE LA COPIA (nunca se asume la actual ni se guarda).
+    No muestra información sensible: solo nombre, fecha, tamaño y estado.
+    """
+
+    def __init__(self, vault: VaultManager, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.vault = vault
+        self.setWindowTitle("Copias de seguridad de la bóveda")
+        self.setModal(True)
+        self.setMinimumWidth(620)
+        self.setMinimumHeight(420)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 18, 20, 16)
+        layout.setSpacing(10)
+
+        title = QLabel("Copias de seguridad")
+        title.setObjectName("heading")
+        layout.addWidget(title)
+
+        info = QLabel(
+            "Restaurar sustituye la bóveda actual (se crea antes una copia "
+            "previa automáticamente). La contraseña de la copia se comprobará "
+            "antes de sustituir nada; la necesitarás después para desbloquear. "
+            "Las copias dañadas o incompatibles no se pueden restaurar."
+        )
+        info.setWordWrap(True)
+        info.setObjectName("subheading")
+        layout.addWidget(info)
+
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(
+            ["Nombre", "Fecha", "Tamaño", "Estado"]
+        )
+        self.table.verticalHeader().setVisible(False)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setSelectionBehavior(
+            QAbstractItemView.SelectionBehavior.SelectRows
+        )
+        self.table.setSelectionMode(
+            QAbstractItemView.SelectionMode.SingleSelection
+        )
+        self.table.setAlternatingRowColors(True)
+        self.table.setShowGrid(False)
+        self.table.setWordWrap(False)
+        self.table.setTextElideMode(Qt.TextElideMode.ElideRight)
+        header = self.table.horizontalHeader()
+        header.setHighlightSections(False)
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        self.table.itemSelectionChanged.connect(self._update_buttons)
+        layout.addWidget(self.table, 1)
+
+        self.empty_label = QLabel("Aún no hay copias de seguridad.")
+        self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty_label.setObjectName("muted")
+        layout.addWidget(self.empty_label)
+
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.btn_refresh = QPushButton("Actualizar")
+        self.btn_refresh.setToolTip("Vuelve a listar y verificar las copias.")
+        self.btn_refresh.clicked.connect(self.refresh)
+        row.addWidget(self.btn_refresh)
+
+        self.btn_verify = QPushButton("Verificar")
+        self.btn_verify.setToolTip(
+            "Comprueba la copia seleccionada (estructura y formato)."
+        )
+        self.btn_verify.clicked.connect(self._verify_selected)
+        row.addWidget(self.btn_verify)
+
+        self.btn_folder = QPushButton("Abrir carpeta")
+        self.btn_folder.setToolTip("Abre la carpeta de copias en el explorador.")
+        self.btn_folder.clicked.connect(self._open_folder)
+        row.addWidget(self.btn_folder)
+        row.addStretch(1)
+        layout.addLayout(row)
+
+        self.status_label = QLabel("")
+        self.status_label.setWordWrap(True)
+        self.status_label.setObjectName("muted")
+        layout.addWidget(self.status_label)
+
+        bottom = QHBoxLayout()
+        bottom.addStretch(1)
+        self.btn_restore = QPushButton("Restaurar copia…")
+        self.btn_restore.setObjectName("dangerButton")
+        self.btn_restore.setToolTip(
+            "Sustituye la bóveda actual por la copia seleccionada "
+            "(requiere bóveda bloqueada)."
+        )
+        self.btn_restore.clicked.connect(self._restore_selected)
+        bottom.addWidget(self.btn_restore)
+
+        self.btn_close = QPushButton("Cerrar")
+        self.btn_close.clicked.connect(self.reject)
+        self.btn_close.setDefault(True)
+        bottom.addWidget(self.btn_close)
+        layout.addLayout(bottom)
+
+        self._infos: list = []
+        self.refresh()
+
+    # -- datos ---------------------------------------------------------
+    def _backup_dir(self):  # type: ignore[no-untyped-def]
+        from core.vault_backup import backup_dir_for_vault
+
+        return backup_dir_for_vault(self.vault.vault_path)
+
+    def refresh(self) -> None:
+        """Re-lista y verifica estructuralmente (sin contraseña)."""
+        from core.vault_backup import list_backups
+
+        try:
+            infos = list_backups(self._backup_dir(), verify=True)
+        except Exception:
+            infos = []
+        self._infos = list(infos)
+        self._rebuild()
+        if not self._infos:
+            self._set_status("Aún no hay copias de seguridad.")
+        else:
+            self._set_status(f"{len(self._infos)} copia(s).")
+
+    def _rebuild(self) -> None:
+        self.table.blockSignals(True)
+        try:
+            self.table.setRowCount(0)
+            for info in self._infos:
+                row = self.table.rowCount()
+                self.table.insertRow(row)
+                path = getattr(info, "path", None)
+                name = path.name if path is not None else "—"
+                name_item = QTableWidgetItem(name)
+                name_item.setToolTip(name)
+                self.table.setItem(row, 0, name_item)
+                self.table.setItem(row, 1, QTableWidgetItem(_format_backup_date(info)))
+                self.table.setItem(
+                    row, 2, QTableWidgetItem(_format_backup_size(getattr(info, "size", None)))
+                )
+                status = str(getattr(info, "status", "unchecked"))
+                self.table.setItem(
+                    row, 3, QTableWidgetItem(_BACKUP_STATUS_TEXT.get(status, status))
+                )
+        finally:
+            self.table.blockSignals(False)
+        self.empty_label.setVisible(not self._infos)
+        self.table.setVisible(bool(self._infos))
+        self._update_buttons()
+
+    def _selected_info(self):  # type: ignore[no-untyped-def]
+        row = self.table.currentRow()
+        if 0 <= row < len(self._infos):
+            return self._infos[row]
+        return None
+
+    def _set_status(self, message: str) -> None:
+        self.status_label.setText(message)
+
+    def _update_buttons(self) -> None:
+        info = self._selected_info()
+        has_selection = info is not None
+        self.btn_verify.setEnabled(has_selection)
+        # Solo las copias correctas pueden restaurarse.
+        self.btn_restore.setEnabled(
+            has_selection and str(getattr(info, "status", "")) == "ok"
+        )
+
+    # -- acciones ------------------------------------------------------
+    def _verify_selected(self) -> None:
+        from core.vault_backup import verify_backup
+
+        info = self._selected_info()
+        if info is None:
+            return
+        try:
+            checked = verify_backup(info.path)
+        except Exception as exc:
+            self._set_status(f"No se pudo verificar: {exc}")
+            return
+        # Refresca el estado de la fila sin re-listar todo.
+        try:
+            index = self._infos.index(info)
+            self._infos[index] = checked
+        except ValueError:
+            pass
+        self._rebuild()
+        status = str(getattr(checked, "status", "unchecked"))
+        name = getattr(getattr(checked, "path", None), "name", "—")
+        if status == "ok":
+            self._set_status(f"«{name}»: estructura correcta. La contraseña "
+                             "se comprobará al restaurar.")
+        elif status == "incompatible":
+            self._set_status(f"«{name}»: versión no soportada; no restaurable.")
+        else:
+            self._set_status(f"«{name}»: dañada; no restaurable.")
+
+    def _open_folder(self) -> None:
+        try:
+            directory = self._backup_dir()
+            directory.mkdir(parents=True, exist_ok=True)
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(directory)))
+        except Exception as exc:
+            self._set_status(f"No se pudo abrir la carpeta: {exc}")
+
+    def _restore_selected(self) -> None:
+        info = self._selected_info()
+        if info is None:
+            return
+        if str(getattr(info, "status", "")) != "ok":
+            QMessageBox.warning(
+                self,
+                "No restaurable",
+                "Solo se pueden restaurar copias con estructura "
+                "«Estructura correcta». La contraseña se comprobará "
+                "antes de sustituir nada.",
+            )
+            return
+        if self.vault.is_unlocked:
+            QMessageBox.warning(
+                self,
+                "Bóveda desbloqueada",
+                "Bloquea la bóveda antes de restaurar una copia. "
+                "La restauración solo se permite con la bóveda bloqueada.",
+            )
+            return
+        name = getattr(getattr(info, "path", None), "name", "la copia")
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("Restaurar copia de seguridad")
+        box.setText(f"¿Restaurar «{name}»?")
+        box.setInformativeText(
+            "Esta operación sustituye la bóveda actual.\n"
+            "· Se creará primero una copia previa automáticamente.\n"
+            "· Necesitarás la contraseña maestra DE ESA COPIA para "
+            "desbloquearla después (puede ser distinta de la actual)."
+        )
+        restore_button = box.addButton(
+            "Restaurar", QMessageBox.ButtonRole.DestructiveRole
+        )
+        cancel_button = box.addButton(
+            "Cancelar", QMessageBox.ButtonRole.RejectRole
+        )
+        box.setDefaultButton(cancel_button)
+        box.exec()
+        if box.clickedButton() is not restore_button:
+            return
+        password, ok = QInputDialog.getText(
+            self,
+            "Contraseña de la copia",
+            "Introduce la contraseña maestra DE LA COPIA seleccionada "
+            "(no se guarda):",
+            QLineEdit.EchoMode.Password,
+        )
+        if not ok:
+            return
+        if not password:
+            QMessageBox.warning(
+                self,
+                "Contraseña vacía",
+                "Introduce la contraseña de la copia para continuar.",
+            )
+            return
+        try:
+            pre_path = self.vault.restore_from_backup(info.path, password)
+        except WrongMasterPasswordError:
+            QMessageBox.warning(
+                self,
+                "Contraseña incorrecta",
+                "La contraseña no corresponde a esta copia. "
+                "No se ha modificado nada.",
+            )
+            return
+        except (VaultCorruptedError, VaultError) as exc:
+            QMessageBox.critical(self, "No se pudo restaurar", str(exc))
+            return
+        finally:
+            # La contraseña solo vive en este ámbito; se suelta aquí.
+            try:
+                del password
+            except NameError:
+                pass
+        if pre_path is not None:
+            self._set_status(
+                f"Copia restaurada. Copia previa: {pre_path.name}. "
+                "Desbloquea con la contraseña de la copia."
+            )
+        else:
+            self._set_status(
+                "Copia restaurada. Desbloquea con la contraseña de la copia."
+            )
+        QMessageBox.information(
+            self,
+            "Copia restaurada",
+            "La bóveda se ha restaurado y sigue bloqueada.\n"
+            "Desbloquéala con la contraseña maestra DE LA COPIA.",
+        )
+        self.accept()
+
+
 class VaultTab(QWidget):
     """Local encrypted password manager."""
 
@@ -226,6 +566,16 @@ class VaultTab(QWidget):
         self._copy_timer.setSingleShot(True)
         self._copy_timer.timeout.connect(self._reset_copy_button)
 
+        # Fase 1 (F3): un único temporizador de inactividad con padre Qt.
+        # Se (re)inicia solo ante actividad real con la bóveda desbloqueada
+        # y se detiene al bloquear o en cleanup(). Sin vigilancia externa.
+        self._autolock_timer = QTimer(self)
+        self._autolock_timer.setSingleShot(True)
+        self._autolock_timer.timeout.connect(self._on_autolock_timeout)
+        self._autolock_enabled = False
+        self._autolock_minutes = 10
+        self._autolock_notice = False
+
         self._build_ui()
         # Estabilidad Qt (Etapa 1): arranque diferido con temporizador
         # propio. El anterior ``QTimer.singleShot(0, self._startup)``
@@ -260,6 +610,14 @@ class VaultTab(QWidget):
 
         header.addLayout(titles)
         header.addStretch(1)
+
+        # Fase 1 (F3): estado visible del bloqueo automático.
+        self.autolock_label = QLabel("")
+        self.autolock_label.setObjectName("muted")
+        self.autolock_label.setToolTip(
+            "Configurable en Ajustes → General → Bloqueo automático."
+        )
+        header.addWidget(self.autolock_label)
 
         self.btn_lock = QPushButton("Bloquear")
         self.btn_lock.setEnabled(False)
@@ -319,6 +677,20 @@ class VaultTab(QWidget):
         button_row.addStretch(1)
         card_layout.addLayout(button_row)
 
+        # Fase 1 (F1): la restauración solo se permite con la bóveda
+        # bloqueada, por eso vive aquí (y también en la tarjeta de copias
+        # de la vista desbloqueada, que exige bloquear primero).
+        restore_row = QHBoxLayout()
+        restore_row.addStretch(1)
+        self.btn_restore_backup = QPushButton("Restaurar copia de seguridad…")
+        self.btn_restore_backup.setToolTip(
+            "Restaura la bóveda desde una copia local verificada."
+        )
+        self.btn_restore_backup.clicked.connect(self._open_backup_manager)
+        restore_row.addWidget(self.btn_restore_backup)
+        restore_row.addStretch(1)
+        card_layout.addLayout(restore_row)
+
         layout.addWidget(card, alignment=Qt.AlignmentFlag.AlignHCenter)
         layout.addStretch(1)
         return page
@@ -353,10 +725,12 @@ class VaultTab(QWidget):
         self.search_edit.setClearButtonEnabled(True)
         self.search_edit.setMaximumWidth(260)
         self.search_edit.textChanged.connect(self._apply_filter)
+        self.search_edit.textChanged.connect(self._on_user_activity)
         toolbar.addWidget(self.search_edit)
 
         self.show_check = QCheckBox("Mostrar contraseñas")
         self.show_check.toggled.connect(self._update_password_column)
+        self.show_check.toggled.connect(self._on_user_activity_toggled)
         toolbar.addWidget(self.show_check)
 
         layout.addLayout(toolbar)
@@ -371,6 +745,7 @@ class VaultTab(QWidget):
         layout.addWidget(self.protection_banner)
 
         layout.addWidget(self._build_tmdb_card())
+        layout.addWidget(self._build_backup_card())
 
         self.empty_label = QLabel("Aún no hay credenciales guardadas.")
         self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -394,6 +769,7 @@ class VaultTab(QWidget):
         self.table.setWordWrap(False)
         self.table.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.table.itemSelectionChanged.connect(self._update_buttons)
+        self.table.itemSelectionChanged.connect(self._on_user_activity_selected)
 
         header = self.table.horizontalHeader()
         header.setHighlightSections(False)
@@ -507,6 +883,106 @@ class VaultTab(QWidget):
         card_layout.addLayout(mig_row)
 
         return card
+
+    # ------------------------------------------------------------------
+    # Tarjeta de copias de seguridad (Fase 1, F1: solo consulta y acceso)
+    # ------------------------------------------------------------------
+    def _build_backup_card(self) -> QWidget:
+        """Tarjeta compacta con el estado del backup automático (F1).
+
+        No restaura desde aquí cuando la bóveda está desbloqueada: el
+        diálogo exige bloqueo. Muestra el último resultado, permite abrir
+        el gestor (listar/verificar) y la carpeta de copias.
+        """
+        card = QFrame()
+        card.setObjectName("panel")
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(14, 12, 14, 12)
+        card_layout.setSpacing(6)
+
+        title = QLabel("Copias de seguridad")
+        title.setObjectName("heading")
+        card_layout.addWidget(title)
+
+        description = QLabel(
+            "Copias automáticas locales cifradas tras cada guardado. "
+            "La restauración requiere la bóveda bloqueada."
+        )
+        description.setObjectName("subheading")
+        description.setWordWrap(True)
+        card_layout.addWidget(description)
+
+        self.backup_status_label = QLabel("Sin copias todavía.")
+        self.backup_status_label.setObjectName("muted")
+        self.backup_status_label.setWordWrap(True)
+        card_layout.addWidget(self.backup_status_label)
+
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.btn_backups = QPushButton("Gestionar copias…")
+        self.btn_backups.setToolTip(
+            "Lista, verifica y restaura copias (restaurar exige bloqueo)."
+        )
+        self.btn_backups.clicked.connect(self._open_backup_manager)
+        row.addWidget(self.btn_backups)
+
+        self.btn_backup_folder = QPushButton("Abrir carpeta")
+        self.btn_backup_folder.setToolTip(
+            "Abre la carpeta local de copias en el explorador."
+        )
+        self.btn_backup_folder.clicked.connect(self._open_backup_folder)
+        row.addWidget(self.btn_backup_folder)
+        row.addStretch(1)
+        card_layout.addLayout(row)
+
+        return card
+
+    def refresh_backup_status(self) -> None:
+        """Actualiza la etiqueta con el último resultado (sin secretos)."""
+        label = getattr(self, "backup_status_label", None)
+        if label is None:
+            return
+        try:
+            message = self.vault.last_backup_message
+        except Exception:
+            message = "Sin copias todavía."
+        try:
+            label.setText(str(message))
+            label.setToolTip("")
+        except RuntimeError:
+            pass
+
+    def _open_backup_manager(self) -> None:
+        """Abre el gestor de copias (lista/verifica/restaura)."""
+        if not _receiver_alive(self):
+            return
+        try:
+            dialog = BackupRestoreDialog(self.vault, self)
+            dialog.exec()
+        except Exception as exc:
+            QMessageBox.warning(
+                self, "Copias de seguridad", f"No se pudo abrir el gestor: {exc}"
+            )
+            return
+        # Tras una restauración la vista debe reflejar el bloqueo.
+        try:
+            self.sync_vault_view()
+            self.refresh_backup_status()
+        except Exception:
+            pass
+
+    def _open_backup_folder(self) -> None:
+        """Abre la carpeta local de copias (compatible Qt)."""
+        try:
+            from core.vault_backup import backup_dir_for_vault
+
+            directory = backup_dir_for_vault(self.vault.vault_path)
+            directory.mkdir(parents=True, exist_ok=True)
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(directory)))
+        except Exception as exc:
+            QMessageBox.warning(
+                self, "Copias de seguridad", f"No se pudo abrir la carpeta: {exc}"
+            )
 
     def _update_tmdb_buttons(
         self, state: str, has_key: bool | None = None
@@ -758,6 +1234,7 @@ class VaultTab(QWidget):
                 "Migración completada",
                 f"Clave migrada a la bóveda.{resumed}{detail}{warn}",
             )
+            self._restart_autolock()
             return
         # Errores tipados sin secretos.
         self.refresh_tmdb_status()
@@ -868,6 +1345,7 @@ class VaultTab(QWidget):
         self.refresh_tmdb_status()
         self._emit_tmdb_key_state(True)
         self._flash_status("Clave TMDB guardada en la bóveda.")
+        self._restart_autolock()
 
     def _on_tmdb_delete(self) -> None:
         """Elimina la clave TMDB tras confirmación explícita."""
@@ -918,6 +1396,7 @@ class VaultTab(QWidget):
             )
         else:
             self._flash_status("La clave ya no existía.", DANGER)
+        self._restart_autolock()
 
     def showEvent(self, event) -> None:  # noqa: N802 - Qt API
         super().showEvent(event)
@@ -932,6 +1411,11 @@ class VaultTab(QWidget):
             pass
         try:
             self.refresh_tmdb_status()
+        except Exception:
+            pass
+        # Fase 1 (F3): recoge cambios de Ajustes sin reabrir la pestaña.
+        try:
+            self.refresh_autolock_settings()
         except Exception:
             pass
 
@@ -1070,6 +1554,8 @@ class VaultTab(QWidget):
         self._refresh_locked_state()
         self._update_buttons()
         self.refresh_tmdb_status()
+        self.refresh_backup_status()
+        self.refresh_autolock_settings()
         self._emit_vault_state(False)
 
     def refresh_protection_banner(self) -> None:
@@ -1094,6 +1580,8 @@ class VaultTab(QWidget):
         self._rebuild_table()
         self.refresh_protection_banner()
         self.refresh_tmdb_status()
+        self.refresh_backup_status()
+        self.refresh_autolock_settings()
         self._flash_status("Bóveda desbloqueada.")
         self._emit_vault_state(True)
 
@@ -1107,18 +1595,149 @@ class VaultTab(QWidget):
                 f"Todavía no existe ninguna bóveda.\nSe creará en:\n{path}"
             )
             self.btn_unlock.setText("Crear bóveda")
+        # Fase 1 (F3): notificación discreta de un bloqueo automático.
+        if getattr(self, "_autolock_notice", False):
+            self._autolock_notice = False
+            try:
+                current = self.locked_info.text()
+                self.locked_info.setText(
+                    f"{current}\n\nSe ha bloqueado automáticamente por inactividad."
+                )
+            except RuntimeError:
+                pass
 
     def lock_vault(self) -> None:
         self.vault.lock()
+        self._clear_clipboard_best_effort()
         self._show_locked()
+
+    @staticmethod
+    def _clear_clipboard_best_effort() -> None:
+        """Limpia el portapapeles (la contraseña copiada no queda en X11)."""
+        try:
+            clipboard = QApplication.clipboard()
+            if clipboard is not None:
+                clipboard.clear()
+        except Exception:
+            pass
 
     def cleanup(self) -> None:
         """Wipe plaintext credentials from memory (called on app shutdown)."""
         self._startup_timer.stop()
         self._status_timer.stop()
         self._copy_timer.stop()
+        try:
+            self._autolock_timer.stop()
+        except RuntimeError:
+            pass
         self.vault.lock()
+        self._clear_clipboard_best_effort()
         self._emit_vault_state(False)
+
+    # ------------------------------------------------------------------
+    # Bloqueo automático por inactividad (Fase 1, F3)
+    # ------------------------------------------------------------------
+    def refresh_autolock_settings(self) -> None:
+        """Relee la configuración y actualiza etiqueta + temporizador.
+
+        Seguro ante config ausente o corrupta: conserva los valores
+        vigentes. Llamar tras desbloquear, bloquear y guardar Ajustes.
+        """
+        try:
+            from core.config import (
+                AUTOLOCK_DEFAULT_MINUTES,
+                load_config,
+                sanitize_vault_autolock_settings,
+            )
+
+            try:
+                config = load_config()
+            except Exception:
+                config = None
+            raw = config.get("vault_autolock") if isinstance(config, dict) else None
+            enabled, minutes = sanitize_vault_autolock_settings(raw)
+        except Exception:
+            return
+        self._autolock_enabled = bool(enabled)
+        try:
+            self._autolock_minutes = int(minutes)
+        except (TypeError, ValueError):
+            from core.config import AUTOLOCK_DEFAULT_MINUTES as _default
+
+            self._autolock_minutes = _default
+        try:
+            if self._autolock_enabled:
+                self.autolock_label.setText(
+                    f"Bloqueo auto: {self._autolock_minutes} min"
+                )
+            else:
+                self.autolock_label.setText("Bloqueo auto: off")
+        except RuntimeError:
+            pass
+        # Realinea el temporizador con la configuración vigente.
+        try:
+            self._restart_autolock()
+        except RuntimeError:
+            pass
+
+    def _restart_autolock(self) -> None:
+        """Reinicia el contador ante actividad real (Fase 1, F3).
+
+        Solo cuenta con la bóveda desbloqueada y la opción activada.
+        Nunca crea temporizadores nuevos: reutiliza el único existente.
+        """
+        try:
+            timer = self._autolock_timer
+        except (AttributeError, RuntimeError):
+            return
+        try:
+            timer.stop()
+        except RuntimeError:
+            return
+        if not self._autolock_enabled:
+            return
+        if not self.vault.is_unlocked:
+            return
+        try:
+            minutes = int(self._autolock_minutes)
+        except (TypeError, ValueError):
+            return
+        if minutes <= 0:
+            return
+        try:
+            timer.start(minutes * 60 * 1000)
+        except RuntimeError:
+            pass
+
+    def _on_user_activity(self, *_args: object) -> None:
+        """Adaptador de señales de actividad (texto/botones/tabla)."""
+        self._restart_autolock()
+
+    def _on_user_activity_toggled(self, *_args: object) -> None:
+        """Adaptador para señales toggled (muestran/ocultan datos)."""
+        self._restart_autolock()
+
+    def _on_user_activity_selected(self) -> None:
+        """Adaptador para cambios de selección en la tabla."""
+        self._restart_autolock()
+
+    def _on_autolock_timeout(self) -> None:
+        """Bloquea al cumplirse el intervalo usando el flujo normal."""
+        if not self.vault.is_unlocked:
+            return
+        # No bloquear con un diálogo modal abierto ni durante una
+        # operación protegida: posponer 60 s y volver a comprobar.
+        try:
+            if QApplication.activeModalWidget() is not None:
+                self._autolock_timer.start(60 * 1000)
+                return
+        except RuntimeError:
+            return
+        self._autolock_notice = True
+        try:
+            self.lock_vault()
+        except RuntimeError:
+            self._autolock_notice = False
 
     # ------------------------------------------------------------------
     # Table population
@@ -1248,6 +1867,15 @@ class VaultTab(QWidget):
         self.btn_delete.setEnabled(has_selection)
         self.show_check.setEnabled(unlocked)
         self.search_edit.setEnabled(unlocked)
+        for button in (
+            getattr(self, "btn_backups", None),
+            getattr(self, "btn_backup_folder", None),
+        ):
+            try:
+                if button is not None:
+                    button.setEnabled(unlocked)
+            except RuntimeError:
+                pass
 
     def _add_entry(self) -> None:
         if not self.vault.is_unlocked:
@@ -1267,6 +1895,7 @@ class VaultTab(QWidget):
 
         self._rebuild_table(select_id=entry["id"])
         self._flash_status(f"Credencial de {entry['service']} añadida.")
+        self._restart_autolock()
 
     def _copy_password(self) -> None:
         entry = self._selected_entry()
@@ -1278,6 +1907,7 @@ class VaultTab(QWidget):
         )
         self.btn_copy.setText("¡Copiado!")
         self._copy_timer.start(1600)
+        self._restart_autolock()
 
     def _reset_copy_button(self) -> None:
         self.btn_copy.setText("Copiar")
@@ -1315,6 +1945,7 @@ class VaultTab(QWidget):
             self._flash_status(f"Credencial de {entry['service']} eliminada.")
         else:
             self._flash_status("La credencial ya no existía.", DANGER)
+        self._restart_autolock()
 
     # ------------------------------------------------------------------
     # Status feedback
