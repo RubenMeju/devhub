@@ -165,13 +165,30 @@ class CliTests(unittest.TestCase):
             src.list_sessions_cli(executable=exe)
 
     def test_missing_executable(self) -> None:
-        with mock.patch.object(src.shutil, "which", return_value=None):
-            self.assertIsNone(src.find_executable())
-            self.assertFalse(src.is_available())
-            with self.assertRaises(src.OpencodeNotFound):
-                src.list_sessions_cli()
-            sessions, status = src.collect()
-            self.assertEqual(sessions, [])
+        # Aislamiento total del entorno real: HOME y XDG temporales y
+        # vacíos (sin BD heredada de otros tests o del equipo), PATH
+        # mínimo y sin OPENCODE_BIN. Solo así la ausencia es reproducible.
+        import os as _os
+
+        clean_env = {
+            "HOME": str(self.directory / "home"),
+            "XDG_DATA_HOME": str(self.directory / "xdg-data"),
+            "XDG_CONFIG_HOME": str(self.directory / "xdg-config"),
+            "PATH": "/usr/bin:/bin",
+        }
+        (self.directory / "home").mkdir(parents=True, exist_ok=True)
+        (self.directory / "xdg-data").mkdir(parents=True, exist_ok=True)
+        (self.directory / "xdg-config").mkdir(parents=True, exist_ok=True)
+        with mock.patch.dict(_os.environ, clean_env, clear=False):
+            _os.environ.pop("OPENCODE_BIN", None)
+            with mock.patch.object(src.shutil, "which",
+                                   return_value=None):
+                self.assertIsNone(src.find_executable())
+                self.assertFalse(src.is_available())
+                with self.assertRaises(src.OpencodeNotFound):
+                    src.list_sessions_cli()
+                sessions, status = src.collect()
+                self.assertEqual(sessions, [])
         self.assertFalse(status["available"])
         self.assertEqual(status["reason"], "not_installed")
 

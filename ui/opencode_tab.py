@@ -565,6 +565,19 @@ class OpencodeTab(QWidget):
         legend.addStretch(1)
         layout.addLayout(legend)
 
+        # Fase 3: claridad del alcance. Los medidores muestran solo lo
+        # que informa OpenCode; una ventana sin datos queda en
+        # «No disponible» (nunca estimada ni inventada).
+        scope_note = QLabel(
+            "Solo porcentajes y vencimientos reportados por OpenCode; "
+            "sin datos por sesión ni estimaciones. "
+            "«No disponible» = esa ventana no informó datos."
+        )
+        scope_note.setWordWrap(True)
+        scope_note.setObjectName("muted")
+        scope_note.setAccessibleName("Alcance de los datos de consumo")
+        layout.addWidget(scope_note)
+
         footer = QHBoxLayout()
         footer.setSpacing(8)
         self.usage_plan_label = QLabel("")
