@@ -479,20 +479,92 @@ QTableWidget#opencodeSessions::item:hover {{
     background-color: {ROW_HOVER};
 }}
 QTableWidget#opencodeSessions::item:selected {{
+    background-color: #24405e;
+    color: #ffffff;
+    border-left: 3px solid {ACCENT};
+}}
+QTableWidget#opencodeSessions::item:selected:!active {{
     background-color: {INFO_BG};
+    color: #ffffff;
+    border-left: 3px solid {BORDER_LIGHT};
+}}
+QTableWidget#opencodeSessions::item:selected:hover {{
+    background-color: #24405e;
+}}
+QLabel#statusLine {{
+    color: {TEXT_MUTED};
+    font-size: 12px;
+}}
+QLabel#statusLine[state="ok"] {{
+    color: {TEXT};
+}}
+QLabel#statusLine[state="warn"] {{
+    color: {WARNING};
+}}
+QLabel#statusLine[state="error"] {{
+    color: #ff7a72;
+}}
+QLabel#statusLine[state="unknown"] {{
+    color: {TEXT_MUTED};
+}}
+QLabel#detailTitle {{
+    color: #f2f2f5;
+    font-size: 15px;
+    font-weight: 700;
+}}
+QLabel#detailMeta {{
+    color: {TEXT_MUTED};
+    font-size: 12px;
+}}
+QLabel#detailStatus {{
+    color: {TEXT_MUTED};
+    font-size: 12px;
+}}
+QLabel#detailStatus[state="loading"] {{
+    color: {TEXT};
 }}
 QLabel#todoGroup {{
     color: {TEXT};
     font-size: 12px;
     font-weight: 700;
-    padding-top: 6px;
+    background-color: {SURFACE};
+    border: 1px solid {BORDER};
+    border-left: 3px solid {BORDER_LIGHT};
+    border-radius: 8px;
+    padding: 6px 10px;
+    margin-top: 6px;
+}}
+QLabel#todoGroup[group="progress"] {{
+    border-left-color: {ACCENT};
+}}
+QLabel#todoGroup[group="pending"] {{
+    border-left-color: {WARNING};
+}}
+QLabel#todoGroup[group="done"] {{
+    border-left-color: {SUCCESS};
+}}
+QLabel#todoGroup[group="other"] {{
+    border-left-color: {BORDER_LIGHT};
 }}
 QLabel#todoItem {{
     color: {TEXT};
     background-color: {SURFACE};
     border: 1px solid {BORDER};
+    border-left: 3px solid {BORDER_LIGHT};
     border-radius: 8px;
     padding: 7px 10px;
+}}
+QLabel#todoItem[group="progress"] {{
+    border-left-color: {ACCENT};
+}}
+QLabel#todoItem[group="pending"] {{
+    border-left-color: {WARNING};
+}}
+QLabel#todoItem[group="done"] {{
+    border-left-color: {SUCCESS};
+}}
+QLabel#todoItem[group="other"] {{
+    border-left-color: {BORDER_LIGHT};
 }}
 """
 

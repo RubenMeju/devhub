@@ -258,8 +258,9 @@ class OpencodeTabTests(unittest.TestCase):
         self.assertEqual(self.tab.sessions_table.rowCount(), 2)
         self.assertIn("2 de 2 sesiones", self.tab.count_label.text())
         # No manual-task widgets and no section switcher in this view.
+        # (usage_group exists since R0: the Go subscription panel.)
         for name in ("table", "section_switcher", "opencode_table",
-                     "usage_group", "chip_running"):
+                     "chip_running"):
             self.assertFalse(hasattr(self.tab, name), msg=name)
 
     def test_todo_indicator_empty_until_detail_loads(self) -> None:

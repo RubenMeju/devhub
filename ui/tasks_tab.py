@@ -18,9 +18,10 @@ data) is untouched and keeps working headlessly.
 from __future__ import annotations
 
 from core.opencode_cache import OpencodeCache
-from ui.opencode_tab import OpencodeTab, TodoWorker
+from ui.opencode_tab import OpencodeTab, TodoWorker, UsageWorker
 
-__all__ = ["TasksTab", "OpencodeTab", "TodoWorker", "OpencodeCache"]
+__all__ = ["TasksTab", "OpencodeTab", "TodoWorker", "UsageWorker",
+           "OpencodeCache"]
 
 
 class TasksTab(OpencodeTab):

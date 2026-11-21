@@ -1,4 +1,5 @@
-"""OpenCode activity tab: sessions list + per-session todo breakdown (Fase 2).
+"""OpenCode activity tab: sessions list + per-session todo breakdown (Fase 2)
+plus Go subscription usage panel (Fase 2.1, R0).
 
 Single experience centred on OpenCode: the left zone lists sessions
 (hour, title, project, model, todo indicator) and the right zone shows
@@ -7,6 +8,12 @@ state. Todo contents are loaded on demand for the selected session only
 through :func:`core.opencode_source.get_session_todos`, in a background
 ``QThread`` worker, so the interface never blocks on the (potentially
 very large) local database.
+
+The usage section at the top shows the consumption *reported by
+OpenCode* (monthly / weekly / 5-hour rolling windows) through
+:mod:`core.opencode_usage`, fetched off the GUI thread. Only
+percentages and reset instants are ever displayed; the bearer key lives
+exclusively in :mod:`core.opencode_usage` memory and is never shown.
 
 Privacy: only ``todo`` contents/status/priority/position/dates of the
 selected session plus minimal session metadata are ever displayed. No
@@ -24,6 +31,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QComboBox,
+    QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -39,11 +47,14 @@ from PySide6.QtWidgets import (
 
 from core.opencode_cache import OpencodeCache
 from core.task_manager import parse_timestamp
-from ui.tasks_components import EmptyState
+from ui.tasks_components import EmptyState, UsageMeter
 
 SESSION_HEADERS = ["Hora", "Título", "Proyecto", "Modelo", "Tareas"]
 SESSION_ROW_LIMIT = 200
 OPENCODE_AUTO_SYNC_SECONDS = 300
+#: Throttle between automatic Go usage queries (manual refresh via the
+#: button always bypasses it). Matches the Fase 2.1 reference value.
+USAGE_AUTO_SYNC_SECONDS = 60
 PLACEHOLDER = "—"
 
 #: Detail groups in display order: (todo status, caption).
@@ -54,6 +65,16 @@ _DETAIL_GROUPS: tuple[tuple[str, str], ...] = (
 )
 _OTHER_GROUP_KEY = "other"
 _OTHER_GROUP_CAPTION = "Otros estados"
+
+#: Visual-only mapping of detail group captions to the ``group``
+#: dynamic property consumed by QSS (``#todoGroup`` / ``#todoItem``).
+#: Never affects grouping or classification in :func:`group_todos`.
+_GROUP_STYLE_KEYS = {
+    "En curso": "progress",
+    "Pendientes": "pending",
+    "Completadas": "done",
+    _OTHER_GROUP_CAPTION: "other",
+}
 
 #: Friendly text for todo-source degradation reasons (no internals).
 _TODO_REASON_TEXT = {
@@ -156,6 +177,65 @@ class TodoWorker(QThread):
                 self.failed.emit(session_id, "error")
 
 
+class UsageWorker(QThread):
+    """Fetch the Go subscription usage off the GUI thread.
+
+    Emits ``succeeded(snapshot)`` or ``failed(kind, message)``. The
+    bearer key never leaves :mod:`core.opencode_usage` memory; signals
+    carry only percentages, timestamps and sanitised messages (the
+    ``kind`` attribute of :class:`core.opencode_usage.UsageError`).
+
+    Lifetime mirrors :class:`TodoWorker`: parentless, process-wide
+    strong reference from birth (shared ``_LIVE_WORKERS`` registry),
+    reaped through :meth:`_reap` once joined. Stale results stay
+    ignored through the tab usage-generation counter, and Qt
+    auto-disconnects every slot if the view is destroyed first.
+    """
+
+    succeeded = Signal(dict)
+    failed = Signal(str, str)
+
+    def __init__(self, timeout: int = 15,
+                 parent: QWidget | None = None) -> None:
+        # NOTE: parent is accepted for API compatibility but deliberately
+        # ignored: parenting the worker to the view would let view
+        # teardown destroy a running QThread. See class docstring.
+        super().__init__(None)
+        self._timeout = timeout
+        self._gen = 0
+        self.finished.connect(self._reap)
+
+    def _reap(self) -> None:
+        """Join the just-finished thread, then schedule self-deletion.
+
+        Same contract as :meth:`TodoWorker._reap`: ``finished`` is
+        emitted while the OS thread is still marked running, so the
+        thread is joined first (the query is bounded by the network
+        timeout and never waits on the GUI thread), then the worker
+        leaves the process-wide registry and frees itself.
+        """
+        try:
+            self.wait(10000)
+        except RuntimeError:
+            pass
+        _LIVE_WORKERS.discard(self)
+        try:
+            self.deleteLater()
+        except RuntimeError:
+            pass
+
+    def run(self) -> None:
+        try:
+            from core import opencode_usage
+
+            snapshot = opencode_usage.fetch_usage(timeout=self._timeout)
+        except Exception as exc:  # never crash the thread on UI's behalf
+            kind = getattr(exc, "kind", "error")
+            self.failed.emit(str(kind), str(exc) or "Error desconocido.")
+        else:
+            self.succeeded.emit(snapshot)
+
+
 def group_todos(
     todos: list[dict[str, Any]],
 ) -> list[tuple[str, list[dict[str, Any]]]]:
@@ -210,6 +290,15 @@ class OpencodeTab(QWidget):
         # never presents a capped "500" as an exact total ("500+").
         self._todo_totals: dict[str, tuple[int, bool] | None] = {}
         self._todo_worker: TodoWorker | None = None
+        # Consumo de suscripción Go (Fase 2.1, independiente de sesiones).
+        # Solo porcentajes y marcas de tiempo; jamás credenciales.
+        self._usage_snapshot: dict[str, Any] | None = None
+        self._usage_error: tuple[str, str] | None = None
+        self._usage_loading = False
+        self._usage_worker: UsageWorker | None = None
+        self._usage_last_attempt = 0.0
+        self._usage_gen = 0
+        self._retired_usage_workers: list[UsageWorker] = []
         # Retired workers: dropping the last Python reference destroys
         # the C++ QThread immediately (shiboken ownership), even mid
         # ``run()``. A worker therefore stays referenced here until it
@@ -233,6 +322,7 @@ class OpencodeTab(QWidget):
             return
         self._opencode_seen = True
         self._refresh_opencode()
+        self._maybe_fetch_usage()
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
         super().resizeEvent(event)
@@ -243,7 +333,7 @@ class OpencodeTab(QWidget):
             self.splitter.setOrientation(orientation)
 
     def cleanup(self) -> None:
-        # Barrera de apagado: primero se descarta el worker activo a
+        # Barrera de apagado: primero se descartan los workers activos a
         # retirados (conservando su referencia fuerte) y después se
         # unen todos los retirados. Así ningún QThread queda en marcha
         # sin dueño al destruir el entorno Qt.
@@ -253,20 +343,28 @@ class OpencodeTab(QWidget):
         # sin red ni GUI), por lo que nunca espera al hilo de interfaz
         # y la unión no puede interbloquearse; 2000 ms coincide con las
         # cotas ya usadas en el apagado (ocio_tab, diálogos) y en la
-        # práctica retorna de inmediato.
+        # práctica retorna de inmediato. El worker de consumo está
+        # acotado por su timeout de red y nunca se destruye en marcha:
+        # si la cota expirase conserva su referencia en el registro
+        # global y se une/libera en _reap al llegar ``finished``.
         #
-        # Si la cota expirase, el worker NO se destruye: conserva su
-        # referencia en el registro global y se une/libera en _reap al
-        # llegar ``finished``. Nunca se usa terminate() ni se libera un
-        # hilo en ejecución.
+        # Nunca se usa terminate() ni se libera un hilo en ejecución.
         self._discard_todo_worker()
+        self._discard_usage_worker()
         for worker in list(self._retired_workers):
             try:
                 if worker.isRunning():
                     worker.wait(2000)
             except RuntimeError:
                 pass
+        for worker in list(self._retired_usage_workers):
+            try:
+                if worker.isRunning():
+                    worker.wait(2000)
+            except RuntimeError:
+                pass
         self._prune_retired_workers()
+        self._prune_retired_usage_workers()
 
     def mark_seen(self) -> None:
         """Compatibility hook: the manual-task badge source is gone."""
@@ -280,6 +378,10 @@ class OpencodeTab(QWidget):
         outer.setContentsMargins(16, 16, 16, 16)
         outer.setSpacing(12)
 
+        # 1. Consumo de suscripción OpenCode: primer bloque visible.
+        outer.addWidget(self._build_usage_section())
+
+        # 2. Cabecera de OpenCode.
         header = QHBoxLayout()
         header.setSpacing(12)
         titles = QVBoxLayout()
@@ -292,12 +394,24 @@ class OpencodeTab(QWidget):
         titles.addWidget(subtitle)
         header.addLayout(titles)
         header.addStretch(1)
-        self.status_label = QLabel("OpenCode: comprobando…")
-        self.status_label.setObjectName("muted")
-        self.status_label.setWordWrap(True)
-        header.addWidget(self.status_label)
         outer.addLayout(header)
 
+        # 3. Estado y sincronización.
+        status_row = QHBoxLayout()
+        status_row.setSpacing(8)
+        self.status_label = QLabel("OpenCode: comprobando…")
+        self.status_label.setObjectName("statusLine")
+        self.status_label.setProperty("state", "unknown")
+        self.status_label.setWordWrap(True)
+        status_row.addWidget(self.status_label)
+        status_row.addStretch(1)
+        self.refresh_button = QPushButton("Sincronizar")
+        self.refresh_button.clicked.connect(
+            lambda: self._refresh_opencode(manual=True))
+        status_row.addWidget(self.refresh_button)
+        outer.addLayout(status_row)
+
+        # 4. Filtros, sesiones y desglose (comportamiento intacto).
         filters = QHBoxLayout()
         filters.setSpacing(8)
         self.project_filter = QComboBox()
@@ -315,10 +429,6 @@ class OpencodeTab(QWidget):
             self._render_sessions)
         filters.addWidget(self.period_filter)
         filters.addStretch(1)
-        self.refresh_button = QPushButton("Sincronizar")
-        self.refresh_button.clicked.connect(
-            lambda: self._refresh_opencode(manual=True))
-        filters.addWidget(self.refresh_button)
         outer.addLayout(filters)
 
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -375,15 +485,15 @@ class OpencodeTab(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
         self.detail_title = QLabel("Selecciona una sesión")
-        self.detail_title.setObjectName("heading")
+        self.detail_title.setObjectName("detailTitle")
         self.detail_title.setWordWrap(True)
         layout.addWidget(self.detail_title)
         self.detail_meta = QLabel("")
-        self.detail_meta.setObjectName("muted")
+        self.detail_meta.setObjectName("detailMeta")
         self.detail_meta.setWordWrap(True)
         layout.addWidget(self.detail_meta)
         self.detail_status = QLabel("")
-        self.detail_status.setObjectName("muted")
+        self.detail_status.setObjectName("detailStatus")
         self.detail_status.setWordWrap(True)
         layout.addWidget(self.detail_status)
         self.detail_scroll = QScrollArea()
@@ -400,6 +510,262 @@ class OpencodeTab(QWidget):
             "Selecciona una sesión",
             "Elige una sesión de la lista para ver sus tareas internas.")
         return pane
+
+    # ------------------------------------------------------------------
+    # Subscription usage (Fase 2.1, R0): read-only remote query
+    # ------------------------------------------------------------------
+    def _build_usage_section(self) -> QWidget:
+        """Panel de consumo de suscripción (tres ventanas Go).
+
+        Reuses :class:`ui.tasks_components.UsageMeter` (monthly as hero,
+        weekly and 5-hour rolling as secondary) so thresholds and QSS
+        stay in a single place. Meters are stacked in a single column
+        (monthly, weekly, 5-hour rolling), each spanning the available
+        panel width. The footer shows the plan, the last successful
+        update instant and a manual refresh button.
+        """
+        from core.opencode_usage import WINDOW_KEYS, WINDOW_LABELS
+
+        group = QGroupBox("Consumo de suscripción OpenCode")
+        layout = QVBoxLayout(group)
+        layout.setContentsMargins(12, 10, 12, 10)
+        layout.setSpacing(8)
+
+        meters_column = QVBoxLayout()
+        meters_column.setContentsMargins(0, 0, 0, 0)
+        meters_column.setSpacing(8)
+        self._usage_meters: dict[str, UsageMeter] = {}
+        for key in WINDOW_KEYS:
+            meter = UsageMeter(WINDOW_LABELS[key], hero=(key == "monthly"))
+            meter.setSizePolicy(
+                QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            meters_column.addWidget(meter)
+            self._usage_meters[key] = meter
+        layout.addLayout(meters_column)
+
+        footer = QHBoxLayout()
+        footer.setSpacing(8)
+        self.usage_plan_label = QLabel("")
+        self.usage_plan_label.setObjectName("muted")
+        footer.addWidget(self.usage_plan_label)
+        self.usage_updated_label = QLabel("Sin datos de consumo.")
+        self.usage_updated_label.setObjectName("muted")
+        self.usage_updated_label.setWordWrap(True)
+        footer.addWidget(self.usage_updated_label, 1)
+        footer.addStretch(1)
+        self.usage_refresh_button = QPushButton("Actualizar consumo")
+        self.usage_refresh_button.clicked.connect(self._fetch_usage)
+        footer.addWidget(self.usage_refresh_button)
+        layout.addLayout(footer)
+
+        self.usage_group = group
+        self._render_usage()
+        return group
+
+    def _usage_worker_alive(self) -> bool:
+        worker = self._usage_worker
+        try:
+            return worker is not None and worker.isRunning()
+        except RuntimeError:
+            return False
+
+    def _maybe_fetch_usage(self) -> None:
+        """Throttled automatic usage query when entering Actividad."""
+        import time
+
+        if not self._opencode_seen or self._usage_loading:
+            return
+        if self._usage_worker_alive():
+            return
+        now = time.monotonic()
+        if now - self._usage_last_attempt < USAGE_AUTO_SYNC_SECONDS:
+            return
+        self._fetch_usage()
+
+    def _fetch_usage(self) -> None:
+        """Start a usage query (manual entry point, bypasses throttle).
+
+        When no Go credential exists no network attempt is made: the
+        informative state is rendered directly. Otherwise a parentless
+        :class:`UsageWorker` runs the query off the GUI thread.
+        """
+        import time
+
+        from core import opencode_usage
+
+        if self._usage_loading or self._usage_worker_alive():
+            return
+        if opencode_usage.load_go_key() is None:
+            self._usage_loading = False
+            self._usage_error = (
+                "no_credential",
+                "No se encontró credencial de OpenCode Go.",
+            )
+            self._render_usage()
+            return
+        self._usage_gen += 1
+        self._discard_usage_worker(keep_gen=True)
+        self._usage_last_attempt = time.monotonic()
+        self._usage_loading = True
+        self._render_usage()
+        worker = UsageWorker()
+        worker._gen = self._usage_gen
+        worker.succeeded.connect(self._on_usage_succeeded)
+        worker.failed.connect(self._on_usage_failed)
+        self._usage_worker = worker
+        # Strong process-wide reference from birth: if the view is
+        # destroyed mid-query, dropping the tab must not take a running
+        # thread down with it. Released in _reap once joined.
+        _LIVE_WORKERS.add(worker)
+        self._prune_retired_usage_workers()
+        worker.start()
+
+    def _discard_usage_worker(self, keep_gen: bool = False) -> None:
+        """Detach the live usage worker and invalidate its generation.
+
+        Same contract as :meth:`_discard_todo_worker`: the generation
+        bump is what suppresses stale results; the worker itself is
+        never touched (no ``disconnect()`` on a possibly running
+        thread, no ``deleteLater()``, no unbounded ``wait()``). The
+        reference is retired instead of dropped so a running QThread is
+        never destroyed, and Qt auto-disconnects the slots if the view
+        is destroyed first.
+        """
+        if not keep_gen:
+            self._usage_gen += 1
+        worker, self._usage_worker = self._usage_worker, None
+        if worker is not None:
+            self._retired_usage_workers.append(worker)
+            _LIVE_WORKERS.add(worker)
+        self._prune_retired_usage_workers()
+
+    def _prune_retired_usage_workers(self) -> None:
+        """Release retired usage workers that already stopped for good."""
+        alive: list[UsageWorker] = []
+        for worker in self._retired_usage_workers:
+            try:
+                if worker.isRunning():
+                    alive.append(worker)
+            except RuntimeError:
+                pass
+        self._retired_usage_workers = alive
+
+    def _is_current_usage_worker(self) -> bool:
+        worker = self.sender()
+        if worker is None or getattr(worker, "_gen", None) \
+                != self._usage_gen:
+            return False
+        return worker is self._usage_worker
+
+    def _on_usage_succeeded(self, snapshot: dict[str, Any]) -> None:
+        if not self._is_current_usage_worker():
+            return
+        self._usage_worker = None
+        self._usage_snapshot = snapshot if isinstance(snapshot, dict) \
+            else None
+        self._usage_error = None
+        self._usage_loading = False
+        self._render_usage()
+
+    def _on_usage_failed(self, kind: str, message: str) -> None:
+        if not self._is_current_usage_worker():
+            return
+        self._usage_worker = None
+        # The previous snapshot (if any) is kept: indicators stay
+        # visible and the footer warns the data is stale instead of
+        # presenting old figures as current.
+        self._usage_error = (str(kind), str(message))
+        self._usage_loading = False
+        self._render_usage()
+
+    def _render_usage(self) -> None:
+        from core.opencode_usage import WINDOW_KEYS
+
+        snapshot = self._usage_snapshot
+        error = self._usage_error
+        windows = snapshot.get("windows") if isinstance(snapshot, dict) \
+            else None
+        for key in WINDOW_KEYS:
+            meter = self._usage_meters[key]
+            window = windows.get(key) if isinstance(windows, dict) else None
+            if not isinstance(window, dict):
+                meter.set_values(None)
+                continue
+            used = window.get("used")
+            remaining = window.get("remaining")
+            if not isinstance(used, int) or isinstance(used, bool):
+                meter.set_values(None)
+                continue
+            if not isinstance(remaining, int) or \
+                    isinstance(remaining, bool):
+                remaining = None
+            resets_at = window.get("resets_at")
+            moment = parse_timestamp(resets_at) \
+                if isinstance(resets_at, str) else None
+            reset_text = moment.astimezone().strftime("%d/%m/%Y %H:%M") \
+                if moment is not None else ""
+            status = window.get("status")
+            meter.set_values(
+                used, remaining, reset_text,
+                status if isinstance(status, str) else "ok")
+
+        if isinstance(snapshot, dict):
+            plan = snapshot.get("plan") or "OpenCode Go"
+            self.usage_plan_label.setText(f"Plan: {plan}")
+            fetched = parse_timestamp(snapshot.get("fetched_at")) \
+                if isinstance(snapshot.get("fetched_at"), str) else None
+            if fetched is None:
+                self.usage_updated_label.setText("Datos de consumo.")
+            else:
+                stamp = fetched.astimezone().strftime("%d/%m/%Y %H:%M:%S")
+                self.usage_updated_label.setText(
+                    f"Última actualización correcta: {stamp}")
+        else:
+            self.usage_plan_label.setText("")
+
+        try:
+            self.usage_refresh_button.setEnabled(not self._usage_loading)
+        except RuntimeError:
+            pass
+        if self._usage_loading:
+            try:
+                self.usage_updated_label.setText("Cargando consumo…")
+            except RuntimeError:
+                pass
+            return
+        if error is not None and snapshot is None:
+            try:
+                self.usage_updated_label.setText(
+                    self._usage_error_text(error))
+            except RuntimeError:
+                pass
+        elif error is not None:
+            try:
+                base = self.usage_updated_label.text()
+                self.usage_updated_label.setText(
+                    f"{base} — datos antiguos "
+                    f"({self._usage_error_text(error)})")
+            except RuntimeError:
+                pass
+
+    @staticmethod
+    def _usage_error_text(error: tuple[str, str]) -> str:
+        kind, message = error
+        if kind == "no_credential":
+            return ("Sin credencial de OpenCode Go configurada; "
+                    "no se realizó ninguna consulta.")
+        if kind == "forbidden":
+            return ("Plan o proveedor no compatible: la credencial no "
+                    "tiene suscripción Go asociada.")
+        if kind == "auth":
+            return "Error de autenticación al consultar el consumo (401)."
+        if kind == "network":
+            return "Sin conexión al servicio de consumo."
+        if kind == "server":
+            return f"El servicio de consumo falló ({message})."
+        if kind == "format":
+            return "Respuesta de consumo incompleta o inválida."
+        return message or "No se pudo actualizar el consumo."
 
     # ------------------------------------------------------------------
     # Sessions: sync, filter, render
@@ -536,6 +902,18 @@ class OpencodeTab(QWidget):
         if self._opencode_error:
             text += f" — Aviso: {self._opencode_error}"
         self.status_label.setText(text)
+        # Visual-only state for QSS (``#statusLine[state=…]``): derived
+        # from the same ``available``/error values above; the text and
+        # its logic stay untouched.
+        if available is False or (self._opencode_error and available is None):
+            state = "error"
+        elif available is True and self._opencode_error:
+            state = "warn"
+        elif available is True:
+            state = "ok"
+        else:
+            state = "unknown"
+        self._apply_visual_state(self.status_label, "state", state)
 
         self._populate_project_filter()
         visible = self._filtered_sessions()
@@ -831,17 +1209,20 @@ class OpencodeTab(QWidget):
         self.detail_title.setText(title)
         self.detail_meta.setText("")
         self.detail_status.setText("")
+        self._apply_visual_state(self.detail_status, "state", "")
         self._clear_detail_body()
         self.detail_layout.addWidget(EmptyState(title, hint))
         self.detail_layout.addStretch(1)
 
     def _render_todos_loading(self) -> None:
         self.detail_status.setText("Cargando tareas…")
+        self._apply_visual_state(self.detail_status, "state", "loading")
         self._clear_detail_body()
         self.detail_layout.addStretch(1)
 
     def _render_todos_unavailable(self, reason: str) -> None:
         self.detail_status.setText("")
+        self._apply_visual_state(self.detail_status, "state", "")
         self._clear_detail_body()
         self.detail_layout.addWidget(
             EmptyState("Tareas no disponibles", reason))
@@ -862,6 +1243,7 @@ class OpencodeTab(QWidget):
             return
         todos = result.get("todos") or []
         self.detail_status.setText("")
+        self._apply_visual_state(self.detail_status, "state", "")
         self._clear_detail_body()
         if not todos:
             self.detail_layout.addWidget(EmptyState(
@@ -871,8 +1253,12 @@ class OpencodeTab(QWidget):
             return
         groups = group_todos(todos)
         for caption, items in groups:
+            # Visual-only accent key for QSS; the caption text and the
+            # grouping itself stay exactly as returned by group_todos.
+            group_key = _GROUP_STYLE_KEYS.get(caption, "other")
             header = QLabel(f"{caption} ({len(items)})")
             header.setObjectName("todoGroup")
+            header.setProperty("group", group_key)
             self.detail_layout.addWidget(header)
             texts = []
             for todo in items:
@@ -880,6 +1266,7 @@ class OpencodeTab(QWidget):
                               or "(sin texto)").strip() or "(sin texto)"
                 label = QLabel(content)
                 label.setObjectName("todoItem")
+                label.setProperty("group", group_key)
                 label.setWordWrap(True)
                 label.setTextInteractionFlags(
                     Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -913,6 +1300,24 @@ class OpencodeTab(QWidget):
     # ------------------------------------------------------------------
     # Formatting helpers
     # ------------------------------------------------------------------
+    @staticmethod
+    def _apply_visual_state(widget: QWidget, name: str, value: str) -> None:
+        """Set a QSS dynamic property and repolish (visual only).
+
+        Used for ``statusLine[state]``, ``detailStatus[state]``,
+        ``todoGroup[group]`` and ``todoItem[group]``. Never affects
+        text, data, signals or control flow; failures (e.g. a dead C++
+        object during teardown) are silently ignored.
+        """
+        try:
+            widget.setProperty(name, value)
+            style = widget.style()
+            style.unpolish(widget)
+            style.polish(widget)
+            widget.update()
+        except RuntimeError:
+            pass
+
     @staticmethod
     def _cell(
         text: str,
