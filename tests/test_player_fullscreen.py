@@ -276,7 +276,9 @@ class OverlayControlsTests(unittest.TestCase):
                 return_value=_P.PlaybackState.PlayingState,
             ):
                 widget._on_state_changed(_P.PlaybackState.PlayingState)
-            self.assertEqual(widget.btn_play.text(), "⏸")
+            # Botón principal con texto largo ("⏸ Pausa"); el overlay
+            # usa texto corto ("⏸"). Ver _refresh_play_button.
+            self.assertEqual(widget.btn_play.text(), "⏸ Pausa")
             self.assertEqual(widget._fs_overlay.btn_play.text(), "⏸")
             with mock.patch.object(
                 type(widget._player),
@@ -284,7 +286,7 @@ class OverlayControlsTests(unittest.TestCase):
                 return_value=_P.PlaybackState.PausedState,
             ):
                 widget._on_state_changed(_P.PlaybackState.PausedState)
-            self.assertEqual(widget.btn_play.text(), "▶")
+            self.assertEqual(widget.btn_play.text(), "▶ Reproducir")
             self.assertEqual(widget._fs_overlay.btn_play.text(), "▶")
         finally:
             widget.shutdown()
