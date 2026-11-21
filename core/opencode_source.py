@@ -78,12 +78,71 @@ class OpencodeSchemaError(OpencodeError):
     """Raised when the SQLite schema is not usable (missing table/columns)."""
 
 
+#: Conventional CLI locations checked after ``PATH`` and ``OPENCODE_BIN``.
+#: Documented for reuse in tests. ``~`` entries are expanded against the
+#: current home at call time (never cached), so isolated test homes work.
+CONVENTIONAL_CLI_PATHS: tuple[str, ...] = (
+    "~/.opencode/bin/opencode",
+    "~/.local/bin/opencode",
+    "/usr/local/bin/opencode",
+)
+
+_CLI_DEGRADED_WARNING = (
+    "CLI «opencode» no encontrado en el PATH de DevHub; "
+    "mostrando sesiones de la base local."
+)
+
+
+def _is_valid_executable(candidate: Path) -> bool:
+    """True when ``candidate`` is an existing executable file.
+
+    Valid symlinks (whose target exists and is executable) are accepted;
+    broken links and non-executable targets are rejected. Never raises.
+    """
+    try:
+        if candidate.is_symlink():
+            try:
+                resolved = candidate.resolve(strict=True)
+            except OSError:
+                return False
+            try:
+                return resolved.is_file() and os.access(resolved, os.X_OK)
+            except OSError:
+                return False
+        return candidate.is_file() and os.access(candidate, os.X_OK)
+    except OSError:
+        return False
+
+
 def find_executable() -> Path | None:
-    """Return the ``opencode`` executable path, or ``None`` if missing."""
+    """Return the ``opencode`` executable path, or ``None`` if missing.
+
+    Lookup order (strict): ``shutil.which("opencode")`` first, then the
+    ``OPENCODE_BIN`` environment variable, then :data:`CONVENTIONAL_CLI_PATHS`.
+    An invalid ``OPENCODE_BIN`` is silently ignored. Only regular files
+    (or valid symlinks to one) with the executable bit are accepted.
+    """
     found = shutil.which("opencode")
-    if not found:
-        return None
-    return Path(found)
+    if found:
+        candidate = Path(found)
+        if _is_valid_executable(candidate):
+            return candidate
+    env_override = os.environ.get("OPENCODE_BIN")
+    if env_override and env_override.strip():
+        try:
+            candidate = Path(env_override.strip()).expanduser()
+        except (TypeError, ValueError, RuntimeError):
+            candidate = None
+        if candidate is not None and _is_valid_executable(candidate):
+            return candidate
+    for raw in CONVENTIONAL_CLI_PATHS:
+        try:
+            candidate = Path(raw).expanduser()
+        except (TypeError, ValueError, RuntimeError):
+            continue
+        if _is_valid_executable(candidate):
+            return candidate
+    return None
 
 
 def is_available(executable: Path | str | None = None) -> bool:
@@ -1375,6 +1434,50 @@ def collect(executable: Path | str | None = None,
     except Exception:
         exe = None
     if exe is None or not exe.exists():
+        # Degraded local-data mode: no CLI, but a readable local DB still
+        # yields sessions. Genuine absence (no DB) keeps not_installed;
+        # DB access/schema problems get their own error reason, never
+        # reported as a missing installation.
+        try:
+            degraded_db = Path(db_path).expanduser() if db_path else \
+                default_db_path()
+        except Exception:
+            degraded_db = None
+        if degraded_db is not None:
+            try:
+                if degraded_db.is_file():
+                    try:
+                        enriched, sqlite_complete = sqlite_inventory(
+                            degraded_db, limit=max(
+                                limit * 4, _MAX_SESSIONS_INVENTORY))
+                    except OpencodeSchemaError as exc:
+                        return [], {"available": False,
+                                    "reason": "db_error",
+                                    "method": "none",
+                                    "warning": f"Base local no válida: {exc}",
+                                    "version": None,
+                                    "db_path": None,
+                                    "complete_inventory": False}
+                    except OpencodeError as exc:
+                        return [], {"available": False,
+                                    "reason": "db_unreadable",
+                                    "method": "none",
+                                    "warning": f"No se pudo leer la base local: {exc}",
+                                    "version": None,
+                                    "db_path": None,
+                                    "complete_inventory": False}
+                    sessions = merge_sessions([], enriched)
+                    return sessions, {
+                        "available": True,
+                        "reason": "cli_missing_db_only",
+                        "method": "sqlite",
+                        "warning": _CLI_DEGRADED_WARNING,
+                        "version": None,
+                        "db_path": str(degraded_db),
+                        "complete_inventory": bool(sqlite_complete),
+                    }
+            except OSError:
+                pass
         return [], {"available": False,
                     "reason": "not_installed",
                     "method": "none",

@@ -912,13 +912,18 @@ class OpencodeTab(QWidget):
             else:
                 text = "OpenCode no disponible; últimos datos guardados."
         elif available is True:
-            parts = ["OpenCode disponible"]
-            if status.get("version"):
-                parts.append(f"v{status['version']}")
-            synced = self._opencode_cache.synced_at()
-            if synced:
-                parts.append(f"sincronizado {synced}")
-            text = " · ".join(parts)
+            if status.get("reason") == "cli_missing_db_only":
+                text = ("OpenCode (datos locales): CLI no encontrado "
+                        "en el PATH de DevHub; mostrando sesiones "
+                        "de la base local.")
+            else:
+                parts = ["OpenCode disponible"]
+                if status.get("version"):
+                    parts.append(f"v{status['version']}")
+                synced = self._opencode_cache.synced_at()
+                if synced:
+                    parts.append(f"sincronizado {synced}")
+                text = " · ".join(parts)
         else:
             text = "OpenCode: comprobando…"
         if self._opencode_error:
