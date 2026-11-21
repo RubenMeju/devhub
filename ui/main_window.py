@@ -126,6 +126,24 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.tasks_tab, "Actividad")
         self.tabs.addTab(self.vault_tab, "Bóveda")
         self.tabs.addTab(self.ocio_tab, "Ocio")
+        # Fase 2: atajos visibles en tooltips + nombre accesible global.
+        self.tabs.setAccessibleName("Secciones principales de DevHub")
+        try:
+            self.tabs.setTabToolTip(
+                self.tabs.indexOf(self.dashboard_tab), "Dashboard (Ctrl+1)"
+            )
+            self.tabs.setTabToolTip(
+                self.tabs.indexOf(self.tasks_tab), "Actividad (Ctrl+2)"
+            )
+            self.tabs.setTabToolTip(
+                self.tabs.indexOf(self.vault_tab), "Bóveda (Ctrl+3)"
+            )
+            self.tabs.setTabToolTip(
+                self.tabs.indexOf(self.ocio_tab), "Ocio (Ctrl+4)"
+            )
+        except Exception:
+            pass
+        self._install_shortcuts()
 
         self._tasks_tab_index = self.tabs.indexOf(self.tasks_tab)
         self.tasks_tab.unread_changed.connect(self._update_tasks_badge)
@@ -212,6 +230,141 @@ class MainWindow(QMainWindow):
     def _on_manual_update_result(self, info) -> None:  # type: ignore[no-untyped-def]
         self._on_update_available(info)
 
+    # ------------------------------------------------------------------
+    # Atajos de teclado (Fase 2: conjunto mínimo cerrado)
+    # ------------------------------------------------------------------
+    def _install_shortcuts(self) -> None:
+        """Registra el conjunto mínimo de atajos (ver ``ui.shortcuts``).
+
+        Conjunto cerrado: Ctrl+1..4 (pestañas), Ctrl+, (Ajustes), Ctrl+R
+        (refresco contextual con feedback), Ctrl+L (solo bloquear),
+        F1 (ayuda). Excluidos: Ctrl+K/búsqueda global, Ctrl+B, Ctrl+F.
+        Sin ``?`` enlazado: F1 es la única vía a la ayuda.
+        Idempotente y best-effort: nunca rompe el arranque.
+        """
+        try:
+            from PySide6.QtGui import QKeySequence, QShortcut
+
+            from ui.shortcuts import FORBIDDEN_SEQUENCES
+        except Exception:
+            return
+        if getattr(self, "_shortcuts_installed", False):
+            return
+        self._shortcuts_installed = False
+        bindings: list[tuple[str, Any]] = [
+            ("Ctrl+1", lambda: self._goto_tab("dashboard")),
+            ("Ctrl+2", lambda: self._goto_tab("tasks")),
+            ("Ctrl+3", lambda: self._goto_tab("vault")),
+            ("Ctrl+4", lambda: self._goto_tab("ocio")),
+            ("Ctrl+,", self.open_settings),
+            ("Ctrl+R", self._refresh_current_tab),
+            ("Ctrl+L", self._lock_vault_only),
+            ("F1", self._show_shortcuts_help),
+        ]
+        self._app_shortcuts: list[Any] = []
+        try:
+            for sequence, slot in bindings:
+                if sequence in FORBIDDEN_SEQUENCES:
+                    continue
+                shortcut = QShortcut(QKeySequence(sequence), self)
+                shortcut.setContext(
+                    Qt.ShortcutContext.WindowShortcut
+                )
+                shortcut.setAutoRepeat(False)
+                try:
+                    shortcut.setAccessibleName(f"Atajo {sequence}")
+                except Exception:
+                    pass
+                try:
+                    shortcut.activated.connect(slot)
+                except Exception:
+                    continue
+                self._app_shortcuts.append(shortcut)
+            self._shortcuts_installed = True
+        except Exception:
+            pass
+
+    def _goto_tab(self, name: str) -> None:
+        """Lleva el foco a una pestaña por nombre lógico (no-op si falta)."""
+        mapping = {
+            "dashboard": getattr(self, "dashboard_tab", None),
+            "tasks": getattr(self, "tasks_tab", None),
+            "vault": getattr(self, "vault_tab", None),
+            "ocio": getattr(self, "ocio_tab", None),
+        }
+        tab = mapping.get(name)
+        if tab is None:
+            return
+        try:
+            self.tabs.setCurrentWidget(tab)
+        except Exception:
+            pass
+
+    def _refresh_current_tab(self) -> None:
+        """Ctrl+R contextual: delega en la acción visible con su feedback.
+
+        Nunca inicia operaciones pesadas silenciosas: cada rama llama a
+        la misma acción que el botón correspondiente (con sus notas,
+        guardas de concurrencia y confirmaciones). Sin pestaña
+        reconocible, no hace nada.
+        """
+        try:
+            current = self.tabs.currentWidget()
+        except Exception:
+            return
+        try:
+            if current is getattr(self, "ocio_tab", None):
+                try:
+                    self.ocio_tab._start_scan()
+                except Exception:
+                    pass
+            elif current is getattr(self, "tasks_tab", None):
+                try:
+                    self.tasks_tab._refresh_opencode(manual=True)
+                except Exception:
+                    pass
+                try:
+                    self.tasks_tab._fetch_usage()
+                except Exception:
+                    pass
+            elif current is getattr(self, "dashboard_tab", None):
+                try:
+                    self.dashboard_tab._request_update()
+                except Exception:
+                    pass
+            elif current is getattr(self, "vault_tab", None):
+                try:
+                    self.vault_tab.sync_vault_view()
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+    def _lock_vault_only(self) -> None:
+        """Ctrl+L: bloquea la bóveda si está desbloqueada; nunca desbloquea."""
+        try:
+            unlocked = self.vault.is_unlocked
+            if callable(unlocked):
+                unlocked = unlocked()
+            if not bool(unlocked):
+                return
+        except Exception:
+            return
+        try:
+            self.vault_tab.lock_vault()
+        except Exception:
+            pass
+
+    def _show_shortcuts_help(self) -> None:
+        """F1: abre la ayuda de atajos (solo lectura, sin estado)."""
+        try:
+            from ui.shortcuts_help_dialog import show_shortcuts_help
+
+            show_shortcuts_help(self)
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------------
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
         super().resizeEvent(event)
         self._size_grip.move(self.width() - 18, self.height() - 18)

@@ -214,6 +214,12 @@ class SettingsDialog(QDialog):
         autolock_wrap.setLayout(autolock_row)
         layout.addWidget(autolock_wrap)
 
+        # Fase 2: ayuda de atajos (solo lectura, sin estado).
+        self.btn_shortcuts = QPushButton("⌨ Ver atajos de teclado (F1)")
+        self.btn_shortcuts.setToolTip("Muestra la lista de atajos de teclado (F1)")
+        self.btn_shortcuts.setAccessibleName("Ver atajos de teclado")
+        self.btn_shortcuts.clicked.connect(self._show_shortcuts_help)
+        layout.addWidget(self.btn_shortcuts)
 
         # Hueco reservado para futuras opciones (actualizaciones, etc.)
         self.general_status = QLabel("")
@@ -495,6 +501,14 @@ class SettingsDialog(QDialog):
     # ------------------------------------------------------------------
     # General
     # ------------------------------------------------------------------
+    def _show_shortcuts_help(self) -> None:
+        """Abre la ayuda de atajos (Fase 2, solo lectura)."""
+        try:
+            from ui.shortcuts_help_dialog import show_shortcuts_help
+
+            show_shortcuts_help(self)
+        except Exception:
+            pass
     def _on_close_to_tray_toggled(self, checked: bool) -> None:
         try:
             from core.config import update_config
