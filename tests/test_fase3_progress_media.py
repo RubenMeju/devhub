@@ -274,18 +274,43 @@ class PlayerPassiveSaveTests(unittest.TestCase):
             self.assertEqual(player._stopping, was_stopping)
 
     def test_track_combos_unavailable_without_backend_data(self) -> None:
+        from PySide6.QtCore import Qt
+
         from ui.player_widget import PlayerWidget
 
         player = PlayerWidget()
         self.addCleanup(player.deleteLater)
-        self.assertFalse(player.audio_combo.isEnabled())
-        self.assertFalse(player.subs_combo.isEnabled())
-        self.assertEqual(player.audio_combo.itemText(0), "No disponible")
-        self.assertEqual(player.subs_combo.itemText(0), "No disponible")
-        player._refresh_track_combos()  # sin medio: sigue no disponible
+        # Sin selectores visibles: el menú contextual es la única vía.
+        self.assertFalse(hasattr(player, "audio_combo"))
+        self.assertFalse(hasattr(player, "subs_combo"))
+        self.assertEqual(
+            player.video_container.contextMenuPolicy(),
+            Qt.ContextMenuPolicy.CustomContextMenu,
+        )
+        audio, subs, active_audio, active_subs = player._current_track_data()
+        self.assertEqual((audio, subs, active_audio, active_subs), ([], [], None, None))
+        player._refresh_track_combos()  # sin medio: caché vacía, no rompe
         _app().processEvents()
-        self.assertFalse(player.audio_combo.isEnabled())
-        self.assertEqual(player.audio_combo.itemText(0), "No disponible")
+        menu = player._build_track_menu()
+        try:
+            audios = subs_menu = None
+            for action in menu.actions():
+                sub = action.menu()
+                if action.text() == "Audio":
+                    audios = action
+                elif action.text() == "Subtítulos":
+                    subs_menu = sub
+            self.assertIsNotNone(audios)
+            assert audios is not None
+            self.assertFalse(audios.isEnabled())
+            self.assertIsNotNone(subs_menu)
+            assert subs_menu is not None
+            texts = [
+                a.text() for a in subs_menu.actions() if not a.isSeparator()
+            ]
+            self.assertEqual(texts, ["Desactivados"])
+        finally:
+            menu.deleteLater()
 
     def test_track_label_never_invents(self) -> None:
         from ui.player_widget import PlayerWidget

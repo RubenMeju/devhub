@@ -23,12 +23,12 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import Qt, QTimer, Signal, QUrl
+from PySide6.QtGui import QAction, QActionGroup
 from PySide6.QtWidgets import (
-    QComboBox,
     QHBoxLayout,
     QLabel,
+    QMenu,
     QPushButton,
-    QSizePolicy,
     QSlider,
     QVBoxLayout,
     QWidget,
@@ -204,6 +204,13 @@ class PlayerWidget(QWidget):
         self._last_save_wall_ms: float | None = None
         self._is_fullscreen = False
         self._muted_before = 0.7
+        # Caché ligera de pistas para tests/regresión (el menú lee el
+        # backend en cada apertura; esto solo refleja el último
+        # ``tracksChanged`` sin tocar reproducción ni historial).
+        self._cached_audio_entries: list[tuple[int, str]] = []
+        self._cached_subs_entries: list[tuple[int, str]] = []
+        self._cached_active_audio: int | None = None
+        self._cached_active_subs: int | None = None
         # Ventana dedicada de pantalla completa (opción A): se crea de
         # forma perezosa al primer uso y se reutiliza. El QMediaPlayer
         # sigue siendo único; solo conmuta su VideoOutput.
@@ -312,39 +319,15 @@ class PlayerWidget(QWidget):
         seek_row.addWidget(self.time_total)
         outer.addLayout(seek_row)
 
-        # Pistas de audio y subtítulos (Fase 3): solo informa y permite
-        # elegir entre lo que el backend expone realmente. Sin pistas,
-        # con una sola opción o sin Multimedia, muestra «No disponible»
-        # y queda deshabilitado (nunca inventa pistas ni idiomas).
-        track_row = QHBoxLayout()
-        track_row.setSpacing(8)
-        self.audio_label = QLabel("Audio:")
-        self.audio_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
-        track_row.addWidget(self.audio_label)
-        self.audio_combo = QComboBox()
-        self.audio_combo.setAccessibleName("Pista de audio")
-        self.audio_combo.setToolTip("Pista de audio del archivo en reproducción")
-        self.audio_combo.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
-        )
-        self.audio_combo.setEnabled(False)
-        self.audio_combo.addItem("No disponible", -1)
-        self.audio_combo.currentIndexChanged.connect(self._on_audio_track_chosen)
-        track_row.addWidget(self.audio_combo, 1)
-        self.subs_label = QLabel("Subtítulos:")
-        self.subs_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
-        track_row.addWidget(self.subs_label)
-        self.subs_combo = QComboBox()
-        self.subs_combo.setAccessibleName("Pista de subtítulos")
-        self.subs_combo.setToolTip("Pista de subtítulos del archivo en reproducción")
-        self.subs_combo.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
-        )
-        self.subs_combo.setEnabled(False)
-        self.subs_combo.addItem("No disponible", -1)
-        self.subs_combo.currentIndexChanged.connect(self._on_subs_track_chosen)
-        track_row.addWidget(self.subs_combo, 1)
-        outer.addLayout(track_row)
+        # Pistas de audio y subtítulos: menú contextual con clic derecho
+        # sobre el vídeo (sin selectores visibles ni tuerca). Ver
+        # ``_show_track_menu``: solo pistas reales del backend.
+        self._install_track_menu(self.video_container)
+        if HAS_MULTIMEDIA and getattr(self, "_video", None) is not None:
+            try:
+                self._install_track_menu(self._video)
+            except Exception:
+                pass
 
         # Controles: cada acción con su color (verde/ámbar/rojo/violeta/azul).
         controls = QHBoxLayout()
@@ -514,8 +497,8 @@ class PlayerWidget(QWidget):
         self._last_save_wall_ms = None
         self._pending_resume_ms = None
         self._known_duration_ms = None
-        # Nuevo contenido: los selectores vuelven a «No disponible»
-        # hasta que el backend informe de sus pistas reales.
+        # Nuevo contenido: se descarta cualquier caché de pistas; el menú
+        # contextualleerá las pistas reales cuando el backend las informe.
         try:
             self._reset_track_combos()
         except Exception:
@@ -712,9 +695,11 @@ class PlayerWidget(QWidget):
             pass
 
     # ------------------------------------------------------------------
-    # Pistas de audio y subtítulos (Fase 3)
+    # Pistas de audio y subtítulos: menú contextual (clic derecho)
     # ------------------------------------------------------------------
     NO_TRACKS_TEXT = "No disponible"
+    OFF_TEXT = "Desactivados"
+    _TRACK_MENU_PROP = "devhubTrackMenu"
 
     @staticmethod
     def _track_label(track: object, index: int, kind: str) -> str:
@@ -763,81 +748,44 @@ class PlayerWidget(QWidget):
             pass
         return f"{prefix} {index + 1}"
 
-    def _reset_track_combos(self) -> None:
-        """Vuelve ambos selectores a «No disponible» deshabilitado."""
-        for combo in (
-            getattr(self, "audio_combo", None),
-            getattr(self, "subs_combo", None),
-        ):
-            if combo is None:
-                continue
-            try:
-                combo.blockSignals(True)
-                combo.clear()
-                combo.addItem(self.NO_TRACKS_TEXT, -1)
-                combo.setCurrentIndex(0)
-                combo.setEnabled(False)
-                combo.setToolTip("Sin pistas disponibles para este contenido.")
-            except Exception:
-                pass
-            finally:
-                try:
-                    combo.blockSignals(False)
-                except Exception:
-                    pass
+    @staticmethod
+    def _unique_track_labels(
+        entries: list[tuple[int, str]],
+    ) -> list[tuple[int, str]]:
+        """Desambigua etiquetas duplicadas solo cuando es necesario.
 
-    def _fill_track_combo(
-        self, combo: QComboBox, entries: list[tuple[int, str]], active: int | None,
-        allow_off: bool, off_text: str = "Desactivados",
-    ) -> None:
-        """Rellena un selector con las pistas reales (o lo deshabilita).
-
-        ``entries``: ``[(track_index, label)]``. ``allow_off`` añade la
-        opción de desactivar (subtítulos, índice -1). Sin entradas
-        muestra «No disponible» deshabilitado. Nunca lanza.
+        Las etiquetas únicas se devuelven intactas. Ante colisión se
+        añade un sufijo neutro basado en el índice (``" · N"``), sin
+        inventar idiomas ni metadatos.
         """
         try:
-            combo.blockSignals(True)
-            combo.clear()
-            if not entries:
-                combo.addItem(self.NO_TRACKS_TEXT, -1)
-                combo.setCurrentIndex(0)
-                combo.setEnabled(False)
-                combo.setToolTip("Sin pistas disponibles para este contenido.")
-                return
-            if allow_off:
-                combo.addItem(off_text, -1)
+            counts: dict[str, int] = {}
+            for _, label in entries:
+                counts[label] = counts.get(label, 0) + 1
+            result: list[tuple[int, str]] = []
             for track_index, label in entries:
-                combo.addItem(str(label), int(track_index))
-            target = -1 if active is None else int(active)
-            row = combo.findData(target)
-            if row < 0 and allow_off:
-                row = combo.findData(-1)
-            if row < 0:
-                row = 0 if allow_off else 0
-            combo.setCurrentIndex(max(0, row))
-            combo.setEnabled(True)
-            combo.setToolTip(
-                "Pistas del archivo en reproducción (datos del backend)."
-            )
+                if counts.get(label, 0) <= 1:
+                    result.append((int(track_index), str(label)))
+                else:
+                    result.append(
+                        (int(track_index), f"{label} · {int(track_index) + 1}")
+                    )
+            return result
         except Exception:
-            pass
-        finally:
-            try:
-                combo.blockSignals(False)
-            except Exception:
-                pass
+            return list(entries)
 
-    def _refresh_track_combos(self) -> None:
-        """Sincroniza los selectores con las pistas reales del backend.
+    def _current_track_data(
+        self,
+    ) -> tuple[list[tuple[int, str]], list[tuple[int, str]], int | None, int | None]:
+        """Lee las pistas reales del backend (sin caché persistente).
 
-        Se llama al cargar el medio y ante ``tracksChanged``. Sin
-        Multimedia, sin player o sin pistas: ambos quedan en
-        «No disponible» deshabilitado. Nunca lanza ni persiste nada.
+        Devuelve ``(audio, subs, active_audio, active_subs)`` donde las
+        listas son ``[(track_index, label)]`` ya desambiguadas. Sin
+        Multimedia, sin player o sin pistas: listas vacías y activos a
+        ``None``. Nunca lanza ni persiste nada.
         """
         if not HAS_MULTIMEDIA or self._player is None:
-            self._reset_track_combos()
-            return
+            return [], [], None, None
         try:
             audio_tracks = list(self._player.audioTracks() or [])
         except Exception:
@@ -863,25 +811,52 @@ class PlayerWidget(QWidget):
             active_audio = None
         if active_subs is not None and active_subs < 0:
             active_subs = None
-        audio_entries = [
-            (i, self._track_label(t, i, "audio"))
-            for i, t in enumerate(audio_tracks)
-        ]
-        subs_entries = [
-            (i, self._track_label(t, i, "subs"))
-            for i, t in enumerate(subs_tracks)
-        ]
         try:
-            self._fill_track_combo(
-                self.audio_combo, audio_entries, active_audio,
-                allow_off=False,
-            )
+            audio_entries = self._unique_track_labels([
+                (i, self._track_label(t, i, "audio"))
+                for i, t in enumerate(audio_tracks)
+            ])
+        except Exception:
+            audio_entries = []
+        try:
+            subs_entries = self._unique_track_labels([
+                (i, self._track_label(t, i, "subs"))
+                for i, t in enumerate(subs_tracks)
+            ])
+        except Exception:
+            subs_entries = []
+        return audio_entries, subs_entries, active_audio, active_subs
+
+    def _reset_track_combos(self) -> None:
+        """Limpia la caché de pistas (compat: ya no hay selectores).
+
+        Se conserva el nombre porque ``open_item`` la invoca al cambiar
+        de contenido. El menú contextual lee el backend en cada
+        apertura, así que basta con olvidar lo anterior.
+        """
+        try:
+            self._cached_audio_entries = []
+            self._cached_subs_entries = []
+            self._cached_active_audio = None
+            self._cached_active_subs = None
         except Exception:
             pass
+
+    def _refresh_track_combos(self) -> None:
+        """Actualiza la caché con las pistas reales del backend.
+
+        Se llama al cargar el medio y ante ``tracksChanged``. No toca
+        la reproducción, el progreso ni el historial. Nunca lanza.
+        """
         try:
-            self._fill_track_combo(
-                self.subs_combo, subs_entries, active_subs, allow_off=True,
-            )
+            audio, subs, active_audio, active_subs = self._current_track_data()
+        except Exception:
+            return
+        try:
+            self._cached_audio_entries = audio
+            self._cached_subs_entries = subs
+            self._cached_active_audio = active_audio
+            self._cached_active_subs = active_subs
         except Exception:
             pass
 
@@ -891,35 +866,186 @@ class PlayerWidget(QWidget):
         except Exception:
             pass
 
-    def _on_audio_track_chosen(self, combo_row: int) -> None:
+    def _select_audio_track(self, track_index: int) -> None:
+        """Activa una pista de audio real sin reiniciar la reproducción."""
         if not HAS_MULTIMEDIA or self._player is None:
             return
         try:
-            track_index = int(self.audio_combo.itemData(combo_row))
+            index = int(track_index)
         except (TypeError, ValueError):
             return
         except Exception:
             return
-        if track_index < 0:
+        if index < 0:
             return
         try:
-            self._player.setActiveAudioTrack(track_index)
+            self._player.setActiveAudioTrack(index)
         except Exception:
             pass
 
-    def _on_subs_track_chosen(self, combo_row: int) -> None:
+    def _select_subtitle_track(self, track_index: int) -> None:
+        """Activa una pista de subtítulos (``-1`` = Desactivados)."""
         if not HAS_MULTIMEDIA or self._player is None:
             return
         try:
-            track_index = int(self.subs_combo.itemData(combo_row))
+            index = int(track_index)
         except (TypeError, ValueError):
             return
         except Exception:
             return
         try:
-            self._player.setActiveSubtitleTrack(int(track_index))
+            self._player.setActiveSubtitleTrack(index)
         except Exception:
             pass
+
+    def _install_track_menu(self, widget: QWidget | None) -> None:
+        """Activa el menú contextual de pistas UNA sola vez por widget."""
+        if widget is None:
+            return
+        try:
+            if bool(widget.property(self._TRACK_MENU_PROP)):
+                return
+            widget.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            widget.customContextMenuRequested.connect(self._show_track_menu)
+            widget.setProperty(self._TRACK_MENU_PROP, True)
+        except Exception:
+            pass
+
+    def _track_menu_style(self) -> str:
+        return (
+            "QMenu {"
+            f" background-color: {SURFACE}; color: {TEXT};"
+            f" border: 1px solid {BORDER}; border-radius: 8px;"
+            " padding: 4px; }"
+            "QMenu::item { padding: 6px 22px 6px 28px; border-radius: 6px; }"
+            "QMenu::item:selected {"
+            f" background-color: {SURFACE_ALT}; color: {TEXT}; }}"
+            "QMenu::item:disabled {"
+            f" color: {TEXT_MUTED}; background: transparent; }}"
+            "QMenu::indicator { width: 14px; height: 14px; }"
+            "QMenu::separator { height: 1px;"
+            f" background: {BORDER}; margin: 4px 8px; }}"
+        )
+
+    def _build_track_menu(self) -> QMenu:
+        """Construye el menú contextual con las pistas reales actuales.
+
+        Se crea fresco en cada apertura (sin conexiones colgando): el
+        llamante lo muestra con ``exec()`` y lo destruye después. Nunca
+        inventa pistas: solo ``audioTracks()/subtitleTracks()`` y sus
+        activos. Nunca toca reproducción, progreso ni historial.
+        """
+        menu = QMenu(self)
+        try:
+            menu.setStyleSheet(self._track_menu_style())
+        except Exception:
+            pass
+        try:
+            audio_entries, subs_entries, active_audio, active_subs = (
+                self._current_track_data()
+            )
+        except Exception:
+            audio_entries, subs_entries, active_audio, active_subs = [], [], None, None
+        # --- Audio: visible siempre; deshabilitado si no hay pistas. ---
+        audio_menu = menu.addMenu("Audio")
+        try:
+            if not audio_entries:
+                audio_menu.setEnabled(False)
+            else:
+                group = QActionGroup(menu)
+                group.setExclusive(True)
+                for track_index, label in audio_entries:
+                    act = QAction(str(label), menu)
+                    act.setCheckable(True)
+                    try:
+                        act.setChecked(
+                            active_audio is not None
+                            and int(track_index) == int(active_audio)
+                        )
+                    except Exception:
+                        act.setChecked(False)
+                    act.triggered.connect(
+                        lambda _checked=False, i=int(track_index): (
+                            self._select_audio_track(i)
+                        )
+                    )
+                    group.addAction(act)
+                    audio_menu.addAction(act)
+        except Exception:
+            pass
+        # --- Subtítulos: siempre al menos «Desactivados». ---
+        subs_menu = menu.addMenu("Subtítulos")
+        try:
+            subs_group = QActionGroup(menu)
+            subs_group.setExclusive(True)
+            off = QAction(self.OFF_TEXT, menu)
+            off.setCheckable(True)
+            off.setChecked(active_subs is None)
+            off.triggered.connect(
+                lambda _checked=False: self._select_subtitle_track(-1)
+            )
+            subs_group.addAction(off)
+            subs_menu.addAction(off)
+            if subs_entries:
+                try:
+                    subs_menu.addSeparator()
+                except Exception:
+                    pass
+                for track_index, label in subs_entries:
+                    act = QAction(str(label), menu)
+                    act.setCheckable(True)
+                    try:
+                        act.setChecked(
+                            active_subs is not None
+                            and int(track_index) == int(active_subs)
+                        )
+                    except Exception:
+                        act.setChecked(False)
+                    act.triggered.connect(
+                        lambda _checked=False, i=int(track_index): (
+                            self._select_subtitle_track(i)
+                        )
+                    )
+                    subs_group.addAction(act)
+                    subs_menu.addAction(act)
+        except Exception:
+            pass
+        return menu
+
+    def _show_track_menu(self, pos) -> None:
+        """Slot de ``customContextMenuRequested``: abre el menú de pistas."""
+        source: QWidget | None = None
+        try:
+            sender = self.sender()
+            if isinstance(sender, QWidget):
+                source = sender
+        except Exception:
+            source = None
+        if source is None:
+            source = getattr(self, "video_container", None) or self
+        try:
+            menu = self._build_track_menu()
+        except Exception:
+            return
+        try:
+            try:
+                global_pos = source.mapToGlobal(pos)
+            except Exception:
+                try:
+                    from PySide6.QtGui import QCursor
+
+                    global_pos = QCursor.pos()
+                except Exception:
+                    menu.deleteLater()
+                    return
+            menu.exec(global_pos)
+        except Exception:
+            pass
+        finally:
+            try:
+                menu.deleteLater()
+            except Exception:
+                pass
 
     def _resume_tolerance_ms(self) -> int:
         """Margen para dar por confirmado el seek de reanudación."""
@@ -1325,6 +1451,12 @@ class PlayerWidget(QWidget):
         self._fs_overlay = overlay
         self._fs_title = title
         self._fs_connected = True
+        # Mismo menú contextual que en la vista integrada, sobre el
+        # vídeo de pantalla completa (instalación única por widget).
+        try:
+            self._install_track_menu(fs_window.video_widget)
+        except Exception:
+            pass
         return True
 
     def _install_fs_tracking(self, obj) -> None:
@@ -1469,6 +1601,12 @@ class PlayerWidget(QWidget):
         assert self._fs_window is not None and self._fs_overlay is not None
         # Sincronizar overlay con el estado actual antes de mostrar.
         self._sync_fs_all()
+        # Garantiza el menú contextual aunque la ventana existiera de
+        # una versión anterior (instalación idempotente por widget).
+        try:
+            self._install_track_menu(self._fs_window.video_widget)
+        except Exception:
+            pass
         try:
             self._player.setVideoOutput(self._fs_window.video_widget)
         except Exception as exc:
