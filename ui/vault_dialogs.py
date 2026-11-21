@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import string
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
@@ -135,6 +135,16 @@ class MasterPasswordDialog(QDialog):
         if self.confirm_edit is not None:
             self.confirm_edit.textChanged.connect(self._clear_error)
 
+        # Envío explícito con Enter: funciona con la contraseña oculta y
+        # visible. El botón por defecto también emite ``accepted`` con Enter
+        # (ver sonda Fase 2: returnPressed + accepted + clicked en la misma
+        # pulsación, en ese orden), así que ``_validate`` se autodeduplica
+        # dentro del mismo giro del bucle de eventos.
+        self._validating = False
+        self.password_edit.returnPressed.connect(self._validate)
+        if self.confirm_edit is not None:
+            self.confirm_edit.returnPressed.connect(self._validate)
+
         self.buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok
             | QDialogButtonBox.StandardButton.Cancel
@@ -174,17 +184,38 @@ class MasterPasswordDialog(QDialog):
             self.error_label.clear()
             self.error_label.setVisible(False)
 
+    def _reset_validating(self) -> None:
+        try:
+            self._validating = False
+        except RuntimeError:
+            pass  # diálogo ya destruido: nada que liberar
+
     def _validate(self) -> None:
+        # Deduplicación: una sola pulsación de Enter puede activar
+        # ``returnPressed`` y justo después ``accepted`` del botón por
+        # defecto, de forma síncrona. La segunda llamada del mismo giro se
+        # ignora; la bandera se libera en el siguiente giro para no
+        # bloquear reintentos posteriores.
+        if self._validating:
+            return
+        self._validating = True
+        QTimer.singleShot(0, self._reset_validating)
         password = self.password_edit.text()
         if len(password) < MIN_MASTER_PASSWORD_LENGTH:
             self._show_error(
                 f"La contraseña debe tener al menos "
                 f"{MIN_MASTER_PASSWORD_LENGTH} caracteres."
             )
+            # Hacer el error perceptible sin borrar nada: foco + texto
+            # seleccionado para corregir de inmediato.
+            self.password_edit.setFocus()
+            self.password_edit.selectAll()
             return
         if self._mode == self.MODE_CREATE and self.confirm_edit is not None:
             if password != self.confirm_edit.text():
                 self._show_error("Las contraseñas no coinciden.")
+                self.confirm_edit.setFocus()
+                self.confirm_edit.selectAll()
                 return
         self.accept()
 

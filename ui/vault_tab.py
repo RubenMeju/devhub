@@ -1001,10 +1001,14 @@ class VaultTab(QWidget):
                 self.vault.unlock(dialog.password())
                 return True
             except WrongMasterPasswordError:
+                # Aviso explícito de reintento: tras aceptar se reabre el
+                # diálogo con el campo vacío y enfocado. Sin la contraseña
+                # en el texto, sin cambiar el resto de errores del flujo.
                 QMessageBox.warning(
                     self,
                     "Contraseña incorrecta",
-                    "La contraseña maestra no es correcta. Inténtalo de nuevo.",
+                    "La contraseña maestra no es correcta. "
+                    "Pulsa Aceptar para intentarlo de nuevo.",
                 )
             except VaultCorruptedError as exc:
                 QMessageBox.critical(self, "Bóveda dañada", str(exc))
