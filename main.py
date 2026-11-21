@@ -15,7 +15,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
-from core.config import ensure_directories, load_config  # noqa: E402
+from core.config import ensure_directories, load_config, sanitize_ui_settings  # noqa: E402
 from core.config_lock import ConfigError  # noqa: E402
 from core.platform_utils import (  # noqa: E402
     is_windows,
@@ -27,6 +27,23 @@ from ui.theme import apply_theme  # noqa: E402
 
 
 def main() -> int:
+    import logging as _logging
+
+    _log = _logging.getLogger("devhub")
+    # CLI mínimo para empaquetado/CI: salida inmediata sin GUI.
+    if "--help" in sys.argv or "-h" in sys.argv:
+        sys.stdout.write(
+            "devhub — centro multimedia y bóveda\n"
+            "Uso: devhub [--minimized] [--help] [--version]\n"
+        )
+        return 0
+    if "--version" in sys.argv:
+        try:
+            from core.version import __version__ as _v
+        except Exception:
+            _v = "unknown"
+        sys.stdout.write(f"devhub {_v}\n")
+        return 0
     ensure_directories()
 
     app = QApplication(sys.argv)
@@ -38,7 +55,6 @@ def main() -> int:
     else:
         app.setDesktopFileName("devhub")
     app.setQuitOnLastWindowClosed(False)
-    apply_theme(app)
 
     try:
         config = load_config()
@@ -52,6 +68,19 @@ def main() -> int:
         )
         return 1
 
+    # Fase 4: aplica el tema y la densidad guardados (saneados; si la
+    # sección falta o es inválida se usa el oscuro cómodo por defecto).
+    # Única aplicación del tema (evita doble setStyleSheet en arranque).
+    try:
+        _theme, _density = sanitize_ui_settings(config.get("ui"))
+    except Exception as exc:
+        _log.warning("ui settings fallback a dark/comfortable: %r", exc)
+        _theme, _density = "dark", "comfortable"
+    try:
+        apply_theme(app, _theme, _density)
+    except Exception as exc:
+        _log.warning("apply_theme falló: %r", exc)
+
     minimized = "--minimized" in sys.argv
 
     # Instancia única antes de crear la ventana: la segunda instancia avisa
@@ -59,6 +88,10 @@ def main() -> int:
     try:
         single = SingleInstance()
     except SingleInstanceBusy:
+        try:
+            sys.stderr.write("DevHub ya está en ejecución.\n")
+        except Exception:
+            pass
         return 0
 
     try:
@@ -102,6 +135,9 @@ def main() -> int:
         sys.stderr.flush()
     except Exception:
         pass
+    if code != 0:
+        # Con error se conserva la finalización normal (traceback/atexit).
+        return code
     os._exit(code)
 
 

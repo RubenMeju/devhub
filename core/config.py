@@ -63,6 +63,7 @@ __all__ = [
     "ConfigLoadResult",
     "ConfigLoadStatus",
     "purge_legacy_key_from_memory",
+    "sanitize_ui_settings",
     "sanitize_vault_autolock_settings",
     "sanitize_vault_backup_settings",
     "save_config",
@@ -109,6 +110,12 @@ AUTOLOCK_DEFAULT_MINUTES = 10
 AUTOLOCK_MIN_MINUTES = 1
 AUTOLOCK_MAX_MINUTES = 120
 
+# Apariencia (Fase 4): solo tema oscuro (+ alto contraste) y densidad.
+# Sin tema claro en esta intervención.
+UI_DEFAULT_THEME = "dark"
+UI_DEFAULT_DENSITY = "comfortable"
+UI_THEMES = ("dark", "dark-high-contrast")
+UI_DENSITIES = ("comfortable", "compact")
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "vault_backup": {
@@ -152,6 +159,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "check_interval_hours": 24,
         "last_check_iso": "",
         "skipped_version": "",
+    },
+    "ui": {
+        "theme": UI_DEFAULT_THEME,
+        "density": UI_DEFAULT_DENSITY,
     },
 }
 
@@ -840,3 +851,20 @@ def sanitize_vault_autolock_settings(raw: Any) -> tuple[bool, int]:
     return enabled, minutes
 
 
+def sanitize_ui_settings(raw: Any) -> tuple[str, str]:
+    """Sanea la sección ``ui`` (Fase 4: tema + densidad).
+
+    Solo ``dark`` / ``dark-high-contrast`` y ``comfortable`` /
+    ``compact``. Cualquier valor ausente o inválido cae al valor por
+    defecto seguro. No existe tema claro en esta intervención.
+    """
+    theme = UI_DEFAULT_THEME
+    density = UI_DEFAULT_DENSITY
+    if isinstance(raw, dict):
+        raw_theme = raw.get("theme", theme)
+        if isinstance(raw_theme, str) and raw_theme in UI_THEMES:
+            theme = raw_theme
+        raw_density = raw.get("density", density)
+        if isinstance(raw_density, str) and raw_density in UI_DENSITIES:
+            density = raw_density
+    return theme, density

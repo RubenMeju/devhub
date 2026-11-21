@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Callable
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -30,11 +30,21 @@ _PLACEHOLDER = "-"
 
 
 class DashboardTab(QWidget):
-    """Live view of CPU/RAM/GPU usage, heaviest processes and Docker."""
+    """Live view of CPU/RAM/GPU usage, heaviest processes and Docker.
+
+    Fase 4: a read-only summary row on top shows Vault / Activity /
+    Ocio / Storage aggregates from already-available data (no scans,
+    no syncs, no workers, no network). Missing sources render as
+    «No disponible». ``navigate_requested`` carries ``vault``,
+    ``activity``, ``ocio`` or ``storage`` for the shell to navigate.
+    """
+
+    navigate_requested = Signal(str)
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self._thread: MonitorThread | None = None
+        self._summary_labels: dict[str, QLabel] = {}
         self._build_ui()
 
     # ------------------------------------------------------------------
@@ -81,6 +91,45 @@ class DashboardTab(QWidget):
         body = QVBoxLayout(content)
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(14)
+
+        # ---- Resumen (Fase 4: solo agregados disponibles) -----------
+        summary_group = QGroupBox("Resumen")
+        summary_layout = QVBoxLayout(summary_group)
+        summary_layout.setContentsMargins(14, 16, 14, 14)
+        summary_layout.setSpacing(6)
+        for key, title in (
+            ("vault", "Bóveda"),
+            ("activity", "Actividad"),
+            ("ocio", "Ocio"),
+            ("storage", "Almacenamiento"),
+        ):
+            row = QHBoxLayout()
+            row.setSpacing(8)
+            caption = QLabel(title)
+            caption.setStyleSheet(
+                "color: #b8b8c0; font-size: 12px; font-weight: 700;"
+            )
+            caption.setMinimumWidth(130)
+            row.addWidget(caption)
+            value = QLabel("No disponible")
+            value.setObjectName("muted")
+            value.setWordWrap(True)
+            value.setAccessibleName(f"Resumen de {title}")
+            row.addWidget(value, 1)
+            go_button = QPushButton("Ir →")
+            go_button.setObjectName("ghostButton")
+            go_button.setToolTip(f"Ir a {title}")
+            go_button.setAccessibleName(f"Ir a {title}")
+            go_button.setFixedWidth(64)
+            go_button.clicked.connect(
+                lambda _checked=False, target=key: self.navigate_requested.emit(target)
+            )
+            row.addWidget(go_button)
+            wrap = QWidget()
+            wrap.setLayout(row)
+            summary_layout.addWidget(wrap)
+            self._summary_labels[key] = value
+        body.addWidget(summary_group)
 
         # ---- Gauges -------------------------------------------------
         gauge_row = QHBoxLayout()
@@ -150,7 +199,9 @@ class DashboardTab(QWidget):
         table.verticalHeader().setVisible(False)
         table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
-        table.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        # Fase 2 (accesibilidad): foco por teclado sin selección.
+        table.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        table.setAccessibleName("Top 3 de procesos")
         table.setShowGrid(False)
         table.setAlternatingRowColors(True)
         table.setRowCount(3)
@@ -175,7 +226,9 @@ class DashboardTab(QWidget):
         table.verticalHeader().setVisible(False)
         table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
-        table.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        # Fase 2 (accesibilidad): foco por teclado sin selección.
+        table.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        table.setAccessibleName("Contenedores Docker")
         table.setShowGrid(False)
         table.setAlternatingRowColors(True)
         table.setMinimumHeight(156)
@@ -193,8 +246,20 @@ class DashboardTab(QWidget):
     # ------------------------------------------------------------------
     def set_monitor_thread(self, thread: MonitorThread) -> None:
         self._thread = thread
-        thread.metrics_ready.connect(self.apply_metrics)
-        thread.error.connect(self._on_monitor_error)
+        try:
+            from PySide6.QtCore import Qt as _Qt
+
+            thread.metrics_ready.connect(
+                self.apply_metrics,
+                _Qt.ConnectionType.UniqueConnection,
+            )
+            thread.error.connect(
+                self._on_monitor_error,
+                _Qt.ConnectionType.UniqueConnection,
+            )
+        except (RuntimeError, TypeError):
+            thread.metrics_ready.connect(self.apply_metrics)
+            thread.error.connect(self._on_monitor_error)
         self.btn_update.setEnabled(True)
 
     def _request_update(self) -> None:
@@ -208,6 +273,26 @@ class DashboardTab(QWidget):
     # ------------------------------------------------------------------
     # Rendering
     # ------------------------------------------------------------------
+    def refresh_summary(self, data: dict | None) -> None:
+        """Update the summary row from already-available aggregates.
+
+        ``data`` maps ``vault``/``activity``/``ocio``/``storage`` to a
+        display string (or ``None`` → «No disponible»). Never scans,
+        syncs or queries the network: the shell gathers the values.
+        Never raises.
+        """
+        info = data if isinstance(data, dict) else {}
+        for key, label in self._summary_labels.items():
+            try:
+                value = info.get(key)
+                text = str(value).strip() if value is not None else ""
+                label.setText(text or "No disponible")
+            except Exception:
+                try:
+                    label.setText("No disponible")
+                except Exception:
+                    pass
+
     def apply_metrics(self, metrics: dict) -> None:
         if not isinstance(metrics, dict):
             return

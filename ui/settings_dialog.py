@@ -15,19 +15,27 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Callable
 
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import QUrl
 from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QApplication,
     QCheckBox,
+    QComboBox,
     QDialog,
     QDialogButtonBox,
     QFileDialog,
     QFormLayout,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QLineEdit,
     QMessageBox,
     QPushButton,
     QSpinBox,
     QTabWidget,
+    QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -36,7 +44,11 @@ from ui.theme import TEXT_MUTED
 
 
 class SettingsDialog(QDialog):
-    """Ajustes globales con tabs Multimedia / General."""
+    """Ajustes globales con tabs Multimedia / General / Apariencia /
+    Mantenimiento."""
+
+    _THEME_LABELS = (("Oscuro", "dark"), ("Oscuro de alto contraste", "dark-high-contrast"))
+    _DENSITY_LABELS = (("Cómoda", "comfortable"), ("Compacta", "compact"))
 
     def __init__(
         self,
@@ -44,14 +56,20 @@ class SettingsDialog(QDialog):
         config: dict[str, Any] | None = None,
         ocio_tab: Any | None = None,
         on_config_fresh: Callable[[dict[str, Any]], None] | None = None,
+        data_dir: Path | str | None = None,
+        vault_path: Path | str | None = None,
     ):
         super().__init__(parent)
         self.setWindowTitle("Ajustes")
-        self.setMinimumWidth(520)
-        self.setMinimumHeight(420)
+        self.setMinimumWidth(560)
+        self.setMinimumHeight(460)
         self._ocio = ocio_tab
         self._on_config_fresh = on_config_fresh
         self._config: dict[str, Any] = config if isinstance(config, dict) else {}
+        # Fase 4: directorios explícitos para poder aislar en pruebas;
+        # en producción (None) se resuelven a los reales de la plataforma.
+        self._data_dir = Path(data_dir) if data_dir is not None else None
+        self._vault_path = Path(vault_path) if vault_path is not None else None
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 16, 16, 12)
@@ -63,8 +81,12 @@ class SettingsDialog(QDialog):
 
         self._build_media_tab()
         self._build_general_tab()
+        self._build_appearance_tab()
+        self._build_maintenance_tab()
         self.tabs.addTab(self._media_tab, "Multimedia")
         self.tabs.addTab(self._general_tab, "General")
+        self.tabs.addTab(self._appearance_tab, "Apariencia")
+        self.tabs.addTab(self._maintenance_tab, "Mantenimiento")
 
         self._refresh_from_config(self._config)
 
@@ -229,6 +251,148 @@ class SettingsDialog(QDialog):
         layout.addStretch(1)
 
     # ------------------------------------------------------------------
+    # Tab Apariencia (Fase 4: solo oscuro / alto contraste + densidad)
+    # ------------------------------------------------------------------
+    def _build_appearance_tab(self) -> None:
+        self._appearance_tab = QWidget()
+        layout = QVBoxLayout(self._appearance_tab)
+        layout.setSpacing(10)
+
+        info = QLabel(
+            "Tema oscuro y densidad de la interfaz. "
+            "Se aplica al momento y se guarda en la configuración."
+        )
+        info.setWordWrap(True)
+        info.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
+        layout.addWidget(info)
+
+        form = QFormLayout()
+        form.setSpacing(8)
+
+        self.theme_combo = QComboBox()
+        self.theme_combo.setAccessibleName("Tema visual")
+        for label, value in self._THEME_LABELS:
+            self.theme_combo.addItem(label, value)
+        self.theme_combo.setToolTip("Oscuro u oscuro de alto contraste")
+        self.theme_combo.currentIndexChanged.connect(self._on_appearance_changed)
+        form.addRow("Tema:", self.theme_combo)
+
+        self.density_combo = QComboBox()
+        self.density_combo.setAccessibleName("Densidad de interfaz")
+        for label, value in self._DENSITY_LABELS:
+            self.density_combo.addItem(label, value)
+        self.density_combo.setToolTip("Cómoda o compacta")
+        self.density_combo.currentIndexChanged.connect(self._on_appearance_changed)
+        form.addRow("Densidad:", self.density_combo)
+
+        layout.addLayout(form)
+
+        self.appearance_status = QLabel("")
+        self.appearance_status.setWordWrap(True)
+        self.appearance_status.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
+        layout.addWidget(self.appearance_status)
+        layout.addStretch(1)
+
+    # ------------------------------------------------------------------
+    # Tab Mantenimiento (Fase 4: informar + limpiar solo regenerable)
+    # ------------------------------------------------------------------
+    def _build_maintenance_tab(self) -> None:
+        self._maintenance_tab = QWidget()
+        layout = QVBoxLayout(self._maintenance_tab)
+        layout.setSpacing(10)
+
+        info = QLabel(
+            "Uso de almacenamiento y herramientas seguras. "
+            "Las limpiezas solo tocan cachés regenerables o pósters "
+            "huérfanos, siempre con listado previo y confirmación. "
+            "La bóveda, el historial y las tareas nunca se borran aquí. "
+            "Los archivos «.corrupt-*» se conservan como recuperación."
+        )
+        info.setWordWrap(True)
+        info.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
+        layout.addWidget(info)
+
+        self.storage_table = QTableWidget()
+        self.storage_table.setColumnCount(2)
+        self.storage_table.setHorizontalHeaderLabels(["Elemento", "Tamaño"])
+        self.storage_table.verticalHeader().setVisible(False)
+        self.storage_table.setEditTriggers(
+            QAbstractItemView.EditTrigger.NoEditTriggers
+        )
+        self.storage_table.setSelectionMode(
+            QAbstractItemView.SelectionMode.NoSelection
+        )
+        self.storage_table.setShowGrid(False)
+        self.storage_table.setAlternatingRowColors(True)
+        header = self.storage_table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
+        self.storage_table.setColumnWidth(1, 110)
+        self.storage_table.setAccessibleName("Uso de almacenamiento")
+        layout.addWidget(self.storage_table, 1)
+
+        self.storage_total_label = QLabel("Total: —")
+        self.storage_total_label.setObjectName("muted")
+        self.storage_total_label.setWordWrap(True)
+        layout.addWidget(self.storage_total_label)
+
+        self.corrupt_label = QLabel("")
+        self.corrupt_label.setObjectName("muted")
+        self.corrupt_label.setWordWrap(True)
+        layout.addWidget(self.corrupt_label)
+
+        self.maintenance_status = QLabel("")
+        self.maintenance_status.setWordWrap(True)
+        self.maintenance_status.setStyleSheet(
+            f"color: {TEXT_MUTED}; font-size: 12px;"
+        )
+        layout.addWidget(self.maintenance_status)
+
+        buttons_row = QHBoxLayout()
+        buttons_row.setSpacing(8)
+        self.btn_storage_refresh = QPushButton("Actualizar")
+        self.btn_storage_refresh.setToolTip("Vuelve a medir el almacenamiento")
+        self.btn_storage_refresh.clicked.connect(self._refresh_storage)
+        buttons_row.addWidget(self.btn_storage_refresh)
+        self.btn_open_folder = QPushButton("Abrir carpeta")
+        self.btn_open_folder.setToolTip("Abre la carpeta de datos en el explorador")
+        self.btn_open_folder.clicked.connect(self._open_data_folder)
+        buttons_row.addWidget(self.btn_open_folder)
+        self.btn_verify_backups = QPushButton("Verificar copias")
+        self.btn_verify_backups.setToolTip(
+            "Comprueba la integridad de las copias de la bóveda"
+        )
+        self.btn_verify_backups.clicked.connect(self._verify_backups)
+        buttons_row.addWidget(self.btn_verify_backups)
+        buttons_row.addStretch(1)
+        layout.addLayout(buttons_row)
+
+        clean_row = QHBoxLayout()
+        clean_row.setSpacing(8)
+        self.btn_clean_cache = QPushButton("Limpiar caché TMDB…")
+        self.btn_clean_cache.setToolTip(
+            "Borra la caché de metadatos TMDB (se regenera al descargar portadas)"
+        )
+        self.btn_clean_cache.clicked.connect(self._clean_cache)
+        clean_row.addWidget(self.btn_clean_cache)
+        self.btn_clean_orphans = QPushButton("Limpiar pósters huérfanos…")
+        self.btn_clean_orphans.setToolTip(
+            "Borra pósters sin referencia (listado previo + confirmación)"
+        )
+        self.btn_clean_orphans.clicked.connect(self._clean_orphans)
+        clean_row.addWidget(self.btn_clean_orphans)
+        clean_row.addStretch(1)
+        layout.addLayout(clean_row)
+
+    def show_maintenance(self) -> None:
+        """Selecciona la pestaña de Mantenimiento (best-effort)."""
+        try:
+            self.tabs.setCurrentWidget(self._maintenance_tab)
+            self._refresh_storage()
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------------
     # Carga / refresco
     # ------------------------------------------------------------------
     def refresh(self, config: dict[str, Any] | None = None) -> None:
@@ -274,6 +438,15 @@ class SettingsDialog(QDialog):
                 self.spin_autolock.setValue(10)
             self.spin_autolock.setEnabled(bool(auto_enabled))
             self.chk_close_to_tray.setChecked(bool(cfg.get("close_to_tray", True)))
+            # Fase 4: apariencia saneada (tema oscuro / densidad).
+            try:
+                from core.config import sanitize_ui_settings
+
+                theme, density = sanitize_ui_settings(cfg.get("ui"))
+            except Exception:
+                theme, density = "dark", "comfortable"
+            self._select_combo_value(self.theme_combo, theme)
+            self._select_combo_value(self.density_combo, density)
             notif = cfg.get("notifications")
             enabled = True
             if isinstance(notif, dict):
@@ -297,6 +470,8 @@ class SettingsDialog(QDialog):
             getattr(self, "chk_notifications", None),
             getattr(self, "chk_autolock", None),
             getattr(self, "spin_autolock", None),
+            getattr(self, "theme_combo", None),
+            getattr(self, "density_combo", None),
         ):
             try:
                 if w is not None:
@@ -509,6 +684,405 @@ class SettingsDialog(QDialog):
             show_shortcuts_help(self)
         except Exception:
             pass
+
+    # ------------------------------------------------------------------
+    # Apariencia (Fase 4)
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _select_combo_value(combo: QComboBox, value: str) -> None:
+        try:
+            row = combo.findData(value)
+            if row >= 0:
+                combo.setCurrentIndex(row)
+        except Exception:
+            pass
+
+    @staticmethod
+    def _combo_value(combo: QComboBox, fallback: str) -> str:
+        try:
+            data = combo.currentData()
+            if isinstance(data, str) and data:
+                return data
+        except Exception:
+            pass
+        return fallback
+
+    def _on_appearance_changed(self) -> None:
+        theme = self._combo_value(
+            getattr(self, "theme_combo", None), "dark"
+        )
+        density = self._combo_value(
+            getattr(self, "density_combo", None), "comfortable"
+        )
+        try:
+            from core.config import sanitize_ui_settings, update_config
+
+            theme, density = sanitize_ui_settings(
+                {"theme": theme, "density": density}
+            )
+            fresh, _res = update_config(
+                lambda c: (c.setdefault("ui", {}).update(
+                    {"theme": theme, "density": density}
+                ) if isinstance(c.get("ui"), dict)
+                    else c.__setitem__("ui", {"theme": theme,
+                                              "density": density}))
+            )
+        except Exception:
+            self.appearance_status.setText(
+                "No se pudo guardar la apariencia. "
+                "Se mantiene el último valor guardado."
+            )
+            self.refresh()
+            return
+        self._emit_fresh(fresh)
+        self._apply_appearance_live(theme, density)
+        self._block_signals(True)
+        try:
+            self._select_combo_value(self.theme_combo, theme)
+            self._select_combo_value(self.density_combo, density)
+        finally:
+            self._block_signals(False)
+        try:
+            self.appearance_status.setText(
+                f"Apariencia aplicada: {theme}, {density}."
+            )
+        except Exception:
+            pass
+
+    @staticmethod
+    def _apply_appearance_live(theme: str, density: str) -> None:
+        """Aplica el tema a la app en ejecución (best-effort)."""
+        try:
+            from ui.theme import apply_theme
+
+            app = QApplication.instance()
+            if app is not None:
+                apply_theme(app, theme, density)
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------------
+    # Mantenimiento (Fase 4)
+    # ------------------------------------------------------------------
+    def _data_dir_resolved(self) -> Path | None:
+        if self._data_dir is not None:
+            return self._data_dir
+        try:
+            from core.config import get_data_dir
+
+            return get_data_dir()
+        except Exception:
+            return None
+
+    def _vault_path_resolved(self) -> Path | None:
+        if self._vault_path is not None:
+            return self._vault_path
+        try:
+            from core.config import VAULT_FILE
+
+            return VAULT_FILE
+        except Exception:
+            return None
+
+    def _refresh_storage(self) -> None:
+        """Mide el almacenamiento y actualiza tabla + etiquetas."""
+        try:
+            from core import storage_info
+        except Exception:
+            return
+        data_dir = self._data_dir_resolved()
+        config_dir = None
+        try:
+            from core.config import get_config_dir
+
+            config_dir = get_config_dir()
+        except Exception:
+            pass
+        # En pruebas, la config vive junto a los datos sintéticos.
+        if data_dir is not None and config_dir is None:
+            config_dir = data_dir
+        try:
+            info = storage_info.collect_storage_info(config_dir, data_dir)
+        except Exception:
+            return
+        entries = info.get("entries") or []
+        try:
+            self.storage_table.setRowCount(len(entries))
+            for row, entry in enumerate(entries):
+                label = str(entry.get("label") or entry.get("key") or "—")
+                size = entry.get("bytes")
+                text = storage_info.format_bytes(size)
+                if not entry.get("exists", False):
+                    text = "—"
+                name_item = QTableWidgetItem(label)
+                name_item.setToolTip(str(entry.get("path") or ""))
+                self.storage_table.setItem(row, 0, name_item)
+                size_item = QTableWidgetItem(text)
+                size_item.setTextAlignment(
+                    __import__("PySide6.QtCore", fromlist=["Qt"]).Qt.AlignmentFlag.AlignRight
+                    | __import__("PySide6.QtCore", fromlist=["Qt"]).Qt.AlignmentFlag.AlignVCenter
+                )
+                self.storage_table.setItem(row, 1, size_item)
+        except Exception:
+            pass
+        try:
+            total = info.get("total_bytes")
+            if total is None:
+                self.storage_total_label.setText("Total: No disponible")
+            else:
+                note = " (medición parcial)" if info.get("truncated") else ""
+                self.storage_total_label.setText(
+                    f"Total: {storage_info.format_bytes(total)}{note}"
+                )
+        except Exception:
+            pass
+        try:
+            corrupt = info.get("corrupt_files") or []
+            if corrupt:
+                shown = ", ".join(corrupt[:5])
+                more = f" (+{len(corrupt) - 5} más)" if len(corrupt) > 5 else ""
+                self.corrupt_label.setText(
+                    "Archivos de recuperación (.corrupt-*): "
+                    f"{len(corrupt)} [{shown}{more}]. Se conservan, no se borran."
+                )
+            else:
+                self.corrupt_label.setText(
+                    "Archivos de recuperación (.corrupt-*): ninguno."
+                )
+        except Exception:
+            pass
+
+    def _open_data_folder(self) -> None:
+        """Abre la carpeta de datos en el explorador (best-effort)."""
+        folder = self._data_dir_resolved()
+        if folder is None:
+            return
+        try:
+            opened = bool(QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))))
+        except Exception:
+            opened = False
+        if not opened:
+            try:
+                self.maintenance_status.setText(
+                    f"No se pudo abrir la carpeta: {folder}"
+                )
+            except Exception:
+                pass
+
+    def _verify_backups(self) -> None:
+        """Verifica las copias de la bóveda y muestra el resultado."""
+        vault_path = self._vault_path_resolved()
+        if vault_path is None:
+            return
+        try:
+            from core.vault_backup import backup_dir_for_vault, list_backups
+
+            backup_dir = backup_dir_for_vault(vault_path)
+            infos = list_backups(backup_dir, verify=True)
+        except Exception:
+            try:
+                self.maintenance_status.setText(
+                    "No se pudieron verificar las copias."
+                )
+            except Exception:
+                pass
+            return
+        ok = sum(1 for i in infos if getattr(i, "status", "") == "ok")
+        bad = len(infos) - ok
+        try:
+            if not infos:
+                self.maintenance_status.setText(
+                    "Sin copias de la bóveda para verificar."
+                )
+            elif bad:
+                self.maintenance_status.setText(
+                    f"Copias: {ok} verificadas, {bad} con error "
+                    f"de {len(infos)}. Revisa la tarjeta de copias en Bóveda."
+                )
+            else:
+                self.maintenance_status.setText(
+                    f"Copias verificadas: {ok} de {len(infos)} correctas."
+                )
+        except Exception:
+            pass
+
+    def _clean_cache(self) -> None:
+        """Limpia la caché TMDB con listado previo y confirmación."""
+        try:
+            from core import storage_info
+            from core.config import MEDIA_TMDB_CACHE_FILE
+        except Exception:
+            return
+        data_dir = self._data_dir_resolved()
+        cache_file = (
+            Path(data_dir) / "media_tmdb_cache.json"
+            if data_dir is not None
+            else MEDIA_TMDB_CACHE_FILE
+        )
+        size: int | None = None
+        try:
+            if cache_file.is_file() and not cache_file.is_symlink():
+                size = cache_file.stat().st_size
+        except OSError:
+            size = None
+        if size is None:
+            try:
+                self.maintenance_status.setText(
+                    "No hay caché TMDB que limpiar."
+                )
+            except Exception:
+                pass
+            return
+        try:
+            answer = QMessageBox.question(
+                self,
+                "Limpiar caché TMDB",
+                "Se borrará:\n"
+                f"· {cache_file.name} "
+                f"({storage_info.format_bytes(size)})\n\n"
+                "Se conserva: biblioteca, historial, pósters y bóveda.\n"
+                "La caché se regenera al descargar portadas.\n\n"
+                "¿Continuar?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+        except Exception:
+            return
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            result = storage_info.clean_tmdb_cache(cache_file)
+        except Exception:
+            return
+        try:
+            if result.get("deleted"):
+                self.maintenance_status.setText(
+                    "Caché TMDB eliminada "
+                    f"({storage_info.format_bytes(result.get('freed_bytes', 0))} "
+                    "liberados). Se regenerará al descargar portadas."
+                )
+            else:
+                self.maintenance_status.setText(
+                    "No se pudo eliminar la caché TMDB."
+                )
+        except Exception:
+            pass
+        self._refresh_storage()
+
+    def _maintenance_referenced_names(self) -> set[str]:
+        """Nombres de póster que deben conservarse (historial+biblio+caché)."""
+        try:
+            from core import storage_info
+        except Exception:
+            return set()
+        data_dir = self._data_dir_resolved()
+        history: list[dict] = []
+        library_paths: list[str] = []
+        cache: dict = {}
+        ocio = self._ocio
+        try:
+            manager = getattr(ocio, "_media_manager", None)
+            if manager is not None:
+                history = list(manager.get_history(limit=5000) or [])
+        except Exception:
+            history = []
+        try:
+            for grid_name in ("movies_grid", "series_grid"):
+                grid = getattr(ocio, grid_name, None)
+                items = getattr(grid, "_all_items", None) if grid else None
+                for item in items or []:
+                    path = (item or {}).get("path")
+                    if isinstance(path, str) and path:
+                        library_paths.append(path)
+        except Exception:
+            pass
+        try:
+            cache_file = (
+                Path(data_dir) / "media_tmdb_cache.json"
+                if data_dir is not None
+                else None
+            )
+            cache = storage_info.read_tmdb_cache_keys(cache_file)
+        except Exception:
+            cache = {}
+        try:
+            return storage_info.referenced_poster_names(
+                history, library_paths, cache
+            )
+        except Exception:
+            return set()
+
+    def _clean_orphans(self) -> None:
+        """Limpia pósters huérfanos con listado previo y confirmación."""
+        try:
+            from core import storage_info
+            from core.config import MEDIA_POSTERS_DIR
+        except Exception:
+            return
+        data_dir = self._data_dir_resolved()
+        poster_dir = (
+            Path(data_dir) / "media_posters"
+            if data_dir is not None
+            else MEDIA_POSTERS_DIR
+        )
+        try:
+            referenced = self._maintenance_referenced_names()
+            orphans = storage_info.find_orphan_posters(poster_dir, referenced)
+        except Exception:
+            return
+        if not orphans:
+            try:
+                self.maintenance_status.setText(
+                    "Sin pósters huérfanos: todo póster está referenciado."
+                )
+            except Exception:
+                pass
+            return
+        total = 0
+        for candidate in orphans:
+            try:
+                total += candidate.stat().st_size
+            except OSError:
+                pass
+        shown = "\n".join(f"· {p.name}" for p in orphans[:10])
+        more = f"\n· …y {len(orphans) - 10} más" if len(orphans) > 10 else ""
+        try:
+            answer = QMessageBox.question(
+                self,
+                "Limpiar pósters huérfanos",
+                f"Se borrarán {len(orphans)} pósters sin referencia "
+                f"({storage_info.format_bytes(total)}):\n{shown}{more}\n\n"
+                "Se conserva: pósters referenciados por la biblioteca, "
+                "el historial o la caché; bóveda, historial y tareas; "
+                "archivos «.corrupt-*» (nunca se tocan).\n\n"
+                "¿Continuar?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+        except Exception:
+            return
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            result = storage_info.clean_poster_files(orphans, poster_dir)
+        except Exception:
+            return
+        try:
+            self.maintenance_status.setText(
+                f"Pósters eliminados: {len(result.get('deleted', []))} "
+                f"({storage_info.format_bytes(result.get('freed_bytes', 0))} "
+                "liberados)."
+                + (
+                    f" Rechazados por seguridad: "
+                    f"{len(result.get('refused', []))}."
+                    if result.get("refused")
+                    else ""
+                )
+            )
+        except Exception:
+            pass
+        self._refresh_storage()
+
     def _on_close_to_tray_toggled(self, checked: bool) -> None:
         try:
             from core.config import update_config

@@ -179,6 +179,19 @@ class MainWindow(QMainWindow):
                 self.tmdb_workers.drained.connect(self._on_tmdb_drained)
             except RuntimeError:
                 pass
+        # Fase 4: el resumen del Dashboard navega sin operaciones extra.
+        try:
+            self.dashboard_tab.navigate_requested.connect(
+                self._on_dashboard_navigate,
+                Qt.ConnectionType.UniqueConnection,
+            )
+        except (TypeError, RuntimeError):
+            try:
+                self.dashboard_tab.navigate_requested.connect(
+                    self._on_dashboard_navigate
+                )
+            except RuntimeError:
+                pass
         self.tasks_tab.start()
 
         interval = self._as_int(self.config.get("monitor_interval_ms"), 1500)
@@ -366,6 +379,127 @@ class MainWindow(QMainWindow):
             pass
 
     # ------------------------------------------------------------------
+    # Resumen del Dashboard (Fase 4: pasivo, sin operaciones)
+    # ------------------------------------------------------------------
+    def _on_dashboard_navigate(self, target: str) -> None:
+        """Navega desde el resumen sin lanzar operaciones nuevas."""
+        try:
+            name = str(target or "")
+        except Exception:
+            return
+        if name == "activity":
+            self._goto_tab("tasks")
+        elif name in ("vault", "ocio"):
+            self._goto_tab(name)
+        elif name == "storage":
+            self.open_settings(show_maintenance=True)
+        else:
+            return
+
+    def _refresh_dashboard_summary(self) -> None:
+        """Recoge agregados ya disponibles y actualiza el resumen.
+
+        Sin escaneos, sin sincronizaciones, sin workers y sin red: cada
+        fuente se lee de forma defensiva y lo que falte queda como
+        «No disponible» (lo decide ``refresh_summary`` con ``None``).
+        Nunca lanza.
+        """
+        data: dict[str, str | None] = {}
+        # Bóveda: estado + autobloqueo (memoria, sin E/S sensible).
+        try:
+            unlocked = getattr(self.vault, "is_unlocked", False)
+            if callable(unlocked):
+                unlocked = unlocked()
+            state = "Desbloqueada" if bool(unlocked) else "Bloqueada"
+            auto = ""
+            try:
+                auto = str(
+                    self.vault_tab.autolock_label.text()
+                    if hasattr(self.vault_tab, "autolock_label")
+                    else ""
+                ).strip()
+            except Exception:
+                auto = ""
+            data["vault"] = f"{state}" + (f" · {auto}" if auto else "")
+        except Exception:
+            data["vault"] = None
+        # Actividad: caché local (lectura de fichero, sin sync ni red).
+        try:
+            from core.opencode_cache import OpencodeCache
+
+            cache = OpencodeCache()
+            sessions, _error = cache.load_safe()
+            count = len(sessions) if isinstance(sessions, dict) else 0
+            try:
+                synced = cache.synced_at()
+            except Exception:
+                synced = None
+            text = f"{count} sesiones en caché"
+            if synced:
+                try:
+                    from core.task_manager import parse_timestamp
+
+                    moment = parse_timestamp(synced)
+                    stamp = (
+                        moment.astimezone().strftime("%d/%m %H:%M")
+                        if moment is not None
+                        else str(synced)
+                    )
+                    text += f" · sync {stamp}"
+                except Exception:
+                    pass
+            data["activity"] = text
+        except Exception:
+            data["activity"] = None
+        # Ocio: conteos ya cargados + continuar viendo del historial.
+        try:
+            ocio = self.ocio_tab
+            movies = len(getattr(ocio.movies_grid, "_all_items", []) or [])
+            series = len(getattr(ocio.series_grid, "_all_items", []) or [])
+            text = f"{movies} películas · {series} series"
+            continued: str | None = None
+            try:
+                from core.history_progress import movie_progress
+
+                records = ocio._media_manager.get_history(limit=5000)
+                pending = 0
+                for record in records or []:
+                    try:
+                        state = movie_progress(
+                            (record or {}).get("progress_ms"),
+                            (record or {}).get("duration_ms"),
+                            (record or {}).get("watched_at"),
+                        ).get("state")
+                    except Exception:
+                        continue
+                    if state == "en_progreso":
+                        pending += 1
+                continued = f"{pending} para continuar"
+            except Exception:
+                continued = None
+            if continued is not None:
+                text += f" · {continued}"
+            data["ocio"] = text
+        except Exception:
+            data["ocio"] = None
+        # Almacenamiento: suma local de ficheros (sin borrar ni mover).
+        try:
+            from core import storage_info
+
+            info = storage_info.collect_storage_info()
+            total = info.get("total_bytes")
+            data["storage"] = (
+                f"{storage_info.format_bytes(total)} en datos"
+                if total is not None
+                else None
+            )
+        except Exception:
+            data["storage"] = None
+        try:
+            self.dashboard_tab.refresh_summary(data)
+        except Exception:
+            pass
+
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
         super().resizeEvent(event)
         self._size_grip.move(self.width() - 18, self.height() - 18)
@@ -393,8 +527,12 @@ class MainWindow(QMainWindow):
             f"Actividad ({unread})" if unread > 0 else "Actividad",
         )
 
-    def open_settings(self) -> None:
-        """Abre el diálogo global de Ajustes (Multimedia + General)."""
+    def open_settings(self, show_maintenance: bool = False) -> None:
+        """Abre el diálogo global de Ajustes (Multimedia + General).
+
+        Fase 4: ``show_maintenance=True`` abre directamente la pestaña
+        de Mantenimiento (usado por el resumen del Dashboard).
+        """
         try:
             from ui.settings_dialog import SettingsDialog
         except Exception:
@@ -406,6 +544,11 @@ class MainWindow(QMainWindow):
                 ocio_tab=getattr(self, "ocio_tab", None),
                 on_config_fresh=self._on_ocio_config_fresh,
             )
+            if show_maintenance:
+                try:
+                    dlg.show_maintenance()
+                except Exception:
+                    pass
             dlg.exec()
         except Exception:
             pass
@@ -430,6 +573,13 @@ class MainWindow(QMainWindow):
             pass
         if index == self._tasks_tab_index:
             self.tasks_tab.mark_seen()
+        # Fase 4: al entrar al Dashboard, refrescar el resumen pasivo
+        # (solo agregados disponibles; sin escaneos, syncs ni red).
+        try:
+            if index == self.tabs.indexOf(self.dashboard_tab):
+                self._refresh_dashboard_summary()
+        except Exception:
+            pass
         # Sincroniza Bóveda al seleccionarla: si el gestor ya está
         # desbloqueado (p. ej. diálogo inicial) la vista no debe seguir
         # mostrando «Desbloquear bóveda». Sin diálogos ni red.

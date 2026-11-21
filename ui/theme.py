@@ -587,46 +587,83 @@ QLabel#todoItem[group="other"] {{
 """
 
 
-def apply_theme(app: QApplication) -> None:
-    """Apply the dark theme to the whole application."""
+def apply_theme(
+    app: QApplication,
+    theme: str = "dark",
+    density: str = "comfortable",
+) -> None:
+    """Apply the dark theme to the whole application.
+
+    Fase 4: ``theme`` admite ``"dark"`` (actual) y
+    ``"dark-high-contrast"`` (mismo diseño, más contraste). ``density``
+    admite ``"comfortable"`` (actual) y ``"compact"`` (menos relleno y
+    letra base menor). Valores desconocidos caen al valor seguro.
+    No existe tema claro en esta intervención. Sin QSS fuera de aquí.
+    """
+    if theme not in ("dark", "dark-high-contrast"):
+        theme = "dark"
+    if density not in ("comfortable", "compact"):
+        density = "comfortable"
     app.setStyle("Fusion")
 
     font = QFont()
     font.setFamilies(["Noto Sans", "DejaVu Sans", "Segoe UI", "Sans Serif"])
-    font.setPointSize(10)
+    font.setPointSize(10 if density == "comfortable" else 9)
     app.setFont(font)
 
     palette = QPalette()
-    palette.setColor(QPalette.ColorRole.Window, QColor(BG))
-    palette.setColor(QPalette.ColorRole.WindowText, QColor(TEXT))
-    palette.setColor(QPalette.ColorRole.Base, QColor("#202023"))
-    palette.setColor(QPalette.ColorRole.AlternateBase, QColor(SURFACE_ALT))
-    palette.setColor(QPalette.ColorRole.Text, QColor(TEXT))
-    palette.setColor(QPalette.ColorRole.Button, QColor("#333338"))
-    palette.setColor(QPalette.ColorRole.ButtonText, QColor(TEXT))
-    palette.setColor(QPalette.ColorRole.Highlight, QColor(ACCENT))
+    if theme == "dark-high-contrast":
+        bg, surface, border, text, muted = (
+            "#000000", "#141416", "#8e8e99", "#ffffff", "#d0d0d8",
+        )
+        base, button, highlight = "#000000", "#1c1c22", "#66b3ff"
+    else:
+        bg, surface, border, text, muted = (
+            BG, SURFACE, BORDER, TEXT, TEXT_MUTED,
+        )
+        base, button, highlight = "#202023", "#333338", ACCENT
+    palette.setColor(QPalette.ColorRole.Window, QColor(bg))
+    palette.setColor(QPalette.ColorRole.WindowText, QColor(text))
+    palette.setColor(QPalette.ColorRole.Base, QColor(base))
+    palette.setColor(QPalette.ColorRole.AlternateBase, QColor(surface))
+    palette.setColor(QPalette.ColorRole.Text, QColor(text))
+    palette.setColor(QPalette.ColorRole.Button, QColor(button))
+    palette.setColor(QPalette.ColorRole.ButtonText, QColor(text))
+    palette.setColor(QPalette.ColorRole.Highlight, QColor(highlight))
     palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#08111c"))
-    palette.setColor(QPalette.ColorRole.ToolTipBase, QColor(SURFACE_ALT))
-    palette.setColor(QPalette.ColorRole.ToolTipText, QColor(TEXT))
+    palette.setColor(QPalette.ColorRole.ToolTipBase, QColor(surface))
+    palette.setColor(QPalette.ColorRole.ToolTipText, QColor(text))
     palette.setColor(QPalette.ColorRole.PlaceholderText, QColor("#70707a"))
     palette.setColor(
         QPalette.ColorGroup.Disabled,
         QPalette.ColorRole.Text,
-        QColor("#6c6c75"),
+        QColor("#6c6c75" if theme == "dark" else muted),
     )
     palette.setColor(
         QPalette.ColorGroup.Disabled,
         QPalette.ColorRole.ButtonText,
-        QColor("#6c6c75"),
+        QColor("#6c6c75" if theme == "dark" else muted),
     )
     app.setPalette(palette)
-    app.setStyleSheet(APP_QSS)
+    stylesheet = APP_QSS
+    if theme == "dark-high-contrast":
+        stylesheet += HIGH_CONTRAST_QSS
+    if density == "compact":
+        stylesheet += COMPACT_QSS
+    app.setStyleSheet(stylesheet)
 
 
 def hex_to_rgb(value: str) -> tuple[int, int, int]:
     """``#rrggbb`` a tupla, en Python puro (sin QColor)."""
+    if not isinstance(value, str):
+        raise ValueError(f"color inválido: {value!r}")
     text = value.strip().lstrip("#")
-    return (int(text[0:2], 16), int(text[2:4], 16), int(text[4:6], 16))
+    if len(text) != 6:
+        raise ValueError(f"color inválido: {value!r}")
+    try:
+        return (int(text[0:2], 16), int(text[2:4], 16), int(text[4:6], 16))
+    except ValueError as exc:
+        raise ValueError(f"color inválido: {value!r}") from exc
 
 
 _ACCENT_RGB = hex_to_rgb(ACCENT)
@@ -728,4 +765,90 @@ QPushButton#railArrow:hover {{
     background-color: {SURFACE_HOVER};
     border-color: {ACCENT};
 }}
+"""
+
+# Fase 4: capas aditivas de apariencia. Se concatenan DESPUÉS de
+# APP_QSS para que, a igual especificidad, prevalezcan. No alteran la
+# base ni introducen QSS fuera de este módulo.
+HIGH_CONTRAST_QSS = """
+QWidget {
+    color: #ffffff;
+}
+QMainWindow, QDialog {
+    background-color: #000000;
+}
+QToolTip {
+    background-color: #141416;
+    color: #ffffff;
+    border: 1px solid #8e8e99;
+}
+QTabBar::tab {
+    color: #d0d0d8;
+}
+QTabBar::tab:selected {
+    color: #ffffff;
+    border-bottom: 2px solid #66b3ff;
+}
+QPushButton {
+    background-color: #1c1c22;
+    color: #ffffff;
+    border: 1px solid #8e8e99;
+}
+QPushButton:disabled {
+    background-color: #141416;
+    color: #d0d0d8;
+    border-color: #55555f;
+}
+QLineEdit, QSpinBox, QComboBox {
+    background-color: #000000;
+    color: #ffffff;
+    border: 1px solid #8e8e99;
+}
+QLineEdit:disabled, QSpinBox:disabled {
+    color: #d0d0d8;
+    background-color: #141416;
+}
+QTableWidget {
+    background-color: #0a0a0c;
+    color: #ffffff;
+    border: 1px solid #8e8e99;
+    gridline-color: #55555f;
+}
+QHeaderView::section {
+    background-color: #1c1c22;
+    color: #ffffff;
+    border-bottom: 1px solid #8e8e99;
+}
+QGroupBox {
+    color: #ffffff;
+    border: 1px solid #8e8e99;
+}
+QLabel#subheading, QLabel#muted, QLabel#usageLegend, QLabel#usageReset,
+QLabel#statusLine, QLabel#sectionCaption, QLabel#emptyHint,
+QLabel#detailMeta, QLabel#gaugeSubDetail {
+    color: #d0d0d8;
+}
+"""
+
+COMPACT_QSS = """
+QWidget {
+    font-size: 12px;
+}
+QTabBar::tab {
+    padding: 6px 16px;
+}
+QPushButton {
+    padding: 4px 10px;
+    min-height: 14px;
+}
+QLineEdit, QSpinBox, QComboBox {
+    padding: 4px 7px;
+}
+QTableWidget::item {
+    padding: 3px 6px;
+}
+QTableWidget#taskTable::item, QTableWidget#opencodeTable::item,
+QTableWidget#opencodeSessions::item {
+    padding: 4px 7px;
+}
 """
