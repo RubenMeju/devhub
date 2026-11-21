@@ -425,6 +425,18 @@ QProgressBar#usageMeter[hero="true"] {{
     max-height: 10px;
     border-radius: 5px;
 }}
+QProgressBar#driveBar {{
+    background-color: {SURFACE_ALT};
+    border: 1px solid {BORDER};
+    border-radius: 4px;
+    min-height: 8px;
+    max-height: 8px;
+    text-align: center;
+}}
+QProgressBar#driveBar::chunk {{
+    background-color: {ACCENT};
+    border-radius: 3px;
+}}
 /* Segmented usage bar (custom paint): orange consumed + green
    available. Threshold levels (ok/warn/crit) are intentionally NOT
    encoded with colour anymore; the widget keeps the ``level`` dynamic

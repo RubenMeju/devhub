@@ -199,6 +199,47 @@ class MainWindow(QMainWindow):
         self.dashboard_tab.set_monitor_thread(self.monitor_thread)
         self.monitor_thread.start()
 
+        # Unidades de almacenamiento: caché TTL propia, fuera del
+        # ciclo de 1,5 s del monitor (ver core/drives_worker.py).
+        from core.drives_worker import DrivesCache
+
+        self.drives_cache = DrivesCache(parent=self)
+        try:
+            self.drives_cache.drives_ready.connect(
+                self._on_drives_ready,
+                Qt.ConnectionType.UniqueConnection,
+            )
+            self.drives_cache.drives_failed.connect(
+                self._on_drives_failed,
+                Qt.ConnectionType.UniqueConnection,
+            )
+        except (RuntimeError, TypeError):
+            try:
+                self.drives_cache.drives_ready.connect(self._on_drives_ready)
+                self.drives_cache.drives_failed.connect(self._on_drives_failed)
+            except RuntimeError:
+                pass
+        # «Actualizar ahora» refresca monitor y unidades.
+        try:
+            self.dashboard_tab.refresh_requested.connect(
+                self._on_dashboard_refresh_requested,
+                Qt.ConnectionType.UniqueConnection,
+            )
+        except (RuntimeError, TypeError):
+            try:
+                self.dashboard_tab.refresh_requested.connect(
+                    self._on_dashboard_refresh_requested
+                )
+            except RuntimeError:
+                pass
+        # Primera carga de unidades al arrancar (una sola vez: el
+        # Dashboard es la pestaña inicial y no dispara
+        # currentChanged por sí solo).
+        try:
+            self.request_drives_refresh(force=True)
+        except Exception:
+            pass
+
         self._size_grip = QSizeGrip(self)
         self._size_grip.setFixedSize(16, 16)
         self._size_grip.setStyleSheet("background: transparent;")
@@ -344,6 +385,10 @@ class MainWindow(QMainWindow):
             elif current is getattr(self, "dashboard_tab", None):
                 try:
                     self.dashboard_tab._request_update()
+                except Exception:
+                    pass
+                try:
+                    self.request_drives_refresh(force=True)
                 except Exception:
                     pass
             elif current is getattr(self, "vault_tab", None):
@@ -500,6 +545,38 @@ class MainWindow(QMainWindow):
         except Exception:
             pass
 
+    def request_drives_refresh(self, force: bool = False) -> None:
+        """Pide unidades al DrivesCache (sirve caché o lanza un fetch).
+
+        Nunca lanza; no duplica fetches en curso (lo guarda el
+        propio ``DrivesCache``). No toca el MonitorThread.
+        """
+        try:
+            cache = getattr(self, "drives_cache", None)
+            if cache is not None:
+                cache.request(force=bool(force))
+        except Exception:
+            pass
+
+    def _on_drives_ready(self, drives: list) -> None:
+        try:
+            self.dashboard_tab.refresh_drives(drives if isinstance(drives, list) else [])
+        except Exception:
+            pass
+
+    def _on_drives_failed(self, message: str) -> None:
+        try:
+            self.dashboard_tab.set_drives_error(str(message))
+        except Exception:
+            pass
+
+    def _on_dashboard_refresh_requested(self) -> None:
+        """«Actualizar ahora»: refresca las unidades junto al monitor."""
+        try:
+            self.request_drives_refresh(force=True)
+        except Exception:
+            pass
+
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
         super().resizeEvent(event)
         self._size_grip.move(self.width() - 18, self.height() - 18)
@@ -578,6 +655,7 @@ class MainWindow(QMainWindow):
         try:
             if index == self.tabs.indexOf(self.dashboard_tab):
                 self._refresh_dashboard_summary()
+                self.request_drives_refresh(force=False)
         except Exception:
             pass
         # Sincroniza Bóveda al seleccionarla: si el gestor ya está
@@ -737,6 +815,12 @@ class MainWindow(QMainWindow):
             pass
         try:
             self.monitor_thread.stop()
+        except RuntimeError:
+            pass
+        try:
+            cache = getattr(self, "drives_cache", None)
+            if cache is not None:
+                cache.shutdown()
         except RuntimeError:
             pass
         try:

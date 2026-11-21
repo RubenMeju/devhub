@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.monitor import MonitorThread
+from ui.drives_widget import DrivesWidget
 from ui.theme import DANGER, SUCCESS, TEXT_MUTED
 from ui.widgets import CircularGauge
 
@@ -40,11 +41,15 @@ class DashboardTab(QWidget):
     """
 
     navigate_requested = Signal(str)
+    # Se emite al pulsar «Actualizar ahora»: el shell refresca las
+    # unidades sin acoplar este tab a DrivesCache ni al worker.
+    refresh_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self._thread: MonitorThread | None = None
         self._summary_labels: dict[str, QLabel] = {}
+        self.drives_widget: DrivesWidget | None = None
         self._build_ui()
 
     # ------------------------------------------------------------------
@@ -140,6 +145,10 @@ class DashboardTab(QWidget):
         for gauge in (self.cpu_gauge, self.ram_gauge, self.gpu_gauge):
             gauge_row.addWidget(gauge, 1)
         body.addLayout(gauge_row)
+
+        # ---- Almacenamiento por unidades -----------------------------
+        self.drives_widget = DrivesWidget()
+        body.addWidget(self.drives_widget)
 
         # ---- Top processes -----------------------------------------
         processes_group = QGroupBox("Top 3 procesos consumidores")
@@ -265,6 +274,10 @@ class DashboardTab(QWidget):
     def _request_update(self) -> None:
         if self._thread is not None:
             self._thread.request_update()
+        try:
+            self.refresh_requested.emit()
+        except Exception:
+            pass
 
     def _on_monitor_error(self, message: str) -> None:
         self.last_update.setText(message)
@@ -292,6 +305,22 @@ class DashboardTab(QWidget):
                     label.setText("No disponible")
                 except Exception:
                     pass
+
+    def refresh_drives(self, drives: list | None) -> None:
+        """Sustituye las filas de unidades. Nunca lanza."""
+        try:
+            if self.drives_widget is not None:
+                self.drives_widget.set_drives(drives or [])
+        except Exception:
+            pass
+
+    def set_drives_error(self, message: str) -> None:
+        """Muestra un estado informativo de unidades. Nunca lanza."""
+        try:
+            if self.drives_widget is not None:
+                self.drives_widget.set_error(message)
+        except Exception:
+            pass
 
     def apply_metrics(self, metrics: dict) -> None:
         if not isinstance(metrics, dict):

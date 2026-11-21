@@ -183,6 +183,53 @@ def launch_detached(argv: list[str], cwd: str | None = None) -> None:
     subprocess.Popen(argv, **kwargs)  # noqa: S603 - argv interno controlado
 
 
+def open_path_in_explorer(path: Path | str) -> bool:
+    """Abre una ruta local en el explorador predeterminado (no bloquea).
+
+    Vía principal ``QDesktopServices.openUrl(QUrl.fromLocalFile(...))``
+    (válida en Linux y Windows); si Qt devuelve ``False``, fallback a
+    ``os.startfile`` (Windows) o ``xdg-open`` detached (Linux).
+
+    No crea directorios ni modifica nada: si la ruta no existe
+    devuelve ``False``. Nunca lanza excepción.
+    """
+    try:
+        raw = str(path or "").strip()
+    except Exception:
+        return False
+    if not raw:
+        return False
+    try:
+        target = str(Path(raw).expanduser())
+    except Exception:
+        return False
+    try:
+        if not Path(target).exists():
+            return False
+    except OSError:
+        return False
+    except Exception:
+        return False
+    try:
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+
+        if bool(QDesktopServices.openUrl(QUrl.fromLocalFile(target))):
+            return True
+    except Exception:
+        pass
+    try:
+        if is_windows():
+            import os as _os
+
+            _os.startfile(target)  # noqa: S606 - ruta local verificada
+            return True
+        launch_detached(["xdg-open", target])
+        return True
+    except Exception:
+        return False
+
+
 def set_windows_app_id(app_id: str = "devhub.devhub") -> None:
     """Fija AppUserModelID en Windows para agrupar la taskbar.
 
