@@ -113,6 +113,27 @@ def format_time_ms(value_ms: int | None) -> str:
     return f"{minutes}:{seconds:02d}"
 
 
+def format_fs_title(item: dict[str, Any] | None) -> str:
+    """Título para la OSD superior de pantalla completa.
+
+    Misma presentación que la vista embebida (``open_item``):
+    película → ``Título``; serie → ``Título · episode_label``
+    (o ``subtitle`` si no hay ``episode_label``). Sin título → 
+    ``Sin título``. Nunca inventa temporadas ni episodios.
+    """
+    if not isinstance(item, dict):
+        return "Sin título"
+    try:
+        title = str(item.get("title") or "").strip() or "Sin título"
+    except Exception:
+        title = "Sin título"
+    try:
+        subtitle = str(item.get("episode_label") or item.get("subtitle") or "").strip()
+    except Exception:
+        subtitle = ""
+    return f"{title} · {subtitle}" if subtitle else title
+
+
 def should_throttled_save(now_ms: float, last_save_ms: float | None) -> bool:
     """Indica si toca un guardado periódico (evita escrituras por frame)."""
     if last_save_ms is None:
@@ -186,6 +207,7 @@ class PlayerWidget(QWidget):
         # sigue siendo único; solo conmuta su VideoOutput.
         self._fs_window = None
         self._fs_overlay = None
+        self._fs_title = None
         self._fs_connected = False
         self._fs_key_value = -1
         self._hide_timer = QTimer(self)
@@ -439,6 +461,7 @@ class PlayerWidget(QWidget):
         title = str(item.get("title") or "Sin título")
         subtitle = str(item.get("episode_label") or item.get("subtitle") or "").strip()
         self.title_label.setText(f"{title} · {subtitle}" if subtitle else title)
+        self._sync_fs_title()
         self.status_label.setText("")
         if not HAS_MULTIMEDIA or self._player is None:
             self.error_message.emit("Reproductor integrado no disponible en este paquete.")
@@ -927,10 +950,15 @@ class PlayerWidget(QWidget):
                     self._player.setVideoOutput(self._video)
                 except Exception:
                     pass
-            # La OSD es top-level: no se oculta con la ventana, hacerlo aquí.
+            # Las OSDs son top-level: no se ocultan con la ventana, hacerlo aquí.
             if self._fs_overlay is not None:
                 try:
                     self._fs_overlay.setVisible(False)
+                except Exception:
+                    pass
+            if self._fs_title is not None:
+                try:
+                    self._fs_title.setVisible(False)
                 except Exception:
                     pass
             if self._fs_window is not None:
@@ -955,21 +983,28 @@ class PlayerWidget(QWidget):
 
     # -- pantalla completa dedicada (opción A) ------------------------
     def _ensure_fs_window(self) -> bool:
-        """Crea (una vez) y conecta la ventana + overlay. False si no hay backend."""
-        if self._fs_window is not None and self._fs_overlay is not None:
+        """Crea (una vez) y conecta la ventana + overlays. False si no hay backend."""
+        if (
+            self._fs_window is not None
+            and self._fs_overlay is not None
+            and self._fs_title is not None
+        ):
             return True
         if not HAS_MULTIMEDIA or self._player is None:
             return False
         try:
-            from ui.player_overlay import ControlOverlay, FullscreenWindow
+            from ui.player_overlay import ControlOverlay, FullscreenWindow, TitleOverlay
         except Exception:
             return False
         try:
             fs_window = FullscreenWindow()
-            # OSD top-level (no hija): la ventana nativa del vídeo tapa
+            # OSDs top-level (no hijas): la ventana nativa del vídeo tapa
             # a cualquier hermana en el servidor X.
             overlay = ControlOverlay(None, top_level=True)
             fs_window.overlay = overlay
+            title = TitleOverlay(None, top_level=True)
+            title.set_title(format_fs_title(self._item))
+            fs_window.title_overlay = title
         except Exception:
             return False
         try:
@@ -995,15 +1030,20 @@ class PlayerWidget(QWidget):
             # (contenedor de QVideoWindow, detalle de implementación de
             # Qt) que recibe el cursor en lugar del propio QVideoWidget.
             # Sin tracking en ESE hijo no se genera ningún MouseMove.
-            # Se rastrea ventana + vídeo (+ sus descendientes) + overlay.
+            # Se rastrea ventana + vídeo (+ sus descendientes) + overlays.
             try:
                 fs_window.destroyed.connect(self._on_fs_window_destroyed)
             except Exception:
                 pass
-            for watched in [fs_window, fs_window.video_widget, overlay]:
+            for watched in [fs_window, fs_window.video_widget, overlay, title]:
                 self._install_fs_tracking(watched)
             try:
                 for child in overlay.findChildren(QWidget):
+                    self._install_fs_tracking(child)
+            except Exception:
+                pass
+            try:
+                for child in title.findChildren(QWidget):
                     self._install_fs_tracking(child)
             except Exception:
                 pass
@@ -1012,6 +1052,7 @@ class PlayerWidget(QWidget):
             pass
         self._fs_window = fs_window
         self._fs_overlay = overlay
+        self._fs_title = title
         self._fs_connected = True
         return True
 
@@ -1055,9 +1096,9 @@ class PlayerWidget(QWidget):
     def _cleanup_fs(self) -> None:
         """Limpieza total del modo fullscreen (sin filtros ni ventanas colgadas).
 
-        - Retira este eventFilter de la ventana, el vídeo, sus hijos y la OSD.
+        - Retira este eventFilter de la ventana, el vídeo, sus hijos y las OSDs.
         - Para los timers de ocultación y sondeo.
-        - Oculta y destruye la ventana fullscreen y la OSD top-level.
+        - Oculta y destruye la ventana fullscreen y las OSDs top-level.
         Se llama desde shutdown(), desde destroyed() y si la ventana muere
         sola: un filtro hacia un PlayerWidget destruido = segfault.
         """
@@ -1090,6 +1131,15 @@ class PlayerWidget(QWidget):
                     pass
         except Exception:
             pass
+        try:
+            if self._fs_title is not None:
+                watched.append(self._fs_title)
+                try:
+                    watched.extend(self._fs_title.findChildren(QWidget))
+                except Exception:
+                    pass
+        except Exception:
+            pass
         for obj in watched:
             try:
                 obj.removeEventFilter(self)
@@ -1113,6 +1163,12 @@ class PlayerWidget(QWidget):
         except Exception:
             pass
         try:
+            if self._fs_title is not None:
+                self._fs_title.hide()
+                self._fs_title.deleteLater()
+        except Exception:
+            pass
+        try:
             if self._fs_window is not None:
                 self._fs_window.hide()
                 self._fs_window.deleteLater()
@@ -1121,6 +1177,7 @@ class PlayerWidget(QWidget):
         self._fs_last_cursor_pos = None
         self._fs_window = None
         self._fs_overlay = None
+        self._fs_title = None
         self._is_fullscreen = False
 
     def _on_fs_window_destroyed(self, _obj=None) -> None:
@@ -1181,6 +1238,16 @@ class PlayerWidget(QWidget):
         except Exception:
             pass
         try:
+            if self._fs_title is not None:
+                self._fs_window.place_title(self._fs_title)
+        except Exception:
+            pass
+        try:
+            if self._fs_title is not None and not self._fs_title.isVisible():
+                self._fs_title.setVisible(True)
+        except Exception:
+            pass
+        try:
             self._fs_window.setCursor(Qt.CursorShape.ArrowCursor)
         except Exception:
             pass
@@ -1191,6 +1258,11 @@ class PlayerWidget(QWidget):
             return
         try:
             self._fs_overlay.setVisible(False)
+        except Exception:
+            pass
+        try:
+            if self._fs_title is not None:
+                self._fs_title.setVisible(False)
         except Exception:
             pass
         try:
@@ -1265,6 +1337,7 @@ class PlayerWidget(QWidget):
                             self._fs_window,
                             self._fs_window.video_widget,
                             self._fs_overlay,
+                            self._fs_title,
                         )
                     ):
                         self._install_fs_tracking(event.child())
@@ -1276,12 +1349,22 @@ class PlayerWidget(QWidget):
                 and watched is self._fs_window
                 and event.type()
                 in (QEvent.Type.Resize, QEvent.Type.Move, QEvent.Type.Show)
-                and self._fs_overlay is not None
-                and self._fs_overlay.isVisible()
             ):
-                # La OSD es top-level: sigue la geometría de la ventana.
+                # Las OSDs son top-level: siguen la geometría de la ventana.
                 try:
-                    self._fs_window.place_overlay(self._fs_overlay)
+                    if (
+                        self._fs_overlay is not None
+                        and self._fs_overlay.isVisible()
+                    ):
+                        self._fs_window.place_overlay(self._fs_overlay)
+                except Exception:
+                    pass
+                try:
+                    if (
+                        self._fs_title is not None
+                        and self._fs_title.isVisible()
+                    ):
+                        self._fs_window.place_title(self._fs_title)
                 except Exception:
                     pass
             if (
@@ -1365,10 +1448,20 @@ class PlayerWidget(QWidget):
         except Exception:
             pass
 
+    def _sync_fs_title(self) -> None:
+        """Actualiza la OSD superior con el item actual (sin tocar timers)."""
+        if self._fs_title is None:
+            return
+        try:
+            self._fs_title.set_title(format_fs_title(self._item))
+        except Exception:
+            pass
+
     def _sync_fs_all(self) -> None:
-        """Copia el estado actual (play, tiempos, volumen) al overlay."""
+        """Copia el estado actual (título, play, tiempos, volumen) al overlay."""
         if self._fs_overlay is None:
             return
+        self._sync_fs_title()
         try:
             from PySide6.QtMultimedia import QMediaPlayer as _P
 

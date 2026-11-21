@@ -292,13 +292,95 @@ class ControlOverlay(QWidget):
         self.set_muted(muted)
 
 
+class TitleOverlay(QWidget):
+    """OSD superior con el título del contenido en pantalla completa.
+
+    Ventana top-level con las mismas flags que ``ControlOverlay``
+    (``OSD_WINDOW_FLAGS``): así queda por encima de la ventana nativa
+    del vídeo en X11. Sin señales ni temporizadores propios: es
+    ``PlayerWidget`` quien la muestra/oculta junto a la barra inferior
+    (mismo ``_hide_timer``) y quien actualiza su texto.
+    """
+
+    def __init__(self, parent: QWidget | None = None, top_level: bool = True):
+        if top_level:
+            super().__init__(None, OSD_WINDOW_FLAGS)
+            self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        else:
+            super().__init__(parent)
+        self._build_ui()
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+
+    def _build_ui(self) -> None:
+        self.setStyleSheet(
+            "TitleOverlay {"
+            " background-color: rgba(8, 17, 28, 180);"
+            " border: 1px solid rgba(255, 255, 255, 28);"
+            " border-radius: 10px;"
+            "}"
+            "QLabel { color: #f3f6fb; font-size: 16px; font-weight: 700;"
+            " background: transparent; border: none; }"
+        )
+        outer = QHBoxLayout(self)
+        outer.setContentsMargins(14, 6, 14, 6)
+        outer.setSpacing(8)
+        self.title_label = QLabel("", self)
+        self.title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.title_label.setWordWrap(False)
+        try:
+            self.title_label.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
+        except Exception:
+            pass
+        outer.addWidget(self.title_label, 1)
+
+    def set_title(self, text: str) -> None:
+        """Actualiza el texto (una línea, con elipsis si es largo)."""
+        try:
+            shown = str(text or "").strip() or "Sin título"
+        except Exception:
+            shown = "Sin título"
+        self.title_label.setText(shown)
+        try:
+            self.title_label.setToolTip(shown)
+        except Exception:
+            pass
+
+    def title_text(self) -> str:
+        """Texto completo (tooltip) para tests sin depender del elidido."""
+        try:
+            return str(self.title_label.toolTip() or self.title_label.text() or "")
+        except Exception:
+            return ""
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 (firma Qt)
+        super().resizeEvent(event)
+        # Elipsis real en una sola línea según el ancho disponible.
+        try:
+            full = str(self.title_label.toolTip() or "")
+            if not full:
+                return
+            avail = max(0, int(self.width()) - 28)
+            if avail <= 0:
+                return
+            elided = self.title_label.fontMetrics().elidedText(
+                full, Qt.TextElideMode.ElideRight, avail
+            )
+            if elided:
+                # Evitar bucles: blockSignals no necesario en QLabel,
+                # setText no emite señales que nos afecten.
+                self.title_label.setText(elided)
+        except Exception:
+            pass
+
+
 class FullscreenWindow(QWidget):
-    """Ventana dedicada de pantalla completa: vídeo + overlay.
+    """Ventana dedicada de pantalla completa: vídeo + overlays.
 
     - Fondo negro, el vídeo ocupa todo el espacio.
-    - ``ControlOverlay`` flota abajo (geometría adaptativa en resize).
+    - ``ControlOverlay`` flota abajo y ``TitleOverlay`` arriba
+      (geometría adaptativa en resize); ambas son OSD top-level.
     - Emite ``mouse_moved`` con cualquier movimiento (la ventana, el
-      vídeo y el overlay tienen mouse tracking) para que PlayerWidget
+      vídeo y los overlays tienen mouse tracking) para que PlayerWidget
       muestre controles y reinicie el temporizador de ocultación.
     - Teclado propio (cuando tiene foco): Esc/F salir, Espacio play/pausa,
       ←/→ ±10s, M mute, ↑/↓ volumen. Emite ``key_action(str, int|None)``.
@@ -311,6 +393,8 @@ class FullscreenWindow(QWidget):
 
     OVERLAY_MARGIN = 16
     OVERLAY_HEIGHT = 64
+    TITLE_MARGIN_TOP = 16
+    TITLE_HEIGHT = 44
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(
@@ -331,10 +415,11 @@ class FullscreenWindow(QWidget):
             placeholder.setStyleSheet("color: #5b6b82; font-size: 18px;")
             self.video_widget = placeholder
 
-        # El overlay es una ventana OSD TOP-LEVEL (la crea PlayerWidget):
-        # como hijo, la ventana nativa del vídeo siempre lo tapa en el
+        # Los overlays son ventanas OSD TOP-LEVEL (las crea PlayerWidget):
+        # como hijos, la ventana nativa del vídeo siempre los tapa en el
         # servidor X por mucho raise_() que se haga (comprobado en real).
         self.overlay: ControlOverlay | None = None
+        self.title_overlay: TitleOverlay | None = None
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -355,11 +440,28 @@ class FullscreenWindow(QWidget):
         except Exception:
             pass
 
+    def place_title(self, title: TitleOverlay) -> None:
+        """Posiciona la OSD del título sobre la zona superior del vídeo."""
+        try:
+            geo = self.geometry()
+            w = max(320, geo.width())
+            bar_w = max(280, w - 2 * self.OVERLAY_MARGIN)
+            x = geo.x() + (w - bar_w) // 2
+            y = geo.y() + self.TITLE_MARGIN_TOP
+            title.setGeometry(x, y, bar_w, self.TITLE_HEIGHT)
+        except Exception:
+            pass
+
     def resizeEvent(self, event) -> None:  # noqa: N802 (firma Qt)
         super().resizeEvent(event)
         try:
             if self.overlay is not None and self.overlay.isVisible():
                 self.place_overlay(self.overlay)
+        except Exception:
+            pass
+        try:
+            if self.title_overlay is not None and self.title_overlay.isVisible():
+                self.place_title(self.title_overlay)
         except Exception:
             pass
 
@@ -370,12 +472,22 @@ class FullscreenWindow(QWidget):
                 self.place_overlay(self.overlay)
         except Exception:
             pass
+        try:
+            if self.title_overlay is not None and self.title_overlay.isVisible():
+                self.place_title(self.title_overlay)
+        except Exception:
+            pass
 
     def moveEvent(self, event) -> None:  # noqa: N802 (firma Qt)
         super().moveEvent(event)
         try:
             if self.overlay is not None and self.overlay.isVisible():
                 self.place_overlay(self.overlay)
+        except Exception:
+            pass
+        try:
+            if self.title_overlay is not None and self.title_overlay.isVisible():
+                self.place_title(self.title_overlay)
         except Exception:
             pass
 
