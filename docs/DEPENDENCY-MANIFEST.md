@@ -20,10 +20,10 @@ hashes oficiales de PyPI (solo metadatos JSON, sin descargar ruedas).
 
 | Paquete | Versión | Licencia (evidencia METADATA) | Origen oficial | Tipo | Python | Rueda x86_64 usada | SHA256 |
 |---|---|---|---|---|---|---|---|
-| PySide6_Essentials | 6.12.0 | `LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only` (METADATA local + PyPI) | https://pypi.org/project/PySide6-Essentials/6.12.0/ | directa | <3.16,>=3.10 | `pyside6_essentials-6.12.0-cp310-abi3-manylinux_2_34_x86_64.whl` | copia local ✓ `16f4b5e41daf49235ae048458243da9efe5f3d8040f9cc5aa454ce69893d3bd9` |
-| PySide6_Addons | 6.12.0 | idem (METADATA local + PyPI) | https://pypi.org/project/PySide6-Addons/6.12.0/ (solo por QtMultimedia/QtMultimediaWidgets; resto podado, ver `docs/BUILDING.md` §1) | directa | <3.16,>=3.10 | `pyside6_addons-6.12.0-cp310-abi3-manylinux_2_34_x86_64.whl` | descarga PyPI ✓ `4ab38c0017f0453671a9313d3a53ca1c0e378924f54b07e596bcea94a9642391` |
-| shiboken6 | 6.12.0 | idem (METADATA local + PyPI) | https://pypi.org/project/shiboken6/6.12.0/ (dependencia de Essentials) | transitiva (pin explícito) | <3.16,>=3.10 | `shiboken6-6.12.0-cp310-abi3-manylinux_2_34_x86_64.whl` | copia local ✓ `3bde565bb0890044b5c7f63808adddede5abc241e9395a2bfed61919884d6240` |
-| Qt | 6.12.0 | idem (elegido LGPL-3.0-only) | dentro del wheel de Essentials; fuentes en `docs/BUILDING.md` §2 | incluida | — | (`QtCore.qVersion()==6.12.0` en bundle) | n/a (parte de Essentials) |
+| PySide6_Essentials | 6.11.3 | `LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only` (METADATA local + PyPI) | https://pypi.org/project/PySide6-Essentials/6.11.3/ | directa | <3.16,>=3.10 | `pyside6_essentials-6.11.3-cp310-abi3-manylinux_2_34_x86_64.whl` | descarga PyPI ✓ `c6a5c3b58bf55aef6e09a7de690ff6133335014ab81a7f22f56363ea08e8f6a3` |
+| PySide6_Addons | 6.11.3 | idem (METADATA local + PyPI) | https://pypi.org/project/PySide6-Addons/6.11.3/ (solo por QtMultimedia/QtMultimediaWidgets; resto podado, ver `docs/BUILDING.md` §1) | directa | <3.16,>=3.10 | `pyside6_addons-6.11.3-cp310-abi3-manylinux_2_34_x86_64.whl` | descarga PyPI ✓ `5cab663fbff1b7a1fa7e641754de3ca1ea410407fc70bd4e240144b42d09a69c` |
+| shiboken6 | 6.11.3 | idem (METADATA local + PyPI) | https://pypi.org/project/shiboken6/6.11.3/ (dependencia de Essentials) | transitiva (pin explícito) | <3.16,>=3.10 | `shiboken6-6.11.3-cp310-abi3-manylinux_2_34_x86_64.whl` | descarga PyPI ✓ `e601c957011345c741b88f661a12486f478db881d6777bdf37e3dc7a8d3387c6` |
+| Qt | 6.11.3 | idem (elegido LGPL-3.0-only) | dentro del wheel de Essentials; fuentes en `docs/BUILDING.md` §2 | incluida | — | (`QtCore.qVersion()==6.11.3` en bundle) | n/a (parte de Essentials) |
 | psutil | 7.2.2 | `BSD-3-Clause` (METADATA local) | https://pypi.org/project/psutil/7.2.2/ | directa | >=3.6 | `psutil-7.2.2-cp36-abi3-manylinux2010_x86_64.manylinux_2_12_x86_64.manylinux_2_28_x86_64.whl` | copia local ✓ `076a2d2f923fd4821644f5ba89f059523da90dc9014e85f8e45a5774ca5bc6f9` |
 | cryptography | 50.0.2 | `Apache-2.0 OR BSD-3-Clause` (License-Expression local) | https://pypi.org/project/cryptography/50.0.2/ | directa | >=3.9 (!=3.9.0/3.9.1) | `cryptography-50.0.2-cp39-abi3-manylinux_2_34_x86_64.whl` (selección según registro de construcción Fase 2) | hash oficial `1981f1db4630889b9ef7803fadef12b056f428cb6b85c27ba57b774793b6093c`; **copia local exacta no disponible** (caché con variantes oficiales distintas: `cp311-abi3-manylinux_2_34` y `cp39-abi3-manylinux_2_28`) |
 | cffi | 2.1.1 | `MIT-0` (License-Expression local) | https://pypi.org/project/cffi/2.1.1/ (transitiva de cryptography) | transitiva | >=3.10 | `cffi-2.1.1-cp310-cp310-manylinux2014_x86_64.manylinux_2_17_x86_64.whl` | copia local ✓ `194cffa889098ced9976c3fc6340305e43f6303657d298da55366907c05c22d6` |
@@ -33,21 +33,26 @@ Notas:
 - La distribución fija `pycparser==3.11` (no 3.12) porque el bundle usa
   Python 3.10 y `pycparser>=3.12` exige Python >=3.11. El venv de
   desarrollo (Python 3.12) lleva 3.12.
-- Las ruedas Qt 6.12 son `manylinux_2_34` (la receta incluye esa
-  plataforma; Jammy = glibc 2.35, compatible).
+- Las ruedas Qt 6.11.3 son `manylinux_2_34` (la receta incluye esa
+  plataforma; Jammy = glibc 2.35, compatible). Hashes SHA256 verificados
+  el 2026-11-21 por descarga directa de PyPI (`pip download
+  --python-version 3.10 --abi cp310 --platform manylinux_2_34_x86_64`).
+- FASE FINAL (2026-11-21): PySide6 fijado en 6.11.3 (la 6.12.0 pierde
+  refcount de `True` por emisión Qt→Python y por `disconnect(callable)`
+  con SIGABRT en CPython 3.10; la 6.11.3 superó 10.000 emisiones).
 
 ## Entorno de desarrollo (NO redistribuido)
 
-Python 3.12, `venv` con PySide6 6.12.0/Qt 6.12.0/psutil 7.2.2/
-cryptography 50.0.2/cffi 2.1.1/**pycparser 3.12**, más el metapaquete
-`PySide6` completo (Essentials+Addons+WebEngine+Pdf, 6.12.0) solo para
-desarrollo. Herramientas: pip, PyInstaller, appimage-builder,
-appimagetool, Inno Setup 6, pytest/unittest. Nada de esto entra en
-los paquetes.
+Python 3.12, tests Qt ejecutados con PySide6 6.11.3/Qt 6.11.3
+(`PYTHONPATH=/tmp/pylibs6113` verificado: los tres paquetes 6.11.3;
+el `venv` aún lleva 6.12.0 y NO se usa para validar Qt) + psutil 7.2.2/
+cryptography 50.0.2/cffi 2.1.1/**pycparser 3.12**. Herramientas: pip,
+PyInstaller, appimage-builder, appimagetool, Inno Setup 6,
+pytest/unittest. Nada de esto entra en los paquetes.
 
 ## Windows previsto (NO validado, sin construir)
 
-Mismo `requirements.txt` (Essentials 6.12.0 + pins idénticos) vía
+Mismo `requirements.txt` (Essentials 6.11.3 + pins idénticos) vía
 `pip install` nativo en Windows + `pyinstaller packaging/windows/devhub.spec`.
 Las ruedas Windows son variantes `win_amd64` de los mismos proyectos
 y versiones; sus hashes deberán registrarse en la primera construcción

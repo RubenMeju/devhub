@@ -38,7 +38,7 @@ No se promete compatibilidad con macOS ni con otras arquitecturas distintas de `
 ## Requisitos
 
 - Python 3.10+ (desarrollo actual con Python 3.12).
-- Dependencias Python fijadas en `requirements.txt` para distribución (`PySide6_Essentials==6.12.0`, `shiboken6==6.12.0`, `psutil==7.2.2`, `cryptography==50.0.2`, `cffi==2.1.1`, `pycparser==3.11`; ver `docs/BUILDING.md` §1 y `docs/DEPENDENCY-MANIFEST.md`). `pyproject.toml` declara solo pisos mínimos.
+- Dependencias Python fijadas en `requirements.txt` para distribución (`PySide6_Essentials==6.11.3`, `PySide6_Addons==6.11.3`, `shiboken6==6.11.3`, `psutil==7.2.2`, `cryptography==50.0.2`, `cffi==2.1.1`, `pycparser==3.11`; ver `docs/BUILDING.md` §1 y `docs/DEPENDENCY-MANIFEST.md`). `pyproject.toml` declara solo pisos mínimos.
 - En Linux, bibliotecas del sistema para Qt6 (habitualmente ya presentes en Mint/Ubuntu: `libgl1`, `libegl1`, `libxkbcommon0`, `libdbus-1-3`, `libfontconfig1`).
 - Opcional: `docker` (pestaña Docker), reproductor de vídeo externo para abrir medios, `notify-send` (notificaciones en Linux).
 

@@ -5,7 +5,7 @@ description = "Developer Hub: monitor del sistema, tareas, bóveda y centro mult
 requires-python = ">=3.10"
 # Pisos mínimos de compatibilidad. La DISTRIBUCIÓN (AppImage/Windows) no
 # usa estos rangos: instala versiones exactas desde requirements.txt
-# (PySide6_Essentials==6.12.0, etc.). Ver docs/BUILDING.md §1.
+# (PySide6_Essentials==6.11.3, etc.). Ver docs/BUILDING.md §1.
 dependencies = [
     "PySide6_Essentials>=6.5",
     "psutil>=5.9",

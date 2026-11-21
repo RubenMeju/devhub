@@ -12,7 +12,7 @@ Arquitectura (opción A del diagnóstico):
 - Importación de Multimedia opcional: sin ella la ventana muestra fondo
   negro + overlay (útil para tests offscreen y paquetes sin Addons).
 
-Sin dependencias externas; compatible PySide6 6.12.0.
+Sin dependencias externas; compatible PySide6 6.11.3.
 """
 
 from __future__ import annotations

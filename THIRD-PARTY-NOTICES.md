@@ -20,18 +20,18 @@ conservan sus propias licencias.
 
 Componentes **redistribuidos** (dentro del AppImage / carpeta onedir):
 
-- PySide6_Essentials 6.12.0 — bindings oficiales de Qt ("Qt for Python",
+- PySide6_Essentials 6.11.3 — bindings oficiales de Qt ("Qt for Python",
   parte Essentials). Origen binario:
-  `pip install PySide6_Essentials==6.12.0` (wheels de PyPI, proyecto Qt).
+  `pip install PySide6_Essentials==6.11.3` (wheels de PyPI, proyecto Qt).
   Documentación: https://doc.qt.io/qtforpython/
   Repositorio: https://code.qt.io/cgit/pyside/pyside-setup.git/
-- Shiboken6 6.12.0 — generador de bindings, parte de Qt for Python.
+- Shiboken6 6.11.3 — generador de bindings, parte de Qt for Python.
   Llega como dependencia de PySide6_Essentials, con la misma licencia.
-- Qt 6.12.0 — framework C++ subyacente incluido en el wheel de Essentials
+- Qt 6.11.3 — framework C++ subyacente incluido en el wheel de Essentials
   (`PySide6/Qt/lib`, plugins en `PySide6/Qt/plugins`).
-  Verificado con `QtCore.qVersion() == "6.12.0"`.
+  Verificado con `QtCore.qVersion() == "6.11.3"`.
 
-Licencia declarada (METADATA de `pyside6_essentials-6.12.0.dist-info`):
+Licencia declarada (METADATA de `pyside6_essentials-6.11.3.dist-info`):
 
 > `License: LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only`
 
@@ -44,8 +44,10 @@ Addons, y este último **solo por QtMultimedia/QtMultimediaWidgets**
 (reproductor integrado, LGPL como el resto de Qt). Los demás módulos
 de Addons (QtCharts, QtGraphs, QtDataVisualization,
 QtVirtualKeyboard, QtHttpServer, QtNetworkAuth, etc.) y los motores
-Chromium/PDF se podan del bundle.
-La receta del AppImage falla si detecta esos bindings en el bundle,
+Chromium/PDF (que en la 6.11.3 llegan dentro del propio wheel de
+Addons) se podan del bundle (incluidos `QtWebEngineProcess`,
+recursos `.pak`, traducciones y qml de WebEngine).
+La receta del AppImage falla si detecta esos ficheros tras la poda,
 y el spec de Windows los lista en `excludes`.
 El wheel de Essentials aún arrastra 4 bibliotecas de módulos
 solo-GPL sin bindings (Lottie, WaylandCompositor, QmlCompiler,
@@ -98,10 +100,10 @@ y `licenses/GPL-3.0-only.txt`):
 
 ### Código fuente correspondiente
 
-- PySide6/Shiboken6 6.12.0: https://code.qt.io/cgit/pyside/pyside-setup.git/
-  (etiqueta correspondiente a 6.12.0) y https://pypi.org/project/PySide6-Essentials/6.12.0/
-- Qt 6.12.0: https://code.qt.io/cgit/qt/qt5.git/ (supermódulo) y
-  https://download.qt.io/official_releases/qt/6.12/
+- PySide6/Shiboken6 6.11.3: https://code.qt.io/cgit/pyside/pyside-setup.git/
+  (etiqueta correspondiente a 6.11.3) y https://pypi.org/project/PySide6-Essentials/6.11.3/
+- Qt 6.11.3: https://code.qt.io/cgit/qt/qt5.git/ (supermódulo) y
+  https://download.qt.io/official_releases/qt/6.11/
 - Instrucciones de reconstrucción y sustitución: `docs/BUILDING.md`
   (**incluido dentro de cada paquete**, ver §7).
 
@@ -185,11 +187,11 @@ en `README.md`.
 
 - https://www.qt.io/development/open-source-lgpl-obligations
 - https://doc.qt.io/qtforpython/ (licencia LGPLv3/GPLv3 + comercial)
-- https://pypi.org/project/PySide6-Essentials/6.12.0/ (licencia declarada)
+- https://pypi.org/project/PySide6-Essentials/6.11.3/ (licencia declarada)
 - https://www.gnu.org/licenses/lgpl-3.0.html / gpl-3.0.html
   (textos en `licenses/`, descargados de https://www.gnu.org/licenses/)
-- METADATA local de `pyside6_essentials-6.12.0`, `psutil-7.2.2`, `cryptography-50.0.2`
-  (venv de desarrollo)
+- METADATA local de `pyside6_essentials-6.11.3`, `psutil-7.2.2`, `cryptography-50.0.2`
+  (entorno de validación 6.11.3)
 
 Nota: este documento es informativo y no constituye asesoramiento
 legal. Ante cualquier duda sobre la idoneidad de LGPL para un uso

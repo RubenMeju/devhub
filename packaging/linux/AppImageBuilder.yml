@@ -55,6 +55,10 @@ AppDir:
       # fallback ALSA. Sin esto el reproductor integrado queda mudo.
       - libpulse0
       - libasound2
+      # El plugin FFmpeg del wheel 6.11.3 enlaza libXrandr.so.2: sin ella
+      # Qt informa "No QtMultimedia backends found" y no hay duración ni
+      # error del backend (verificado con QT_DEBUG_PLUGINS en Jammy).
+      - libxrandr2
     exclude: []
 
   files:
@@ -137,12 +141,23 @@ AppDir:
     - mkdir -p AppDir/usr/lib/qt6
     - ln -sfn ../python3.10/site-packages/PySide6/Qt/plugins AppDir/usr/lib/qt6/plugins
     # Guarda LGPL: requirements.txt fija PySide6_Essentials + PySide6_Addons
-    # (sin metapaquete PySide6, sin WebEngine ni Pdf). WebEngine/Pdf nunca
-    # se instalan: fallar aquí si aparecen. Los bindings de Addons no usados
-    # existen tras el pip y se podan abajo; sus guardas de ausencia están
-    # al final, tras la poda.
-    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtWebEngineCore.abi3.so
-    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtPdf.abi3.so
+    # (sin metapaquete PySide6). A diferencia de la 6.12.0, la 6.11.3 trae
+    # WebEngine (Chromium) y Pdf DENTRO del wheel de Addons: DevHub no los
+    # importa (verificado) y se podan aquí mismo (bindings, libs, libexec,
+    # recursos Chromium, traducciones y qml). Las guardas de ausencia están
+    # al final, tras la poda, junto a las del resto de Addons.
+    # Poda WebEngine (Chromium, innecesario; evita ~100 MB y el proceso
+    # auxiliar QtWebEngineProcess con sandbox).
+    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/QtWebEngineCore.abi3.so AppDir/usr/lib/python3.10/site-packages/PySide6/QtWebEngineCore.pyi AppDir/usr/lib/python3.10/site-packages/PySide6/QtWebEngineQuick.abi3.so AppDir/usr/lib/python3.10/site-packages/PySide6/QtWebEngineQuick.pyi AppDir/usr/lib/python3.10/site-packages/PySide6/QtWebEngineWidgets.abi3.so AppDir/usr/lib/python3.10/site-packages/PySide6/QtWebEngineWidgets.pyi
+    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6WebEngineCore.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6WebEngineQuick.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6WebEngineQuickDelegatesQml.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6WebEngineWidgets.so.6
+    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/libexec/QtWebEngineProcess
+    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/resources/icudtl.dat AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/resources/v8_context_snapshot.bin AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/resources/qtwebengine_devtools_resources.pak AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/resources/qtwebengine_resources.pak AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/resources/qtwebengine_resources_100p.pak AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/resources/qtwebengine_resources_200p.pak
+    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/translations/qtwebengine_*.qm
+    - rm -rf AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/translations/qtwebengine_locales AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtWebEngine
+    # Poda Pdf (DevHub no abre PDF; el plugin imageformats/libqpdf.so se
+    # poda más abajo con los huérfanos; qml/QtQuick/Pdf también).
+    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/QtPdf.abi3.so AppDir/usr/lib/python3.10/site-packages/PySide6/QtPdf.pyi AppDir/usr/lib/python3.10/site-packages/PySide6/QtPdfWidgets.abi3.so AppDir/usr/lib/python3.10/site-packages/PySide6/QtPdfWidgets.pyi
+    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6Pdf.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6PdfQuick.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6PdfWidgets.so.6
     # Reproductor integrado: estos bindings/libs/plugins DEBEN existir.
     # Sin ellos el paquete arranca pero Ocio cae a reproductor externo.
     - test -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtMultimedia.abi3.so
@@ -150,11 +165,14 @@ AppDir:
     - test -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6Multimedia.so.6
     - test -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6MultimediaWidgets.so.6
     - test -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/multimedia/libffmpegmediaplugin.so
-    - test -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libavcodec.so.63
-    - test -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libavformat.so.63
-    - test -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libavutil.so.61
-    - test -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libswresample.so.7
-    - test -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libswscale.so.10
+    # Versiones FFmpeg del wheel 6.11.3 (6.12.0 traía 63/63/61/7/10):
+    # libavcodec.so.61, libavformat.so.61, libavutil.so.59,
+    # libswresample.so.5, libswscale.so.8.
+    - test -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libavcodec.so.61
+    - test -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libavformat.so.61
+    - test -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libavutil.so.59
+    - test -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libswresample.so.5
+    - test -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libswscale.so.8
     # Poda Addons: bindings no usados por DevHub (varios solo-GPL:
     # Charts, Graphs, DataVisualization, HttpServer, NetworkAuth, ...;
     # el resto innecesarios: 3D, Location, NFC, Serial, WebSockets, ...).
@@ -199,8 +217,19 @@ AppDir:
     - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/platforminputcontexts/libqtvirtualkeyboardplugin.so
     - rm -rf AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtQuick/VirtualKeyboard
     # Guardas: fallar si reaparece cualquier fichero podado de Addons.
-    # NOTA: QtVirtualKeyboard no trae binding .abi3.so en el wheel 6.12
+    # NOTA: QtVirtualKeyboard no trae binding .abi3.so en el wheel 6.11.3
     # (solo libs); se poda la lib abajo y se guarda la ausencia del binding.
+    # WebEngine/Pdf llegan con Addons 6.11.3 y se podaron arriba: su
+    # ausencia total (bindings, libs, proceso, recursos y qml) se guarda.
+    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtWebEngineCore.abi3.so
+    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtWebEngineWidgets.abi3.so
+    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtPdf.abi3.so
+    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtPdfWidgets.abi3.so
+    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6WebEngineCore.so.6
+    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6Pdf.so.6
+    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/libexec/QtWebEngineProcess
+    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/resources/qtwebengine_resources.pak
+    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtWebEngine
     - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtCharts.abi3.so
     - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtGraphs.abi3.so
     - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtGraphsWidgets.abi3.so
