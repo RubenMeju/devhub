@@ -15,7 +15,7 @@ from __future__ import annotations
 from typing import Sequence
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
@@ -23,7 +23,6 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
-    QProgressBar,
     QPushButton,
     QSizePolicy,
     QStyledItemDelegate,
@@ -39,9 +38,20 @@ STATUS_ROLE = Qt.ItemDataRole.UserRole + 1
 # Fallback pill when a key has no entry in the meta mapping.
 _FALLBACK = ("—", "#9a9aa4", "#2b2b2e", "#47474f")
 
-#: Thresholds shared by UsageMeter: <70 ok, 70-89 warn, >=90 crit.
+#: Thresholds kept for backward compatibility. The segmented usage
+#: bar no longer encodes them with colour (consumed is always orange,
+#: available always green); only status text may still mention them.
 WARN_AT = 70
 CRIT_AT = 90
+
+#: Fixed segment colours for the subscription meters. They mirror the
+#: ``WARNING`` (orange, consumed) and ``SUCCESS`` (green, available)
+#: tokens in :mod:`ui.theme` so both modules stay in sync without a
+#: runtime import (this module stays dependency-free by contract).
+USAGE_USED_COLOR = "#ffb020"
+USAGE_AVAILABLE_COLOR = "#34c759"
+USAGE_TRACK_COLOR = "#2b2b2e"
+USAGE_TRACK_BORDER = "#3a3a40"
 
 
 class StatusPillDelegate(QStyledItemDelegate):
@@ -228,15 +238,128 @@ class StatStrip(QFrame):
             self._layout.addLayout(cell, 1)
 
 
+class _SegmentedBar(QWidget):
+    """Two-segment horizontal bar: orange consumed + green available.
+
+    Private paint-based widget (no animations). Proportions are exact
+    fractions of the 0-100 total. Outer corners are rounded; the inner
+    joint has no gap. ``remaining=None`` means "unknown": only the
+    consumed segment is drawn over the neutral track, never invented.
+    """
+
+    USED_COLOR = QColor(USAGE_USED_COLOR)
+    AVAILABLE_COLOR = QColor(USAGE_AVAILABLE_COLOR)
+    TRACK_COLOR = QColor(USAGE_TRACK_COLOR)
+    BORDER_COLOR = QColor(USAGE_TRACK_BORDER)
+
+    def __init__(self, hero: bool = False,
+                 parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("usageSegmentBar")
+        self._hero = bool(hero)
+        self._used = 0
+        self._remaining: int | None = 0
+        self._has_data = False
+        self._min = 0
+        self._max = 100
+        self.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setFixedHeight(10 if hero else 6)
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, False)
+
+    # -- QProgressBar-compatible read API (tests rely on it) ---------
+    def setRange(self, minimum: int, maximum: int) -> None:  # noqa: N802
+        self._min = int(minimum)
+        self._max = int(maximum)
+
+    def minimum(self) -> int:
+        return self._min
+
+    def maximum(self) -> int:
+        return self._max
+
+    def setValue(self, value: int) -> None:  # noqa: N802
+        self.set_segments(int(value), self._remaining
+                          if self._has_data else None,
+                          has_data=self._has_data)
+
+    def value(self) -> int:
+        return int(self._used)
+
+    # -- Segment API -------------------------------------------------
+    def set_segments(self, used: int, remaining: int | None,
+                     has_data: bool = True) -> None:
+        self._used = max(0, min(100, int(used)))
+        if remaining is None or isinstance(remaining, bool):
+            self._remaining = None
+        else:
+            try:
+                self._remaining = max(0, min(100, int(remaining)))
+            except (TypeError, ValueError):
+                self._remaining = None
+        self._has_data = bool(has_data)
+        self.update()
+
+    def used_fraction(self) -> float:
+        return self._used / 100.0 if self._has_data else 0.0
+
+    def available_fraction(self) -> float:
+        if not self._has_data or self._remaining is None:
+            return 0.0
+        return self._remaining / 100.0
+
+    def used_color(self) -> QColor:
+        return QColor(self.USED_COLOR)
+
+    def available_color(self) -> QColor:
+        return QColor(self.AVAILABLE_COLOR)
+
+    def paintEvent(self, event) -> None:  # noqa: N802 - Qt API
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = self.rect()
+        if rect.width() <= 0 or rect.height() <= 0:
+            painter.end()
+            return
+        radius = rect.height() / 2.0
+        outer = QPainterPath()
+        outer.addRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5),
+                             radius, radius)
+        # Track (neutral background).
+        painter.fillPath(outer, self.TRACK_COLOR)
+        if self._has_data:
+            painter.save()
+            painter.setClipPath(outer)
+            split = rect.width() * (self._used / 100.0)
+            left = rect.adjusted(0, 0, 0, 0)
+            left.setRight(rect.left() + split)
+            right = rect.adjusted(0, 0, 0, 0)
+            right.setLeft(rect.left() + split)
+            if left.width() > 0:
+                painter.fillRect(left, self.USED_COLOR)
+            if self._remaining is not None and right.width() > 0:
+                painter.fillRect(right, self.AVAILABLE_COLOR)
+            painter.restore()
+        # Border.
+        painter.setPen(QPen(self.BORDER_COLOR, 1))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5),
+                                radius, radius)
+        painter.end()
+
+
 class UsageMeter(QFrame):
-    """One subscription window: name, percentage, bar and reset line.
+    """One subscription window: name, percentages, segmented bar, reset.
 
     ``hero=True`` gives the monthly window more prominence (name and
     value share one row, taller bar, larger value). Secondary meters use
     a compact vertical arrangement (name above value) so they always fit
-    in narrow columns without clipping any text. ``level`` (ok/warn/crit)
-    follows ``WARN_AT``/``CRIT_AT`` and is exposed to QSS as a dynamic
-    property.
+    in narrow columns without clipping any text.
+
+    Colour contract: orange (``WARNING``) is always the consumed share,
+    green (``SUCCESS``) always the available share. Thresholds are no
+    longer encoded with colour; ``level`` is kept only as a harmless
+    dynamic property for backward compatibility.
     """
 
     def __init__(
@@ -273,11 +396,9 @@ class UsageMeter(QFrame):
             layout.addWidget(self.name_label)
             layout.addWidget(self.value_label)
 
-        self.bar = QProgressBar()
-        self.bar.setObjectName("usageMeter")
+        self.bar = _SegmentedBar(hero=hero)
         self.bar.setRange(0, 100)
-        self.bar.setValue(0)
-        self.bar.setTextVisible(False)
+        self.bar.set_segments(0, None, has_data=False)
         self.bar.setProperty("hero", hero)
         self.bar.setProperty("level", "ok")
         layout.addWidget(self.bar)
@@ -293,29 +414,47 @@ class UsageMeter(QFrame):
         reset_text: str = "",
         status: str = "ok",
     ) -> None:
-        if used is None:
-            self.bar.setValue(0)
+        if used is None or isinstance(used, bool):
+            self.bar.set_segments(0, None, has_data=False)
             self.value_label.setText("No disponible")
             self.reset_label.setText(
                 f"Reinicio: {reset_text or 'no disponible'}")
             self._set_level("ok")
+            self.bar.setToolTip("Consumo no disponible")
             return
-        used = max(0, min(100, int(used)))
-        self.bar.setValue(used)
-        if remaining is None:
-            self.value_label.setText(f"{used}% usado")
+        try:
+            used_int = int(used)
+        except (TypeError, ValueError):
+            self.bar.set_segments(0, None, has_data=False)
+            self.value_label.setText("No disponible")
+            self.reset_label.setText(
+                f"Reinicio: {reset_text or 'no disponible'}")
+            self._set_level("ok")
+            self.bar.setToolTip("Consumo no disponible")
+            return
+        used_int = max(0, min(100, used_int))
+        if remaining is None or isinstance(remaining, bool):
+            remaining_int: int | None = None
+        else:
+            try:
+                remaining_int = max(0, min(100, int(remaining)))
+            except (TypeError, ValueError):
+                remaining_int = None
+        self.bar.set_segments(used_int, remaining_int, has_data=True)
+        if remaining_int is None:
+            self.value_label.setText(f"{used_int}% consumido")
+            self.bar.setToolTip(f"{used_int}% consumido")
         else:
             self.value_label.setText(
-                f"{used}% usado · {int(remaining)}% restante")
+                f"{used_int}% consumido · {remaining_int}% disponible")
+            self.bar.setToolTip(
+                f"{used_int}% consumido · {remaining_int}% disponible")
         extra = "" if status in ("ok", "desconocido") else f" ({status})"
         self.reset_label.setText(
             f"Reinicio: {reset_text or '—'}{extra}")
-        if used >= CRIT_AT:
-            self._set_level("crit")
-        elif used >= WARN_AT:
-            self._set_level("warn")
-        else:
-            self._set_level("ok")
+        # Thresholds no longer drive colour; level stays neutral so old
+        # QSS selectors keep matching without visual effect.
+        self._set_level("ok")
 
     def _set_level(self, level: str) -> None:
         self.bar.setProperty("level", level)

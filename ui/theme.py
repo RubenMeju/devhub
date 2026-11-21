@@ -425,17 +425,35 @@ QProgressBar#usageMeter[hero="true"] {{
     max-height: 10px;
     border-radius: 5px;
 }}
-QProgressBar#usageMeter[level="ok"]::chunk {{
-    background-color: {ACCENT};
-    border-radius: 3px;
+/* Segmented usage bar (custom paint): orange consumed + green
+   available. Threshold levels (ok/warn/crit) are intentionally NOT
+   encoded with colour anymore; the widget keeps the ``level`` dynamic
+   property only for backward compatibility. */
+QWidget#usageSegmentBar {{
+    background: transparent;
+    border: none;
 }}
-QProgressBar#usageMeter[level="warn"]::chunk {{
+QLabel#usageLegend {{
+    color: {TEXT_MUTED};
+    font-size: 11px;
+}}
+QFrame#usageSwatchConsumed {{
     background-color: {WARNING};
+    border: 1px solid {WARNING};
     border-radius: 3px;
+    min-width: 12px;
+    max-width: 12px;
+    min-height: 12px;
+    max-height: 12px;
 }}
-QProgressBar#usageMeter[level="crit"]::chunk {{
-    background-color: {DANGER};
+QFrame#usageSwatchAvailable {{
+    background-color: {SUCCESS};
+    border: 1px solid {SUCCESS};
     border-radius: 3px;
+    min-width: 12px;
+    max-width: 12px;
+    min-height: 12px;
+    max-height: 12px;
 }}
 QFrame#filterPanel {{
     background-color: #232327;

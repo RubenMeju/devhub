@@ -159,8 +159,8 @@ class UsagePanelTests(unittest.TestCase):
         self.assertEqual(self.tab._usage_meters["monthly"].bar.value(), 62)
         self.assertEqual(self.tab._usage_meters["rolling"].bar.value(), 12)
         text = self.tab._usage_meters["monthly"].value_label.text()
-        self.assertIn("62% usado", text)
-        self.assertIn("38% restante", text)
+        self.assertIn("62% consumido", text)
+        self.assertIn("38% disponible", text)
         reset = self.tab._usage_meters["monthly"].reset_label.text()
         self.assertIn("19/12/2026", reset)
         self.assertIn("OpenCode Go", self.tab.usage_plan_label.text())
@@ -183,7 +183,7 @@ class UsagePanelTests(unittest.TestCase):
         self._succeed_via_signal(snapshot)
         rolling = self.tab._usage_meters["rolling"]
         self.assertIn("No disponible", rolling.value_label.text())
-        self.assertNotIn("0% usado", rolling.value_label.text())
+        self.assertNotIn("0% consumido", rolling.value_label.text())
 
     def test_rate_limited_status_is_shown(self) -> None:
         snapshot = _snapshot()

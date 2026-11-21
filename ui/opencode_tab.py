@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QComboBox,
+    QFrame,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
@@ -518,8 +519,8 @@ class OpencodeTab(QWidget):
         """Panel de consumo de suscripción (tres ventanas Go).
 
         Reuses :class:`ui.tasks_components.UsageMeter` (monthly as hero,
-        weekly and 5-hour rolling as secondary) so thresholds and QSS
-        stay in a single place. Meters are stacked in a single column
+        weekly and 5-hour rolling as secondary) so the segmented bars and
+        QSS stay in a single place. Meters are stacked in a single column
         (monthly, weekly, 5-hour rolling), each spanning the available
         panel width. The footer shows the plan, the last successful
         update instant and a manual refresh button.
@@ -542,6 +543,27 @@ class OpencodeTab(QWidget):
             meters_column.addWidget(meter)
             self._usage_meters[key] = meter
         layout.addLayout(meters_column)
+
+        legend = QHBoxLayout()
+        legend.setContentsMargins(0, 0, 0, 0)
+        legend.setSpacing(6)
+        consumed_swatch = QFrame()
+        consumed_swatch.setObjectName("usageSwatchConsumed")
+        consumed_swatch.setFixedSize(12, 12)
+        legend.addWidget(consumed_swatch)
+        consumed_label = QLabel("Consumido")
+        consumed_label.setObjectName("usageLegend")
+        legend.addWidget(consumed_label)
+        legend.addSpacing(12)
+        available_swatch = QFrame()
+        available_swatch.setObjectName("usageSwatchAvailable")
+        available_swatch.setFixedSize(12, 12)
+        legend.addWidget(available_swatch)
+        available_label = QLabel("Disponible")
+        available_label.setObjectName("usageLegend")
+        legend.addWidget(available_label)
+        legend.addStretch(1)
+        layout.addLayout(legend)
 
         footer = QHBoxLayout()
         footer.setSpacing(8)
