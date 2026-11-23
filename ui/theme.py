@@ -657,11 +657,11 @@ def apply_theme(
         QColor("#6c6c75" if theme == "dark" else muted),
     )
     app.setPalette(palette)
-    stylesheet = APP_QSS
+    stylesheet = APP_QSS + WEATHER_QSS
     if theme == "dark-high-contrast":
-        stylesheet += HIGH_CONTRAST_QSS
+        stylesheet += HIGH_CONTRAST_QSS + WEATHER_HC_QSS
     if density == "compact":
-        stylesheet += COMPACT_QSS
+        stylesheet += COMPACT_QSS + WEATHER_COMPACT_QSS
     app.setStyleSheet(stylesheet)
 
 
@@ -714,8 +714,9 @@ def placeholder_font(point_size: int, bold: bool = False) -> QFont:
     return font
 
 
-# Tokens del Home cinematográfico (Fase 1). Aditivos: no alteran la base.
-HERO_HEIGHT = 380
+# Tokens del Home de Ocio. Aditivos: no alteran la base.
+OCIO_BG = "#000000"
+HERO_HEIGHT = 260
 HERO_GRADIENT_TOP = "rgba(10, 12, 20, 0)"
 HERO_GRADIENT_BOTTOM = "rgba(10, 12, 20, 235)"
 HERO_TITLE_SIZE = 30
@@ -729,9 +730,15 @@ TOPBAR_HEIGHT = 46
 
 OCIO_HOME_QSS = f"""
 QFrame#ocioTopBar {{
-    background-color: {SURFACE};
+    background-color: {OCIO_BG};
     border: 1px solid {BORDER};
     border-radius: 10px;
+}}
+QWidget#ocioHomeContainer {{
+    background: transparent;
+}}
+QWidget#ocioGridPage {{
+    background-color: {OCIO_BG};
 }}
 QPushButton#topBarButton {{
     background-color: transparent;
@@ -760,10 +767,22 @@ QFrame#railWidget {{
     background-color: transparent;
     border: none;
 }}
+QScrollArea#railScroll {{
+    background: transparent;
+    border: none;
+}}
 QLabel#railTitle {{
     color: {TEXT};
     font-size: {RAIL_TITLE_SIZE}px;
     font-weight: 700;
+}}
+QLabel#railBadge {{
+    color: {ACCENT};
+    font-size: 11px;
+    font-weight: 700;
+    border: 1px solid {ACCENT};
+    border-radius: 8px;
+    padding: 2px 8px;
 }}
 QPushButton#railArrow {{
     background-color: {SURFACE_ALT};
@@ -862,5 +881,236 @@ QTableWidget::item {
 QTableWidget#taskTable::item, QTableWidget#opencodeTable::item,
 QTableWidget#opencodeSessions::item {
     padding: 4px 7px;
+}
+"""
+
+# ---------- Tarjeta meteorológica dinámica (solo Dashboard) ----------
+# Cada selector apunta a objectName usados ÚNICAMENTE por
+# ui/weather_widget.py. La tarjeta fija la propiedad dinámica
+# ``condition`` (sunny/partly/cloudy/fog/drizzle/rain/snow/storm/wind/
+# unknown + neutros disabled/empty/idle) y estos selectores pintan el
+# degradado y los colores de texto correspondientes.
+# Base (tamaños y geometría; sin ``condition`` para que COMPACT_QSS
+# pueda prevalecer por orden con igual especificidad).
+WEATHER_QSS = """
+QGroupBox#weatherCard {
+    border: 1px solid #3a3a40;
+    border-radius: 14px;
+    margin-top: 12px;
+    padding: 10px 12px 12px 12px;
+    font-size: 12px;
+    font-weight: 600;
+}
+QGroupBox#weatherCard::title {
+    subcontrol-origin: margin;
+    left: 12px;
+    padding: 0 5px;
+}
+QLabel#weatherTemp {
+    font-size: 32pt;
+    font-weight: 700;
+}
+QLabel#weatherIcon {
+    font-size: 48pt;
+}
+QLabel#weatherDesc {
+    font-size: 14pt;
+    font-weight: 600;
+}
+QLabel#weatherPlace {
+    font-size: 12px;
+    font-weight: 600;
+}
+QLabel#weatherDetail {
+    font-size: 12px;
+}
+QLabel#weatherStatus {
+    font-size: 12px;
+}
+QFrame#weatherSeparator {
+    border: none;
+    min-height: 1px;
+    max-height: 1px;
+    background-color: rgba(255, 255, 255, 90);
+}
+QGroupBox#weatherCard[condition="sunny"] {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 #f7b733, stop:0.55 #f08a1d, stop:1 #e0530f);
+    border: 1px solid #a34a08;
+}
+QGroupBox#weatherCard[condition="partly"] {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 #6db9f2, stop:0.55 #a8d4f5, stop:1 #ffe3a3);
+    border: 1px solid #4a7ba6;
+}
+QGroupBox#weatherCard[condition="cloudy"] {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 #5b6b82, stop:1 #93a3bb);
+    border: 1px solid #434f63;
+}
+QGroupBox#weatherCard[condition="rain"] {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 #14315e, stop:1 #1f7d99);
+    border: 1px solid #0e2547;
+}
+QGroupBox#weatherCard[condition="drizzle"] {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 #2f6390, stop:1 #4fb3a9);
+    border: 1px solid #234c6e;
+}
+QGroupBox#weatherCard[condition="storm"] {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 #10164a, stop:1 #5b2a86);
+    border: 1px solid #9d7bea;
+}
+QGroupBox#weatherCard[condition="snow"] {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 #9fc3e8, stop:1 #f2f8ff);
+    border: 1px solid #6e93b8;
+}
+QGroupBox#weatherCard[condition="fog"] {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 #8b949d, stop:1 #ccd4dc);
+    border: 1px solid #6b747d;
+}
+QGroupBox#weatherCard[condition="wind"] {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 #2563a8, stop:1 #43c6b8);
+    border: 1px solid #1a4a80;
+}
+QGroupBox#weatherCard[condition="disabled"],
+QGroupBox#weatherCard[condition="empty"],
+QGroupBox#weatherCard[condition="idle"],
+QGroupBox#weatherCard[condition="unknown"] {
+    background-color: #252528;
+    border: 1px solid #3a3a40;
+}
+QLabel#weatherTemp[condition="sunny"],
+QLabel#weatherDesc[condition="sunny"],
+QLabel#weatherIcon[condition="sunny"],
+QLabel#weatherPlace[condition="sunny"],
+QLabel#weatherDetail[condition="sunny"],
+QLabel#weatherStatus[condition="sunny"],
+QLabel#weatherTemp[condition="partly"],
+QLabel#weatherDesc[condition="partly"],
+QLabel#weatherIcon[condition="partly"],
+QLabel#weatherPlace[condition="partly"],
+QLabel#weatherDetail[condition="partly"],
+QLabel#weatherStatus[condition="partly"],
+QLabel#weatherTemp[condition="snow"],
+QLabel#weatherDesc[condition="snow"],
+QLabel#weatherIcon[condition="snow"],
+QLabel#weatherPlace[condition="snow"],
+QLabel#weatherDetail[condition="snow"],
+QLabel#weatherStatus[condition="snow"],
+QLabel#weatherTemp[condition="fog"],
+QLabel#weatherDesc[condition="fog"],
+QLabel#weatherIcon[condition="fog"],
+QLabel#weatherPlace[condition="fog"],
+QLabel#weatherDetail[condition="fog"],
+QLabel#weatherStatus[condition="fog"] {
+    color: #16222e;
+}
+QLabel#weatherTemp[condition="cloudy"],
+QLabel#weatherDesc[condition="cloudy"],
+QLabel#weatherIcon[condition="cloudy"],
+QLabel#weatherPlace[condition="cloudy"],
+QLabel#weatherDetail[condition="cloudy"],
+QLabel#weatherStatus[condition="cloudy"],
+QLabel#weatherTemp[condition="rain"],
+QLabel#weatherDesc[condition="rain"],
+QLabel#weatherIcon[condition="rain"],
+QLabel#weatherPlace[condition="rain"],
+QLabel#weatherDetail[condition="rain"],
+QLabel#weatherStatus[condition="rain"],
+QLabel#weatherTemp[condition="drizzle"],
+QLabel#weatherDesc[condition="drizzle"],
+QLabel#weatherIcon[condition="drizzle"],
+QLabel#weatherPlace[condition="drizzle"],
+QLabel#weatherDetail[condition="drizzle"],
+QLabel#weatherStatus[condition="drizzle"],
+QLabel#weatherTemp[condition="storm"],
+QLabel#weatherDesc[condition="storm"],
+QLabel#weatherIcon[condition="storm"],
+QLabel#weatherPlace[condition="storm"],
+QLabel#weatherDetail[condition="storm"],
+QLabel#weatherStatus[condition="storm"],
+QLabel#weatherTemp[condition="wind"],
+QLabel#weatherDesc[condition="wind"],
+QLabel#weatherIcon[condition="wind"],
+QLabel#weatherPlace[condition="wind"],
+QLabel#weatherDetail[condition="wind"],
+QLabel#weatherStatus[condition="wind"] {
+    color: #ffffff;
+}
+QLabel#weatherTemp[condition="disabled"],
+QLabel#weatherDesc[condition="disabled"],
+QLabel#weatherIcon[condition="disabled"],
+QLabel#weatherPlace[condition="disabled"],
+QLabel#weatherDetail[condition="disabled"],
+QLabel#weatherStatus[condition="disabled"],
+QLabel#weatherTemp[condition="empty"],
+QLabel#weatherDesc[condition="empty"],
+QLabel#weatherIcon[condition="empty"],
+QLabel#weatherPlace[condition="empty"],
+QLabel#weatherDetail[condition="empty"],
+QLabel#weatherStatus[condition="empty"],
+QLabel#weatherTemp[condition="idle"],
+QLabel#weatherDesc[condition="idle"],
+QLabel#weatherIcon[condition="idle"],
+QLabel#weatherPlace[condition="idle"],
+QLabel#weatherDetail[condition="idle"],
+QLabel#weatherStatus[condition="idle"],
+QLabel#weatherTemp[condition="unknown"],
+QLabel#weatherDesc[condition="unknown"],
+QLabel#weatherIcon[condition="unknown"],
+QLabel#weatherPlace[condition="unknown"],
+QLabel#weatherDetail[condition="unknown"],
+QLabel#weatherStatus[condition="unknown"] {
+    color: #e6e6ea;
+}
+QFrame#weatherSeparator[condition="sunny"],
+QFrame#weatherSeparator[condition="partly"],
+QFrame#weatherSeparator[condition="snow"],
+QFrame#weatherSeparator[condition="fog"] {
+    background-color: rgba(0, 0, 0, 70);
+}
+"""
+
+# Alto contraste: prevalece sobre los degradados meteorológicos.
+# Fondos oscuros planos + texto blanco + bordes visibles garantizan
+# lectura en todas las condiciones.
+WEATHER_HC_QSS = """
+QGroupBox#weatherCard {
+    background: #101014;
+    border: 1px solid #8e8e99;
+}
+QGroupBox#weatherCard QLabel#weatherTemp,
+QGroupBox#weatherCard QLabel#weatherDesc,
+QGroupBox#weatherCard QLabel#weatherIcon,
+QGroupBox#weatherCard QLabel#weatherPlace,
+QGroupBox#weatherCard QLabel#weatherDetail,
+QGroupBox#weatherCard QLabel#weatherStatus {
+    color: #ffffff;
+}
+QGroupBox#weatherCard QFrame#weatherSeparator {
+    background-color: #8e8e99;
+}
+"""
+
+# Densidad compacta: reduce tamaños y relleno sin perder jerarquía.
+WEATHER_COMPACT_QSS = """
+QGroupBox#weatherCard {
+    padding: 6px 8px 8px 8px;
+    border-radius: 12px;
+}
+QLabel#weatherTemp {
+    font-size: 26pt;
+}
+QLabel#weatherIcon {
+    font-size: 40pt;
+}
+QLabel#weatherDesc {
+    font-size: 12pt;
 }
 """

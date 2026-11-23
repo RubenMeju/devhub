@@ -138,6 +138,11 @@ class HeroBanner(QFrame):
         if len(overview) > 220:
             overview = overview[:217].rstrip() + "…"
         self.overview_label.setText(overview)
+        # Estreno TMDB externo: no hay reproducción local; solo ficha.
+        if self._item.get("external"):
+            self.btn_play.setVisible(False)
+            self.kicker_label.setText("ESTRENO DE CINE · TMDB")
+            return
         is_series = "seasons" in self._item
         self.btn_play.setText("▶ Reanudar" if self._resume_available() else "▶ Reproducir")
         self.kicker_label.setText("SERIE DESTACADA" if is_series else "PELÍCULA DESTACADA")

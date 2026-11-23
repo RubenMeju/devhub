@@ -13,12 +13,13 @@ Features:
 from __future__ import annotations
 
 import os
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
-from PySide6.QtCore import Qt, QTimer, Signal, QUrl
+from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -69,6 +70,7 @@ from ui.theme import (
     BG,
     BORDER,
     DANGER,
+    OCIO_BG,
     SURFACE,
     SURFACE_ALT,
     SURFACE_HOVER,
@@ -386,6 +388,60 @@ class HistoryTableWidget(QTableWidget):
         return f"{int(p * 100)}%"
 
 
+class _NovedadesFetchThread(QThread):
+    """Worker de estrenos TMDB en fondo (Inicio de Ocio, Novedades).
+
+    Resuelve el contexto desde el store compartido (guarda cooperativa:
+    aborta si la bóveda se bloquea a mitad) y refresca la caché de
+    ``core/tmdb_novedades.py``. Emite la lista final en el hilo GUI.
+    Nunca expone la clave; ante cualquier fallo emite la caché previa
+    (o lista vacía). Soporta ``cancel()`` cooperativa.
+    """
+
+    ready = Signal(list)
+
+    def __init__(self, tmdb_store: Any | None, parent: QObject | None = None):
+        super().__init__(parent)
+        self._tmdb_store = tmdb_store
+        self._stop_event = threading.Event()
+
+    def cancel(self) -> None:
+        self._stop_event.set()
+        try:
+            self.requestInterruption()
+        except RuntimeError:
+            pass
+
+    def run(self) -> None:  # noqa: D401 - Qt API (hilo worker)
+        from core.tmdb_novedades import load_cached_novedades, refresh_novedades
+        from core.tmdb_provider import resolve_tmdb_context
+
+        if self._stop_event.is_set():
+            return
+        try:
+            ctx = resolve_tmdb_context(
+                self._tmdb_store, self._stop_event.is_set
+            )
+        except Exception:
+            ctx = None
+        if self._stop_event.is_set():
+            return
+        try:
+            client = ctx.client if ctx is not None else None
+            items, _state = refresh_novedades(client)
+        except Exception:
+            try:
+                items = load_cached_novedades()
+            except Exception:
+                items = []
+        if self._stop_event.is_set():
+            return
+        try:
+            self.ready.emit([dict(it) for it in items if isinstance(it, dict)])
+        except RuntimeError:
+            pass
+
+
 class OcioTab(QWidget):
     """Main Ocio tab with Library and History sections.
 
@@ -468,10 +524,13 @@ class OcioTab(QWidget):
         except Exception:
             self._image_service = None
         self._player_item: dict[str, Any] | None = None
-        # Fase 2A: store de Mi lista perezoso (los tests pueden inyectar
-        # uno temporal en ``_mylist_store_inst``) y caché del modelo.
-        self._mylist_store_inst = None
-        self._home_mylist: list[dict[str, Any]] = []
+        # Inicio sencillo: modelos del Home + estrenos TMDB (Novedades).
+        # La lista local pinta al instante; los estrenos llegan en fondo
+        # y re-renderizan al recibirse (caché 12 h en disco).
+        self._home_movies: list[dict[str, Any]] = []
+        self._home_shows: list[dict[str, Any]] = []
+        self._home_novedades: list[dict[str, Any]] = []
+        self._novedades_thread: _NovedadesFetchThread | None = None
         # H6: rutas detenidas expresamente (Detener = reiniciar): la
         # siguiente reproducción empieza desde cero (solo en memoria).
         self._restart_paths: set[str] = set()
@@ -532,7 +591,19 @@ class OcioTab(QWidget):
                     thread.cancel()
                 except RuntimeError:
                     pass
+            worker = getattr(self, "_novedades_thread", None)
+            if worker is not None:
+                try:
+                    worker.cancel()
+                except RuntimeError:
+                    pass
         self.refresh_tmdb_state()
+        # Al desbloquear, los estrenos pueden cargarse: reprogramar.
+        if unlocked:
+            try:
+                self._schedule_novedades_refresh()
+            except Exception:
+                pass
 
     def on_tmdb_key_state_changed(self, has_key: bool) -> None:
         """Slot ante guardar/sustituir/eliminar clave (Fase 2D.2-c).
@@ -542,8 +613,13 @@ class OcioTab(QWidget):
         y sin crear clientes. Idempotente: repetir el mismo estado no
         crea conexiones, diálogos ni operaciones. Nunca invalida el
         store compartido (nada de clear_memory(), lock() ni unlock()).
+        Además reprograma los estrenos TMDB (la clave puede ser nueva).
         """
         self.refresh_tmdb_state()
+        try:
+            self._schedule_novedades_refresh()
+        except Exception:
+            pass
 
     def refresh_tmdb_state(self) -> None:
         """Actualiza indicadores online solo con ``has_key()`` (sin red).
@@ -596,42 +672,54 @@ class OcioTab(QWidget):
     # UI construction
     # ------------------------------------------------------------------
     def _build_ui(self) -> None:
+        self.setObjectName("ocioTab")
+        self.setStyleSheet(f"QWidget#ocioTab {{ background-color: {OCIO_BG}; }}")
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(16, 16, 16, 16)
-        outer.setSpacing(12)
+        outer.setContentsMargins(10, 4, 10, 10)
+        outer.setSpacing(8)
 
-        # Cabecera simplificada: título + estado TMDB + acceso a Ajustes.
-        # La configuración (carpetas, escanear, portadas) vive en el diálogo
-        # global de Ajustes (ui/settings_dialog.py). Aquí solo queda lo de
-        # uso diario: título, buscador (dentro de Biblioteca) y reproductor.
-        header = QHBoxLayout()
-        header.setSpacing(12)
-
-        titles = QVBoxLayout()
-        titles.setSpacing(2)
-        heading = QLabel("Centro multimedia")
-        heading.setObjectName("heading")
-        subtitle = QLabel("Películas, series e historial de reproducción")
-        subtitle.setObjectName("subheading")
-        titles.addWidget(heading)
-        titles.addWidget(subtitle)
-
-        header.addLayout(titles)
-        header.addStretch(1)
-
+        # Sin cabecera de títulos: se gana espacio vertical. El estado TMDB
+        # y el acceso a Ajustes viven en la barra de navegación (TopBar).
+        # La configuración (carpetas, escaneo, portadas) vive en el diálogo
+        # global de Ajustes (ui/settings_dialog.py).
         # Fase 2D.2-c: indicador online/local (solo lectura local).
         self.tmdb_status_label = QLabel("")
         self.tmdb_status_label.setObjectName("muted")
         self.tmdb_status_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
-        header.addWidget(self.tmdb_status_label)
+        self.tmdb_status_label.setWordWrap(False)
+        self.tmdb_status_label.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
+
+        # Conteo de biblioteca: vive en la TopBar, justo debajo del estado TMDB.
+        # Solo números de películas y series, sin "actualizado".
+        # Pequeño spinner de actividad: solo visible durante escaneo o
+        # descarga de portadas (sustituye a la antigua barra azul).
+        self._scan_spinner = QLabel("")
+        self._scan_spinner.setObjectName("scanSpinner")
+        self._scan_spinner.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
+        self._scan_spinner.setFixedWidth(18)
+        self._scan_spinner.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
+        self._scan_spinner.setVisible(False)
+        self._spinner_frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+        self._spinner_frame = 0
+        self._spinner_timer = QTimer(self)
+        self._spinner_timer.setInterval(100)
+        self._spinner_timer.timeout.connect(self._tick_spinner)
+        self.scan_label = QLabel("")
+        self.scan_label.setObjectName("muted")
+        self.scan_label.setWordWrap(False)
+        self.scan_label.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
+        self.scan_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11px;")
 
         self.btn_settings = QPushButton("⚙")
         self.btn_settings.setToolTip("Abrir Ajustes (carpetas, escaneo, portadas, general)")
         self.btn_settings.setFixedWidth(36)
         self.btn_settings.clicked.connect(self._open_settings)
-        header.addWidget(self.btn_settings)
-
-        outer.addLayout(header)
 
         # Compatibilidad: los controles de configuración siguen existiendo
         # como objetos (tests + lógica delegada desde Ajustes) pero ya no
@@ -703,14 +791,9 @@ class OcioTab(QWidget):
         self.progress_label.setAlignment(Qt.AlignmentFlag.AlignCenter | Qt.AlignmentFlag.AlignVCenter)
         self.progress_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
 
-        self.scan_label = QLabel("")
-        self.scan_label.setWordWrap(True)
-        self.scan_label.setAlignment(Qt.AlignmentFlag.AlignCenter | Qt.AlignmentFlag.AlignVCenter)
-        self.scan_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
         status_row.addStretch(1)
         status_row.addWidget(self.progress_bar)
         status_row.addWidget(self.progress_label)
-        status_row.addWidget(self.scan_label)
         # Fase 1 (F2): reintento visible solo tras fallo o aviso parcial.
         # No inicia un segundo worker: _retry_scan respeta _is_scanning.
         self._btn_scan_retry = QPushButton("Reintentar")
@@ -725,9 +808,17 @@ class OcioTab(QWidget):
         # El reproductor vive dentro de Ocio: no hay ventana externa ni
         # selector de aplicaciones del sistema en la ruta integrada.
         self.view_stack = QStackedWidget()
+        self.view_stack.setObjectName("ocioViewStack")
+        self.view_stack.setStyleSheet(
+            f"QStackedWidget#ocioViewStack {{ background-color: {OCIO_BG}; }}"
+        )
         outer.addWidget(self.view_stack, 1)
 
         self.library_page = QWidget()
+        self.library_page.setObjectName("ocioLibraryPage")
+        self.library_page.setStyleSheet(
+            f"QWidget#ocioLibraryPage {{ background-color: {OCIO_BG}; }}"
+        )
         library_page_layout = QVBoxLayout(self.library_page)
         library_page_layout.setContentsMargins(0, 0, 0, 0)
         library_page_layout.setSpacing(0)
@@ -810,8 +901,27 @@ class OcioTab(QWidget):
             self._home_topbar.home_requested.connect(self._show_home_view)
             self._home_topbar.movies_requested.connect(self._show_movies_view)
             self._home_topbar.series_requested.connect(self._show_series_view)
-            self._home_topbar.mylist_requested.connect(self._show_mylist_view)
             self._home_topbar.search_changed.connect(self._on_home_search)
+            # Estado TMDB + conteo debajo + Ajustes a la derecha de la TopBar.
+            # El spinner de escaneo va junto al conteo (fila horizontal).
+            try:
+                from PySide6.QtWidgets import QHBoxLayout as _HB
+
+                _tb_layout = self._home_topbar.layout()
+                _right_texts = QVBoxLayout()
+                _right_texts.setContentsMargins(0, 0, 0, 0)
+                _right_texts.setSpacing(0)
+                _right_texts.addWidget(self.tmdb_status_label)
+                _scan_row = _HB()
+                _scan_row.setContentsMargins(0, 0, 0, 0)
+                _scan_row.setSpacing(4)
+                _scan_row.addWidget(self._scan_spinner)
+                _scan_row.addWidget(self.scan_label)
+                _right_texts.addLayout(_scan_row)
+                _tb_layout.addLayout(_right_texts)
+                _tb_layout.addWidget(self.btn_settings)
+            except (RuntimeError, TypeError, AttributeError):
+                pass
             library_page_layout.addWidget(self._home_topbar)
             self._home_stack = OcioStack(image_service=self._image_service)
             self._home_stack.card_clicked.connect(self._on_card_clicked)
@@ -831,6 +941,10 @@ class OcioTab(QWidget):
 
         # ---- Vista 2: Reproductor integrado ----
         self.player_page = QWidget()
+        self.player_page.setObjectName("ocioPlayerPage")
+        self.player_page.setStyleSheet(
+            f"QWidget#ocioPlayerPage {{ background-color: {OCIO_BG}; }}"
+        )
         player_page_layout = QVBoxLayout(self.player_page)
         player_page_layout.setContentsMargins(0, 0, 0, 0)
         player_page_layout.setSpacing(0)
@@ -853,6 +967,12 @@ class OcioTab(QWidget):
     def showEvent(self, event) -> None:  # noqa: N802 - Qt API
         super().showEvent(event)
         self._try_attach_service()
+        # Carga perezosa de estrenos al mostrar Ocio (también cubre la
+        # clave guardada mientras la pestaña estaba oculta).
+        try:
+            self._schedule_novedades_refresh()
+        except Exception:
+            pass
 
     def _try_attach_service(self) -> None:
         """Conecta el servicio una sola vez al coordinador de cierre."""
@@ -903,191 +1023,6 @@ class OcioTab(QWidget):
             except RuntimeError:
                 pass
 
-    def _show_mylist_view(self) -> None:
-        stack = getattr(self, "_home_stack", None)
-        bar = getattr(self, "_home_topbar", None)
-        if bar is not None:
-            bar.set_section("mylist")
-        if stack is not None:
-            try:
-                stack.show_mylist()
-            except RuntimeError:
-                pass
-
-    # ------------------------------------------------------------------
-    # Mi lista (Fase 2A). Independiente del historial: ver nunca añade.
-    # ------------------------------------------------------------------
-    def _mylist_store(self):  # type: ignore[no-untyped-def]
-        """Store perezoso; los tests pueden inyectar uno temporal."""
-        store = getattr(self, "_mylist_store_inst", None)
-        if store is None:
-            try:
-                from core.mylist_store import MyListStore
-
-                store = MyListStore()
-            except Exception:
-                return None
-            self._mylist_store_inst = store
-        return store
-
-    def _is_mylist_member(self, item: dict[str, Any]) -> bool:
-        try:
-            store = self._mylist_store()
-            if store is None or not isinstance(item, dict):
-                return False
-            entry_id = item.get("mylist_entry_id")
-            if entry_id and store.get(str(entry_id)) is not None:
-                return True
-            kind = "series" if ("seasons" in item or item.get("kind") == "series") else "movie"
-            tmdb_id = item.get("tmdb_id")
-            if tmdb_id is not None and store.find_by_tmdb(kind, tmdb_id) is not None:
-                return True
-            path = item.get("path")
-            if path and store.find_by_path(str(path)) is not None:
-                return True
-            return False
-        except Exception:
-            return False
-
-    def add_to_mylist(self, item: dict[str, Any]) -> dict[str, Any] | None:
-        """Añade una película o serie. Idempotente. Nunca desde ver."""
-        try:
-            store = self._mylist_store()
-            if store is None or not isinstance(item, dict):
-                return None
-            if item.get("mylist_entry_id"):
-                return None  # ya es una entrada
-            kind = "series" if ("seasons" in item or item.get("kind") == "series") else "movie"
-            paths: list[str] = []
-            series_key = None
-            if kind == "series":
-                try:
-                    seasons = item.get("seasons") or {}
-                    if isinstance(seasons, dict):
-                        for episodes in seasons.values():
-                            if isinstance(episodes, list):
-                                for ep in episodes:
-                                    if isinstance(ep, dict) and ep.get("path"):
-                                        paths.append(str(ep["path"]))
-                    series_key = item.get("show_key")
-                except (AttributeError, TypeError):
-                    pass
-            elif item.get("path"):
-                paths = [str(item["path"])]
-            entry = store.add(
-                kind,
-                title=item.get("title"),
-                year=item.get("year"),
-                poster=item.get("poster"),
-                paths=paths,
-                tmdb_id=item.get("tmdb_id"),
-                tmdb_kind="tv" if kind == "series" else "movie",
-                series_key=series_key,
-            )
-            self._refresh_home()
-            return entry
-        except Exception:
-            return None
-
-    def remove_from_mylist(self, item: Any) -> bool:
-        """Quita por acción explícita. Acepta item o entry_id."""
-        try:
-            store = self._mylist_store()
-            if store is None:
-                return False
-            entry_id = item.get("mylist_entry_id") if isinstance(item, dict) else None
-            if not entry_id and isinstance(item, str):
-                entry_id = item
-            if not entry_id:
-                # Resolver por identidad canónica antes de rendirse.
-                if isinstance(item, dict):
-                    kind = "series" if ("seasons" in item or item.get("kind") == "series") else "movie"
-                    found = None
-                    if item.get("tmdb_id") is not None:
-                        found = store.find_by_tmdb(kind, item.get("tmdb_id"))
-                    if found is None and item.get("path"):
-                        found = store.find_by_path(str(item["path"]))
-                    if found is not None:
-                        entry_id = found.get("entry_id")
-            if not entry_id:
-                return False
-            removed = store.remove(str(entry_id))
-            if removed:
-                self._refresh_home()
-            return removed
-        except Exception:
-            return False
-
-    def toggle_mylist(self, item: dict[str, Any]) -> bool:
-        """True si tras la operación el elemento está en Mi lista."""
-        if self._is_mylist_member(item):
-            self.remove_from_mylist(item)
-            return False
-        return self.add_to_mylist(item) is not None
-
-    def _mylist_items(self) -> list[dict[str, Any]]:
-        try:
-            store = self._mylist_store()
-            if store is None:
-                return []
-            try:
-                from core.mylist_store import entry_to_item
-
-                store.refresh_availability()
-                return [entry_to_item(e) for e in store.list_entries()]
-            except Exception:
-                return []
-        except Exception:
-            return []
-
-    def _resolve_mylist_item(self, item: dict[str, Any]) -> dict[str, Any]:
-        """Resuelve una tarjeta de Mi lista a su dict de biblioteca.
-
-        Permite reutilizar los manejadores existentes (clic/doble clic).
-        Si la entrada desapareció del store o no hay equivalente local,
-        devuelve el propio item para un manejo degradado.
-        """
-        try:
-            if not isinstance(item, dict) or not item.get("mylist_entry_id"):
-                return item
-            store = self._mylist_store()
-            entry = store.get(str(item["mylist_entry_id"])) if store else None
-            if entry is None:
-                return item
-            paths = entry.get("paths") or []
-            if entry.get("kind") == "series":
-                skey = entry.get("series_key")
-                for group in (getattr(self, "_home_shows", None) or []):
-                    try:
-                        if isinstance(group, dict) and skey and group.get("show_key") == skey:
-                            return group
-                    except (AttributeError, TypeError):
-                        continue
-                for path in paths:
-                    for group in (getattr(self, "_home_shows", None) or []):
-                        try:
-                            seasons = group.get("seasons") or {}
-                            if any(
-                                isinstance(ep, dict) and ep.get("path") == path
-                                for eps in seasons.values()
-                                if isinstance(eps, list)
-                                for ep in eps
-                            ):
-                                return group
-                        except (AttributeError, TypeError):
-                            continue
-            else:
-                for path in paths:
-                    for movie in (getattr(self, "_home_movies", None) or []):
-                        try:
-                            if isinstance(movie, dict) and movie.get("path") == path:
-                                return movie
-                        except (AttributeError, TypeError):
-                            continue
-            return item
-        except Exception:
-            return item
-
     def _on_home_search(self, _text: str) -> None:
         bar = getattr(self, "_home_topbar", None)
         if bar is not None:
@@ -1121,8 +1056,9 @@ class OcioTab(QWidget):
             return
         movies = getattr(self, "_home_movies", None) or []
         shows = getattr(self, "_home_shows", None) or []
+        novedades = getattr(self, "_home_novedades", None) or []
         matches: list[dict[str, Any]] = []
-        for item in list(movies) + list(shows):
+        for item in list(movies) + list(shows) + list(novedades):
             try:
                 if term in str(item.get("title", "")).lower():
                     matches.append(item)
@@ -1137,6 +1073,15 @@ class OcioTab(QWidget):
     def _hero_meta_line(self, item: dict[str, Any]) -> str:
         parts: list[str] = []
         try:
+            # Estreno TMDB: fecha de estreno primero (formato local).
+            if isinstance(item, dict) and item.get("external"):
+                release = str(item.get("release_date") or "")
+                if len(release) >= 10 and release[4] == "-" and release[7] == "-":
+                    parts.append(
+                        f"Estreno {release[8:10]}/{release[5:7]}/{release[0:4]}"
+                    )
+                elif item.get("year"):
+                    parts.append(f"Estreno {item.get('year')}")
             year = item.get("year")
             if isinstance(year, int) and not isinstance(year, bool):
                 parts.append(str(year))
@@ -1160,6 +1105,17 @@ class OcioTab(QWidget):
         return "  ·  ".join(parts)
 
     def _refresh_home(self, history: list[dict[str, Any]] | None = None) -> None:
+        """Reconstruye el Home y programa los estrenos TMDB en fondo.
+
+        El parámetro ``history`` se conserva por compatibilidad pero se
+        ignora: "Vistos recientemente" ya no existe en el Inicio.
+        Pinta al instante con la biblioteca local + la caché de
+        Novedades y lanza el refresco de estrenos en un worker.
+        """
+        self._rebuild_home_rows()
+        self._schedule_novedades_refresh()
+
+    def _rebuild_home_rows(self) -> None:
         """Reconstruye el Home desde los modelos canónicos (sin rebuilds)."""
         try:
             self._try_attach_service()
@@ -1171,7 +1127,7 @@ class OcioTab(QWidget):
         if stack is None:
             return
         try:
-            from core.row_model import Row, build_rows, select_hero
+            from core.row_model import build_rows, select_hero
 
             movies = [
                 m for m in (getattr(self.movies_grid, "_all_items", None) or [])
@@ -1185,35 +1141,32 @@ class OcioTab(QWidget):
                     group["subtitle"] = f"📺 {count} episodios · {seasons} temp."
                 except (AttributeError, TypeError):
                     pass
-            if history is None:
-                try:
-                    media_config = self.config.get("media", {})
-                    limit = int(media_config.get("history_limit", 200))
-                except (AttributeError, TypeError, ValueError):
-                    limit = 200
-                history = self._media_manager.get_history(limit=limit)
-            recent: list[dict[str, Any]] = []
-            for record in (history or [])[:20]:
-                if not isinstance(record, dict):
-                    continue
-                enriched = dict(record)
-                try:
-                    if not enriched.get("poster"):
-                        poster = self._resolve_history_poster(record)
-                        if poster:
-                            enriched["poster"] = poster
-                except Exception:
-                    pass
-                recent.append(enriched)
+            try:
+                from core.tmdb_novedades import load_cached_novedades
+
+                cached = load_cached_novedades()
+            except Exception:
+                cached = []
+            if cached:
+                self._home_novedades = cached
             self._home_movies = movies
             self._home_shows = shows
-            # Fase 2A: fila Mi lista en cabeza cuando tiene contenido.
-            mylist_items = self._mylist_items()
-            self._home_mylist = mylist_items
-            rows = build_rows(movies, shows, recent)
-            if mylist_items:
-                rows.insert(0, Row("mylist", "Mi lista", list(mylist_items)))
-            hero = select_hero(movies, shows)
+            rows = build_rows(movies, shows, list(self._home_novedades))
+            # Hero = último estreno de cine TMDB; sin estrenos (offline
+            # y sin caché) se recurre al destacado de la biblioteca.
+            hero = None
+            try:
+                fresh = [n for n in self._home_novedades if isinstance(n, dict)]
+                fresh.sort(
+                    key=lambda n: (str(n.get("release_date") or ""),
+                                   str(n.get("id") or "")),
+                    reverse=True,
+                )
+                hero = fresh[0] if fresh else None
+            except (AttributeError, TypeError, IndexError):
+                hero = None
+            if hero is None:
+                hero = select_hero(movies, shows)
             stack.home.set_hero(hero, self._hero_meta_line(hero) if hero else "")
             stack.home.set_rows(rows)
             try:
@@ -1225,21 +1178,7 @@ class OcioTab(QWidget):
                 stack.series_page.set_model(
                     sorted(shows, key=lambda s: (norm_title(s.get("title")), str(s.get("id"))))
                 )
-                stack.mylist_page.set_model(
-                    sorted(mylist_items, key=lambda m: (norm_title(m.get("title")), str(m.get("id"))))
-                )
             except RuntimeError:
-                pass
-            try:
-                from ui.ocio_home import refresh_mylist_context
-
-                refresh_mylist_context(
-                    stack,
-                    is_member=self._is_mylist_member,
-                    on_add=self.add_to_mylist,
-                    on_remove=self.remove_from_mylist,
-                )
-            except (RuntimeError, AttributeError, TypeError):
                 pass
             # Reaplicar la búsqueda activa sobre el modelo nuevo.
             try:
@@ -1252,6 +1191,81 @@ class OcioTab(QWidget):
             pass
         except Exception:
             pass
+
+    def _schedule_novedades_refresh(self, force: bool = False) -> None:
+        """Lanza el worker de estrenos TMDB (uno solo; sin drenaje).
+
+        Carga perezosa: solo con Ocio visible (no hay red en
+        construcciones ocultas ni en tests offscreen). Si ya hay
+        estrenos con caché vigente no se relanza salvo ``force``.
+        """
+        if not getattr(self, "_home_ready", False):
+            return
+        try:
+            if not self.isVisible():
+                return
+        except RuntimeError:
+            return
+        if not force:
+            try:
+                from core.tmdb_novedades import is_cache_fresh
+
+                if self._home_novedades and is_cache_fresh():
+                    return
+            except Exception:
+                pass
+        try:
+            thread = getattr(self, "_novedades_thread", None)
+            if thread is not None and thread.isRunning():
+                return
+        except RuntimeError:
+            self._novedades_thread = None
+        registry = getattr(self, "_worker_registry", None)
+        try:
+            if registry is not None and registry.is_draining:
+                return
+        except (RuntimeError, AttributeError):
+            pass
+        try:
+            worker = _NovedadesFetchThread(
+                getattr(self, "_tmdb_store", None), parent=self
+            )
+        except (RuntimeError, TypeError):
+            return
+        if registry is not None:
+            try:
+                if not registry.track(worker):
+                    try:
+                        worker.deleteLater()
+                    except RuntimeError:
+                        pass
+                    return
+            except (RuntimeError, AttributeError, TypeError):
+                pass
+        else:
+            try:
+                worker.finished.connect(worker.deleteLater)
+            except RuntimeError:
+                pass
+        try:
+            worker.ready.connect(self._on_novedades_ready)
+        except RuntimeError:
+            return
+        self._novedades_thread = worker
+        try:
+            worker.start()
+        except RuntimeError:
+            self._novedades_thread = None
+
+    def _on_novedades_ready(self, items: list[dict[str, Any]]) -> None:
+        """Aplica los estrenos recibidos y re-renderiza solo las filas."""
+        self._novedades_thread = None
+        try:
+            self._home_novedades = [dict(it) for it in items if isinstance(it, dict)]
+        except (TypeError, AttributeError):
+            return
+        # Sin reprogramar el worker: la caché ya quedó actualizada.
+        self._rebuild_home_rows()
 
     def _invalidate_home_posters(self, paths: list[Any]) -> None:
         service = getattr(self, "_image_service", None)
@@ -1466,8 +1480,9 @@ class OcioTab(QWidget):
         self._is_scanning = True
         self.btn_scan.setEnabled(False)
         self.btn_scan.setText("Escaneando...")
-        self.progress_bar.setVisible(True)
-        self.progress_bar.setValue(0)
+        self.progress_bar.setVisible(False)
+        self.progress_label.setText("")
+        self._set_scan_spinning(True, tip="Escaneando bibliotecas…")
 
         # Determine scan target
         if movies_folder and not series_folder:
@@ -1486,6 +1501,7 @@ class OcioTab(QWidget):
             self.btn_scan.setEnabled(True)
             self.btn_scan.setText("🔄 Escanear bibliotecas")
             self.progress_bar.setVisible(False)
+            self._set_scan_spinning(False)
             return False
 
         # H6: no se limpia la biblioteca anterior al iniciar. Los grids
@@ -1537,10 +1553,8 @@ class OcioTab(QWidget):
         self._scan_thread.start()
 
     def _on_scan_progress(self, files_seen: int, movies_count: int, series_count: int) -> None:
-        total = movies_count + series_count
-        self.progress_bar.setMaximum(max(1, total))
-        self.progress_bar.setValue(total)
-        self.progress_bar.setFormat(f"Escaneando... {files_seen} archivos")
+        # El progreso vive en la TopBar: spinner + conteo, sin barra azul.
+        self._set_scan_spinning(True, tip=f"Escaneando… {files_seen} archivos")
         self.scan_label.setText(f"{movies_count} películas · {series_count} series")
 
     def _retry_scan(self) -> None:
@@ -1583,13 +1597,52 @@ class OcioTab(QWidget):
         except RuntimeError:
             pass
 
+    def _tick_spinner(self) -> None:
+        """Avanza un paso del spinner de actividad de la TopBar."""
+        try:
+            frames = getattr(self, "_spinner_frames", None) or ["⟳"]
+            self._spinner_frame = (getattr(self, "_spinner_frame", 0) + 1) % len(frames)
+            spinner = getattr(self, "_scan_spinner", None)
+            if spinner is not None and not spinner.isHidden():
+                spinner.setText(frames[self._spinner_frame])
+        except RuntimeError:
+            pass
+
+    def _set_scan_spinning(self, active: bool, tip: str = "") -> None:
+        """Muestra u oculta el spinner junto al conteo (TopBar)."""
+        try:
+            spinner = getattr(self, "_scan_spinner", None)
+            timer = getattr(self, "_spinner_timer", None)
+            if spinner is None:
+                return
+            if active:
+                frames = getattr(self, "_spinner_frames", None) or ["⟳"]
+                spinner.setText(frames[0])
+                if tip:
+                    spinner.setToolTip(tip)
+                    self.scan_label.setToolTip(tip)
+                spinner.setVisible(True)
+                if timer is not None and not timer.isActive():
+                    try:
+                        timer.start()
+                    except RuntimeError:
+                        pass
+            else:
+                if timer is not None:
+                    try:
+                        timer.stop()
+                    except RuntimeError:
+                        pass
+                spinner.setVisible(False)
+                spinner.setToolTip("")
+        except RuntimeError:
+            pass
+
     def _scan_summary_text(self, movies: int, series: int, partial: bool = False) -> str:
-        """Resumen persistente del último escaneo (Fase 1, F2)."""
-        stamp = datetime.now().strftime("%H:%M")
+        """Resumen persistente del último escaneo (solo conteos)."""
         base = (
             f"{movies} película{'s' if movies != 1 else ''} · "
-            f"{series} serie{'s' if series != 1 else ''} · "
-            f"actualizado {stamp}"
+            f"{series} serie{'s' if series != 1 else ''}"
         )
         if partial:
             return f"⚠ Escaneo parcial: {base}"
@@ -1617,7 +1670,8 @@ class OcioTab(QWidget):
         # Handle errors
         if error:
             self.progress_bar.setVisible(False)
-            self.progress_bar.setValue(0)
+            self.progress_label.setText("")
+            self._set_scan_spinning(False)
             try:
                 self.scan_label.setText(f"No se pudo escanear: {error}")
                 self._btn_scan_retry.setVisible(True)
@@ -1668,6 +1722,7 @@ class OcioTab(QWidget):
                 self._pending_partial = partial_note
             try:
                 self.scan_label.setText("Películas listas… escaneando series…")
+                self._set_scan_spinning(True, tip="Escaneando series…")
             except RuntimeError:
                 pass
             self._scan_one(self._series_folder, "series")
@@ -1694,7 +1749,8 @@ class OcioTab(QWidget):
         except RuntimeError:
             pass
         self.progress_bar.setVisible(False)
-        self.progress_bar.setValue(0)
+        self.progress_label.setText("")
+        self._set_scan_spinning(False)
         self.btn_scan.setEnabled(True)
         self.btn_scan.setText("🔄 Escanear bibliotecas")
         self._is_scanning = False
@@ -1739,16 +1795,25 @@ class OcioTab(QWidget):
         self.series_grid.set_items(groups)
 
     def _first_unwatched_episode(self, show: dict[str, Any]) -> dict[str, Any] | None:
-        watched = self._watched_paths()
+        # "Continuar" desde Inicio debe reanudar el episodio a medias
+        # (p. ej. S07E24) antes que el primer episodio nunca abierto
+        # (p. ej. S01E07). El episodio en curso ya está en el historial
+        # y la lógica anterior lo saltaba siempre.
         seasons: dict[int, list[dict[str, Any]]] = show.get("seasons") or {}
+        ordered: list[dict[str, Any]] = []
         for season in sorted(seasons):
-            for ep in seasons[season]:
-                if str(ep.get("path") or "") not in watched:
-                    return ep
-        for season in sorted(seasons):
-            if seasons[season]:
-                return seasons[season][0]
-        return None
+            ordered.extend(seasons[season])
+        try:
+            from core.history_progress import select_resume_episode
+
+            return select_resume_episode(ordered, self._watched_paths())
+        except Exception:
+            pass
+        watched = self._watched_paths()
+        for ep in ordered:
+            if str(ep.get("path") or "") not in watched:
+                return ep
+        return ordered[0] if ordered else None
 
     # ------------------------------------------------------------------
     # Playback handling
@@ -1780,8 +1845,10 @@ class OcioTab(QWidget):
         return ctx, "ok"
 
     def _on_card_clicked(self, item: dict[str, Any]) -> None:
-        if isinstance(item, dict) and item.get("mylist_entry_id"):
-            item = self._resolve_mylist_item(item)
+        # Estreno TMDB externo: solo ficha informativa + tráiler.
+        if isinstance(item, dict) and item.get("external"):
+            self._open_external_detail(item)
+            return
         if "seasons" in item:
             self._open_series_dialog(item)
             return
@@ -1806,6 +1873,36 @@ class OcioTab(QWidget):
             )
             dialog.play_requested.connect(self._on_card_double_clicked)
             dialog.poster_redownload_requested.connect(self._on_redownload_poster)
+            self._open_detail_dialogs.append(dialog)
+            try:
+                dialog.exec()
+            finally:
+                try:
+                    self._open_detail_dialogs.remove(dialog)
+                except ValueError:
+                    pass
+        except Exception as exc:
+            QMessageBox.critical(self, "Error", f"No se pudo abrir la ficha: {exc}")
+
+    def _open_external_detail(self, item: dict[str, Any]) -> None:
+        """Ficha de solo lectura para un estreno TMDB (info + tráiler).
+
+        Los datos ya vienen resueltos por la caché de Novedades; no hay
+        fetch ni reproducción. Si la bóveda está desbloqueada y hay
+        clave, el diálogo puede mostrar el tráiler ya resuelto en fondo.
+        """
+        from ui.media_detail_dialog import MediaDetailDialog
+
+        try:
+            details = dict(item)
+            dialog = MediaDetailDialog(
+                item=item,
+                tmdb=None,
+                tmdb_status="ok",
+                parent=self,
+                worker_registry=getattr(self, "_worker_registry", None),
+                external_details=details,
+            )
             self._open_detail_dialogs.append(dialog)
             try:
                 dialog.exec()
@@ -1849,8 +1946,10 @@ class OcioTab(QWidget):
             QMessageBox.critical(self, "Error", f"No se pudo abrir la ficha: {exc}")
 
     def _on_card_double_clicked(self, item: dict[str, Any]) -> None:
-        if isinstance(item, dict) and item.get("mylist_entry_id"):
-            item = self._resolve_mylist_item(item)
+        # Estreno externo: el doble-clic abre la misma ficha informativa.
+        if isinstance(item, dict) and item.get("external"):
+            self._open_external_detail(item)
+            return
         if "seasons" in item:
             episode = self._first_unwatched_episode(item)
             if episode is None:
@@ -2557,9 +2656,10 @@ class OcioTab(QWidget):
         history = self._media_manager.get_history(limit=limit)
         self._rebuild_history_library_index()
         self.history_list.set_items([self._history_display(record) for record in history])
-        # Fase 1: el Home consume el mismo historial (Vistos recientemente).
+        # El Home ya no consume el historial (sin "Vistos recientemente"):
+        # solo re-renderiza sus filas (biblioteca + Novedades).
         try:
-            self._refresh_home(history)
+            self._refresh_home()
         except Exception:
             pass
 
@@ -2568,7 +2668,7 @@ class OcioTab(QWidget):
         if removed:
             self._load_history()
             try:
-                self._refresh_home([])
+                self._refresh_home()
             except Exception:
                 pass
 
@@ -2639,9 +2739,9 @@ class OcioTab(QWidget):
 
         self.btn_posters.setEnabled(False)
         self.btn_posters.setText("Descargando...")
-        self.progress_bar.setVisible(True)
-        self.progress_bar.setValue(0)
-        self.scan_label.setText("")
+        self.progress_bar.setVisible(False)
+        self.progress_label.setText("")
+        self._set_scan_spinning(True, tip="Descargando portadas…")
 
         from core.config import MEDIA_POSTERS_DIR
 
@@ -2681,23 +2781,32 @@ class OcioTab(QWidget):
                 self.btn_posters.setEnabled(True)
                 self.btn_posters.setText("🖼️ Descargar portadas")
                 self.progress_bar.setVisible(False)
-                self.progress_bar.setValue(0)
+                self._set_scan_spinning(False)
                 return
         self._poster_thread.progress.connect(self._on_poster_progress)
         self._poster_thread.completed.connect(self._on_poster_completed)
         self._poster_thread.start()
 
     def _on_poster_progress(self, current: int, total: int, title: str) -> None:
-        self.progress_bar.setMaximum(max(1, total))
-        self.progress_bar.setValue(current)
-        self.progress_bar.setFormat(f"{current} de {total}")
-        self.progress_label.setText(f"Descargando: {title[:60]}{'…' if len(title) > 60 else ''}")
-        self.progress_label.setToolTip(title)
+        # Progreso en la TopBar junto al conteo, sin barra azul externa.
+        self._set_scan_spinning(True, tip=f"Descargando {current} de {total}")
+        short = f"{title[:40]}{'…' if len(title) > 40 else ''}"
+        self.scan_label.setText(f"Descargando {current}/{total} · {short}")
+        self.scan_label.setToolTip(title)
 
     def _on_poster_completed(self, payload: object) -> None:
         self.progress_bar.setVisible(False)
-        self.progress_bar.setValue(0)
         self.progress_label.setText("")
+        self._set_scan_spinning(False)
+        try:
+            last = getattr(self, "_last_scan", None) or {}
+            movies = int(last.get("movies", 0) or 0)
+            series = int(last.get("series", 0) or 0)
+            if movies or series:
+                self.scan_label.setText(self._scan_summary_text(movies, series))
+                self.scan_label.setToolTip("")
+        except (RuntimeError, TypeError, ValueError):
+            pass
         self.btn_posters.setEnabled(True)
         self.btn_posters.setText("🖼️ Descargar portadas")
 
@@ -2862,6 +2971,22 @@ class OcioTab(QWidget):
                     self._poster_thread.setParent(None)
                 except Exception:
                     pass
+        # Novedades: cancelación cooperativa del worker de estrenos.
+        # Si sigue en red, se desvincula (el registro de aplicación
+        # conserva la referencia hasta ``finished`` y lo destruye
+        # entonces; las señales a este receptor se desconectan solas).
+        worker = getattr(self, "_novedades_thread", None)
+        if worker is not None:
+            try:
+                worker.cancel()
+            except (RuntimeError, AttributeError):
+                pass
+            try:
+                if worker.isRunning():
+                    worker.setParent(None)
+            except RuntimeError:
+                pass
+            self._novedades_thread = None
         # Fase 2B: soltar referencias transitorias locales sin invalidar
         # el store compartido (prohibido: clear_memory(),
         # invalidate_app_generations(), lock()).

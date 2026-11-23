@@ -304,6 +304,98 @@ class TMDBClient:
         return None
 
     # ------------------------------------------------------------------
+    # Estrenos de cine (Novedades del Inicio de Ocio)
+    # ------------------------------------------------------------------
+    def get_now_playing(
+        self, page: int = 1, region: str = "ES"
+    ) -> list[dict[str, Any]]:
+        """Películas actualmente en cartelera (endpoint ``/movie/now_playing``)."""
+        params: dict[str, Any] = {"page": str(max(1, int(page))), "region": region}
+        data = self._request(self._build_url("/movie/now_playing", params))
+        results = data.get("results", [])
+        return results if isinstance(results, list) else []
+
+    def get_upcoming(self, page: int = 1, region: str = "ES") -> list[dict[str, Any]]:
+        """Próximos estrenos de cine (endpoint ``/movie/upcoming``)."""
+        params: dict[str, Any] = {"page": str(max(1, int(page))), "region": region}
+        data = self._request(self._build_url("/movie/upcoming", params))
+        results = data.get("results", [])
+        return results if isinstance(results, list) else []
+
+    def get_now_playing_details(
+        self, limit: int = 15, region: str = "ES"
+    ) -> list[dict[str, Any]]:
+        """Estrenos de cine normalizados para la fila Novedades del Inicio.
+
+        Combina ``now_playing`` (pág. 1-2) + ``upcoming`` (pág. 1) y
+        devuelve dicts listos para los rails: ``id="tmdb-<id>"``,
+        ``kind="movie"``, ``external=True`` (no están en la biblioteca),
+        con ``poster`` local aún sin resolver (lo rellena
+        ``core/tmdb_novedades.py`` descargando a caché). Ordenados por
+        ``release_date`` descendente, sin duplicados.
+
+        La llamada es síncrona (uso desde worker en fondo). Los errores
+        de guarda (``TMDBRequestAbortedError``) siempre propagan; el
+        resto de errores TMDB propagan como ``TMDBError`` para que el
+        llamante decida el fallback a caché.
+        """
+
+        def _norm(entry: dict[str, Any]) -> dict[str, Any] | None:
+            if not isinstance(entry, dict):
+                return None
+            try:
+                tmdb_id = int(entry.get("id") or 0)
+            except (TypeError, ValueError):
+                return None
+            if tmdb_id <= 0:
+                return None
+            title = str(
+                entry.get("title") or entry.get("original_title") or ""
+            ).strip()
+            if not title:
+                return None
+            release = str(entry.get("release_date") or "")
+            year = _extract_year(release)
+            rating = entry.get("vote_average")
+            try:
+                rating_f = float(rating) if rating is not None else None
+            except (TypeError, ValueError):
+                rating_f = None
+            genres_ids = entry.get("genre_ids")
+            return {
+                "id": f"tmdb-{tmdb_id}",
+                "tmdb_id": tmdb_id,
+                "title": title,
+                "kind": "movie",
+                "year": year,
+                "rating": rating_f,
+                "overview": str(entry.get("overview") or ""),
+                "poster_path": entry.get("poster_path"),
+                "backdrop_path": entry.get("backdrop_path"),
+                "poster_url": self.get_poster_url(entry.get("poster_path")),
+                "backdrop_url": self.get_backdrop_url(entry.get("backdrop_path")),
+                "poster": None,  # ruta local: la resuelve tmdb_novedades
+                "release_date": release,
+                "external": True,
+                "genres": [],
+                "_genre_ids": list(genres_ids)
+                if isinstance(genres_ids, list)
+                else [],
+            }
+
+        seen: dict[int, dict[str, Any]] = {}
+        for endpoint in (self.get_now_playing, self.get_upcoming):
+            pages = (1, 2) if endpoint is self.get_now_playing else (1,)
+            for page in pages:
+                for entry in endpoint(page=page, region=region):
+                    item = _norm(entry)
+                    if item is not None and item["tmdb_id"] not in seen:
+                        seen[item["tmdb_id"]] = item
+        items = list(seen.values())
+        items.sort(key=lambda it: str(it.get("release_date") or ""), reverse=True)
+        return items[: max(1, int(limit))]
+
+    # ------------------------------------------------------------------
     # Convenience helpers used by poster_downloader
     # ------------------------------------------------------------------
     def find_best_poster_for_movie(self, title: str, year: int | None = None) -> str | None:

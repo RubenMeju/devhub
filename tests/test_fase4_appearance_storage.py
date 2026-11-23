@@ -1,11 +1,11 @@
-"""Tests Fase 4: apariencia, resumen del Dashboard y mantenimiento.
+"""Tests Fase 4: apariencia, layout del Dashboard y mantenimiento.
 
 - ``sanitize_ui_settings`` + defaults (solo dark / alto contraste).
 - ``apply_theme`` con tema/densidad y fallback seguro (offscreen).
 - ``storage_info`` en directorios sintéticos: medición, huérfanos,
   ``*.corrupt-*`` intocables, limpiezas solo regenerables.
 - Ajustes (Apariencia/Mantenimiento) aislados con ``data_dir`` temporal.
-- Dashboard: resumen pasivo + navegación (sin operaciones).
+- Dashboard: distribución 50/50 sin bloque Resumen + actualización.
 
 Sin datos reales, sin red, sin bóveda real.
 """
@@ -113,7 +113,6 @@ class StorageInfoTests(unittest.TestCase):
         (data_dir / "media_history.json").write_text(
             json.dumps({"version": 1, "items": []}), encoding="utf-8"
         )
-        (data_dir / "media_mylist.json").write_text("[]", encoding="utf-8")
         (data_dir / "media_tmdb_cache.json").write_text(
             json.dumps({"abc123": {"title": "X"}}), encoding="utf-8"
         )
@@ -135,7 +134,7 @@ class StorageInfoTests(unittest.TestCase):
             info = storage_info.collect_storage_info(config_dir, data_dir)
             keys = {e["key"] for e in info["entries"]}
             self.assertTrue(
-                {"config", "tasks", "history", "tmdb_cache", "mylist",
+                {"config", "tasks", "history", "tmdb_cache",
                  "posters", "backups"}.issubset(keys)
             )
             self.assertIsNotNone(info["total_bytes"])
@@ -384,41 +383,171 @@ class AppearanceDialogTests(unittest.TestCase):
                 _app().processEvents()
 
 
-class DashboardSummaryTests(unittest.TestCase):
+class DashboardLayoutTests(unittest.TestCase):
+    """Distribución 50/50 del Dashboard sin bloque Resumen."""
+
     def setUp(self) -> None:
         _app()
 
-    def test_refresh_summary_values_and_unavailable(self) -> None:
+    def _tab(self):
         from ui.dashboard_tab import DashboardTab
 
         tab = DashboardTab()
         self.addCleanup(tab.deleteLater)
-        tab.refresh_summary(None)
-        for label in tab._summary_labels.values():
-            self.assertEqual(label.text(), "No disponible")
-        tab.refresh_summary({"vault": "Bloqueada · Bloqueo auto: off"})
-        self.assertIn("Bloqueada",
-                      tab._summary_labels["vault"].text())
-        self.assertEqual(
-            tab._summary_labels["storage"].text(), "No disponible")
+        return tab
 
-    def test_navigate_buttons_emit(self) -> None:
+    def _columns(self, tab):
+        from PySide6.QtWidgets import QHBoxLayout, QScrollArea, QVBoxLayout
+
+        scroll = tab.findChild(QScrollArea)
+        self.assertIsNotNone(scroll)
+        body = scroll.widget().layout()
+        self.assertIsInstance(body, QHBoxLayout)
+        left = body.itemAt(0).layout()
+        right = body.itemAt(1).layout()
+        self.assertIsInstance(left, QVBoxLayout)
+        self.assertIsInstance(right, QVBoxLayout)
+        return body, left, right
+
+    def test_no_summary_block(self) -> None:
+        from PySide6.QtWidgets import QGroupBox
+
+        from ui.dashboard_tab import DashboardTab
+
+        tab = self._tab()
+        titles = [g.title() for g in tab.findChildren(QGroupBox)]
+        self.assertNotIn("Resumen", titles)
+        self.assertFalse(hasattr(tab, "_summary_labels"))
+        self.assertFalse(hasattr(tab, "navigate_requested"))
+        self.assertFalse(hasattr(tab, "refresh_summary"))
+        self.assertFalse(hasattr(DashboardTab, "navigate_requested"))
+        self.assertFalse(hasattr(DashboardTab, "refresh_summary"))
+
+    def test_no_go_buttons(self) -> None:
         from PySide6.QtWidgets import QPushButton
 
-        from ui.dashboard_tab import DashboardTab
+        tab = self._tab()
+        go_buttons = [
+            b for b in tab.findChildren(QPushButton) if b.text() == "Ir →"
+        ]
+        self.assertEqual(go_buttons, [])
 
-        tab = DashboardTab()
-        self.addCleanup(tab.deleteLater)
-        seen: list[str] = []
-        tab.navigate_requested.connect(seen.append)
-        buttons = tab.findChildren(QPushButton)
-        go_buttons = [b for b in buttons if b.text() == "Ir →"]
-        self.assertEqual(len(go_buttons), 4)
-        go_buttons[0].click()
-        self.assertEqual(seen, ["vault"])
+    def test_columns_have_equal_stretch(self) -> None:
+        tab = self._tab()
+        body, _left, _right = self._columns(tab)
+        self.assertEqual(body.count(), 2)
+        self.assertEqual(body.stretch(0), 1)
+        self.assertEqual(body.stretch(1), 1)
 
-    def test_mainwindow_collects_without_raising(self) -> None:
+    def test_gauges_grouped_horizontally(self) -> None:
+        from PySide6.QtWidgets import QHBoxLayout
+
+        tab = self._tab()
+        _body, left, _right = self._columns(tab)
+        gauge_row = None
+        for layout in tab.findChildren(QHBoxLayout):
+            widgets = [
+                layout.itemAt(i).widget() for i in range(layout.count())
+            ]
+            if widgets == [tab.cpu_gauge, tab.ram_gauge, tab.gpu_gauge]:
+                gauge_row = layout
+                break
+        self.assertIsNotNone(gauge_row)
+        # La fila de indicadores vive en la columna izquierda.
+        self.assertIs(gauge_row, left.itemAt(0).layout())
+
+    def test_top3_stacked_vertically_in_order(self) -> None:
+        from PySide6.QtWidgets import QGroupBox, QTableWidget, QVBoxLayout
+
+        tab = self._tab()
+        _body, left, _right = self._columns(tab)
+        groups = [
+            g for g in tab.findChildren(QGroupBox)
+            if g.title() == "Top 3 procesos consumidores"
+        ]
+        self.assertEqual(len(groups), 1)
+        layout = groups[0].layout()
+        self.assertIsInstance(layout, QVBoxLayout)
+        tables = []
+        for i in range(layout.count()):
+            section = layout.itemAt(i).widget()
+            self.assertIsNotNone(section)
+            tables.append(section.findChild(QTableWidget))
+        self.assertEqual(tables, [tab.cpu_table, tab.ram_table, tab.gpu_table])
+        # El grupo Top 3 está en la columna izquierda, tras los gauges.
+        left_widgets = [
+            left.itemAt(i).widget()
+            for i in range(left.count())
+            if left.itemAt(i).widget() is not None
+        ]
+        self.assertIn(groups[0], left_widgets)
+        self.assertLess(
+            left_widgets.index(groups[0]),
+            len(left_widgets),  # existe y no es un stretch
+        )
+
+    def test_right_column_order(self) -> None:
+        from PySide6.QtWidgets import QGroupBox
+
+        tab = self._tab()
+        _body, _left, right = self._columns(tab)
+        widgets = [
+            right.itemAt(i).widget()
+            for i in range(right.count())
+            if right.itemAt(i).widget() is not None
+        ]
+        docker_groups = [
+            w for w in widgets
+            if isinstance(w, QGroupBox) and w.title() == "Docker"
+        ]
+        self.assertEqual(len(docker_groups), 1)
+        self.assertEqual(
+            widgets[:3],
+            [tab.weather_widget, tab.drives_widget, docker_groups[0]],
+        )
+
+    def test_update_still_works(self) -> None:
+        tab = self._tab()
+        seen_refresh: list = []
+        seen_weather: list = []
+        tab.refresh_requested.connect(lambda: seen_refresh.append(True))
+        tab.weather_refresh_requested.connect(
+            lambda _force: seen_weather.append(True)
+        )
+        # «Actualizar ahora» sin hilo: sigue emitiendo ambas señales.
+        tab._request_update()
+        self.assertEqual(len(seen_refresh), 1)
+        self.assertEqual(len(seen_weather), 1)
+        # Las métricas siguen pintando gauges, Top 3 y Docker.
+        tab.apply_metrics(
+            {
+                "timestamp": 1.0,
+                "cpu_percent": 12.0,
+                "cpu_temp": 50.0,
+                "cpu_cores": 8,
+                "ram_percent": 30.0,
+                "ram_used_gb": 4.0,
+                "ram_total_gb": 16.0,
+                "ram_available_gb": 12.0,
+                "gpu": {"utilization": 5.0, "temperature": 45.0},
+                "top_cpu": [("proc-a", 111, 9.5)],
+                "top_ram": [("proc-b", 222, 1.25)],
+                "top_gpu": [],
+                "docker": {"available": False, "error": "sin docker"},
+            }
+        )
+        _app().processEvents()
+        self.assertIn("ltima actualizaci", tab.last_update.text())
+        self.assertEqual(tab.cpu_table.item(0, 0).text(), "proc-a")
+        self.assertEqual(tab.ram_table.item(0, 0).text(), "proc-b")
+        self.assertEqual(tab.gpu_table.item(0, 0).text(), "-")
+        self.assertIn("Docker no disponible", tab.docker_summary.text())
+
+    def test_mainwindow_without_summary_still_refreshes(self) -> None:
+        from unittest import mock
+
         from core.vault_manager import VaultManager
+        from ui.dashboard_tab import DashboardTab
         from ui.main_window import MainWindow
 
         patches = [
@@ -436,15 +565,32 @@ class DashboardSummaryTests(unittest.TestCase):
                     config={"close_to_tray": False, "window": {}},
                     vault=vault)
                 try:
-                    window._refresh_dashboard_summary()
-                    _app().processEvents()
-                    for label in window.dashboard_tab._summary_labels.values():
-                        self.assertTrue(label.text().strip())
-                    # Navegación pasiva: sin operaciones, sin diálogos.
-                    window._on_dashboard_navigate("vault")
-                    self.assertIs(window.tabs.currentWidget(),
-                                  window.vault_tab)
-                    window._on_dashboard_navigate("bogus")  # no-op
+                    self.assertFalse(
+                        hasattr(window.dashboard_tab, "refresh_summary"))
+                    self.assertFalse(
+                        hasattr(window, "_refresh_dashboard_summary"))
+                    self.assertFalse(
+                        hasattr(window, "_on_dashboard_navigate"))
+                    # Ctrl+R en Dashboard: actualización + unidades.
+                    window.tabs.setCurrentWidget(window.dashboard_tab)
+                    with mock.patch.object(
+                        DashboardTab, "_request_update"
+                    ) as req_update, mock.patch.object(
+                        window, "request_drives_refresh"
+                    ) as req_drives:
+                        window._refresh_current_tab()
+                        self.assertEqual(req_update.call_count, 1)
+                        self.assertEqual(req_drives.call_count, 1)
+                    # Entrar al Dashboard: unidades + meteo, sin resumen.
+                    with mock.patch.object(
+                        window, "request_drives_refresh"
+                    ) as req_drives, mock.patch.object(
+                        window, "_refresh_weather"
+                    ) as req_weather:
+                        window._on_tab_changed(
+                            window.tabs.indexOf(window.dashboard_tab))
+                        self.assertEqual(req_drives.call_count, 1)
+                        self.assertEqual(req_weather.call_count, 1)
                 finally:
                     try:
                         window.shutdown()

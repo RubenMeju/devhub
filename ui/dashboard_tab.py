@@ -25,30 +25,25 @@ from PySide6.QtWidgets import (
 from core.monitor import MonitorThread
 from ui.drives_widget import DrivesWidget
 from ui.theme import DANGER, SUCCESS, TEXT_MUTED
+from ui.weather_widget import WeatherWidget
 from ui.widgets import CircularGauge
 
 _PLACEHOLDER = "-"
 
 
 class DashboardTab(QWidget):
-    """Live view of CPU/RAM/GPU usage, heaviest processes and Docker.
+    """Live view of CPU/RAM/GPU usage, heaviest processes and Docker."""
 
-    Fase 4: a read-only summary row on top shows Vault / Activity /
-    Ocio / Storage aggregates from already-available data (no scans,
-    no syncs, no workers, no network). Missing sources render as
-    «No disponible». ``navigate_requested`` carries ``vault``,
-    ``activity``, ``ocio`` or ``storage`` for the shell to navigate.
-    """
-
-    navigate_requested = Signal(str)
     # Se emite al pulsar «Actualizar ahora»: el shell refresca las
     # unidades sin acoplar este tab a DrivesCache ni al worker.
     refresh_requested = Signal()
+    # Se emite al pedir la meteo (reintento o «Actualizar ahora») con el
+    # flag ``force``: el shell (propietario de WeatherCache) decide.
+    weather_refresh_requested = Signal(bool)
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self._thread: MonitorThread | None = None
-        self._summary_labels: dict[str, QLabel] = {}
         self.drives_widget: DrivesWidget | None = None
         self._build_ui()
 
@@ -93,50 +88,20 @@ class DashboardTab(QWidget):
         scroll.setWidget(content)
         outer.addWidget(scroll, 1)
 
-        body = QVBoxLayout(content)
+        body = QHBoxLayout(content)
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(14)
 
-        # ---- Resumen (Fase 4: solo agregados disponibles) -----------
-        summary_group = QGroupBox("Resumen")
-        summary_layout = QVBoxLayout(summary_group)
-        summary_layout.setContentsMargins(14, 16, 14, 14)
-        summary_layout.setSpacing(6)
-        for key, title in (
-            ("vault", "Bóveda"),
-            ("activity", "Actividad"),
-            ("ocio", "Ocio"),
-            ("storage", "Almacenamiento"),
-        ):
-            row = QHBoxLayout()
-            row.setSpacing(8)
-            caption = QLabel(title)
-            caption.setStyleSheet(
-                "color: #b8b8c0; font-size: 12px; font-weight: 700;"
-            )
-            caption.setMinimumWidth(130)
-            row.addWidget(caption)
-            value = QLabel("No disponible")
-            value.setObjectName("muted")
-            value.setWordWrap(True)
-            value.setAccessibleName(f"Resumen de {title}")
-            row.addWidget(value, 1)
-            go_button = QPushButton("Ir →")
-            go_button.setObjectName("ghostButton")
-            go_button.setToolTip(f"Ir a {title}")
-            go_button.setAccessibleName(f"Ir a {title}")
-            go_button.setFixedWidth(64)
-            go_button.clicked.connect(
-                lambda _checked=False, target=key: self.navigate_requested.emit(target)
-            )
-            row.addWidget(go_button)
-            wrap = QWidget()
-            wrap.setLayout(row)
-            summary_layout.addWidget(wrap)
-            self._summary_labels[key] = value
-        body.addWidget(summary_group)
+        left = QVBoxLayout()
+        left.setContentsMargins(0, 0, 0, 0)
+        left.setSpacing(14)
+        right = QVBoxLayout()
+        right.setContentsMargins(0, 0, 0, 0)
+        right.setSpacing(14)
+        body.addLayout(left, 1)
+        body.addLayout(right, 1)
 
-        # ---- Gauges -------------------------------------------------
+        # ---- Gauges (columna izquierda, agrupados en horizontal) -----
         gauge_row = QHBoxLayout()
         gauge_row.setSpacing(14)
         self.cpu_gauge = CircularGauge("CPU", QColor(59, 157, 255))
@@ -144,15 +109,25 @@ class DashboardTab(QWidget):
         self.gpu_gauge = CircularGauge("GPU", QColor(176, 108, 240))
         for gauge in (self.cpu_gauge, self.ram_gauge, self.gpu_gauge):
             gauge_row.addWidget(gauge, 1)
-        body.addLayout(gauge_row)
+        left.addLayout(gauge_row)
+
+        # ---- Meteorología (tarjeta pasiva; la red la posee el shell) --
+        self.weather_widget = WeatherWidget()
+        try:
+            self.weather_widget.retry_requested.connect(
+                lambda: self.weather_refresh_requested.emit(True)
+            )
+        except (RuntimeError, TypeError):
+            pass
+        right.addWidget(self.weather_widget)
 
         # ---- Almacenamiento por unidades -----------------------------
         self.drives_widget = DrivesWidget()
-        body.addWidget(self.drives_widget)
+        right.addWidget(self.drives_widget)
 
-        # ---- Top processes -----------------------------------------
+        # ---- Top processes (columna izquierda, apilados) ------------
         processes_group = QGroupBox("Top 3 procesos consumidores")
-        processes_layout = QHBoxLayout(processes_group)
+        processes_layout = QVBoxLayout(processes_group)
         processes_layout.setContentsMargins(14, 16, 14, 14)
         processes_layout.setSpacing(14)
 
@@ -160,10 +135,11 @@ class DashboardTab(QWidget):
         self.ram_table = self._make_process_table(["Proceso", "PID", "RAM GB"])
         self.gpu_table = self._make_process_table(["Proceso", "PID", "GPU GB"])
 
-        processes_layout.addWidget(self._make_section("CPU", self.cpu_table), 1)
-        processes_layout.addWidget(self._make_section("RAM", self.ram_table), 1)
-        processes_layout.addWidget(self._make_section("GPU", self.gpu_table), 1)
-        body.addWidget(processes_group)
+        processes_layout.addWidget(self._make_section("CPU", self.cpu_table))
+        processes_layout.addWidget(self._make_section("RAM", self.ram_table))
+        processes_layout.addWidget(self._make_section("GPU", self.gpu_table))
+        left.addWidget(processes_group)
+        left.addStretch(1)
 
         # ---- Docker ------------------------------------------------
         docker_group = QGroupBox("Docker")
@@ -186,8 +162,8 @@ class DashboardTab(QWidget):
         self.docker_table.setVisible(False)
         docker_layout.addWidget(self.docker_table)
 
-        body.addWidget(docker_group)
-        body.addStretch(1)
+        right.addWidget(docker_group)
+        right.addStretch(1)
 
     def _make_section(self, title: str, table: QTableWidget) -> QWidget:
         section = QWidget()
@@ -278,6 +254,10 @@ class DashboardTab(QWidget):
             self.refresh_requested.emit()
         except Exception:
             pass
+        try:
+            self.weather_refresh_requested.emit(True)
+        except Exception:
+            pass
 
     def _on_monitor_error(self, message: str) -> None:
         self.last_update.setText(message)
@@ -286,26 +266,6 @@ class DashboardTab(QWidget):
     # ------------------------------------------------------------------
     # Rendering
     # ------------------------------------------------------------------
-    def refresh_summary(self, data: dict | None) -> None:
-        """Update the summary row from already-available aggregates.
-
-        ``data`` maps ``vault``/``activity``/``ocio``/``storage`` to a
-        display string (or ``None`` → «No disponible»). Never scans,
-        syncs or queries the network: the shell gathers the values.
-        Never raises.
-        """
-        info = data if isinstance(data, dict) else {}
-        for key, label in self._summary_labels.items():
-            try:
-                value = info.get(key)
-                text = str(value).strip() if value is not None else ""
-                label.setText(text or "No disponible")
-            except Exception:
-                try:
-                    label.setText("No disponible")
-                except Exception:
-                    pass
-
     def refresh_drives(self, drives: list | None) -> None:
         """Sustituye las filas de unidades. Nunca lanza."""
         try:
@@ -319,6 +279,70 @@ class DashboardTab(QWidget):
         try:
             if self.drives_widget is not None:
                 self.drives_widget.set_error(message)
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------------
+    # Meteorología (pasiva: solo pinta lo que el shell le entrega)
+    # ------------------------------------------------------------------
+    def set_weather_visible(self, visible: bool) -> None:
+        """Muestra u oculta la tarjeta según las preferencias. Nunca lanza."""
+        try:
+            self.weather_widget.setVisible(bool(visible))
+        except Exception:
+            pass
+
+    def set_weather_disabled(self) -> None:
+        """Meteorología desactivada: tarjeta visible e informativa. Nunca lanza."""
+        try:
+            self.weather_widget.set_disabled()
+        except Exception:
+            pass
+
+    def set_weather_no_location(self) -> None:
+        """Sin ubicación: estado informativo, sin consultas. Nunca lanza."""
+        try:
+            self.weather_widget.set_no_location()
+        except Exception:
+            pass
+
+    def set_weather_loading(self) -> None:
+        """Consultando el pronóstico (conserva datos previos). Nunca lanza."""
+        try:
+            self.weather_widget.set_loading()
+        except Exception:
+            pass
+
+    def set_weather_snapshot(
+        self, snapshot: dict | None, from_cache: bool = False,
+        next_update_min: int | None = None,
+    ) -> None:
+        """Pinta un snapshot válido (o error si es inválido). Nunca lanza."""
+        try:
+            self.weather_widget.set_snapshot(
+                snapshot, from_cache=from_cache, next_update_min=next_update_min
+            )
+        except Exception:
+            pass
+
+    def set_weather_fields(
+        self,
+        show_precip: bool = True,
+        show_humidity: bool = True,
+        show_wind: bool = True,
+    ) -> None:
+        """Visibilidad de lluvia/humedad/viento (solo presenta). Nunca lanza."""
+        try:
+            self.weather_widget.set_field_visibility(
+                show_precip, show_humidity, show_wind
+            )
+        except Exception:
+            pass
+
+    def set_weather_error(self, message: str) -> None:
+        """Error de consulta (conserva últimos datos). Nunca lanza."""
+        try:
+            self.weather_widget.set_error(message)
         except Exception:
             pass
 

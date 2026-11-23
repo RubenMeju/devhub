@@ -102,39 +102,76 @@ class BuildRowsTests(unittest.TestCase):
             self.assertEqual(rows, [])
             rows = build_rows([_movie(1)], [], [])
             ids = [r.row_id for r in rows]
-            self.assertIn("movies", ids)
-            # Sin géneros inventados: el género real sí aparece.
-            self.assertTrue(any(r.row_id.startswith("genre:") for r in rows))
+            self.assertEqual(ids, ["movies"])
             for row in rows:
                 self.assertGreater(len(row.items), 0)
 
-    def test_no_unclassified_genre_row(self) -> None:
+    def test_no_genre_decade_or_recent_rows(self) -> None:
+        # Inicio sencillo: ni géneros, ni décadas, ni vistos recientemente.
         with tempfile.TemporaryDirectory() as tmp:
             item = _movie(1, tmp)
-            item.pop("genres")
-            rows = build_rows([item], [], [])
-            self.assertFalse(any("clasificar" in r.title.lower() for r in rows))
+            rows = build_rows([item], [_show(1, tmp)], [])
+            ids = [r.row_id for r in rows]
+            self.assertFalse(any(i.startswith("genre:") for i in ids))
+            self.assertFalse(any(i.startswith("decade:") for i in ids))
+            self.assertNotIn("recent", ids)
+            self.assertEqual(ids, ["movies", "series"])
 
-    def test_continue_and_recent(self) -> None:
+    def test_continue_first(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             prog = _movie(1, tmp, progress_ms=60000, duration_ms=3600000,
                            watched_at="2026-11-19T10:00:00+00:00")
             plain = _movie(2, tmp)
             rows = build_rows([prog, plain], [], [])
             by_id = {r.row_id: r for r in rows}
+            self.assertEqual([r.row_id for r in rows][0], "continue")
             self.assertEqual([m["id"] for m in by_id["continue"].items], ["m001"])
+
+    def test_history_third_arg_ignored(self) -> None:
+        # Compatibilidad: un tercer argumento con registros de historial
+        # antiguos no genera ninguna fila "recent".
+        with tempfile.TemporaryDirectory() as tmp:
+            plain = _movie(2, tmp)
             hist = [{"path": "/tmp/x.mkv", "title": "Visto", "kind": "movie",
                      "watched_at": "2026-11-20T10:00:00+00:00", "poster": None}]
-            rows = build_rows([plain], [], hist, poster_resolver=lambda r: None)
+            rows = build_rows([plain], [], hist)
             by_id = {r.row_id: r for r in rows}
-            self.assertIn("recent", by_id)
+            self.assertNotIn("recent", by_id)
             self.assertNotIn("continue", by_id)
+            self.assertIn("movies", by_id)
 
-    def test_decades(self) -> None:
+    def test_novedades_row_and_order(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            rows = build_rows([_movie(1, tmp, year=1995), _movie(2, tmp, year=2005)], [], [])
-            titles = [r.title for r in rows if r.row_id.startswith("decade:")]
-            self.assertEqual(titles, ["Años 2000", "Años 1990"])
+            nov1 = {"id": "tmdb-1", "title": "Estreno A", "kind": "movie",
+                    "year": 2026, "rating": 7.5, "poster": None,
+                    "release_date": "2026-11-20", "external": True}
+            nov2 = {"id": "tmdb-2", "title": "Estreno B", "kind": "movie",
+                    "year": 2026, "rating": 8.0, "poster": None,
+                    "release_date": "2026-11-27", "external": True}
+            prog = _movie(1, tmp, progress_ms=60000, duration_ms=3600000,
+                           watched_at="2026-11-19T10:00:00+00:00")
+            rows = build_rows([prog, _movie(2, tmp)], [_show(1, tmp)],
+                              [nov1, nov2])
+            ids = [r.row_id for r in rows]
+            self.assertEqual(ids, ["continue", "novedades", "movies", "series"])
+            by_id = {r.row_id: r for r in rows}
+            # Ordenadas por fecha de estreno descendente.
+            self.assertEqual([n["id"] for n in by_id["novedades"].items],
+                             ["tmdb-2", "tmdb-1"])
+
+    def test_continue_and_novedades_limits(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            movies = [_movie(i, tmp, progress_ms=60000, duration_ms=3600000,
+                             watched_at="2026-11-19T10:00:00+00:00")
+                      for i in range(1, 15)]
+            novs = [{"id": f"tmdb-{i}", "title": f"E {i}", "kind": "movie",
+                     "poster": None, "release_date": f"2026-11-{i:02d}",
+                     "external": True} for i in range(1, 21)]
+            rows = build_rows(movies, [], novs, max_continue=10,
+                              max_novedades=15)
+            by_id = {r.row_id: r for r in rows}
+            self.assertEqual(len(by_id["continue"].items), 10)
+            self.assertEqual(len(by_id["novedades"].items), 15)
 
     def test_series_show_in_continue(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -29,7 +29,6 @@ STORAGE_FILES: tuple[tuple[str, str, str, str], ...] = (
     ("tasks", "Tareas", "data", "tasks.json"),
     ("history", "Historial multimedia", "data", "media_history.json"),
     ("tmdb_cache", "Caché TMDB", "data", "media_tmdb_cache.json"),
-    ("mylist", "Mi lista", "data", "media_mylist.json"),
 )
 
 POSTERS_DIRNAME = "media_posters"

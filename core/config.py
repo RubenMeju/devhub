@@ -41,7 +41,6 @@ __all__ = [
     "DATA_DIR",
     "DEFAULT_CONFIG",
     "MEDIA_HISTORY_FILE",
-    "MEDIA_MYLIST_FILE",
     "MEDIA_POSTERS_DIR",
     "MEDIA_TMDB_CACHE_FILE",
     "TASKS_FILE",
@@ -66,6 +65,7 @@ __all__ = [
     "sanitize_ui_settings",
     "sanitize_vault_autolock_settings",
     "sanitize_vault_backup_settings",
+    "sanitize_weather_settings",
     "save_config",
     "update_config",
     "update_media_preferences",
@@ -92,8 +92,6 @@ TASKS_FILE = DATA_DIR / "tasks.json"
 MEDIA_HISTORY_FILE = DATA_DIR / "media_history.json"
 MEDIA_POSTERS_DIR = DATA_DIR / "media_posters"
 MEDIA_TMDB_CACHE_FILE = DATA_DIR / "media_tmdb_cache.json"
-# Mi lista (Fase 2A): persistencia independiente del historial y del progreso.
-MEDIA_MYLIST_FILE = DATA_DIR / "media_mylist.json"
 
 # Backups automáticos de la bóveda (Oleada 1): núcleo en vault_backup.py.
 # Directorio fijo DATA_DIR/vault_backups/, sin ruta configurable.
@@ -116,6 +114,20 @@ UI_DEFAULT_THEME = "dark"
 UI_DEFAULT_DENSITY = "comfortable"
 UI_THEMES = ("dark", "dark-high-contrast")
 UI_DENSITIES = ("comfortable", "compact")
+
+# Meteorología (Open-Meteo, sin API key): desactivada por defecto
+# (opt-in: sin ubicación no hay consultas de red). Intervalo en minutos,
+# coherente con el TTL de WeatherCache (refresh_minutes * 60).
+# La tarjeta es siempre visible; estos flags solo controlan consultas
+# (enabled/update_on_open) y presentación (show_*).
+WEATHER_DEFAULT_ENABLED = False
+WEATHER_DEFAULT_MINUTES = 30
+WEATHER_MIN_MINUTES = 10
+WEATHER_MAX_MINUTES = 180
+WEATHER_DEFAULT_UPDATE_ON_OPEN = True
+WEATHER_DEFAULT_SHOW_PRECIP = True
+WEATHER_DEFAULT_SHOW_HUMIDITY = True
+WEATHER_DEFAULT_SHOW_WIND = True
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "vault_backup": {
@@ -163,6 +175,17 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "ui": {
         "theme": UI_DEFAULT_THEME,
         "density": UI_DEFAULT_DENSITY,
+    },
+    "weather": {
+        "enabled": WEATHER_DEFAULT_ENABLED,
+        "place_name": "",
+        "latitude": None,
+        "longitude": None,
+        "refresh_minutes": WEATHER_DEFAULT_MINUTES,
+        "update_on_open": WEATHER_DEFAULT_UPDATE_ON_OPEN,
+        "show_precip": WEATHER_DEFAULT_SHOW_PRECIP,
+        "show_humidity": WEATHER_DEFAULT_SHOW_HUMIDITY,
+        "show_wind": WEATHER_DEFAULT_SHOW_WIND,
     },
 }
 
@@ -868,3 +891,95 @@ def sanitize_ui_settings(raw: Any) -> tuple[str, str]:
         if isinstance(raw_density, str) and raw_density in UI_DENSITIES:
             density = raw_density
     return theme, density
+
+
+def sanitize_weather_settings(
+    raw: Any,
+) -> tuple[bool, str, float | None, float | None, int, bool, bool, bool, bool]:
+    """Sanea la sección ``weather`` (Meteorología Open-Meteo, sin API key).
+
+    Retorna ``(enabled, place_name, latitude, longitude, minutes,
+    update_on_open, show_precip, show_humidity, show_wind)``.
+    ``enabled`` exige coordenadas válidas (si no, cae a ``False``: sin
+    ubicación no hay consultas de red). El intervalo se limita a
+    ``[WEATHER_MIN_MINUTES, WEATHER_MAX_MINUTES]`` y es coherente con el
+    TTL de ``WeatherCache`` (``minutes * 60``). Los flags ``update_on_open``
+    y ``show_*`` son booleanos independientes (la tarjeta siempre está
+    visible; solo controlan consultas y presentación). Nunca lanza.
+    """
+    enabled = WEATHER_DEFAULT_ENABLED
+    place = ""
+    latitude: float | None = None
+    longitude: float | None = None
+    minutes = WEATHER_DEFAULT_MINUTES
+    update_on_open = WEATHER_DEFAULT_UPDATE_ON_OPEN
+    show_precip = WEATHER_DEFAULT_SHOW_PRECIP
+    show_humidity = WEATHER_DEFAULT_SHOW_HUMIDITY
+    show_wind = WEATHER_DEFAULT_SHOW_WIND
+    if isinstance(raw, dict):
+        raw_enabled = raw.get("enabled", enabled)
+        if isinstance(raw_enabled, bool):
+            enabled = raw_enabled
+        for key, default in (
+            ("update_on_open", update_on_open),
+            ("show_precip", show_precip),
+            ("show_humidity", show_humidity),
+            ("show_wind", show_wind),
+        ):
+            value = raw.get(key, default)
+            if isinstance(value, bool):
+                if key == "update_on_open":
+                    update_on_open = value
+                elif key == "show_precip":
+                    show_precip = value
+                elif key == "show_humidity":
+                    show_humidity = value
+                else:
+                    show_wind = value
+        raw_place = raw.get("place_name", place)
+        if isinstance(raw_place, str):
+            place = raw_place.strip()[:120]
+        try:
+            latitude = float(raw.get("latitude")) if raw.get("latitude") is not None else None
+            longitude = (
+                float(raw.get("longitude")) if raw.get("longitude") is not None else None
+            )
+        except (TypeError, ValueError):
+            latitude, longitude = None, None
+        raw_minutes = raw.get("refresh_minutes", minutes)
+        if not isinstance(raw_minutes, bool):
+            try:
+                minutes = int(raw_minutes)
+            except (TypeError, ValueError, OverflowError):
+                minutes = WEATHER_DEFAULT_MINUTES
+    try:
+        import math as _math
+
+        valid_coords = (
+            latitude is not None
+            and longitude is not None
+            and not _math.isnan(latitude)
+            and not _math.isnan(longitude)
+            and not _math.isinf(latitude)
+            and not _math.isinf(longitude)
+            and -90.0 <= latitude <= 90.0
+            and -180.0 <= longitude <= 180.0
+        )
+    except Exception:
+        valid_coords = False
+    if not valid_coords:
+        latitude, longitude = None, None
+        enabled = False
+    if minutes < WEATHER_MIN_MINUTES or minutes > WEATHER_MAX_MINUTES:
+        minutes = WEATHER_DEFAULT_MINUTES
+    return (
+        enabled,
+        place,
+        latitude,
+        longitude,
+        minutes,
+        update_on_open,
+        show_precip,
+        show_humidity,
+        show_wind,
+    )

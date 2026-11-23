@@ -121,6 +121,39 @@ class HomeReuseTests(unittest.TestCase):
         self.assertLessEqual(stack.home.alive_widgets(), alive_before + 8)
         stack.deleteLater()
 
+    def test_late_novedades_keep_canonical_order(self) -> None:
+        """Novedades tardías (worker TMDB) van segundas, no al final."""
+        from core.row_model import build_rows
+        from ui.ocio_home import OcioStack
+
+        stack = OcioStack(image_service=self.service)
+        stack.resize(1200, 800)
+        stack.show()
+        self._pump(5)
+        movies = [_movie(i) for i in range(10)]
+        # Primer pintado sin estrenos: solo biblioteca.
+        stack.home.set_rows(build_rows(movies, [], []))
+        self._pump()
+        self.assertEqual(
+            [stack.home._rails[r] for r in ("movies",)],
+            [stack.home._rails["movies"]],
+        )
+        # Llegan los estrenos: orden Continuar no hay, Novedades segunda.
+        nov = {"id": "tmdb-1", "title": "Estreno", "kind": "movie",
+               "poster": None, "release_date": "2026-12-01", "external": True}
+        stack.home.set_rows(build_rows(movies, [], [nov]))
+        self._pump()
+        layout = stack.home.rows_layout
+        visual = [layout.itemAt(i).widget() for i in range(layout.count())]
+        rail_ids = [rid for rid, rail in stack.home._rails.items()
+                    if rail in visual]
+        # El orden visual debe seguir al canónico de las filas.
+        positions = {rail: visual.index(rail)
+                     for rail in stack.home._rails.values()}
+        self.assertLess(positions[stack.home._rails["novedades"]],
+                        positions[stack.home._rails["movies"]])
+        stack.deleteLater()
+
     def test_scroll_position_preserved(self) -> None:
         from core.row_model import build_rows
         from ui.ocio_home import OcioStack

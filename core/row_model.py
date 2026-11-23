@@ -1,15 +1,19 @@
-"""Modelo puro de filas y héroe para el Home cinematográfico de Ocio (Fase 1).
+"""Modelo puro de filas y héroe para el Inicio de Ocio.
 
 Sin Qt ni E/S: opera sobre los dicts que ya produce ``MediaManager``
-(``scan_folder`` + ``build_series_groups``) y los registros de
-``get_history()``. Toda fecha/valoración procede de datos reales;
+(``scan_folder`` + ``build_series_groups``) y los estrenos de
+``core/tmdb_novedades.py``. Toda fecha/valoración procede de datos reales;
 nada se inventa.
 
-Reglas aprobadas:
-- Fila "reciente" = "Vistos recientemente" por ``watched_at`` (nunca mtime).
-- Sin ``added_at`` ni cambios de esquema.
-- Filas solo si tienen contenido (``len > 0``).
-- Héroe determinista en 5 niveles con ``item_id`` como desempate final.
+Inicio sencillo: solo cuatro filas posibles, en este orden:
+1. "Continuar viendo" (progreso parcial real, ``en_progreso`` 0-95 %).
+2. "Novedades · Estrenos de cine" (TMDB, externas a la biblioteca).
+3. "Películas" (todas, por título estable).
+4. "Series" (todas, por título estable).
+
+Sin "Vistos recientemente" (ocupaba demasiado), sin filas por género y
+sin filas por década. Filas solo si tienen contenido (``len > 0``).
+Héroe determinista en 5 niveles con ``item_id`` como desempate final.
 """
 
 from __future__ import annotations
@@ -18,7 +22,7 @@ import math
 import os
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Callable
+from typing import Any
 
 
 # ----------------------------------------------------------------------
@@ -199,23 +203,31 @@ def _shows_in_progress(
 def build_rows(
     movies: list[dict[str, Any]] | None,
     shows: list[dict[str, Any]] | None,
-    history: list[dict[str, Any]] | None,
-    poster_resolver: Callable[[dict[str, Any]], str | None] | None = None,
-    max_recent: int = 20,
-    max_continue: int = 20,
+    novedades: list[dict[str, Any]] | None = None,
+    max_continue: int = 10,
+    max_novedades: int = 15,
 ) -> list[Row]:
-    """Construye las filas automáticas del Home. Sin filas vacías.
+    """Construye las filas automáticas del Inicio. Sin filas vacías.
 
     - ``movies``: dicts de ``scan_folder(kind="movie")``.
     - ``shows``: grupos de ``build_series_groups()``.
-    - ``history``: registros de ``get_history()`` (ya ordenados por
-      ``watched_at`` descendente).
-    - ``poster_resolver``: opcional ``(record) -> poster_path|None`` para
-      enriquecer registros de historial sin póster.
+    - ``novedades``: estrenos de ``core/tmdb_novedades.py`` (externos,
+      con ``external=True``). Por compatibilidad, si el tercer
+      argumento es una lista de registros de historial antiguos
+      (dicts sin ``external`` ni ``tmdb_id`` con ``watched_at``) se
+      ignora: "Vistos recientemente" ya no existe.
     """
     movies = [m for m in (movies or []) if isinstance(m, dict)]
     shows = [s for s in (shows or []) if isinstance(s, dict)]
-    history = [h for h in (history or []) if isinstance(h, dict)]
+    raw_third = [h for h in (novedades or []) if isinstance(h, dict)]
+    # Compatibilidad: tercer argumento con registros de historial
+    # antiguos (sin marca externa) -> se descarta.
+    if raw_third and not any(
+        isinstance(h, dict) and (h.get("external") or h.get("tmdb_id"))
+        for h in raw_third
+    ):
+        raw_third = []
+    novedades = raw_third
 
     rows: list[Row] = []
 
@@ -231,61 +243,27 @@ def build_rows(
     if continue_items:
         rows.append(Row("continue", "Continuar viendo", continue_items))
 
-    # 2. Vistos recientemente: historial tal cual (watched_at desc),
-    #    enriquecido con póster si el resolver lo aporta y falta.
-    recent: list[dict[str, Any]] = []
-    for record in history[:max_recent]:
-        if poster_resolver is not None and not record.get("poster"):
-            try:
-                poster = poster_resolver(record)
-            except Exception:
-                poster = None
-            if poster:
-                enriched = dict(record)
-                enriched["poster"] = poster
-                recent.append(enriched)
-                continue
-        recent.append(record)
-    if recent:
-        rows.append(Row("recent", "Vistos recientemente", recent))
+    # 2. Novedades · Estrenos de cine (TMDB, externas a la biblioteca).
+    # Ordenadas por fecha de estreno descendente (estable por item_id).
+    fresh = [n for n in (novedades or []) if isinstance(n, dict)]
+    if fresh:
+        fresh.sort(
+            key=lambda n: (str(n.get("release_date") or ""), item_id_of(n)),
+            reverse=True,
+        )
+        rows.append(
+            Row(
+                "novedades",
+                "Novedades · Estrenos de cine",
+                fresh[: max(1, int(max_novedades))],
+            )
+        )
 
     # 3-4. Películas y Series (todas, por título estable).
     if movies:
         rows.append(Row("movies", "Películas", _sorted_by_title(movies)))
     if shows:
         rows.append(Row("series", "Series", _sorted_by_title(shows)))
-
-    # 5. Géneros presentes (nunca se inventan; sin "Sin clasificar").
-    by_genre: dict[str, list[dict[str, Any]]] = {}
-    for item in movies + shows:
-        genres = item.get("genres")
-        if not isinstance(genres, list):
-            continue
-        for genre in genres:
-            name = str(genre or "").strip()
-            if name:
-                by_genre.setdefault(name, []).append(item)
-    for genre in sorted(by_genre, key=str.casefold):
-        members = _sorted_by_title(by_genre[genre])
-        if members:
-            rows.append(Row(f"genre:{genre.casefold()}", genre, members))
-
-    # 6. Décadas presentes (año válido; sin año → ausente de estas filas).
-    by_decade: dict[int, list[dict[str, Any]]] = {}
-    for item in movies + shows:
-        year = item.get("year")
-        if isinstance(year, bool):
-            continue
-        try:
-            year_int = int(year)
-        except (TypeError, ValueError):
-            continue
-        if 1900 <= year_int <= 2100:
-            by_decade.setdefault((year_int // 10) * 10, []).append(item)
-    for decade in sorted(by_decade, reverse=True):
-        members = _sorted_by_title(by_decade[decade])
-        if members:
-            rows.append(Row(f"decade:{decade}", f"Años {decade}", members))
 
     return [row for row in rows if len(row) > 0]
 

@@ -1,4 +1,10 @@
-"""Diálogo de ficha para una serie completa: temporadas y episodios."""
+"""Diálogo de ficha para una serie completa: temporadas y episodios.
+
+Estilo Netflix: cabecera con póster/sinopsis + selector horizontal de
+temporadas (píldoras con scroll, sin botones de overflow de tabs) + lista
+vertical de episodios con número grande, título, estado, barra de
+progreso y botón de reproducción.
+"""
 
 from __future__ import annotations
 
@@ -8,18 +14,14 @@ from typing import Any
 from PySide6.QtCore import Qt, Signal, QUrl
 from PySide6.QtGui import QDesktopServices, QPixmap
 from PySide6.QtWidgets import (
-    QAbstractItemView,
     QDialog,
     QFrame,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
+    QProgressBar,
     QPushButton,
     QScrollArea,
     QSizePolicy,
-    QTabWidget,
-    QTableWidget,
-    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -28,6 +30,165 @@ from core.media_manager import show_search_title
 from core.tmdb_provider import TmdbContext
 from ui.media_detail_dialog import MediaDetailFetchThread
 from ui.theme import ACCENT, ACCENT_HOVER, BG, BORDER, SURFACE, SURFACE_ALT, SURFACE_HOVER, TEXT, TEXT_MUTED
+
+
+def _episode_state(ep: dict[str, Any], watched_paths: set[str]) -> tuple[str, int | None]:
+    """(etiqueta, percent|None) para un episodio.
+
+    - ``en_progreso`` -> ("Continuar · NN%", percent)
+    - ``vista`` o ruta ya vista -> ("✓ Visto", percent o None)
+    - resto -> ("· Sin ver", None)
+    """
+    try:
+        from core.history_progress import movie_progress
+
+        info = movie_progress(
+            ep.get("progress_ms"), ep.get("duration_ms"), ep.get("watched_at")
+        )
+        state = info.get("state")
+        percent = info.get("percent")
+        if state == "en_progreso" and isinstance(percent, int):
+            return (f"Continuar · {percent}%", percent)
+        if state == "vista":
+            return ("✓ Visto", percent if isinstance(percent, int) else None)
+    except Exception:
+        pass
+    if str(ep.get("path") or "") in watched_paths:
+        return ("✓ Visto", None)
+    return ("· Sin ver", None)
+
+
+class _EpisodeCard(QFrame):
+    """Fila de episodio estilo Netflix: número + info + progreso + play."""
+
+    play_clicked = Signal(dict)
+
+    def __init__(
+        self,
+        ep: dict[str, Any],
+        watched_paths: set[str],
+        is_resume: bool = False,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._ep = dict(ep)
+        self.setObjectName("episodeCard")
+        if is_resume:
+            self.setProperty("resume", "true")
+        self.setStyleSheet(
+            f"""
+            QFrame#episodeCard {{
+                background-color: {SURFACE};
+                border: 1px solid {BORDER};
+                border-radius: 10px;
+            }}
+            QFrame#episodeCard[resume="true"] {{
+                border: 1px solid {ACCENT};
+            }}
+            QLabel#epNumber {{
+                color: {TEXT_MUTED};
+                font-size: 26px;
+                font-weight: 800;
+            }}
+            QLabel#epTitle {{
+                color: {TEXT};
+                font-size: 14px;
+                font-weight: 700;
+            }}
+            QLabel#epSub {{
+                color: {TEXT_MUTED};
+                font-size: 12px;
+            }}
+            QLabel#epStateSeen {{
+                color: #34c759;
+                font-size: 12px;
+                font-weight: 700;
+            }}
+            QLabel#epStateResume {{
+                color: {ACCENT};
+                font-size: 12px;
+                font-weight: 700;
+            }}
+            QLabel#epStateTodo {{
+                color: {TEXT_MUTED};
+                font-size: 12px;
+            }}
+            """
+        )
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(12, 10, 12, 10)
+        layout.setSpacing(14)
+
+        number = ep.get("episode")
+        num = QLabel(str(number) if number is not None else "–")
+        num.setObjectName("epNumber")
+        num.setFixedWidth(44)
+        num.setAlignment(Qt.AlignmentFlag.AlignCenter | Qt.AlignmentFlag.AlignVCenter)
+        layout.addWidget(num)
+
+        mid = QVBoxLayout()
+        mid.setContentsMargins(0, 0, 0, 0)
+        mid.setSpacing(4)
+        title = str(ep.get("episode_title") or (
+            f"Episodio {number}" if number is not None else "Episodio"
+        ))
+        title_label = QLabel(title)
+        title_label.setObjectName("epTitle")
+        title_label.setWordWrap(True)
+        title_label.setToolTip(str(ep.get("path") or ""))
+        mid.addWidget(title_label)
+
+        label = str(ep.get("episode_label") or "")
+        state_text, percent = _episode_state(ep, watched_paths)
+        if label:
+            sub = QLabel(f"{label}  ·  {state_text}")
+        else:
+            sub = QLabel(state_text)
+        sub.setObjectName("epSub")
+        sub.setWordWrap(True)
+        if state_text.startswith("✓"):
+            sub.setObjectName("epStateSeen")
+        elif state_text.startswith("Continuar"):
+            sub.setObjectName("epStateResume")
+        else:
+            sub.setObjectName("epStateTodo")
+        mid.addWidget(sub)
+
+        if percent is not None:
+            bar = QProgressBar()
+            bar.setRange(0, 100)
+            bar.setValue(int(percent))
+            bar.setTextVisible(False)
+            bar.setFixedHeight(5)
+            bar.setStyleSheet(
+                f"""
+                QProgressBar {{
+                    background-color: {SURFACE_ALT};
+                    border: none;
+                    border-radius: 2px;
+                }}
+                QProgressBar::chunk {{
+                    background-color: {ACCENT};
+                    border-radius: 2px;
+                }}
+                """
+            )
+            mid.addWidget(bar)
+
+        layout.addLayout(mid, 1)
+
+        state_text_only, _ = _episode_state(ep, watched_paths)
+        btn = QPushButton("▶ Continuar" if state_text_only.startswith("Continuar") else "▶ Ver")
+        if is_resume or state_text_only.startswith("Continuar"):
+            btn.setObjectName("primary")
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn.setFixedHeight(34)
+        btn.clicked.connect(lambda _checked=False, e=dict(ep): self.play_clicked.emit(e))
+        layout.addWidget(btn)
+        self._play_btn = btn
+
+    def episode(self) -> dict[str, Any]:
+        return dict(self._ep)
 
 
 class SeriesDetailDialog(QDialog):
@@ -63,10 +224,21 @@ class SeriesDetailDialog(QDialog):
         # (QObject.disconnect(handle)): disconnect(callable) drena el
         # refcount de True en PySide6 6.12.0/CPython 3.10 hasta SIGABRT.
         self._fetch_conns: list = []
+        # Compatibilidad: antes eran QTableWidget por temporada.
+        self._tables: list = []
+        # Temporadas ordenadas + selección actual (estilo Netflix).
+        try:
+            seasons = show.get("seasons") or {}
+            self._seasons_sorted: list[int] = sorted(seasons)
+        except Exception:
+            self._seasons_sorted = []
+        self._current_season: int | None = None
+        self._season_buttons: dict[int, QPushButton] = {}
+        self._episode_rows: list[_EpisodeCard] = []
 
         self.setWindowTitle(self._title)
         self.setModal(True)
-        self.setMinimumSize(860, 600)
+        self.setMinimumSize(960, 680)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self._build_ui()
         self._fetch_details()
@@ -81,8 +253,8 @@ class SeriesDetailDialog(QDialog):
                 color: {TEXT};
             }}
             QLabel#title {{
-                font-size: 22px;
-                font-weight: 700;
+                font-size: 24px;
+                font-weight: 800;
                 color: {TEXT};
             }}
             QLabel#meta {{
@@ -100,6 +272,15 @@ class SeriesDetailDialog(QDialog):
                 padding: 3px 8px;
                 background-color: {SURFACE_ALT};
                 border-radius: 10px;
+            }}
+            QLabel#sectionCaption {{
+                color: {TEXT};
+                font-size: 15px;
+                font-weight: 800;
+            }}
+            QLabel#seasonCount {{
+                color: {TEXT_MUTED};
+                font-size: 12px;
             }}
             QPushButton {{
                 background-color: #333338;
@@ -122,6 +303,24 @@ class SeriesDetailDialog(QDialog):
             QPushButton#primary:hover {{
                 background-color: {ACCENT_HOVER};
                 border-color: {ACCENT_HOVER};
+            }}
+            QPushButton#seasonPill {{
+                background-color: {SURFACE_ALT};
+                border: 1px solid {BORDER};
+                border-radius: 14px;
+                padding: 7px 16px;
+                font-weight: 700;
+                font-size: 12px;
+                color: {TEXT_MUTED};
+            }}
+            QPushButton#seasonPill:hover {{
+                color: {TEXT};
+                border-color: #55555f;
+            }}
+            QPushButton#seasonPill:checked {{
+                background-color: {ACCENT};
+                color: #08111c;
+                border-color: {ACCENT};
             }}
         """)
 
@@ -155,8 +354,8 @@ class SeriesDetailDialog(QDialog):
         # Columna derecha
         right = QWidget()
         right_layout = QVBoxLayout(right)
-        right_layout.setContentsMargins(24, 24, 24, 24)
-        right_layout.setSpacing(12)
+        right_layout.setContentsMargins(24, 20, 24, 20)
+        right_layout.setSpacing(10)
 
         self.title_label = QLabel(self._title)
         self.title_label.setObjectName("title")
@@ -172,7 +371,7 @@ class SeriesDetailDialog(QDialog):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setMaximumHeight(110)
+        scroll.setMaximumHeight(96)
         scroll.setStyleSheet("QScrollArea { border: none; background: transparent; }")
         self.overview_label = QLabel("")
         self.overview_label.setObjectName("overview")
@@ -181,13 +380,7 @@ class SeriesDetailDialog(QDialog):
         scroll.setWidget(self.overview_label)
         right_layout.addWidget(scroll)
 
-        # Temporadas
-        self.season_tabs = QTabWidget()
-        self.season_tabs.setDocumentMode(True)
-        right_layout.addWidget(self.season_tabs, 1)
-        self._build_season_tabs()
-
-        # Botones
+        # Botones principales
         btn_row = QHBoxLayout()
         btn_row.setSpacing(10)
 
@@ -210,89 +403,156 @@ class SeriesDetailDialog(QDialog):
         btn_row.addStretch(1)
         right_layout.addLayout(btn_row)
 
+        # ---- Selector de temporadas estilo Netflix ----
+        head_row = QHBoxLayout()
+        head_row.setSpacing(8)
+        section = QLabel("Episodios")
+        section.setObjectName("sectionCaption")
+        head_row.addWidget(section)
+        self.season_count_label = QLabel("")
+        self.season_count_label.setObjectName("seasonCount")
+        head_row.addWidget(self.season_count_label)
+        head_row.addStretch(1)
+        right_layout.addLayout(head_row)
+
+        # Píldoras con scroll horizontal: todas las temporadas siempre
+        # accesibles sin botón de overflow (el problema de los tabs).
+        self.season_scroll = QScrollArea()
+        self.season_scroll.setFixedHeight(46)
+        self.season_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.season_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.season_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.season_scroll.setWidgetResizable(True)
+        self.season_strip = QWidget()
+        self.season_layout = QHBoxLayout(self.season_strip)
+        self.season_layout.setContentsMargins(0, 2, 0, 2)
+        self.season_layout.setSpacing(8)
+        self.season_layout.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        self.season_scroll.setWidget(self.season_strip)
+        right_layout.addWidget(self.season_scroll)
+        self._build_season_pills()
+
+        # ---- Lista de episodios (scroll vertical) ----
+        self.episodes_scroll = QScrollArea()
+        self.episodes_scroll.setWidgetResizable(True)
+        self.episodes_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.episodes_container = QWidget()
+        self.episodes_layout = QVBoxLayout(self.episodes_container)
+        self.episodes_layout.setContentsMargins(0, 4, 4, 4)
+        self.episodes_layout.setSpacing(10)
+        self.episodes_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.episodes_scroll.setWidget(self.episodes_container)
+        right_layout.addWidget(self.episodes_scroll, 1)
+
         main.addWidget(right, 1)
+
+        # Temporada inicial: la del episodio a reanudar (p. ej. T7 si
+        # estabas en S07E24), no siempre la primera.
+        initial: int | None = None
+        try:
+            resume = self._first_unwatched()
+            if resume is not None and resume.get("season") in self._seasons_sorted:
+                initial = int(resume.get("season"))
+        except Exception:
+            initial = None
+        if initial is None and self._seasons_sorted:
+            initial = self._seasons_sorted[0]
+        self._set_season(initial, rebuild_pills=False)
         self._update_continue_button()
+        self._update_season_count()
 
-    def _build_season_tabs(self) -> None:
-        self._tables: list[tuple[int, QTableWidget]] = []
+    # -- Temporadas: píldoras ----------------------------------------
+    def _build_season_pills(self) -> None:
+        # Limpia por si se reconstruye.
+        while self.season_layout.count():
+            item = self.season_layout.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
+        self._season_buttons = {}
         seasons: dict[int, list[dict[str, Any]]] = self._show.get("seasons") or {}
-        for season in sorted(seasons):
-            episodes = seasons[season]
-            table = QTableWidget()
-            table.setColumnCount(4)
-            table.setHorizontalHeaderLabels(["Ep.", "Título", "Estado", ""])
-            table.verticalHeader().setVisible(False)
-            table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-            table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-            table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-            table.setShowGrid(False)
-            table.setAlternatingRowColors(True)
-            table.setWordWrap(False)
-            header = table.horizontalHeader()
-            header.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
-            header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-            header.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
-            header.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
-            table.setColumnWidth(0, 56)
-            table.setColumnWidth(2, 90)
-            table.setColumnWidth(3, 110)
-            table.setStyleSheet(f"""
-                QTableWidget {{
-                    background-color: {SURFACE};
-                    alternate-background-color: {SURFACE_ALT};
-                    color: {TEXT};
-                    border: 1px solid {BORDER};
-                    border-radius: 9px;
-                    gridline-color: #33333a;
-                }}
-                QHeaderView::section {{
-                    background-color: #2f2f34;
-                    color: #b8b8c0;
-                    padding: 7px 8px;
-                    border: none;
-                    border-bottom: 1px solid {BORDER};
-                    font-weight: 600;
-                }}
-            """)
-            table.setRowCount(0)
-            for ep in episodes:
-                self._append_episode_row(table, ep)
-            table.cellDoubleClicked.connect(
-                lambda _r, _c, eps=episodes, tbl=table: self._on_row_activated(tbl, eps)
+        for season in self._seasons_sorted:
+            try:
+                count = len(seasons.get(season) or [])
+            except Exception:
+                count = 0
+            pill = QPushButton(f"T{season} · {count}" if count else f"T{season}")
+            pill.setToolTip(f"Temporada {season} ({count} episodios)")
+            pill.setObjectName("seasonPill")
+            pill.setCheckable(True)
+            pill.setCursor(Qt.CursorShape.PointingHandCursor)
+            pill.clicked.connect(lambda _checked=False, s=season: self._set_season(s))
+            self.season_layout.addWidget(pill)
+            self._season_buttons[season] = pill
+        self.season_layout.addStretch(1)
+
+    def _update_season_count(self) -> None:
+        try:
+            total = sum(len(v) for v in (self._show.get("seasons") or {}).values())
+            self.season_count_label.setText(
+                f"{len(self._seasons_sorted)} temporadas · {total} episodios"
             )
-            self._tables.append((season, table))
-            count = len(episodes)
-            self.season_tabs.addTab(table, f"Temporada {season} ({count})")
+        except Exception:
+            pass
 
-    def _append_episode_row(self, table: QTableWidget, ep: dict[str, Any]) -> None:
-        row = table.rowCount()
-        table.insertRow(row)
+    def _set_season(self, season: int | None, rebuild_pills: bool = True) -> None:
+        if season is None:
+            return
+        if season not in self._seasons_sorted:
+            return
+        self._current_season = season
+        for s, btn in self._season_buttons.items():
+            try:
+                btn.setChecked(s == season)
+            except RuntimeError:
+                pass
+        self._rebuild_episode_list()
+        # Arriba de la lista al cambiar de temporada.
+        try:
+            self.episodes_scroll.verticalScrollBar().setValue(0)
+        except RuntimeError:
+            pass
 
-        number = ep.get("episode")
-        num_item = QTableWidgetItem(str(number).zfill(2) if number is not None else "–")
-        num_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter | Qt.AlignmentFlag.AlignVCenter)
-        table.setItem(row, 0, num_item)
+    # -- Episodios: tarjetas -----------------------------------------
+    def _episodes_of_current(self) -> list[dict[str, Any]]:
+        seasons: dict[int, list[dict[str, Any]]] = self._show.get("seasons") or {}
+        if self._current_season is None:
+            return []
+        return list(seasons.get(self._current_season) or [])
 
-        title = ep.get("episode_title") or f"Episodio {number}" if number is not None else "Episodio"
-        title_item = QTableWidgetItem(str(title))
-        title_item.setToolTip(str(ep.get("path") or ""))
-        table.setItem(row, 1, title_item)
-
-        watched = str(ep.get("path") or "") in self._watched_paths
-        state_item = QTableWidgetItem("✓ Visto" if watched else "· Sin ver")
-        state_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter | Qt.AlignmentFlag.AlignVCenter)
-        state_item.setForeground(Qt.GlobalColor.green if watched else Qt.GlobalColor.gray)
-        table.setItem(row, 2, state_item)
-
-        btn = QPushButton("▶ Ver")
-        btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn.clicked.connect(lambda _, episode=ep: self._play_episode(episode))
-        table.setCellWidget(row, 3, btn)
-
-    def _on_row_activated(self, table: QTableWidget, episodes: list[dict[str, Any]]) -> None:
-        row = table.currentRow()
-        if 0 <= row < len(episodes):
-            self._play_episode(episodes[row])
+    def _rebuild_episode_list(self) -> None:
+        while self.episodes_layout.count():
+            item = self.episodes_layout.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                try:
+                    w.deleteLater()
+                except RuntimeError:
+                    pass
+        self._episode_rows = []
+        resume = None
+        try:
+            resume = self._first_unwatched()
+        except Exception:
+            resume = None
+        resume_path = str((resume or {}).get("path") or "")
+        for ep in self._episodes_of_current():
+            try:
+                card = _EpisodeCard(
+                    ep,
+                    self._watched_paths,
+                    is_resume=bool(resume_path and str(ep.get("path") or "") == resume_path),
+                    parent=self.episodes_container,
+                )
+                card.play_clicked.connect(self._play_episode)
+                self.episodes_layout.addWidget(card)
+                self._episode_rows.append(card)
+            except RuntimeError:
+                continue
+        if not self._episode_rows:
+            empty = QLabel("Sin episodios en esta temporada.")
+            empty.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 13px; padding: 12px;")
+            self.episodes_layout.addWidget(empty)
 
     # ------------------------------------------------------------------
     # Playback
@@ -305,6 +565,21 @@ class SeriesDetailDialog(QDialog):
         return ordered
 
     def _first_unwatched(self) -> dict[str, Any] | None:
+        # "Continuar" debe reanudar el episodio a medias antes que el
+        # primer episodio nunca abierto (antes siempre devolvía p. ej.
+        # S01E07 aunque se estuviera viendo S07E24, porque el episodio
+        # en curso ya estaba en ``_watched_paths`` y se saltaba).
+        try:
+            from core.history_progress import select_resume_episode
+        except Exception:
+            select_resume_episode = None  # type: ignore[assignment]
+        try:
+            if callable(select_resume_episode):
+                return select_resume_episode(
+                    self._ordered_episodes(), self._watched_paths
+                )
+        except Exception:
+            pass
         for ep in self._ordered_episodes():
             if str(ep.get("path") or "") not in self._watched_paths:
                 return ep
@@ -318,7 +593,29 @@ class SeriesDetailDialog(QDialog):
             self.btn_play.setText("▶ Sin episodios")
             return
         label = ep.get("episode_label") or ""
-        self.btn_play.setText(f"▶ Continuar: {label}" if str(ep.get("path") or "") not in self._watched_paths else f"▶ Ver: {label}")
+        try:
+            from core.history_progress import episode_in_progress as _in_prog
+
+            resuming = bool(_in_prog(ep))
+        except Exception:
+            # Fallback sin helper: a medias se detecta por progreso.
+            try:
+                from core.history_progress import movie_progress as _mp
+
+                resuming = (
+                    _mp(
+                        ep.get("progress_ms"),
+                        ep.get("duration_ms"),
+                        ep.get("watched_at"),
+                    ).get("state")
+                    == "en_progreso"
+                )
+            except Exception:
+                resuming = str(ep.get("path") or "") not in self._watched_paths
+        # En progreso -> "Continuar"; primer visionado o re-visionado ->
+        # "Ver". Antes la etiqueta se decidía solo por pertenencia al
+        # historial, así que un episodio a medias mostraba "Ver".
+        self.btn_play.setText(f"▶ Continuar: {label}" if resuming else f"▶ Ver: {label}")
 
     def _on_continue(self) -> None:
         ep = self._first_unwatched()
@@ -331,18 +628,7 @@ class SeriesDetailDialog(QDialog):
     def refresh_watched(self, watched_paths: set[str]) -> None:
         """Refresh ✓ marks after playback (called by the parent tab)."""
         self._watched_paths = set(watched_paths)
-        for _season, table in self._tables:
-            for row in range(table.rowCount()):
-                title_item = table.item(row, 1)
-                if title_item is None:
-                    continue
-                # Recover the episode via tooltip path.
-                path = title_item.toolTip()
-                watched = path in self._watched_paths
-                state_item = table.item(row, 2)
-                if state_item is not None:
-                    state_item.setText("✓ Visto" if watched else "· Sin ver")
-                    state_item.setForeground(Qt.GlobalColor.green if watched else Qt.GlobalColor.gray)
+        self._rebuild_episode_list()
         self._update_continue_button()
 
     # ------------------------------------------------------------------

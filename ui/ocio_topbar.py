@@ -2,7 +2,7 @@
 
 Navegación integrada en la parte superior de Ocio, sin sustituir la
 navegación global de DevHub. Secciones: Inicio | Películas | Series |
-Buscar. Sin "Mi lista": no existe como funcional y no se muestra.
+Buscar.
 """
 
 from __future__ import annotations
@@ -19,10 +19,9 @@ class OcioTopBar(QFrame):
     home_requested = Signal()
     movies_requested = Signal()
     series_requested = Signal()
-    mylist_requested = Signal()
     search_changed = Signal(str)
 
-    SECTIONS = ("home", "movies", "series", "mylist", "search")
+    SECTIONS = ("home", "movies", "series", "search")
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -35,12 +34,14 @@ class OcioTopBar(QFrame):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(8, 6, 8, 6)
         layout.setSpacing(4)
+        # Stretch inicial: centra el grupo Inicio/Películas/Series/Buscar
+        # entre este y el stretch final.
+        layout.addStretch(1)
 
         for section, label in (
             ("home", "Inicio"),
             ("movies", "Películas"),
             ("series", "Series"),
-            ("mylist", "Mi lista"),
             ("search", "Buscar"),
         ):
             button = QPushButton(label)
@@ -56,7 +57,11 @@ class OcioTopBar(QFrame):
         self.search_edit.setClearButtonEnabled(True)
         self.search_edit.setVisible(False)
         self.search_edit.textChanged.connect(self._on_search_text)
-        layout.addWidget(self.search_edit, 1)
+        layout.addWidget(self.search_edit, 10)
+        # Separador expansivo: con el buscador oculto empuja los widgets
+        # finales (estado TMDB, ajustes) a la derecha; con el buscador
+        # visible su factor 1 frente al 10 del buscador apenas le resta ancho.
+        layout.addStretch(1)
 
         self._refresh()
 
@@ -68,8 +73,6 @@ class OcioTopBar(QFrame):
             self.movies_requested.emit()
         elif section == "series":
             self.series_requested.emit()
-        elif section == "mylist":
-            self.mylist_requested.emit()
         elif section == "search":
             self.search_edit.setFocus()
 

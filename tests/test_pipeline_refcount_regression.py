@@ -331,7 +331,7 @@ class RefcountCase(unittest.TestCase):
         before = _true_refcount()
         for _ in range(6):
             stack.home.set_rows(rows)
-            for view in ("movies", "series", "search", "mylist", "home"):
+            for view in ("movies", "series", "search", "home"):
                 getattr(stack, "show_" + view)()
                 self._pump(3)
         self._pump()

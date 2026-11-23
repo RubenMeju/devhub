@@ -16,9 +16,11 @@ No function here reads or writes ``media_history.json``.
 
 from __future__ import annotations
 
+import math
 import re
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Iterable, Mapping
 
 COMPLETION_THRESHOLD = 0.95
 
@@ -249,3 +251,97 @@ def series_tracking(
     if has_info and library_known and next_episode is None:
         return {"state": "al_dia", "label": "Al día"}
     return {"state": "desconocido", "label": "Seguimiento no disponible"}
+
+
+def _watched_ts(value: Any) -> float:
+    """Segundos epoch de ``watched_at``; -inf si ausente/inválido."""
+    if value is None:
+        return float("-inf")
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        try:
+            if math.isnan(float(value)):
+                return float("-inf")
+            return float(value)
+        except (TypeError, ValueError):
+            return float("-inf")
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return float("-inf")
+        try:
+            parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            return float("-inf")
+        try:
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            return parsed.timestamp()
+        except (OverflowError, OSError, ValueError):
+            return float("-inf")
+    return float("-inf")
+
+
+def episode_in_progress(ep: Mapping[str, Any]) -> bool:
+    """True si el episodio está a medias (``en_progreso`` 0-95%)."""
+    try:
+        state = movie_progress(
+            ep.get("progress_ms"),
+            ep.get("duration_ms"),
+            ep.get("watched_at"),
+        ).get("state")
+        return state == "en_progreso"
+    except Exception:
+        return False
+
+
+def select_resume_episode(
+    episodes: Iterable[Mapping[str, Any]],
+    watched_paths: set[str] | None = None,
+) -> dict[str, Any] | None:
+    """Episodio a reanudar/reproducir para una serie (lógica compartida).
+
+    Orden canónico (S, E) y prioridades:
+
+    1. Episodio a medias (``en_progreso``) más reciente por ``watched_at``.
+       Es el caso "estaba viendo S07E24, salgo y vuelvo": antes se
+       devolvía el primer episodio nunca abierto (p. ej. S01E07) porque
+       el episodio en curso ya estaba en el historial y se saltaba.
+    2. Primer episodio nunca abierto (conserva el comportamiento
+       histórico para series nuevas).
+    3. Como último recurso, el primero en orden (re-ver una serie ya
+       completa en vez de devolver ``None`` y desactivar el botón).
+    """
+    ordered = sorted(
+        [ep for ep in (episodes or []) if isinstance(ep, Mapping)],
+        key=_episode_order_key,
+    )
+    if not ordered:
+        return None
+    best: Mapping[str, Any] | None = None
+    best_ts = float("-inf")
+    for ep in ordered:
+        if not episode_in_progress(ep):
+            continue
+        ts = _watched_ts(ep.get("watched_at"))
+        if best is None or ts > best_ts:
+            best = ep
+            best_ts = ts
+    if best is not None:
+        return dict(best)
+    if watched_paths is not None:
+        try:
+            known = {str(p) for p in watched_paths if p is not None}
+        except Exception:
+            known = set()
+        for ep in ordered:
+            try:
+                path = str(ep.get("path") or "")
+            except Exception:
+                continue
+            if path and path not in known:
+                return dict(ep)
+            if not path:
+                return dict(ep)
+        # Todos vistos y ninguno a medias: re-ver desde el inicio.
+        return dict(ordered[0])
+    return dict(ordered[0])

@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (
 from ui.media_card import MediaCard
 from ui.theme import OCIO_HOME_QSS
 
-SPACING = 12
+SPACING = 28
 DEFAULT_PREFETCH = 3
 # Fase 1.1 (P5): techo por instancia de pool (rail o parrilla). No es un
 # techo global: cada RailWidget/VirtualCardGrid posee su propio _CardPool
@@ -47,6 +47,26 @@ def _item_id(item: dict[str, Any]) -> str:
         return ""
 
 
+def _external_subtitle(item: dict[str, Any]) -> str | None:
+    """Subtítulo informativo para estrenos TMDB externos (año + nota)."""
+    try:
+        parts: list[str] = []
+        release = str(item.get("release_date") or "")
+        year = item.get("year")
+        if isinstance(year, int) and not isinstance(year, bool):
+            parts.append(str(year))
+        elif len(release) >= 4 and release[:4].isdigit():
+            parts.append(release[:4])
+        rating = item.get("rating")
+        if isinstance(rating, (int, float)) and not isinstance(rating, bool):
+            parts.append(f"★ {float(rating):.1f}")
+        if parts:
+            return "🎬 " + " · ".join(parts)
+    except Exception:
+        pass
+    return None
+
+
 def _bind_card(
     card: MediaCard,
     item: dict[str, Any],
@@ -57,10 +77,14 @@ def _bind_card(
     kind = str(item.get("kind") or "movie")
     subtitle = item.get("subtitle")
     if subtitle is None:
-        subtitle = "🎬 Película" if kind == "movie" else "📺 Serie"
+        if item.get("external"):
+            # Estreno TMDB: no hay progreso ni biblioteca; año + nota.
+            subtitle = _external_subtitle(item) or "🎬 Estreno · TMDB"
+        else:
+            subtitle = "🎬 Película" if kind == "movie" else "📺 Serie"
     card.set_content(title, kind, str(subtitle))
     percent = None
-    if progress_of is not None:
+    if progress_of is not None and not item.get("external"):
         try:
             percent = progress_of(item)
         except Exception:
@@ -93,6 +117,7 @@ class _CardPool:
         on_click,
         on_double_click,
         max_size: int = MAX_POOL,
+        transparent_cards: bool = False,
     ) -> None:
         self._cards: list[MediaCard] = []
         self._parent = parent
@@ -102,6 +127,7 @@ class _CardPool:
         self._on_click = on_click
         self._on_double_click = on_double_click
         self._max_size = max(1, int(max_size))
+        self._transparent_cards = bool(transparent_cards)
 
     def __len__(self) -> int:
         return len(self._cards)
@@ -117,6 +143,7 @@ class _CardPool:
                 parent=self._parent,
                 card_width=self._card_width,
                 image_service=self._image_service,
+                transparent=self._transparent_cards,
             )
             card.clicked.connect(self._on_click)
             card.double_clicked.connect(self._on_double_click)
@@ -179,6 +206,10 @@ class RailWidget(QFrame):
         self.title_label = QLabel(title)
         self.title_label.setObjectName("railTitle")
         head.addWidget(self.title_label)
+        self.badge_label = QLabel("")
+        self.badge_label.setObjectName("railBadge")
+        self.badge_label.setVisible(False)
+        head.addWidget(self.badge_label)
         head.addStretch(1)
         self.btn_left = QPushButton("‹")
         self.btn_left.setObjectName("railArrow")
@@ -195,10 +226,26 @@ class RailWidget(QFrame):
         outer.addLayout(head)
 
         self.scroll = QScrollArea()
+        self.scroll.setObjectName("railScroll")
         self.scroll.setWidgetResizable(False)
         self.scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        # Transparente: el fondo estrella del Inicio se ve entre tarjetas.
+        # Solo autoFillBackground no basta: el viewport pinta el color
+        # Base de la paleta; se fuerza transparente por paleta + hoja.
+        try:
+            from PySide6.QtGui import QColor as _QColor
+            from PySide6.QtGui import QPalette as _QPalette
+
+            viewport = self.scroll.viewport()
+            viewport.setAutoFillBackground(False)
+            palette = viewport.palette()
+            palette.setColor(_QPalette.ColorRole.Base, _QColor(0, 0, 0, 0))
+            viewport.setPalette(palette)
+            viewport.setStyleSheet("background: transparent; border: none;")
+        except RuntimeError:
+            pass
 
         self.container = QWidget()
         self.row_layout = QHBoxLayout(self.container)
@@ -219,6 +266,7 @@ class RailWidget(QFrame):
             self._image_service,
             self._forward_click,
             self._forward_double_click,
+            transparent_cards=True,
         )
         self.row_layout.addWidget(self._trail_spacer)
 
@@ -244,6 +292,14 @@ class RailWidget(QFrame):
     # ------------------------------------------------------------------
     def set_title(self, title: str) -> None:
         self.title_label.setText(title)
+
+    def set_badge(self, text: str = "") -> None:
+        """Etiqueta pequeña junto al título (p. ej. "TMDB" en Novedades)."""
+        try:
+            self.badge_label.setText(text)
+            self.badge_label.setVisible(bool(text))
+        except RuntimeError:
+            pass
 
     def set_model(self, items: list[dict[str, Any]]) -> None:
         self._model = [it for it in (items or []) if isinstance(it, dict)]

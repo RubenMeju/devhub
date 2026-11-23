@@ -33,6 +33,7 @@ class MediaCard(QFrame):
         subtitle: str | None = None,
         card_width: int = 200,
         image_service=None,
+        transparent: bool = False,
     ):
         super().__init__(parent)
         self._item_id = item_id
@@ -41,6 +42,10 @@ class MediaCard(QFrame):
         self._poster_path = poster_path
         self._subtitle = subtitle
         self._poster_pixmap: QPixmap | None = None
+        # Modo transparente (Inicio sobre fondo estrella): sin fondo gris,
+        # solo póster + textos flotando sobre el backdrop. Por defecto
+        # opaco (parrillas de Películas/Series/Buscar y resto de vistas).
+        self._transparent = bool(transparent)
         # Vinculación asíncrona (Fase 1, opcional y compatible):
         # si hay servicio, la tarjeta pide el póster al pipeline y valida
         # cada resultado por (token, item_id, generación).
@@ -82,14 +87,18 @@ class MediaCard(QFrame):
         layout.addWidget(self.poster_label)
 
         footer = QWidget()
+        footer.setObjectName("mediaCardFooter")
         footer.setFixedHeight(62)
+        self.footer = footer
         footer_layout = QVBoxLayout(footer)
         footer_layout.setContentsMargins(10, 6, 10, 8)
         footer_layout.setSpacing(2)
 
         self.title_label = QLabel(self._title)
         self.title_label.setWordWrap(True)
-        self.title_label.setStyleSheet(f"color: {TEXT}; font-size: 12px; font-weight: 600;")
+        self.title_label.setStyleSheet(
+            f"color: {TEXT}; font-size: 12px; font-weight: 600; background: transparent;"
+        )
         footer_layout.addWidget(self.title_label)
 
         if self._subtitle:
@@ -97,7 +106,9 @@ class MediaCard(QFrame):
         else:
             kind_text = "🎬 Película" if self._kind == "movie" else "📺 Serie"
         self.kind_label = QLabel(kind_text)
-        self.kind_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11px;")
+        self.kind_label.setStyleSheet(
+            f"color: {TEXT_MUTED}; font-size: 11px; background: transparent;"
+        )
         footer_layout.addWidget(self.kind_label)
 
         from PySide6.QtWidgets import QProgressBar
@@ -116,17 +127,64 @@ class MediaCard(QFrame):
 
         layout.addWidget(footer)
 
-        self.setStyleSheet(f"""
-            QFrame#mediaCard {{
-                background-color: {SURFACE};
-                border: 1px solid {BORDER};
-                border-radius: {self.CARD_RADIUS}px;
-            }}
-            QFrame#mediaCard:hover {{
-                background-color: {SURFACE_HOVER};
-                border-color: {ACCENT};
-            }}
-        """)
+        self._apply_frame_style()
+
+    def set_transparent(self, on: bool = True) -> None:
+        """Activa/desactiva el modo sin fondo (rails del Inicio)."""
+        try:
+            self._transparent = bool(on)
+            self._apply_frame_style()
+        except RuntimeError:
+            pass
+
+    def _apply_frame_style(self) -> None:
+        """Aplica el fondo de la tarjeta según el modo transparente."""
+        try:
+            if self._transparent:
+                # Inicio sobre fondo estrella: sin marco exterior para no
+                # tapar el póster; solo la franja de texto lleva fondo.
+                self.setStyleSheet(f"""
+                    QFrame#mediaCard {{
+                        background-color: transparent;
+                        border: none;
+                        border-radius: {self.CARD_RADIUS}px;
+                    }}
+                    QFrame#mediaCard:hover {{
+                        background-color: transparent;
+                        border: none;
+                    }}
+                    QFrame#mediaCard:hover QWidget#mediaCardFooter {{
+                        background-color: rgba(0, 0, 0, 210);
+                    }}
+                    QWidget#mediaCardFooter {{
+                        background-color: rgba(0, 0, 0, 170);
+                        border-bottom-left-radius: {self.CARD_RADIUS - 1}px;
+                        border-bottom-right-radius: {self.CARD_RADIUS - 1}px;
+                    }}
+                    QFrame#mediaCard QLabel {{
+                        background-color: transparent;
+                    }}
+                """)
+            else:
+                self.setStyleSheet(f"""
+                    QFrame#mediaCard {{
+                        background-color: {SURFACE};
+                        border: 1px solid {BORDER};
+                        border-radius: {self.CARD_RADIUS}px;
+                    }}
+                    QFrame#mediaCard:hover {{
+                        background-color: {SURFACE_HOVER};
+                        border-color: {ACCENT};
+                    }}
+                    QWidget#mediaCardFooter {{
+                        background-color: transparent;
+                    }}
+                    QFrame#mediaCard QLabel {{
+                        background-color: transparent;
+                    }}
+                """)
+        except RuntimeError:
+            pass
 
     # --------------------------------------------------------------
     # Vinculación asíncrona (Fase 1). Compatible: sin servicio se usa
@@ -319,12 +377,16 @@ class MediaCard(QFrame):
 
         path = QPainterPath()
         if top_only:
-            path.moveTo(0, radius)
-            path.lineTo(0, size.height())
-            path.lineTo(size.width(), size.height())
-            path.lineTo(size.width(), radius)
-            path.arcTo(QRectF(size.width() - 2 * radius, 0, 2 * radius, 2 * radius), 0, -90)
-            path.arcTo(QRectF(0, 0, 2 * radius, 2 * radius), -90, -90)
+            w = float(size.width())
+            h = float(size.height())
+            r = max(0.0, min(float(radius), w / 2.0, h / 2.0))
+            path.moveTo(0.0, h)
+            path.lineTo(0.0, r)
+            path.quadTo(0.0, 0.0, r, 0.0)
+            path.lineTo(w - r, 0.0)
+            path.quadTo(w, 0.0, w, r)
+            path.lineTo(w, h)
+            path.closeSubpath()
         else:
             path.addRoundedRect(QRectF(0, 0, size.width(), size.height()), radius, radius)
         painter.setClipPath(path)

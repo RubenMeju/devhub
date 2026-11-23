@@ -175,12 +175,20 @@ class MediaDetailDialog(QDialog):
         tmdb_status: str = "ok",
         parent: QWidget | None = None,
         worker_registry=None,
+        external_details: dict[str, Any] | None = None,
     ):
         super().__init__(parent)
         self._item = item
         self._tmdb = tmdb
         self._tmdb_status = tmdb_status
         self._worker_registry = worker_registry
+        # Ficha de un estreno TMDB externo a la biblioteca: no hay
+        # reproducción ni carpeta local; solo sinopsis + tráiler.
+        self._external_details = (
+            dict(external_details)
+            if isinstance(external_details, dict)
+            else None
+        )
         self._title = item.get("title", "")
         self._kind = item.get("kind", "movie")
         self._year = item.get("year")
@@ -363,6 +371,12 @@ class MediaDetailDialog(QDialog):
                 pix = pix.scaled(320, 480, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
                 self.poster_label.setPixmap(pix)
 
+        # Estreno TMDB externo: los datos ya vienen resueltos (caché de
+        # Novedades); no hay fetch ni reproducción posible.
+        if self._external_details is not None:
+            self._paint_external_details(self._external_details)
+            return
+
         if self._tmdb is None:
             kind_text = "Serie" if self._kind == "series" else "Película"
             meta_parts = [kind_text]
@@ -484,6 +498,65 @@ class MediaDetailDialog(QDialog):
     def reject(self) -> None:  # noqa: N802 - Qt API
         self._abort_fetch()
         super().reject()
+
+    def _paint_external_details(self, details: dict[str, Any]) -> None:
+        """Pinta una ficha de estreno externo (sin reproducir ni carpetas)."""
+        title = str(details.get("title") or self._title or "Sin título")
+        self.title_label.setText(title)
+        self.setWindowTitle(title)
+
+        meta_parts: list[str] = []
+        release = str(details.get("release_date") or "")
+        if len(release) >= 10 and release[4] == "-" and release[7] == "-":
+            try:
+                meta_parts.append(
+                    f"Estreno {release[8:10]}/{release[5:7]}/{release[0:4]}"
+                )
+            except (IndexError, TypeError):
+                pass
+        elif details.get("year"):
+            meta_parts.append(str(details["year"]))
+        if details.get("rating") is not None:
+            try:
+                meta_parts.append(f"★ {float(details['rating']):.1f}")
+            except (TypeError, ValueError):
+                pass
+        meta_parts.append("Película · TMDB")
+        self.meta_label.setText(" · ".join(meta_parts))
+
+        for i in reversed(range(self.genres_layout.count())):
+            w = self.genres_layout.itemAt(i).widget()
+            if w:
+                w.deleteLater()
+        for g in details.get("genres", [])[:6]:
+            if not g:
+                continue
+            chip = QLabel(str(g))
+            chip.setObjectName("genre")
+            chip.setStyleSheet(f"color: {TEXT}; font-size: 12px; padding: 3px 8px; background-color: {SURFACE_ALT}; border-radius: 10px;")
+            self.genres_layout.addWidget(chip)
+        self.genres_layout.addStretch(1)
+
+        overview = str(details.get("overview") or "").strip()
+        self.overview_label.setText(
+            overview if overview else "Sin sinopsis disponible en TMDB."
+        )
+
+        trailer = details.get("trailer_url")
+        if trailer and isinstance(trailer, str):
+            self._trailer_url = trailer
+            self.btn_trailer.setEnabled(True)
+        else:
+            self._trailer_url = None
+            self.btn_trailer.setEnabled(False)
+            self.btn_trailer.setToolTip("No hay tráiler disponible en TMDB")
+
+        # Solo info + tráiler: sin reproducir, sin carpeta, sin re-descarga.
+        for btn in (self.btn_play, self.btn_folder, self.btn_redownload_poster):
+            try:
+                btn.setVisible(False)
+            except RuntimeError:
+                pass
 
     def _on_details_ready(self, details: dict[str, Any], poster: QPixmap | None, backdrop: QPixmap | None) -> None:
         if details.get("error"):

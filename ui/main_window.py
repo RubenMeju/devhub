@@ -179,19 +179,6 @@ class MainWindow(QMainWindow):
                 self.tmdb_workers.drained.connect(self._on_tmdb_drained)
             except RuntimeError:
                 pass
-        # Fase 4: el resumen del Dashboard navega sin operaciones extra.
-        try:
-            self.dashboard_tab.navigate_requested.connect(
-                self._on_dashboard_navigate,
-                Qt.ConnectionType.UniqueConnection,
-            )
-        except (TypeError, RuntimeError):
-            try:
-                self.dashboard_tab.navigate_requested.connect(
-                    self._on_dashboard_navigate
-                )
-            except RuntimeError:
-                pass
         self.tasks_tab.start()
 
         interval = self._as_int(self.config.get("monitor_interval_ms"), 1500)
@@ -232,6 +219,45 @@ class MainWindow(QMainWindow):
                 )
             except RuntimeError:
                 pass
+        # Meteorología: caché TTL propia (Open-Meteo, sin API key), fuera
+        # del ciclo de 1,5 s del monitor y sin bloquear la GUI
+        # (ver core/weather_cache.py).
+        from core.weather_cache import WeatherCache
+
+        self.weather_cache = WeatherCache(parent=self)
+        try:
+            self.weather_cache.weather_ready.connect(
+                self._on_weather_ready,
+                Qt.ConnectionType.UniqueConnection,
+            )
+            self.weather_cache.weather_failed.connect(
+                self._on_weather_failed,
+                Qt.ConnectionType.UniqueConnection,
+            )
+        except (RuntimeError, TypeError):
+            try:
+                self.weather_cache.weather_ready.connect(self._on_weather_ready)
+                self.weather_cache.weather_failed.connect(self._on_weather_failed)
+            except RuntimeError:
+                pass
+        try:
+            self.dashboard_tab.weather_refresh_requested.connect(
+                self._on_weather_refresh_requested,
+                Qt.ConnectionType.UniqueConnection,
+            )
+        except (RuntimeError, TypeError):
+            try:
+                self.dashboard_tab.weather_refresh_requested.connect(
+                    self._on_weather_refresh_requested
+                )
+            except RuntimeError:
+                pass
+        # Estado inicial de la tarjeta (visible/oculta + caché de disco);
+        # si no hay ubicación configurada no se consulta nada.
+        try:
+            self._refresh_weather(force=False)
+        except Exception:
+            pass
         # Primera carga de unidades al arrancar (una sola vez: el
         # Dashboard es la pestaña inicial y no dispara
         # currentChanged por sí solo).
@@ -423,128 +449,6 @@ class MainWindow(QMainWindow):
         except Exception:
             pass
 
-    # ------------------------------------------------------------------
-    # Resumen del Dashboard (Fase 4: pasivo, sin operaciones)
-    # ------------------------------------------------------------------
-    def _on_dashboard_navigate(self, target: str) -> None:
-        """Navega desde el resumen sin lanzar operaciones nuevas."""
-        try:
-            name = str(target or "")
-        except Exception:
-            return
-        if name == "activity":
-            self._goto_tab("tasks")
-        elif name in ("vault", "ocio"):
-            self._goto_tab(name)
-        elif name == "storage":
-            self.open_settings(show_maintenance=True)
-        else:
-            return
-
-    def _refresh_dashboard_summary(self) -> None:
-        """Recoge agregados ya disponibles y actualiza el resumen.
-
-        Sin escaneos, sin sincronizaciones, sin workers y sin red: cada
-        fuente se lee de forma defensiva y lo que falte queda como
-        «No disponible» (lo decide ``refresh_summary`` con ``None``).
-        Nunca lanza.
-        """
-        data: dict[str, str | None] = {}
-        # Bóveda: estado + autobloqueo (memoria, sin E/S sensible).
-        try:
-            unlocked = getattr(self.vault, "is_unlocked", False)
-            if callable(unlocked):
-                unlocked = unlocked()
-            state = "Desbloqueada" if bool(unlocked) else "Bloqueada"
-            auto = ""
-            try:
-                auto = str(
-                    self.vault_tab.autolock_label.text()
-                    if hasattr(self.vault_tab, "autolock_label")
-                    else ""
-                ).strip()
-            except Exception:
-                auto = ""
-            data["vault"] = f"{state}" + (f" · {auto}" if auto else "")
-        except Exception:
-            data["vault"] = None
-        # Actividad: caché local (lectura de fichero, sin sync ni red).
-        try:
-            from core.opencode_cache import OpencodeCache
-
-            cache = OpencodeCache()
-            sessions, _error = cache.load_safe()
-            count = len(sessions) if isinstance(sessions, dict) else 0
-            try:
-                synced = cache.synced_at()
-            except Exception:
-                synced = None
-            text = f"{count} sesiones en caché"
-            if synced:
-                try:
-                    from core.task_manager import parse_timestamp
-
-                    moment = parse_timestamp(synced)
-                    stamp = (
-                        moment.astimezone().strftime("%d/%m %H:%M")
-                        if moment is not None
-                        else str(synced)
-                    )
-                    text += f" · sync {stamp}"
-                except Exception:
-                    pass
-            data["activity"] = text
-        except Exception:
-            data["activity"] = None
-        # Ocio: conteos ya cargados + continuar viendo del historial.
-        try:
-            ocio = self.ocio_tab
-            movies = len(getattr(ocio.movies_grid, "_all_items", []) or [])
-            series = len(getattr(ocio.series_grid, "_all_items", []) or [])
-            text = f"{movies} películas · {series} series"
-            continued: str | None = None
-            try:
-                from core.history_progress import movie_progress
-
-                records = ocio._media_manager.get_history(limit=5000)
-                pending = 0
-                for record in records or []:
-                    try:
-                        state = movie_progress(
-                            (record or {}).get("progress_ms"),
-                            (record or {}).get("duration_ms"),
-                            (record or {}).get("watched_at"),
-                        ).get("state")
-                    except Exception:
-                        continue
-                    if state == "en_progreso":
-                        pending += 1
-                continued = f"{pending} para continuar"
-            except Exception:
-                continued = None
-            if continued is not None:
-                text += f" · {continued}"
-            data["ocio"] = text
-        except Exception:
-            data["ocio"] = None
-        # Almacenamiento: suma local de ficheros (sin borrar ni mover).
-        try:
-            from core import storage_info
-
-            info = storage_info.collect_storage_info()
-            total = info.get("total_bytes")
-            data["storage"] = (
-                f"{storage_info.format_bytes(total)} en datos"
-                if total is not None
-                else None
-            )
-        except Exception:
-            data["storage"] = None
-        try:
-            self.dashboard_tab.refresh_summary(data)
-        except Exception:
-            pass
-
     def request_drives_refresh(self, force: bool = False) -> None:
         """Pide unidades al DrivesCache (sirve caché o lanza un fetch).
 
@@ -574,6 +478,151 @@ class MainWindow(QMainWindow):
         """«Actualizar ahora»: refresca las unidades junto al monitor."""
         try:
             self.request_drives_refresh(force=True)
+        except Exception:
+            pass
+        try:
+            self._refresh_weather(force=True)
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------------
+    # Meteorología (Open-Meteo, pasiva: la tarjeta solo pinta)
+    # ------------------------------------------------------------------
+    def _weather_prefs(self) -> tuple:
+        """Lee y sanea la sección ``weather`` (con valores por defecto)."""
+        try:
+            from core.config import sanitize_weather_settings
+
+            return sanitize_weather_settings(self.config.get("weather"))
+        except Exception:
+            return (False, "", None, None, 30, True, True, True, True)
+
+    def _paint_weather_state(self) -> None:
+        """Pinta el estado de la tarjeta sin generar tráfico de red.
+
+        La tarjeta es siempre visible: desactivada → aviso informativo;
+        sin ubicación → aviso de configuración; con últimos datos → se
+        muestran junto a la próxima actualización prevista. Nunca lanza.
+        """
+        enabled, place, lat, lon, minutes, _update_on_open, show_p, show_h, show_w = (
+            self._weather_prefs()
+        )
+        try:
+            self.dashboard_tab.set_weather_visible(True)
+        except Exception:
+            pass
+        try:
+            self.dashboard_tab.set_weather_fields(show_p, show_h, show_w)
+        except Exception:
+            pass
+        if not enabled:
+            try:
+                self.dashboard_tab.set_weather_disabled()
+            except Exception:
+                pass
+            return
+        cache = getattr(self, "weather_cache", None)
+        if cache is None:
+            return
+        try:
+            cache.set_ttl(minutes * 60)
+        except Exception:
+            pass
+        if lat is None or lon is None:
+            try:
+                cache.clear_location()
+            except Exception:
+                pass
+            try:
+                self.dashboard_tab.set_weather_no_location()
+            except Exception:
+                pass
+            return
+        try:
+            cache.set_location(lat, lon, place)
+        except Exception:
+            pass
+        try:
+            last = cache.last_snapshot()
+        except Exception:
+            last = None
+        if isinstance(last, dict):
+            try:
+                age = cache.last_age_s()
+            except Exception:
+                age = None
+            remaining: int | None = None
+            try:
+                if age is not None:
+                    remaining = max(0, int(round(minutes - age / 60.0)))
+            except Exception:
+                remaining = None
+            try:
+                self.dashboard_tab.set_weather_snapshot(
+                    last, from_cache=True, next_update_min=remaining
+                )
+            except Exception:
+                pass
+        else:
+            try:
+                self.dashboard_tab.set_weather_loading()
+            except Exception:
+                pass
+
+    def _refresh_weather(self, force: bool = False) -> None:
+        """Pinta el estado y, si procede, pide datos (sirve caché o un fetch).
+
+        Desactivada → solo aviso informativo, cero red (abandona el fetch
+        en curso si lo hay). Activada sin ubicación → aviso, sin red.
+        Nunca lanza; nunca duplica fetches (lo guarda ``WeatherCache``).
+        """
+        enabled, _place, lat, lon, _minutes, _u, _p, _h, _w = self._weather_prefs()
+        try:
+            self._paint_weather_state()
+        except Exception:
+            pass
+        if not enabled or lat is None or lon is None:
+            if not enabled:
+                # No dejar un fetch huérfano pintando datos tras desactivar.
+                try:
+                    cache = getattr(self, "weather_cache", None)
+                    if cache is not None:
+                        cache.abandon()
+                except Exception:
+                    pass
+            return
+        try:
+            cache = getattr(self, "weather_cache", None)
+            if cache is None:
+                return
+            cache.request(force=bool(force))
+        except Exception:
+            pass
+
+    def _on_weather_ready(self, snapshot: dict) -> None:
+        try:
+            cache = getattr(self, "weather_cache", None)
+            from_cache = True
+            if cache is not None:
+                try:
+                    from_cache = not bool(cache.is_fetching)
+                except Exception:
+                    pass
+            data = snapshot if isinstance(snapshot, dict) else None
+            self.dashboard_tab.set_weather_snapshot(data, from_cache=from_cache)
+        except Exception:
+            pass
+
+    def _on_weather_failed(self, message: str) -> None:
+        try:
+            self.dashboard_tab.set_weather_error(str(message))
+        except Exception:
+            pass
+
+    def _on_weather_refresh_requested(self, force: bool = False) -> None:
+        """Reintento de la tarjeta o «Actualizar ahora» del Dashboard."""
+        try:
+            self._refresh_weather(force=bool(force))
         except Exception:
             pass
 
@@ -607,8 +656,8 @@ class MainWindow(QMainWindow):
     def open_settings(self, show_maintenance: bool = False) -> None:
         """Abre el diálogo global de Ajustes (Multimedia + General).
 
-        Fase 4: ``show_maintenance=True`` abre directamente la pestaña
-        de Mantenimiento (usado por el resumen del Dashboard).
+        ``show_maintenance=True`` abre directamente la pestaña
+        de Mantenimiento.
         """
         try:
             from ui.settings_dialog import SettingsDialog
@@ -650,12 +699,25 @@ class MainWindow(QMainWindow):
             pass
         if index == self._tasks_tab_index:
             self.tasks_tab.mark_seen()
-        # Fase 4: al entrar al Dashboard, refrescar el resumen pasivo
-        # (solo agregados disponibles; sin escaneos, syncs ni red).
+        # Al entrar al Dashboard, refrescar unidades y meteorología
+        # (sin escaneos, syncs ni operaciones pesadas).
         try:
             if index == self.tabs.indexOf(self.dashboard_tab):
-                self._refresh_dashboard_summary()
                 self.request_drives_refresh(force=False)
+                try:
+                    _prefs = self._weather_prefs()
+                    _update_on_open = bool(_prefs[5])
+                except Exception:
+                    _update_on_open = True
+                if _update_on_open:
+                    self._refresh_weather(force=False)
+                else:
+                    # Sin actualización automática: solo pinta el estado
+                    # (cero red al entrar al Dashboard).
+                    try:
+                        self._paint_weather_state()
+                    except Exception:
+                        pass
         except Exception:
             pass
         # Sincroniza Bóveda al seleccionarla: si el gestor ya está
@@ -714,6 +776,12 @@ class MainWindow(QMainWindow):
                 getattr(self, _tab).config = fresh
             except Exception:
                 pass
+        # La configuración meteorológica vive en el mismo objeto: aplica
+        # visibilidad/ubicación/TTL (sirve caché; sin fetch si está al día).
+        try:
+            self._refresh_weather(force=False)
+        except Exception:
+            pass
 
     def _on_ocio_config_fresh(self, fresh: dict) -> None:
         """M-1a: callback inyectado en OcioTab.
@@ -821,6 +889,12 @@ class MainWindow(QMainWindow):
             cache = getattr(self, "drives_cache", None)
             if cache is not None:
                 cache.shutdown()
+        except RuntimeError:
+            pass
+        try:
+            wcache = getattr(self, "weather_cache", None)
+            if wcache is not None:
+                wcache.shutdown()
         except RuntimeError:
             pass
         try:
