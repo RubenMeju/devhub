@@ -36,7 +36,10 @@ from PySide6.QtWidgets import (
 STATUS_ROLE = Qt.ItemDataRole.UserRole + 1
 
 # Fallback pill when a key has no entry in the meta mapping.
-_FALLBACK = ("—", "#9a9aa4", "#2b2b2e", "#47474f")
+# Valores espejo de los tokens de ui.theme (TEXT_MUTED, SURFACE_ALT,
+# BORDER_LIGHT): este módulo sigue sin import en tiempo de ejecución
+# por contrato, así que al cambiar los tokens hay que actualizar aquí.
+_FALLBACK = ("—", "#A8A8B3", "#121214", "#2A2A2E")
 
 #: Thresholds kept for backward compatibility. The segmented usage
 #: bar no longer encodes them with colour (consumed is always orange,
@@ -48,10 +51,11 @@ CRIT_AT = 90
 #: ``WARNING`` (orange, consumed) and ``SUCCESS`` (green, available)
 #: tokens in :mod:`ui.theme` so both modules stay in sync without a
 #: runtime import (this module stays dependency-free by contract).
+#: El track espeja SURFACE_ALT y su borde espeja BORDER.
 USAGE_USED_COLOR = "#ffb020"
 USAGE_AVAILABLE_COLOR = "#34c759"
-USAGE_TRACK_COLOR = "#2b2b2e"
-USAGE_TRACK_BORDER = "#3a3a40"
+USAGE_TRACK_COLOR = "#121214"
+USAGE_TRACK_BORDER = "#1C1C20"
 
 
 class StatusPillDelegate(QStyledItemDelegate):
