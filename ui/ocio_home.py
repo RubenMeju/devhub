@@ -555,7 +555,7 @@ class _GridPage(QWidget):
         layout.setContentsMargins(16, 12, 16, 16)
         layout.setSpacing(8)
         self.count_label = QLabel("")
-        self.count_label.setStyleSheet("color: #9a9aa4; font-size: 12px;")
+        self.count_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
         layout.addWidget(self.count_label)
         self.grid = VirtualCardGrid(
             card_width=200,
