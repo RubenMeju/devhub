@@ -276,9 +276,11 @@ class OverlayControlsTests(unittest.TestCase):
                 return_value=_P.PlaybackState.PlayingState,
             ):
                 widget._on_state_changed(_P.PlaybackState.PlayingState)
-            # Ambos botones indican el estado con icono + texto.
+            # El embebido indica el estado solo con icono (Fase 1);
+            # el overlay fullscreen conserva texto hasta F1.3.
             # Ver _refresh_play_button y ControlOverlay.set_playing.
-            self.assertEqual(widget.btn_play.text(), "⏸ Pausa")
+            self.assertFalse(widget.btn_play.icon().isNull())
+            self.assertIn("Espacio", widget.btn_play.toolTip())
             self.assertEqual(widget._fs_overlay.btn_play.text(), "⏸ Pausa")
             with mock.patch.object(
                 type(widget._player),
@@ -286,7 +288,8 @@ class OverlayControlsTests(unittest.TestCase):
                 return_value=_P.PlaybackState.PausedState,
             ):
                 widget._on_state_changed(_P.PlaybackState.PausedState)
-            self.assertEqual(widget.btn_play.text(), "▶ Reproducir")
+            self.assertFalse(widget.btn_play.icon().isNull())
+            self.assertIn("Espacio", widget.btn_play.toolTip())
             self.assertEqual(widget._fs_overlay.btn_play.text(), "▶ Reproducir")
         finally:
             widget.shutdown()
@@ -332,11 +335,14 @@ class OverlayControlsTests(unittest.TestCase):
             _app().processEvents()
             self.assertEqual(widget.volume_slider.value(), 55)
             # Mute desde overlay usa el mismo slot y sincroniza iconos.
+            # El embebido usa solo icono (Fase 1); el overlay conserva
+            # texto hasta F1.3.
             widget.toggle_mute()
-            self.assertEqual(widget.btn_mute.text(), "🔇")
+            self.assertFalse(widget.btn_mute.icon().isNull())
+            self.assertIn("(M)", widget.btn_mute.toolTip())
             self.assertEqual(widget._fs_overlay.btn_mute.text(), "🔇")
             widget.toggle_mute()
-            self.assertEqual(widget.btn_mute.text(), "🔊")
+            self.assertFalse(widget.btn_mute.icon().isNull())
             self.assertEqual(widget._fs_overlay.btn_mute.text(), "🔊")
         finally:
             widget.shutdown()

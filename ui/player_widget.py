@@ -242,41 +242,108 @@ class PlayerWidget(QWidget):
     # ------------------------------------------------------------------
     # UI
     # ------------------------------------------------------------------
-    def _btn(self, text: str, tooltip: str = "") -> QPushButton:
+    def _btn(self, text: str = "", tooltip: str = "") -> QPushButton:
         btn = QPushButton(text)
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         if tooltip:
             btn.setToolTip(tooltip)
         return btn
 
+    def _icon_btn(
+        self,
+        icon_name: str,
+        tooltip: str,
+        *,
+        size_px: int = 52,
+        icon_px: int = 26,
+        fallback_text: str = "",
+        accent: bool = False,
+    ) -> QPushButton:
+        """Botón solo-icono (SVG monocromo) con fallback a texto simple."""
+        from ui.icons import set_button_icon
+
+        btn = self._btn("", tooltip)
+        if accent:
+            btn.setStyleSheet(player_play_button_qss(size_px=size_px))
+        else:
+            btn.setStyleSheet(player_icon_button_qss(size_px=size_px, radius_px=size_px // 2))
+        btn.setFixedSize(size_px, size_px)
+        try:
+            if not set_button_icon(btn, icon_name, size_px=icon_px):
+                btn.setText(fallback_text or icon_name)
+        except Exception:
+            btn.setText(fallback_text or icon_name)
+        return btn
+
+    def _refresh_mute_icon(self) -> None:
+        """Sincroniza el icono de mute con el estado real (solo visual)."""
+        from ui.icons import set_button_icon
+
+        try:
+            muted = bool(self._audio is not None and self._audio.isMuted())
+        except Exception:
+            muted = False
+        try:
+            if not set_button_icon(
+                self.btn_mute, "volume_muted" if muted else "volume", size_px=26
+            ):
+                self.btn_mute.setText("Silenciar" if muted else "Sonido")
+            else:
+                self.btn_mute.setText("")
+            self.btn_mute.setToolTip(
+                "Activar sonido (M)" if muted else "Silenciar (M)"
+            )
+        except Exception:
+            pass
+
+    def _show_track_menu_from_button(self) -> None:
+        """Abre el menú de pistas ya existente anclado al botón (sin lógica nueva)."""
+        try:
+            menu = self._build_track_menu()
+        except Exception:
+            return
+        try:
+            pos = self.btn_tracks.mapToGlobal(self.btn_tracks.rect().bottomLeft())
+            menu.exec(pos)
+        except Exception:
+            try:
+                menu.deleteLater()
+            except Exception:
+                pass
+
     def _build_ui(self) -> None:
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(8)
+        outer.setSpacing(12)
 
-        # Barra superior: título + volver.
+        # Cabecera: Volver (icono) + título en dos niveles. Sin colores.
         top = QHBoxLayout()
-        top.setSpacing(8)
+        top.setSpacing(12)
+        self.btn_back = self._icon_btn(
+            "back", "Volver a la biblioteca (Esc)", fallback_text="Volver"
+        )
+        self.btn_back.setObjectName("playerBackButton")
+        self.btn_back.clicked.connect(self._on_back)
+        top.addWidget(self.btn_back, 0)
+        title_col = QVBoxLayout()
+        title_col.setSpacing(0)
+        title_col.setContentsMargins(0, 0, 0, 0)
+        self.title_series = QLabel("")
+        self.title_series.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
+        self.title_series.setVisible(False)
+        title_col.addWidget(self.title_series)
         self.title_label = QLabel("Sin reproducción")
         self.title_label.setWordWrap(True)
         self.title_label.setStyleSheet(f"color: {TEXT}; font-size: 15px; font-weight: 700;")
-        top.addWidget(self.title_label, 1)
-        self.btn_folder = self._btn("📁", "Abrir la carpeta del archivo en el explorador")
-        self.btn_folder.setStyleSheet(_ghost_style())
-        self.btn_folder.setFixedWidth(40)
-        self.btn_folder.setEnabled(False)
-        self.btn_folder.clicked.connect(self._open_item_folder)
-        top.addWidget(self.btn_folder, 0)
-        self.btn_back = self._btn("← Volver", "Volver a la biblioteca")
-        self.btn_back.setObjectName("ghostButton")
-        self.btn_back.clicked.connect(self._on_back)
-        top.addWidget(self.btn_back, 0)
+        title_col.addWidget(self.title_label)
+        top.addLayout(title_col, 1)
         outer.addLayout(top)
 
-        # Zona de vídeo amplia con fondo oscuro.
+        # Zona de vídeo a sangre: ocupa todo el espacio disponible.
         self.video_container = QWidget()
-        self.video_container.setMinimumHeight(320)
-        self.video_container.setStyleSheet(f"background-color: #000000; border: 1px solid {BORDER}; border-radius: 10px;")
+        self.video_container.setMinimumHeight(280)
+        self.video_container.setStyleSheet("background-color: #000000;")
         video_layout = QVBoxLayout(self.video_container)
         video_layout.setContentsMargins(0, 0, 0, 0)
         if HAS_MULTIMEDIA:
@@ -291,33 +358,33 @@ class PlayerWidget(QWidget):
         video_layout.addWidget(self.fallback_label)
         outer.addWidget(self.video_container, 1)
 
-        # Botón de siguiente episodio (solo visible al terminar).
-        self.btn_next = self._btn("⏭ Reproducir siguiente episodio")
+        # Botón de siguiente episodio (solo visible al terminar). Texto
+        # simple sin emojis; conserva atributo y comportamiento.
+        self.btn_next = self._btn("Reproducir siguiente episodio")
         self.btn_next.setToolTip("Reproduce el siguiente episodio identificado en la biblioteca")
         self.btn_next.setStyleSheet(_action_style())
         self.btn_next.setVisible(False)
         self.btn_next.clicked.connect(self._on_next_clicked)
         outer.addWidget(self.btn_next)
 
-        # Barra de progreso + tiempos.
+        # Progreso a ancho completo (los tiempos viven junto a controles).
         seek_row = QHBoxLayout()
-        seek_row.setSpacing(8)
-        self.time_current = QLabel("0:00")
-        self.time_current.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
-        seek_row.addWidget(self.time_current)
+        seek_row.setSpacing(0)
         self.seek_slider = QSlider(Qt.Orientation.Horizontal)
         self.seek_slider.setRange(0, 0)
         self.seek_slider.setSingleStep(1000)
         self.seek_slider.setPageStep(10000)
+        self.seek_slider.setToolTip("Clic para saltar a esa posición")
+        try:
+            self.seek_slider.setStyleSheet(player_slider_qss())
+        except Exception:
+            pass
         self.seek_slider.sliderMoved.connect(self._on_slider_moved)
         seek_row.addWidget(self.seek_slider, 1)
-        self.time_total = QLabel("—")
-        self.time_total.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
-        seek_row.addWidget(self.time_total)
         outer.addLayout(seek_row)
 
         # Pistas de audio y subtítulos: menú contextual con clic derecho
-        # sobre el vídeo (sin selectores visibles ni tuerca). Ver
+        # sobre el vídeo (se conserva) + botón dedicado en la barra.
         # ``_show_track_menu``: solo pistas reales del backend.
         self._install_track_menu(self.video_container)
         if HAS_MULTIMEDIA and getattr(self, "_video", None) is not None:
@@ -326,60 +393,79 @@ class PlayerWidget(QWidget):
             except Exception:
                 pass
 
-        # Controles: cada acción con su color (verde/ámbar/rojo/violeta/azul).
+        # Barra inferior única: tiempos junto a los controles.
         controls = QHBoxLayout()
-        controls.setSpacing(8)
-        self.btn_play = self._btn("▶ Reproducir", "Reproducir / pausar (Espacio)")
-        self.btn_play.setStyleSheet(_action_style())
-        self.btn_play.setFixedHeight(44)
-        self.btn_play.setMinimumWidth(150)
+        controls.setSpacing(12)
+        self.btn_play = self._icon_btn(
+            "play",
+            "Reproducir (Espacio)",
+            size_px=64,
+            icon_px=28,
+            fallback_text="Reproducir",
+            accent=True,
+        )
         self.btn_play.clicked.connect(self.toggle_play)
         controls.addWidget(self.btn_play)
-        self.btn_back20 = self._btn("⏪ −20 s", "Retroceder 20 segundos")
-        self.btn_back20.setStyleSheet(_action_style())
-        self.btn_back20.setFixedHeight(44)
-        self.btn_back20.setMinimumWidth(110)
+        self.btn_back20 = self._icon_btn(
+            "skip_back_20", "Retroceder 20 segundos (←)", fallback_text="-20 s"
+        )
         self.btn_back20.clicked.connect(lambda: self.seek_by(-SKIP_MS))
         controls.addWidget(self.btn_back20)
-        self.btn_fwd20 = self._btn("⏩ +20 s", "Adelantar 20 segundos")
-        self.btn_fwd20.setStyleSheet(_action_style())
-        self.btn_fwd20.setFixedHeight(44)
-        self.btn_fwd20.setMinimumWidth(110)
+        self.btn_fwd20 = self._icon_btn(
+            "skip_fwd_20", "Adelantar 20 segundos (→)", fallback_text="+20 s"
+        )
         self.btn_fwd20.clicked.connect(lambda: self.seek_by(SKIP_MS))
         controls.addWidget(self.btn_fwd20)
-        self.btn_stop = self._btn("⏹ Detener", "Detener y guardar el progreso (la próxima vez empieza desde cero)")
-        self.btn_stop.setToolTip("Detener y guardar el progreso")
-        self.btn_stop.setStyleSheet(_action_style())
-        self.btn_stop.setFixedHeight(44)
-        self.btn_stop.setMinimumWidth(120)
-        self.btn_stop.clicked.connect(self.stop)
-        controls.addWidget(self.btn_stop)
-        self.btn_next_inline = self._btn("⏭ Siguiente", "Reproducir el siguiente episodio")
-        self.btn_next_inline.setStyleSheet(_action_style())
-        self.btn_next_inline.setFixedHeight(44)
-        self.btn_next_inline.setMinimumWidth(130)
+        self.btn_next_inline = self._icon_btn(
+            "next", "Reproducir el siguiente episodio", fallback_text="Siguiente"
+        )
         self.btn_next_inline.setVisible(False)
         self.btn_next_inline.clicked.connect(self._on_next_clicked)
         controls.addWidget(self.btn_next_inline)
-        self.btn_mute = self._btn("🔊", "Silenciar / activar sonido")
-        self.btn_mute.setFixedHeight(44)
-        self.btn_mute.setFixedWidth(52)
+        self.btn_mute = self._icon_btn(
+            "volume", "Silenciar (M)", fallback_text="Sonido"
+        )
         self.btn_mute.clicked.connect(self.toggle_mute)
         controls.addWidget(self.btn_mute)
         self.volume_slider = QSlider(Qt.Orientation.Horizontal)
         self.volume_slider.setRange(0, 100)
         self.volume_slider.setValue(70)
         self.volume_slider.setMaximumWidth(140)
-        self.volume_slider.setToolTip("Volumen")
+        self.volume_slider.setToolTip("Volumen (↑/↓)")
+        try:
+            self.volume_slider.setStyleSheet(player_volume_slider_qss())
+        except Exception:
+            pass
         self.volume_slider.valueChanged.connect(self._on_volume_changed)
         controls.addWidget(self.volume_slider)
-        self.btn_fullscreen = self._btn("⛶ Pantalla completa", "Pantalla completa (Esc para salir)")
-        self.btn_fullscreen.setStyleSheet(_action_style())
-        self.btn_fullscreen.setFixedHeight(44)
-        self.btn_fullscreen.setMinimumWidth(170)
+        self.time_current = QLabel("0:00")
+        self.time_current.setStyleSheet(f"color: {TEXT}; font-size: 13px; font-weight: 600;")
+        controls.addWidget(self.time_current)
+        _sep = QLabel("/")
+        _sep.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 13px;")
+        controls.addWidget(_sep)
+        self.time_total = QLabel("—")
+        self.time_total.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 13px;")
+        controls.addWidget(self.time_total)
+        controls.addStretch(1)
+        self.btn_tracks = self._icon_btn(
+            "subtitles", "Pistas de audio y subtítulos", fallback_text="Pistas"
+        )
+        self.btn_tracks.clicked.connect(self._show_track_menu_from_button)
+        controls.addWidget(self.btn_tracks)
+        self.btn_folder = self._icon_btn(
+            "folder",
+            "Abrir la carpeta del archivo en el explorador",
+            fallback_text="Carpeta",
+        )
+        self.btn_folder.setEnabled(False)
+        self.btn_folder.clicked.connect(self._open_item_folder)
+        controls.addWidget(self.btn_folder)
+        self.btn_fullscreen = self._icon_btn(
+            "fullscreen", "Pantalla completa (Esc para salir)", fallback_text="Completa"
+        )
         self.btn_fullscreen.clicked.connect(self.toggle_fullscreen)
         controls.addWidget(self.btn_fullscreen)
-        controls.addStretch(1)
         self.status_label = QLabel("")
         self.status_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
         controls.addWidget(self.status_label)
@@ -433,9 +519,9 @@ class PlayerWidget(QWidget):
         self.btn_play.setEnabled(False)
         self.btn_back20.setEnabled(False)
         self.btn_fwd20.setEnabled(False)
-        self.btn_stop.setEnabled(False)
         self.btn_next_inline.setEnabled(False)
         self.btn_fullscreen.setEnabled(False)
+        self.btn_tracks.setEnabled(False)
         self.seek_slider.setEnabled(False)
 
     # ------------------------------------------------------------------
@@ -480,7 +566,18 @@ class PlayerWidget(QWidget):
         path = str(item.get("path") or "")
         title = str(item.get("title") or "Sin título")
         subtitle = str(item.get("episode_label") or item.get("subtitle") or "").strip()
-        self.title_label.setText(f"{title} · {subtitle}" if subtitle else title)
+        # Título en dos niveles: serie en pequeño, episodio en grande.
+        # Misma fuente de datos que antes (title + episode_label/subtitle).
+        try:
+            is_series = str(item.get("kind") or "") == "series" and bool(subtitle)
+        except Exception:
+            is_series = False
+        try:
+            self.title_series.setText(title if is_series else "")
+            self.title_series.setVisible(bool(is_series))
+            self.title_label.setText(subtitle if is_series else (title or "Sin título"))
+        except Exception:
+            self.title_label.setText(f"{title} · {subtitle}" if subtitle else title)
         self._sync_fs_title()
         self.status_label.setText("")
         if not HAS_MULTIMEDIA or self._player is None:
@@ -559,20 +656,21 @@ class PlayerWidget(QWidget):
     # Estilos y botones contextuales
     # ------------------------------------------------------------------
     def _refresh_play_button(self, playing: bool) -> None:
-        """Texto + color del botón principal según estado.
+        """Alterna solo el icono play/pausa (el color siempre es el acento)."""
+        from ui.icons import set_button_icon
 
-        Reproducir = verde (▶), en reproducción = ámbar (⏸ Pausa).
-        Los textos se conservan ("▶"/"⏸" incluidos) por compatibilidad.
-        """
         try:
-            if playing:
-                if "⏸" not in self.btn_play.text():
-                    self.btn_play.setText("⏸ Pausa")
-                self.btn_play.setStyleSheet(_action_style())
-            else:
-                if "▶" not in self.btn_play.text():
-                    self.btn_play.setText("▶ Reproducir")
-                self.btn_play.setStyleSheet(_action_style())
+            name = "pause" if playing else "play"
+            try:
+                if not set_button_icon(self.btn_play, name, size_px=28):
+                    self.btn_play.setText("Pausar" if playing else "Reproducir")
+                else:
+                    self.btn_play.setText("")
+            except Exception:
+                self.btn_play.setText("Pausar" if playing else "Reproducir")
+            self.btn_play.setToolTip(
+                "Pausar (Espacio)" if playing else "Reproducir (Espacio)"
+            )
         except Exception:
             pass
 
@@ -1296,7 +1394,7 @@ class PlayerWidget(QWidget):
                 except Exception:
                     pass
             self._audio.setMuted(not muted)
-            self.btn_mute.setText("🔇" if not muted else "🔊")
+            self._refresh_mute_icon()
             if self._fs_overlay is not None:
                 try:
                     self._fs_overlay.set_muted(not muted)
@@ -2142,7 +2240,7 @@ class PlayerWidget(QWidget):
             self._audio.setVolume(max(0.0, min(1.0, int(value) / 100.0)))
             if int(value) > 0 and bool(self._audio.isMuted()):
                 self._audio.setMuted(False)
-                self.btn_mute.setText("🔊")
+            self._refresh_mute_icon()
             if self._fs_overlay is not None:
                 try:
                     muted = bool(self._audio.isMuted())
