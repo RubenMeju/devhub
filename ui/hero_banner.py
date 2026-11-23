@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 
 from ui.theme import (
     HERO_HEIGHT,
+    OCIO_BG,
     OCIO_HOME_QSS,
     TEXT,
     TEXT_MUTED,
@@ -193,7 +194,7 @@ class HeroBanner(QFrame):
         width = max(1, size.width())
         height = max(1, size.height())
         canvas = QPixmap(width, height)
-        canvas.fill(QColor("#0a0c14"))
+        canvas.fill(QColor(OCIO_BG))
         if self._artwork is None or self._artwork.isNull():
             # Sin imagen (sin póster, descarga fallida o interceptor):
             # fallback explícito y diseñado, nunca un lienzo vacío.
