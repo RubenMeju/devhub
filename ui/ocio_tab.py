@@ -259,15 +259,15 @@ class HistoryTableWidget(QTableWidget):
                 color: {TEXT};
                 border: 1px solid {BORDER};
                 border-radius: 9px;
-                gridline-color: #33333a;
+                gridline-color: {BORDER};
             }}
             QTableWidget::item {{
                 padding: 6px 8px;
                 border: none;
             }}
             QHeaderView::section {{
-                background-color: #2f2f34;
-                color: #b8b8c0;
+                background-color: {SURFACE_ALT};
+                color: {TEXT_MUTED};
                 padding: 7px 8px;
                 border: none;
                 border-bottom: 1px solid {BORDER};
