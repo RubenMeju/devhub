@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 
 from core.tmdb_client import TMDBClient, TMDBRequestAbortedError
 from core.tmdb_provider import TmdbContext, make_tmdb_guard
-from ui.theme import ACCENT, ACCENT_HOVER, BG, BORDER, SURFACE, SURFACE_ALT, SURFACE_HOVER, TEXT, TEXT_MUTED
+from ui.theme import ACCENT, ACCENT_HOVER, BG, BORDER, BORDER_LIGHT, SURFACE, SURFACE_ALT, SURFACE_HOVER, TEXT, TEXT_MUTED
 
 
 class MediaDetailFetchThread(QThread):
@@ -236,7 +236,7 @@ class MediaDetailDialog(QDialog):
                 border-radius: 10px;
             }}
             QPushButton {{
-                background-color: #333338;
+                background-color: {SURFACE_ALT};
                 color: {TEXT};
                 border: 1px solid {BORDER};
                 border-radius: 8px;
@@ -246,7 +246,7 @@ class MediaDetailDialog(QDialog):
             }}
             QPushButton:hover {{
                 background-color: {SURFACE_HOVER};
-                border-color: #55555f;
+                border-color: {BORDER_LIGHT};
             }}
             QPushButton#primary {{
                 background-color: {ACCENT};
