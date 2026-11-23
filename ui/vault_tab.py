@@ -33,7 +33,7 @@ from core.vault_manager import (
     VaultManager,
     WrongMasterPasswordError,
 )
-from ui.theme import DANGER, SUCCESS, TEXT_MUTED
+from ui.theme import DANGER, SUCCESS, TEXT_FAINT, TEXT_MUTED, WARNING_BG, WARNING_BORDER
 from ui.vault_dialogs import CredentialDialog, MasterPasswordDialog
 
 try:
@@ -739,8 +739,8 @@ class VaultTab(QWidget):
         self.protection_banner.setWordWrap(True)
         self.protection_banner.setVisible(False)
         self.protection_banner.setStyleSheet(
-            "background: #3a2b00; color: #ffd479; font-size: 12px; "
-            "padding: 8px 10px; border: 1px solid #7a5b00;"
+            f"background: {WARNING_BG}; color: #ffd479; font-size: 12px; "
+            f"padding: 8px 10px; border: 1px solid {WARNING_BORDER};"
         )
         layout.addWidget(self.protection_banner)
 
@@ -750,7 +750,7 @@ class VaultTab(QWidget):
         self.empty_label = QLabel("Aún no hay credenciales guardadas.")
         self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty_label.setStyleSheet(
-            "color: #8a8a92; font-size: 14px; padding: 24px 0;"
+            f"color: {TEXT_FAINT}; font-size: 14px; padding: 24px 0;"
         )
         layout.addWidget(self.empty_label)
 
