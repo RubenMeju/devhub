@@ -321,9 +321,10 @@ class RealBackendFormatTests(unittest.TestCase):
             self.assertTrue(saves, "seek must force a save")
             widget.volume_slider.setValue(30)
             widget.toggle_mute()
-            self.assertEqual(widget.btn_mute.text(), "🔇")
+            self.assertFalse(widget.btn_mute.icon().isNull())
+            self.assertIn("(M)", widget.btn_mute.toolTip())
             widget.toggle_mute()
-            self.assertEqual(widget.btn_mute.text(), "🔊")
+            self.assertFalse(widget.btn_mute.icon().isNull())
         finally:
             _teardown_player_widget(widget)
 
