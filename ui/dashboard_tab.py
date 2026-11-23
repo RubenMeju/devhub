@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 
 from core.monitor import MonitorThread
 from ui.drives_widget import DrivesWidget
-from ui.theme import DANGER, SUCCESS, TEXT_MUTED
+from ui.theme import DANGER, SUCCESS, TEXT_FAINT, TEXT_MUTED
 from ui.weather_widget import WeatherWidget
 from ui.widgets import CircularGauge
 
@@ -154,7 +154,7 @@ class DashboardTab(QWidget):
         self.docker_empty = QLabel("Consultando Docker...")
         self.docker_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.docker_empty.setStyleSheet(
-            "color: #8a8a92; font-size: 14px; padding: 30px;"
+            f"color: {TEXT_FAINT}; font-size: 14px; padding: 30px;"
         )
         docker_layout.addWidget(self.docker_empty)
 
@@ -172,7 +172,7 @@ class DashboardTab(QWidget):
         layout.setSpacing(6)
 
         label = QLabel(title)
-        label.setStyleSheet("color: #b8b8c0; font-size: 12px; font-weight: 700;")
+        label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px; font-weight: 700;")
         layout.addWidget(label)
         layout.addWidget(table)
         return section
