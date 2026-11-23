@@ -1,6 +1,6 @@
 <div align="center">
-<!-- Sustituye por tu logo: assets/devhub.png -->
-<!-- <img src="assets/devhub.png" alt="DevHub" width="120" /> -->
+<!-- Logo: assets/devhub.svg (también hay PNGs 16–256 e ICO en assets/) -->
+<!-- <img src="assets/devhub.svg" alt="DevHub" width="120" /> -->
  
 # 🧰 DevHub
  
@@ -44,8 +44,8 @@ Lo comparto públicamente por si le resulta útil a alguien más. Eres libre de 
 <tr>
 <td width="50%" valign="top">
 ### 📊 Dashboard
-Métricas en vivo de **CPU / RAM / GPU**, top de procesos y contenedores **Docker** (si está disponible).
- 
+Métricas en vivo de **CPU / RAM / GPU**, top de procesos, contenedores **Docker** (si está disponible), estado de **discos** y **meteorología** (Open-Meteo, solo lectura).
+
 </td>
 <td width="50%" valign="top">
 ### ✅ Actividad
@@ -64,8 +64,8 @@ La contraseña maestra **nunca se guarda en disco** y `vault.enc` se escribe de 
 </td>
 <td width="50%" valign="top">
 ### 🎬 Ocio
-Biblioteca visual de películas y series locales: escaneo en segundo plano, pósters, búsqueda, historial, **reproductor integrado** (QtMultimedia + FFmpeg empaquetado) y descarga opcional de pósters desde **TMDB**.
- 
+Biblioteca visual de películas y series locales: escaneo en segundo plano, pósters, búsqueda, continuar viendo / historial / **Novedades** (estrenos TMDB), **reproductor integrado** (QtMultimedia + backend FFmpeg incluido en el bundle Qt) y descarga opcional de pósters desde **TMDB**.
+
 </td>
 </tr>
 </table>
@@ -77,7 +77,7 @@ Biblioteca visual de películas y series locales: escaneo en segundo plano, pós
  
 | Sistema | Estado | Notas |
 |---|:---:|---|
-| 🐧 **Linux** | ✅ Probado | Entorno principal de desarrollo. Primera release probada en **Ubuntu 24.04 (x86_64, X11)**. AppImage basado en Ubuntu 22.04 (glibc 2.35) para compatibilidad con Mint 21.x/22.x y Ubuntu 22.04+ *(pendiente de validar en máquina real; ver matriz en el informe de release)*. |
+| 🐧 **Linux** | ✅ Probado | Entorno principal de desarrollo. Primera release probada en **Ubuntu 24.04 (x86_64, X11)**. AppImage basado en Ubuntu 22.04 (glibc 2.35) para compatibilidad con Mint 21.x/22.x y Ubuntu 22.04+ *(pendiente de validar en máquina real)*. CI construye y testea en `ubuntu-22.04` (ver `.github/workflows/release-appimage.yml`). |
 | 🪟 **Windows 10 / 11** | ⚠️ Experimental | Empaquetado y adaptación preliminar implementados, pero **no probados en Windows real; la compatibilidad no está garantizada**. Si lo pruebas, ¡agradeceré el reporte! Ver [`docs/VALIDACION-WINDOWS.md`](docs/VALIDACION-WINDOWS.md). |
 | 🍎 **macOS** / otras arquitecturas | ❌ Sin soporte | No se promete compatibilidad con macOS ni con arquitecturas distintas de `x86_64`. |
  
@@ -225,32 +225,37 @@ devhub/
 ├── main.py              # entry point Qt (QApplication + MainWindow)
 ├── core/
 │   ├── config.py config_lock.py  # rutas XDG/APPDATA + load/save config + lock
-│   ├── monitor.py       # hilo de monitor CPU/RAM/GPU/Docker
+│   ├── monitor.py drives_info.py drives_worker.py storage_info.py  # CPU/RAM/GPU/Docker + discos
+│   ├── weather_client.py weather_cache.py  # meteorología Open-Meteo (solo lectura)
 │   ├── task_manager.py tasks_watcher.py  # modelo de tareas manuales (headless)
 │   ├── vault_manager.py vault_backup.py  # bóveda Fernet + PBKDF2 + backups
-│   ├── media_manager.py # escaneo y agrupado de pelis/series + historial + caché TMDB
-│   ├── tmdb_client.py tmdb_provider.py tmdb_key_store.py  # TMDB (clave en bóveda)
+│   ├── media_manager.py image_pipeline.py row_model.py  # escaneo y agrupado de pelis/series + historial + caché TMDB
+│   ├── tmdb_client.py tmdb_provider.py tmdb_key_store.py tmdb_novedades.py  # TMDB (clave en bóveda)
 │   ├── tmdb_legacy_migration.py tmdb_worker_registry.py
 │   ├── poster_downloader.py
 │   ├── opencode_source.py opencode_cache.py opencode_usage.py  # Actividad (solo metadatos)
 │   ├── notifications.py
 │   ├── platform_utils.py # rutas/terminal/shell por SO
 │   ├── autostart.py singleinstance.py filelock.py
-│   ├── migration.py update_check.py version.py
+│   ├── migration.py update_check.py update_worker.py version.py  # versión actual: 0.1.0
 │   ├── history_progress.py
-├── ui/                  # MainWindow, Actividad (opencode_tab), Bóveda, Ocio,
-│                        # Dashboard, diálogos, tray, theme (+ tasks_components)
+├── ui/                  # MainWindow + 4 pestañas: Dashboard (dashboard_tab + drives_widget + weather_widget),
+│                        # Actividad (opencode_tab), Bóveda (vault_tab + vault_dialogs), Ocio
+│                        # (ocio_tab + ocio_home + ocio_topbar + media_card + rail_widget + player_widget + player_overlay + diálogos),
+│                        # además: theme, tray, settings_dialog, about, update_dialog, shortcuts, tasks_components, widgets
 ├── bin/
-│   ├── devhub-task      # CLI de tareas
-│   └── devhub-notify    # helper de notificaciones
+│   ├── devhub-task     # CLI de tareas
+│   └── devhub-notify   # helper de notificaciones
 ├── packaging/
 │   ├── linux/           # AppImageBuilder.yml, AppRun.sh, launcher, .desktop
 │   └── windows/         # devhub.spec (PyInstaller), installer.iss (Inno Setup)
 ├── docs/                # INSTALAR / ACTUALIZAR / DESINSTALAR / BUILDING /
 │                        # VALIDACION-WINDOWS / DEPENDENCY-MANIFEST
-├── assets/              # iconos propios (SVG/PNG/ICO)
-├── tests/
+├── assets/              # iconos propios (devhub.svg, devhub-*.png 16–256, devhub.ico)
+├── licenses/            # textos LGPL-3.0-only y GPL-3.0-only
+├── tests/               # ~80 ficheros test_*.py (unittest; pytest opcional)
 ├── requirements.txt pyproject.toml
+├── THIRD-PARTY-NOTICES.md
 └── LICENSE
 ```
  
@@ -291,8 +296,11 @@ Copyright © 2026 [RubenMeju](https://github.com/RubenMeju).
 - **PySide6 / Qt:** LGPL-3.0-only o GPL, a elegir. El uso por enlace dinámico/wheels exige conservar los avisos LGPL en la distribución binaria.
 - **psutil:** BSD-3-Clause
 - **cryptography:** Apache-2.0 o BSD-3-Clause
+- **cffi (transitiva):** MIT-0
+- **pycparser (transitiva):** BSD-3-Clause
 - Los iconos de `assets/` son propios del proyecto.
 - Los pósters y metadatos de TMDB pertenecen a sus propietarios (ver sección TMDB).
+- Textos completos en `licenses/` y `THIRD-PARTY-NOTICES.md`.
 </details>
 <div align="center">
 <br>
