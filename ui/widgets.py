@@ -14,6 +14,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ui.theme import BORDER, SURFACE, SURFACE_HOVER, TEXT
+
 
 class GaugeCircle(QWidget):
     """Paints the circular progress ring with the percentage in the centre."""
@@ -49,7 +51,7 @@ class GaugeCircle(QWidget):
             side - 2.0 * margin,
         )
 
-        painter.setPen(QPen(QColor(58, 58, 64), pen_width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        painter.setPen(QPen(QColor(BORDER), pen_width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         painter.drawArc(rect, 0, 360 * 16)
 
         if self._value > 0.0:
@@ -155,12 +157,12 @@ class TitleBar(QWidget):
         if kind == "close":
             hover = "background-color: #e81123; color: #ffffff;"
         else:
-            hover = "background-color: #39393f; color: #ffffff;"
+            hover = f"background-color: {SURFACE_HOVER}; color: #ffffff;"
         button.setStyleSheet(
-            "QPushButton { background: transparent; color: #d6d6dc;"
+            f"QPushButton {{ background: transparent; color: {TEXT};"
             " border: none; border-radius: 0; font-size: 13px; }"
             f"QPushButton:hover {{ {hover} }}"
-            "QPushButton:pressed { background-color: #2b2b30; }"
+            f"QPushButton:pressed {{ background-color: {SURFACE}; }}"
         )
         return button
 
