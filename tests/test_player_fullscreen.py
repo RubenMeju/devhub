@@ -281,7 +281,8 @@ class OverlayControlsTests(unittest.TestCase):
             # Ver _refresh_play_button y ControlOverlay.set_playing.
             self.assertFalse(widget.btn_play.icon().isNull())
             self.assertIn("Espacio", widget.btn_play.toolTip())
-            self.assertEqual(widget._fs_overlay.btn_play.text(), "⏸ Pausa")
+            self.assertFalse(widget._fs_overlay.btn_play.icon().isNull())
+            self.assertIn("Espacio", widget._fs_overlay.btn_play.toolTip())
             with mock.patch.object(
                 type(widget._player),
                 "playbackState",
@@ -290,7 +291,8 @@ class OverlayControlsTests(unittest.TestCase):
                 widget._on_state_changed(_P.PlaybackState.PausedState)
             self.assertFalse(widget.btn_play.icon().isNull())
             self.assertIn("Espacio", widget.btn_play.toolTip())
-            self.assertEqual(widget._fs_overlay.btn_play.text(), "▶ Reproducir")
+            self.assertFalse(widget._fs_overlay.btn_play.icon().isNull())
+            self.assertIn("Espacio", widget._fs_overlay.btn_play.toolTip())
         finally:
             widget.shutdown()
             widget.deleteLater()
@@ -335,15 +337,14 @@ class OverlayControlsTests(unittest.TestCase):
             _app().processEvents()
             self.assertEqual(widget.volume_slider.value(), 55)
             # Mute desde overlay usa el mismo slot y sincroniza iconos.
-            # El embebido usa solo icono (Fase 1); el overlay conserva
-            # texto hasta F1.3.
+            # Ambos usan solo icono SVG (Fase 1).
             widget.toggle_mute()
             self.assertFalse(widget.btn_mute.icon().isNull())
             self.assertIn("(M)", widget.btn_mute.toolTip())
-            self.assertEqual(widget._fs_overlay.btn_mute.text(), "🔇")
+            self.assertFalse(widget._fs_overlay.btn_mute.icon().isNull())
             widget.toggle_mute()
             self.assertFalse(widget.btn_mute.icon().isNull())
-            self.assertEqual(widget._fs_overlay.btn_mute.text(), "🔊")
+            self.assertFalse(widget._fs_overlay.btn_mute.icon().isNull())
         finally:
             widget.shutdown()
             widget.deleteLater()

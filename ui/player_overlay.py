@@ -305,7 +305,7 @@ SEEK_ACCENT_HOVER = ""
 
 def _ghost_style_fs() -> str:
     """Botón fantasma claro para la OSD fullscreen (jerarquía secundaria)."""
-    return player_icon_button_qss(size_px=42, radius_px=9)
+    return player_icon_button_qss(size_px=52, radius_px=26)
 
 
 def _play_circle_style(playing: bool = False, size: int = 52) -> str:
@@ -362,6 +362,33 @@ class ControlOverlay(QWidget):
         self._build_ui()
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
 
+    def _icon_btn(
+        self,
+        icon_name: str,
+        tooltip: str,
+        *,
+        size_px: int = 52,
+        icon_px: int = 26,
+        accent: bool = False,
+        fallback_text: str = "",
+    ) -> QPushButton:
+        """Botón solo-icono OSD con fallback a texto simple (sin emojis)."""
+        from ui.icons import set_button_icon
+
+        btn = _mk_button("", tooltip)
+        btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        if accent:
+            btn.setStyleSheet(_play_circle_style(False, size_px))
+        else:
+            btn.setStyleSheet(_ghost_style_fs())
+        btn.setFixedSize(size_px, size_px)
+        try:
+            if not set_button_icon(btn, icon_name, size_px=icon_px):
+                btn.setText(fallback_text or icon_name)
+        except Exception:
+            btn.setText(fallback_text or icon_name)
+        return btn
+
     # -- construcción -------------------------------------------------
     def _build_ui(self) -> None:
         # Opción B (Netflix/YouTube): degradado inferior a ancho completo,
@@ -416,40 +443,36 @@ class ControlOverlay(QWidget):
         btn_row.setSpacing(8)
         btn_row.setContentsMargins(0, 2, 0, 0)
 
-        self.btn_play = _mk_button("▶ Reproducir", "Reproducir (Espacio o clic en el vídeo)")
-        self.btn_play.setFixedHeight(52)
-        self.btn_play.setMinimumWidth(170)
-        self.btn_play.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_play.setStyleSheet(_play_circle_style(False))
+        self.btn_play = self._icon_btn(
+            "play", "Reproducir (Espacio o clic en el vídeo)",
+            size_px=64, icon_px=28, accent=True, fallback_text="Reproducir",
+        )
         self.btn_play.clicked.connect(self.play_toggled.emit)
         btn_row.addWidget(self.btn_play)
 
-        self.btn_back20 = _mk_button("⏪ 20", "Retroceder 20 segundos (←)")
-        self.btn_back20.setStyleSheet(_ghost_style_fs_big())
-        self.btn_back20.setFixedHeight(44)
-        self.btn_back20.setMinimumWidth(100)
+        self.btn_back20 = self._icon_btn(
+            "skip_back_20", "Retroceder 20 segundos (←)", fallback_text="-20 s"
+        )
         self.btn_back20.clicked.connect(lambda: self.skip_requested.emit(-20000))
         btn_row.addWidget(self.btn_back20)
 
-        self.btn_fwd20 = _mk_button("20 ⏩", "Adelantar 20 segundos (→)")
-        self.btn_fwd20.setStyleSheet(_ghost_style_fs_big())
-        self.btn_fwd20.setFixedHeight(44)
-        self.btn_fwd20.setMinimumWidth(100)
+        self.btn_fwd20 = self._icon_btn(
+            "skip_fwd_20", "Adelantar 20 segundos (→)", fallback_text="+20 s"
+        )
         self.btn_fwd20.clicked.connect(lambda: self.skip_requested.emit(20000))
         btn_row.addWidget(self.btn_fwd20)
 
-        self.btn_next = _mk_button("⏭ Sig.", "Reproducir el siguiente episodio")
-        self.btn_next.setStyleSheet(_ghost_style_fs_big())
-        self.btn_next.setFixedHeight(44)
-        self.btn_next.setMinimumWidth(104)
+        self.btn_next = self._icon_btn(
+            "next", "Reproducir el siguiente episodio", fallback_text="Siguiente"
+        )
         self.btn_next.setVisible(False)
         self.btn_next.clicked.connect(self.next_requested.emit)
         btn_row.addWidget(self.btn_next)
 
         # Volumen colapsable: icono siempre visible, slider solo en hover.
-        self.btn_mute = _mk_button("🔊", "Silenciar / activar sonido (M)")
-        self.btn_mute.setStyleSheet(_ghost_style_fs())
-        self.btn_mute.setFixedSize(42, 36)
+        self.btn_mute = self._icon_btn(
+            "volume", "Silenciar / activar sonido (M)", fallback_text="Sonido"
+        )
         self.btn_mute.clicked.connect(self.mute_toggled.emit)
         btn_row.addWidget(self.btn_mute)
 
@@ -467,15 +490,19 @@ class ControlOverlay(QWidget):
 
         btn_row.addStretch(1)
 
-        self.btn_folder = _mk_button("📁", "Abrir la carpeta del archivo en el explorador")
-        self.btn_folder.setStyleSheet(_ghost_style_fs())
-        self.btn_folder.setFixedSize(44, 36)
+        self.btn_folder = self._icon_btn(
+            "folder",
+            "Abrir la carpeta del archivo en el explorador",
+            fallback_text="Carpeta",
+        )
         self.btn_folder.clicked.connect(self.folder_requested.emit)
         btn_row.addWidget(self.btn_folder)
 
-        self.btn_exit = _mk_button("✕ Salir", "Salir de pantalla completa (Esc)")
-        self.btn_exit.setStyleSheet(_exit_ghost_danger_style())
-        self.btn_exit.setFixedHeight(36)
+        self.btn_exit = self._icon_btn(
+            "fullscreen_exit",
+            "Salir de pantalla completa (Esc)",
+            fallback_text="Salir",
+        )
         self.btn_exit.clicked.connect(self.exit_requested.emit)
         btn_row.addWidget(self.btn_exit)
         outer.addLayout(btn_row)
@@ -577,14 +604,24 @@ class ControlOverlay(QWidget):
 
     # -- sincronización (llamadas desde PlayerWidget, sin señales) -----
     def set_playing(self, playing: bool) -> None:
+        """Alterna solo el icono play/pausa (acento único, sin texto)."""
+        from ui.icons import set_button_icon
+
+        try:
+            if not set_button_icon(
+                self.btn_play, "pause" if playing else "play", size_px=28
+            ):
+                self.btn_play.setText("Pausar" if playing else "Reproducir")
+            else:
+                self.btn_play.setText("")
+        except Exception:
+            pass
         if playing:
-            self.btn_play.setText("⏸ Pausa")
             self.btn_play.setToolTip("Pausar (Espacio o clic en el vídeo)")
         else:
-            self.btn_play.setText("▶ Reproducir")
             self.btn_play.setToolTip("Reproducir (Espacio o clic en el vídeo)")
         try:
-            self.btn_play.setStyleSheet(_play_circle_style(bool(playing)))
+            self.btn_play.setStyleSheet(_play_circle_style(bool(playing), 64))
         except Exception:
             pass
 
@@ -596,7 +633,23 @@ class ControlOverlay(QWidget):
             pass
 
     def set_muted(self, muted: bool) -> None:
-        self.btn_mute.setText("🔇" if muted else "🔊")
+        from ui.icons import set_button_icon
+
+        try:
+            if not set_button_icon(
+                self.btn_mute, "volume_muted" if muted else "volume", size_px=26
+            ):
+                self.btn_mute.setText("Silenciar" if muted else "Sonido")
+            else:
+                self.btn_mute.setText("")
+        except Exception:
+            pass
+        try:
+            self.btn_mute.setToolTip(
+                "Activar sonido (M)" if muted else "Silenciar / activar sonido (M)"
+            )
+        except Exception:
+            pass
 
     def _update_remaining(self, position_ms: int, duration_ms: int) -> None:
         try:
@@ -774,7 +827,7 @@ class CenterFlashOverlay(QWidget):
         )
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
-        self.icon_label = QLabel("▶", self)
+        self.icon_label = QLabel("", self)
         self.icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.icon_label.setStyleSheet(
             "QLabel {"
@@ -794,11 +847,20 @@ class CenterFlashOverlay(QWidget):
             pass
 
     def flash(self, playing: bool) -> None:
-        """Muestra ▶ si ahora reproduce, ⏸ si pausó, y se auto-oculta."""
+        """Muestra el icono play/pausa (SVG) y se auto-oculta."""
         try:
-            self.icon_label.setText("▶" if playing else "⏸")
+            from ui.icons import player_icon
+
+            icon = player_icon("play" if playing else "pause", size_px=52)
+            if icon is not None and not icon.isNull():
+                self.icon_label.setPixmap(icon.pixmap(52, 52))
+            else:
+                self.icon_label.setText(">" if playing else "||")
         except Exception:
-            pass
+            try:
+                self.icon_label.setText(">" if playing else "||")
+            except Exception:
+                pass
         try:
             if _is_offscreen():
                 # En tests no molestar: visible breve y síncrono.
