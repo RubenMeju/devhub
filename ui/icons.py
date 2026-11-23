@@ -17,6 +17,8 @@ from pathlib import Path
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QPushButton
 
+from ui.theme import TEXT_FAINT
+
 try:  # QtSvg viene con PySide6_Essentials; opcional por robustez.
     from PySide6.QtSvg import QSvgRenderer
 
@@ -28,7 +30,7 @@ except ImportError:  # pragma: no cover - depende del entorno
 ICON_DIR = Path(__file__).resolve().parent.parent / "assets" / "icons" / "player"
 
 DEFAULT_COLOR = "#ffffff"
-DEFAULT_DISABLED_COLOR = "#6c6c75"
+DEFAULT_DISABLED_COLOR = TEXT_FAINT
 
 _icon_cache: dict[tuple[str, str, str, int], QIcon] = {}
 
