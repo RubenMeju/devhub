@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 from core.media_manager import show_search_title
 from core.tmdb_provider import TmdbContext
 from ui.media_detail_dialog import MediaDetailFetchThread
-from ui.theme import ACCENT, ACCENT_HOVER, BG, BORDER, SURFACE, SURFACE_ALT, SURFACE_HOVER, TEXT, TEXT_MUTED
+from ui.theme import ACCENT, ACCENT_HOVER, BG, BORDER, BORDER_LIGHT, SUCCESS, SURFACE, SURFACE_ALT, SURFACE_HOVER, TEXT, TEXT_MUTED
 
 
 def _episode_state(ep: dict[str, Any], watched_paths: set[str]) -> tuple[str, int | None]:
@@ -100,7 +100,7 @@ class _EpisodeCard(QFrame):
                 font-size: 12px;
             }}
             QLabel#epStateSeen {{
-                color: #34c759;
+                color: {SUCCESS};
                 font-size: 12px;
                 font-weight: 700;
             }}
@@ -283,7 +283,7 @@ class SeriesDetailDialog(QDialog):
                 font-size: 12px;
             }}
             QPushButton {{
-                background-color: #333338;
+                background-color: {SURFACE_ALT};
                 color: {TEXT};
                 border: 1px solid {BORDER};
                 border-radius: 8px;
@@ -293,7 +293,7 @@ class SeriesDetailDialog(QDialog):
             }}
             QPushButton:hover {{
                 background-color: {SURFACE_HOVER};
-                border-color: #55555f;
+                border-color: {BORDER_LIGHT};
             }}
             QPushButton#primary {{
                 background-color: {ACCENT};
@@ -315,7 +315,7 @@ class SeriesDetailDialog(QDialog):
             }}
             QPushButton#seasonPill:hover {{
                 color: {TEXT};
-                border-color: #55555f;
+                border-color: {BORDER_LIGHT};
             }}
             QPushButton#seasonPill:checked {{
                 background-color: {ACCENT};
