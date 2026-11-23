@@ -68,9 +68,16 @@ como ficheros separados dentro del paquete (`PySide6/Qt/lib/libav*`,
 
 Módulos Qt utilizados por DevHub (todos disponibles bajo LGPL):
 QtCore, QtGui, QtWidgets, QtNetwork, QtSvg
-(QtSvg es necesario para renderizar el icono `assets/devhub.svg`;
+(QtSvg es necesario para renderizar el icono `assets/devhub.svg` y los
+iconos del reproductor `assets/icons/player/*.svg` vía `ui/icons.py`;
 verificado por imports en `main.py`, `core/` y `ui/`) más
 QtMultimedia y QtMultimediaWidgets (reproductor integrado).
+
+Iconos del reproductor (`assets/icons/player/`): dibujos originales de
+DevHub, estilo geométrico inspirado en el set Lucide (ISC License,
+https://lucide.dev, Copyright Lucide Contributors). No se copia ningún
+archivo de Lucide; solo la convención visual (trazo 2px, esquinas
+redondeadas, rejilla 24px). Sin atribución obligatoria adicional.
 DevHub **no** importa ningún módulo solo-GPL.
 Si en el futuro se usara alguno, la distribución pasaría a requerir
 GPL y este documento deberá actualizarse.

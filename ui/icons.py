@@ -1,0 +1,142 @@
+"""Iconos SVG monocromos del reproductor (Fase 1 rediseño visual).
+
+Los SVG viven en ``assets/icons/player/*.svg`` (trazo/relleno monocromo,
+dibujados para DevHub con estilo inspirado en Lucide, licencia ISC).
+Este módulo los carga, los tiñe con el color pedido y devuelve un
+``QIcon`` con estados normal/disabled y caché.
+
+Si ``QtSvg`` no está disponible o falta el archivo, las funciones
+devuelven ``None``/``False`` y el llamante debe usar un texto simple
+(sin emojis) como fallback en vez de romper.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
+from PySide6.QtWidgets import QPushButton
+
+try:  # QtSvg viene con PySide6_Essentials; opcional por robustez.
+    from PySide6.QtSvg import QSvgRenderer
+
+    _HAS_QTSVG = True
+except ImportError:  # pragma: no cover - depende del entorno
+    QSvgRenderer = None  # type: ignore[assignment,misc]
+    _HAS_QTSVG = False
+
+ICON_DIR = Path(__file__).resolve().parent.parent / "assets" / "icons" / "player"
+
+DEFAULT_COLOR = "#ffffff"
+DEFAULT_DISABLED_COLOR = "#6c6c75"
+
+_icon_cache: dict[tuple[str, str, str, int], QIcon] = {}
+
+
+def has_svg_support() -> bool:
+    """True si se pueden renderizar los SVG en este entorno."""
+    return bool(_HAS_QTSVG)
+
+
+def icon_path(name: str) -> Path:
+    """Ruta del SVG ``name`` (sin extensión)."""
+    return ICON_DIR / f"{name}.svg"
+
+
+def _tinted_pixmap(renderer: QSvgRenderer, color: str, size_px: int) -> QPixmap | None:
+    """Renderiza y tiñe de forma opaca preservando el alfa original."""
+    try:
+        side = max(8, int(size_px))
+        base = QPixmap(side, side)
+        base.fill(QColor(0, 0, 0, 0))
+        painter = QPainter(base)
+        try:
+            renderer.render(painter)
+        finally:
+            painter.end()
+        if base.isNull():
+            return None
+        # Tiñe: conserva el alfa del trazo/relleno, impone el color.
+        tinted = QPixmap(side, side)
+        tinted.fill(QColor(0, 0, 0, 0))
+        painter = QPainter(tinted)
+        try:
+            painter.drawPixmap(0, 0, base)
+            painter.setCompositionMode(QPainter.CompositionMode_SourceIn)
+            painter.fillRect(tinted.rect(), QColor(color))
+        finally:
+            painter.end()
+        return tinted
+    except Exception:
+        return None
+
+
+def player_icon(
+    name: str,
+    *,
+    color: str = DEFAULT_COLOR,
+    disabled_color: str = DEFAULT_DISABLED_COLOR,
+    size_px: int = 26,
+) -> QIcon | None:
+    """QIcon teñido para ``name`` o ``None`` si no se puede renderizar.
+
+    Sin emojis ni dependencias extra: solo QtSvg + QPainter.
+    """
+    if not _HAS_QTSVG or QSvgRenderer is None:
+        return None
+    key = (str(name), str(color), str(disabled_color), int(size_px))
+    cached = _icon_cache.get(key)
+    if cached is not None:
+        return cached
+    try:
+        path = icon_path(name)
+        if not path.is_file():
+            return None
+        renderer = QSvgRenderer(str(path))
+        if not renderer.isValid():
+            return None
+        icon = QIcon()
+        normal = _tinted_pixmap(renderer, color, size_px)
+        if normal is None or normal.isNull():
+            return None
+        icon.addPixmap(normal, QIcon.Mode.Normal, QIcon.State.Off)
+        try:
+            disabled = _tinted_pixmap(renderer, disabled_color, size_px)
+            if disabled is not None and not disabled.isNull():
+                icon.addPixmap(disabled, QIcon.Mode.Disabled, QIcon.State.Off)
+        except Exception:
+            pass
+        _icon_cache[key] = icon
+        return icon
+    except Exception:
+        return None
+
+
+def set_button_icon(
+    button: QPushButton,
+    name: str,
+    *,
+    color: str = DEFAULT_COLOR,
+    disabled_color: str = DEFAULT_DISABLED_COLOR,
+    size_px: int = 26,
+) -> bool:
+    """Aplica el icono SVG al botón; True si se aplicó, False si fallback."""
+    try:
+        icon = player_icon(name, color=color, disabled_color=disabled_color, size_px=size_px)
+    except Exception:
+        icon = None
+    if icon is None or icon.isNull():
+        return False
+    try:
+        button.setIcon(icon)
+        from PySide6.QtCore import QSize
+
+        button.setIconSize(QSize(int(size_px), int(size_px)))
+        return True
+    except Exception:
+        return False
+
+
+def clear_icon_cache() -> None:
+    """Vacía la caché (solo tests)."""
+    _icon_cache.clear()

@@ -85,6 +85,9 @@ main_analysis = Analysis(
     datas=[
         (str(PROJECT_ROOT / "assets" / "devhub.svg"), "assets"),
         (str(PROJECT_ROOT / "assets" / "devhub-256.png"), "assets"),
+        # Iconos SVG monocromos del reproductor (ui/icons.py); si faltan,
+        # la UI cae a texto simple. QtSvg viaja en common_hidden (qsvg).
+        (str(PROJECT_ROOT / "assets" / "icons"), "assets/icons"),
         # Materiales legales LGPL: junto al .exe (onedir, ficheros separados).
         # docs/BUILDING.md viaja DENTRO del paquete para que
         # THIRD-PARTY-NOTICES.md y el diálogo Acerca de no apunten a un
