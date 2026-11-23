@@ -6,14 +6,17 @@ from PySide6.QtGui import QColor, QFont, QLinearGradient, QPalette
 from PySide6.QtWidgets import QApplication
 
 # Shared colour tokens -------------------------------------------------
-BG = "#1e1e20"
-SURFACE = "#252528"
-SURFACE_ALT = "#2b2b2e"
-SURFACE_HOVER = "#34343a"
-BORDER = "#3a3a40"
-BORDER_LIGHT = "#47474f"
-TEXT = "#e6e6ea"
-TEXT_MUTED = "#9a9aa4"
+# Fondo principal negro puro; superficies elevadas entre #0B0B0D y
+# #121214; bordes/separadores #1C1C20. Tarjetas/paneles siempre con
+# borde para no fundirse con el fondo #000.
+BG = "#000000"
+SURFACE = "#0B0B0D"
+SURFACE_ALT = "#121214"
+SURFACE_HOVER = "#1A1A1E"
+BORDER = "#1C1C20"
+BORDER_LIGHT = "#2A2A2E"
+TEXT = "#F2F2F5"
+TEXT_MUTED = "#A8A8B3"
 ACCENT = "#3b9dff"
 ACCENT_HOVER = "#5aafff"
 SUCCESS = "#34c759"
@@ -30,8 +33,8 @@ DANGER_BG = "#3a2425"
 DANGER_BORDER = "#6b3535"
 INFO_BG = "#1b2b3d"
 INFO_BORDER = "#2d4a6b"
-ROW_HOVER = "#2c2c31"
-TEXT_FAINT = "#70707a"
+ROW_HOVER = "#1A1A1E"
+TEXT_FAINT = "#8A8A92"
 
 APP_QSS = f"""
 QWidget {{
@@ -74,12 +77,56 @@ QTabBar::tab:selected {{
     border-bottom: 2px solid {ACCENT};
 }}
 QTabBar::tab:hover:!selected {{
-    color: #c8c8d0;
+    color: {TEXT};
+}}
+
+/* ---------- Menus / dialogs ---------- */
+QMenu {{
+    background-color: {SURFACE_ALT};
+    color: {TEXT};
+    border: 1px solid {BORDER};
+    border-radius: 8px;
+    padding: 4px;
+}}
+QMenu::item {{
+    padding: 6px 22px 6px 28px;
+    border-radius: 6px;
+}}
+QMenu::item:selected {{
+    background-color: {SURFACE_HOVER};
+    color: {TEXT};
+}}
+QMenu::item:disabled {{
+    color: {TEXT_FAINT};
+    background: transparent;
+}}
+QMenu::indicator {{
+    width: 14px;
+    height: 14px;
+}}
+QMenu::separator {{
+    height: 1px;
+    background: {BORDER};
+    margin: 4px 8px;
+}}
+QMessageBox {{
+    background-color: {BG};
+}}
+QMessageBox QLabel {{
+    color: {TEXT};
+}}
+QComboBox QAbstractItemView {{
+    background-color: {SURFACE_ALT};
+    color: {TEXT};
+    border: 1px solid {BORDER};
+    selection-background-color: {ACCENT};
+    selection-color: #08111c;
+    outline: none;
 }}
 
 /* ---------- Buttons ---------- */
 QPushButton {{
-    background-color: #333338;
+    background-color: {SURFACE_ALT};
     color: {TEXT};
     border: 1px solid {BORDER_LIGHT};
     border-radius: 8px;
@@ -88,15 +135,15 @@ QPushButton {{
 }}
 QPushButton:hover {{
     background-color: {SURFACE_HOVER};
-    border-color: #55555f;
+    border-color: {BORDER_LIGHT};
 }}
 QPushButton:pressed {{
-    background-color: #2a2a2f;
+    background-color: {SURFACE};
 }}
 QPushButton:disabled {{
-    background-color: #2a2a2e;
-    color: #6c6c75;
-    border-color: #38383e;
+    background-color: {SURFACE};
+    color: {TEXT_FAINT};
+    border-color: {BORDER};
 }}
 QPushButton#primaryButton {{
     background-color: {ACCENT};
@@ -129,7 +176,7 @@ QPushButton#ghostButton:hover {{
 
 /* ---------- Inputs ---------- */
 QLineEdit, QSpinBox, QComboBox {{
-    background-color: #202023;
+    background-color: {SURFACE_ALT};
     color: {TEXT};
     border: 1px solid {BORDER_LIGHT};
     border-radius: 7px;
@@ -141,8 +188,8 @@ QLineEdit:focus, QSpinBox:focus, QComboBox:focus {{
     border-color: {ACCENT};
 }}
 QLineEdit:disabled, QSpinBox:disabled {{
-    color: #6c6c75;
-    background-color: #242427;
+    color: {TEXT_FAINT};
+    background-color: {SURFACE};
 }}
 QSpinBox::up-button, QSpinBox::down-button {{
     width: 18px;
@@ -154,17 +201,17 @@ QCheckBox {{
     spacing: 7px;
 }}
 QCheckBox:disabled {{
-    color: #6c6c75;
+    color: {TEXT_FAINT};
 }}
 
 /* ---------- Tables ---------- */
 QTableWidget {{
     background-color: {SURFACE};
-    alternate-background-color: #29292d;
+    alternate-background-color: {SURFACE_ALT};
     color: {TEXT};
     border: 1px solid {BORDER};
     border-radius: 9px;
-    gridline-color: #33333a;
+    gridline-color: {BORDER};
     selection-background-color: #2d4a6b;
     selection-color: #ffffff;
     outline: none;
@@ -177,21 +224,21 @@ QTableWidget::item:selected {{
     background-color: #2d4a6b;
 }}
 QHeaderView::section {{
-    background-color: #2f2f34;
-    color: #b8b8c0;
+    background-color: {SURFACE_ALT};
+    color: {TEXT_MUTED};
     padding: 7px 8px;
     border: none;
     border-bottom: 1px solid {BORDER_LIGHT};
     font-weight: 600;
 }}
 QTableCornerButton::section {{
-    background-color: #2f2f34;
+    background-color: {SURFACE_ALT};
     border: none;
 }}
 
 /* ---------- Group boxes ---------- */
 QGroupBox {{
-    color: #c9c9d1;
+    color: {TEXT_MUTED};
     border: 1px solid {BORDER};
     border-radius: 10px;
     margin-top: 12px;
@@ -216,12 +263,12 @@ QScrollBar:vertical {{
     margin: 2px;
 }}
 QScrollBar::handle:vertical {{
-    background: #48484f;
+    background: {SURFACE_HOVER};
     border-radius: 4px;
     min-height: 28px;
 }}
 QScrollBar::handle:vertical:hover {{
-    background: #5b5b64;
+    background: {BORDER_LIGHT};
 }}
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
@@ -234,9 +281,17 @@ QScrollBar:horizontal {{
     margin: 2px;
 }}
 QScrollBar::handle:horizontal {{
-    background: #48484f;
+    background: {SURFACE_HOVER};
     border-radius: 4px;
     min-width: 28px;
+}}
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal,
+QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{
+    background: none;
+    width: 0;
+}}
+QScrollBar::handle:horizontal:hover {{
+    background: {BORDER_LIGHT};
 }}
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal,
 QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{
@@ -246,7 +301,7 @@ QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{
 
 /* ---------- Misc labels ---------- */
 QLabel#heading {{
-    color: #f2f2f5;
+    color: {TEXT};
     font-size: 19px;
     font-weight: 700;
 }}
@@ -267,16 +322,16 @@ QLabel#appTitle {{
 
 /* ---------- Custom widgets ---------- */
 QWidget#titleBar {{
-    background-color: #232326;
+    background-color: {SURFACE};
     border-bottom: 1px solid {BORDER};
 }}
 QFrame#gaugeCard {{
-    background-color: #26262a;
+    background-color: {SURFACE};
     border: 1px solid {BORDER};
     border-radius: 14px;
 }}
 QLabel#gaugeTitle {{
-    color: #cfcfd6;
+    color: {TEXT};
     font-size: 13px;
     font-weight: 700;
     letter-spacing: 1px;
@@ -291,7 +346,7 @@ QLabel#gaugeSubDetail {{
     font-size: 11px;
 }}
 QFrame#panel {{
-    background-color: #232327;
+    background-color: {SURFACE};
     border: 1px solid {BORDER};
     border-radius: 12px;
 }}
@@ -384,12 +439,12 @@ QFrame#opencodeTop {{
     border-radius: 10px;
 }}
 QLabel#usageCardTitle {{
-    color: #c9c9d1;
+    color: {TEXT_MUTED};
     font-size: 12px;
     font-weight: 600;
 }}
 QLabel#usageName {{
-    color: #cfcfd6;
+    color: {TEXT};
     font-size: 12px;
     font-weight: 600;
 }}
@@ -468,7 +523,7 @@ QFrame#usageSwatchAvailable {{
     max-height: 12px;
 }}
 QFrame#filterPanel {{
-    background-color: #232327;
+    background-color: {SURFACE};
     border: 1px solid {BORDER};
     border-radius: 10px;
 }}
@@ -509,7 +564,7 @@ QTableWidget#opencodeSessions::item:hover {{
     background-color: {ROW_HOVER};
 }}
 QTableWidget#opencodeSessions::item:selected {{
-    background-color: #24405e;
+    background-color: {INFO_BG};
     color: #ffffff;
     border-left: 3px solid {ACCENT};
 }}
@@ -519,7 +574,7 @@ QTableWidget#opencodeSessions::item:selected:!active {{
     border-left: 3px solid {BORDER_LIGHT};
 }}
 QTableWidget#opencodeSessions::item:selected:hover {{
-    background-color: #24405e;
+    background-color: {INFO_BG};
 }}
 QLabel#statusLine {{
     color: {TEXT_MUTED};
@@ -538,7 +593,7 @@ QLabel#statusLine[state="unknown"] {{
     color: {TEXT_MUTED};
 }}
 QLabel#detailTitle {{
-    color: #f2f2f5;
+    color: {TEXT};
     font-size: 15px;
     font-weight: 700;
 }}
@@ -633,7 +688,7 @@ def apply_theme(
         bg, surface, border, text, muted = (
             BG, SURFACE, BORDER, TEXT, TEXT_MUTED,
         )
-        base, button, highlight = "#202023", "#333338", ACCENT
+        base, button, highlight = SURFACE_ALT, SURFACE_ALT, ACCENT
     palette.setColor(QPalette.ColorRole.Window, QColor(bg))
     palette.setColor(QPalette.ColorRole.WindowText, QColor(text))
     palette.setColor(QPalette.ColorRole.Base, QColor(base))
@@ -645,16 +700,16 @@ def apply_theme(
     palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#08111c"))
     palette.setColor(QPalette.ColorRole.ToolTipBase, QColor(surface))
     palette.setColor(QPalette.ColorRole.ToolTipText, QColor(text))
-    palette.setColor(QPalette.ColorRole.PlaceholderText, QColor("#70707a"))
+    palette.setColor(QPalette.ColorRole.PlaceholderText, QColor(TEXT_FAINT))
     palette.setColor(
         QPalette.ColorGroup.Disabled,
         QPalette.ColorRole.Text,
-        QColor("#6c6c75" if theme == "dark" else muted),
+        QColor(TEXT_FAINT if theme == "dark" else muted),
     )
     palette.setColor(
         QPalette.ColorGroup.Disabled,
         QPalette.ColorRole.ButtonText,
-        QColor("#6c6c75" if theme == "dark" else muted),
+        QColor(TEXT_FAINT if theme == "dark" else muted),
     )
     app.setPalette(palette)
     stylesheet = APP_QSS + WEATHER_QSS
@@ -723,7 +778,7 @@ PLAYER_OSD_BOTTOM = "rgba(0, 0, 0, 190)"
 PLAYER_BAR_BG = "rgba(15, 15, 20, 0.75)"
 PLAYER_ICON = "#ffffff"
 PLAYER_ICON_MUTED = "#dbe2ef"
-PLAYER_ICON_DISABLED = "#6c6c75"
+PLAYER_ICON_DISABLED = TEXT_FAINT
 PLAYER_GHOST_BG = "rgba(255, 255, 255, 10)"
 PLAYER_GHOST_BG_HOVER = "rgba(255, 255, 255, 22)"
 PLAYER_GHOST_BG_PRESSED = "rgba(255, 255, 255, 32)"
@@ -782,8 +837,8 @@ def player_play_button_qss(*, size_px: int = 64, playing: bool = False) -> str:
         f" background-color: {ACCENT_HOVER}; }}"
         "QPushButton:pressed { background-color: rgba(0,0,0,45); }"
         "QPushButton:disabled {"
-        " background-color: #2a2a2e; color: #6c6c75;"
-        " border: 1px solid #38383e; }"
+        f" background-color: {SURFACE}; color: {TEXT_FAINT};"
+        f" border: 1px solid {BORDER}; }}"
     )
 
 
@@ -799,8 +854,8 @@ def player_solid_button_qss(*, height_px: int = 44, radius_px: int = 9) -> str:
         f" background-color: {ACCENT_HOVER}; color: #ffffff; }}"
         "QPushButton:pressed { background-color: rgba(0,0,0,40); }"
         "QPushButton:disabled {"
-        " background-color: #2a2a2e; color: #6c6c75;"
-        " border: 1px solid #38383e; }"
+        f" background-color: {SURFACE}; color: {TEXT_FAINT};"
+        f" border: 1px solid {BORDER}; }}"
     )
 
 
@@ -911,7 +966,7 @@ QPushButton#topBarButton[active="true"] {{
     border-bottom: 2px solid {ACCENT};
 }}
 QFrame#heroBanner {{
-    background-color: #0a0c14;
+    background-color: {SURFACE};
     border: 1px solid {BORDER};
     border-radius: 14px;
 }}
@@ -1045,9 +1100,9 @@ QTableWidget#opencodeSessions::item {
 # Base (tamaños y geometría; sin ``condition`` para que COMPACT_QSS
 # pueda prevalecer por orden con igual especificidad).
 WEATHER_QSS = """
-QGroupBox#weatherCard {
-    border: 1px solid #3a3a40;
-    border-radius: 14px;
+QGroupBox#weatherCard {""" + f"""
+    border: 1px solid {BORDER};
+""" + """    border-radius: 14px;
     margin-top: 12px;
     padding: 10px 12px 12px 12px;
     font-size: 12px;
@@ -1133,10 +1188,10 @@ QGroupBox#weatherCard[condition="wind"] {
 QGroupBox#weatherCard[condition="disabled"],
 QGroupBox#weatherCard[condition="empty"],
 QGroupBox#weatherCard[condition="idle"],
-QGroupBox#weatherCard[condition="unknown"] {
-    background-color: #252528;
-    border: 1px solid #3a3a40;
-}
+QGroupBox#weatherCard[condition="unknown"] {""" + f"""
+    background-color: {BG};
+    border: 1px solid {BORDER};
+""" + """}
 QLabel#weatherTemp[condition="sunny"],
 QLabel#weatherDesc[condition="sunny"],
 QLabel#weatherIcon[condition="sunny"],
@@ -1218,9 +1273,9 @@ QLabel#weatherDesc[condition="unknown"],
 QLabel#weatherIcon[condition="unknown"],
 QLabel#weatherPlace[condition="unknown"],
 QLabel#weatherDetail[condition="unknown"],
-QLabel#weatherStatus[condition="unknown"] {
-    color: #e6e6ea;
-}
+QLabel#weatherStatus[condition="unknown"] {""" + f"""
+    color: {TEXT};
+""" + """}
 QFrame#weatherSeparator[condition="sunny"],
 QFrame#weatherSeparator[condition="partly"],
 QFrame#weatherSeparator[condition="snow"],
