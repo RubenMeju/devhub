@@ -27,6 +27,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ui.theme import (
+    player_icon_button_qss,
+    player_play_button_qss,
+    player_slider_qss,
+    player_volume_slider_qss,
+)
+
 try:  # Opcional: paquetes sin QtMultimedia deben seguir importando.
     from PySide6.QtMultimediaWidgets import QVideoWidget
 
@@ -275,131 +282,55 @@ def _mk_button(text: str, tooltip: str = "") -> QPushButton:
     return btn
 
 
-def _solid_style(base: str, hover: str, *, text: str = "#ffffff") -> str:
-    """QSS para un botón de acción sólido (llamativo, con su color propio)."""
-    return (
-        "QPushButton {"
-        f" background-color: {base}; color: {text};"
-        " border: none; border-radius: 8px;"
-        " padding: 6px 10px; font-size: 14px; font-weight: 700; }"
-        "QPushButton:hover { background-color: " + hover + "; color: " + text + "; }"
-        "QPushButton:pressed { background-color: rgba(0,0,0,45); }"
-        "QPushButton:disabled {"
-        " background-color: rgba(255,255,255,8); color: #6c6c75; }"
-    )
+# Estilos OSD: un único acento (theme.py). Las firmas antiguas se
+# conservan como envoltorios por compatibilidad.
+def _solid_style(base: str = "", hover: str = "", *, text: str = "#ffffff") -> str:
+    """QSS sólido OSD (compat: ignora base/hover, usa acento)."""
+    from ui.theme import player_solid_button_qss as _solid
+
+    return _solid()
 
 
-# Paleta de acciones del reproductor (coherente con la vista embebida):
-# reproducir = verde, pausar = ámbar, detener/salir = rojo,
-# siguiente capítulo = violeta, pantalla completa = azul, carpeta = fantasma.
-# Saltos ±20 s = cian (coherente con la vista embebida).
-PLAY_BASE, PLAY_HOVER = "#16a34a", "#22c55e"
-PAUSE_BASE, PAUSE_HOVER = "#d97706", "#f59e0b"
-NEXT_BASE, NEXT_HOVER = "#7c3aed", "#8b5cf6"
-EXIT_BASE, EXIT_HOVER = "#dc2626", "#ef4444"
-SKIP_BASE, SKIP_HOVER = "#0e7490", "#0891b2"
+# Compatibilidad: antes cada acción tenía su color; ahora todo al acento.
+PLAY_BASE, PLAY_HOVER = "", ""
+PAUSE_BASE, PAUSE_HOVER = "", ""
+NEXT_BASE, NEXT_HOVER = "", ""
+EXIT_BASE, EXIT_HOVER = "", ""
+SKIP_BASE, SKIP_HOVER = "", ""
 
-# Acento de progreso estilo streaming (rojo Netflix) para el seek.
-SEEK_ACCENT = "#e50914"
-SEEK_ACCENT_HOVER = "#f6121d"
+# Compatibilidad: el rojo Netflix pasa a ser el acento del tema.
+SEEK_ACCENT = ""
+SEEK_ACCENT_HOVER = ""
 
 
 def _ghost_style_fs() -> str:
     """Botón fantasma claro para la OSD fullscreen (jerarquía secundaria)."""
-    return (
-        "QPushButton {"
-        " color: #f3f6fb; background: rgba(255,255,255,10);"
-        " border: 1px solid rgba(255,255,255,22); border-radius: 9px;"
-        " padding: 7px 10px; font-size: 14px; font-weight: 600; }"
-        "QPushButton:hover { background: rgba(255,255,255,22);"
-        " border-color: rgba(255,255,255,45); }"
-        "QPushButton:pressed { background: rgba(255,255,255,32); }"
-        "QPushButton:disabled { color: #8a93a5; background: transparent;"
-        " border-color: rgba(255,255,255,12); }"
-    )
+    return player_icon_button_qss(size_px=42, radius_px=9)
 
 
-def _play_circle_style(playing: bool, size: int = 52) -> str:
-    """Play principal: píldora con icono + texto de estado.
-
-    Verde (``#16a34a``) en pausa → acción "Reproducir"; ámbar
-    (``#d97706``) en reproducción → acción "Pausar". Misma convención
-    que la vista embebida para que el estado se lea por color y texto.
-    """
-    bg = "#16a34a" if not playing else "#d97706"
-    hover = "#22c55e" if not playing else "#f59e0b"
-    radius = max(16, int(size) // 2)
-    return (
-        "QPushButton {"
-        f" background-color: {bg}; color: #ffffff;"
-        f" border: none; border-radius: {radius}px;"
-        " padding: 0px 18px; font-size: 15px; font-weight: 800; }"
-        f"QPushButton:hover {{ background-color: {hover}; }}"
-        "QPushButton:pressed { background-color: rgba(0,0,0,45); }"
-    )
+def _play_circle_style(playing: bool = False, size: int = 52) -> str:
+    """Play principal OSD: círculo con acento (el estado lo da el icono)."""
+    return player_play_button_qss(size_px=int(size), playing=bool(playing))
 
 
 def _ghost_style_fs_big() -> str:
     """Variante grande de la fantasma: solo para skip ±20s y siguiente."""
-    return (
-        "QPushButton {"
-        " color: #f3f6fb; background: rgba(255,255,255,10);"
-        " border: 1px solid rgba(255,255,255,22); border-radius: 10px;"
-        " padding: 9px 14px; font-size: 15px; font-weight: 600; }"
-        "QPushButton:hover { background: rgba(255,255,255,22);"
-        " border-color: rgba(255,255,255,45); }"
-        "QPushButton:pressed { background: rgba(255,255,255,32); }"
-        "QPushButton:disabled { color: #8a93a5; background: transparent;"
-        " border-color: rgba(255,255,255,12); }"
-    )
+    return player_icon_button_qss(size_px=44, radius_px=10)
 
 
 def _exit_ghost_danger_style() -> str:
-    """Salir: fantasma con hover rojo (menos agresivo que sólido)."""
-    return (
-        "QPushButton {"
-        " color: #f3f6fb; background: rgba(255,255,255,10);"
-        " border: 1px solid rgba(255,255,255,22); border-radius: 9px;"
-        " padding: 7px 10px; font-size: 13px; font-weight: 700; }"
-        "QPushButton:hover { background: rgba(220,38,38,85);"
-        " border-color: rgba(248,113,113,80); color: #ffffff; }"
-        "QPushButton:pressed { background: rgba(220,38,38,120); }"
-    )
+    """Salir: fantasma monocroma (sin hover rojo)."""
+    return player_icon_button_qss(size_px=42, radius_px=9)
 
 
 def _seek_slider_style() -> str:
-    """Seek fino estilo YouTube/Netflix: pista 5px + handle redondo."""
-    return (
-        "QSlider { background: transparent; min-height: 22px; }"
-        "QSlider::groove:horizontal {"
-        " height: 5px; border-radius: 3px;"
-        " background: rgba(255,255,255,30); margin: 0px 0px; }"
-        "QSlider::sub-page:horizontal {"
-        f" background: {SEEK_ACCENT}; border-radius: 3px; }}"
-        "QSlider::handle:horizontal {"
-        " background: #ffffff; border: none; border-radius: 7px;"
-        " width: 14px; height: 14px; margin: -5px 0px; }"
-        "QSlider::handle:horizontal:hover {"
-        f" background: {SEEK_ACCENT_HOVER}; width: 16px; height: 16px;"
-        " margin: -6px 0px; }"
-        "QSlider::add-page:horizontal { background: transparent; }"
-    )
+    """Seek OSD: parte recorrida en acento (tokens de theme.py)."""
+    return player_slider_qss()
 
 
 def _volume_slider_style() -> str:
-    """Volumen compacto: pista fina blanca con handle pequeño."""
-    return (
-        "QSlider { background: transparent; min-height: 20px; }"
-        "QSlider::groove:horizontal {"
-        " height: 4px; border-radius: 2px;"
-        " background: rgba(255,255,255,28); }"
-        "QSlider::sub-page:horizontal {"
-        " background: rgba(255,255,255,85); border-radius: 2px; }"
-        "QSlider::handle:horizontal {"
-        " background: #ffffff; border: none; border-radius: 6px;"
-        " width: 12px; height: 12px; margin: -4px 0px; }"
-        "QSlider::handle:horizontal:hover { background: #ffffff; }"
-    )
+    """Volumen OSD compacto (tokens de theme.py)."""
+    return player_volume_slider_qss()
 
 
 class ControlOverlay(QWidget):

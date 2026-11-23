@@ -35,7 +35,21 @@ from PySide6.QtWidgets import (
 )
 
 from ui.player_overlay import HIDE_DELAY_MS, POLL_INTERVAL_MS, TRACKED_PROP
-from ui.theme import ACCENT, ACCENT_HOVER, BG, BORDER, SURFACE, SURFACE_ALT, TEXT, TEXT_MUTED
+from ui.theme import (
+    ACCENT,
+    ACCENT_HOVER,
+    BG,
+    BORDER,
+    SURFACE,
+    SURFACE_ALT,
+    TEXT,
+    TEXT_MUTED,
+    player_icon_button_qss,
+    player_play_button_qss,
+    player_slider_qss,
+    player_solid_button_qss,
+    player_volume_slider_qss,
+)
 
 try:  # Import opcional: las distribuciones oficiales no incluyen Multimedia.
     from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
@@ -55,42 +69,23 @@ SAVE_INTERVAL_MS = 7000
 # Desplazamiento de los botones de salto rápido (ms).
 SKIP_MS = 20000
 
-# Paleta de acciones del reproductor: cada función evoca su color.
-# Reproducir = verde, pausar = ámbar, detener = rojo, siguiente = violeta,
-# pantalla completa = azul. Mute/volumen quedan neutros (secundarios).
-PLAY_BASE, PLAY_HOVER = "#16a34a", "#22c55e"
-PAUSE_BASE, PAUSE_HOVER = "#d97706", "#f59e0b"
-STOP_BASE, STOP_HOVER = "#dc2626", "#ef4444"
-NEXT_BASE, NEXT_HOVER = "#7c3aed", "#8b5cf6"
-FS_BASE, FS_HOVER = "#2563eb", "#3b82f6"
-SKIP_BASE, SKIP_HOVER = "#0e7490", "#0891b2"
-
-
-def _action_style(base: str, hover: str, *, text: str = "#ffffff") -> str:
-    """QSS para un botón de acción sólido y llamativo."""
-    return (
-        "QPushButton {"
-        f" background-color: {base}; color: {text};"
-        " border: none; border-radius: 9px;"
-        " padding: 9px 14px; font-size: 15px; font-weight: 700; }"
-        f"QPushButton:hover {{ background-color: {hover}; color: {text}; }}"
-        "QPushButton:pressed { background-color: rgba(0,0,0,40); }"
-        "QPushButton:disabled {"
-        " background-color: #2a2a2e; color: #6c6c75; border: 1px solid #38383e; }"
-    )
+# Estilos del reproductor: un único acento (theme.py). Las firmas con
+# ``base``/``hover`` se conservan como envoltorios por compatibilidad:
+# el color ya no depende del botón, siempre ACCENT.
+def _action_style(base: str = "", hover: str = "", *, text: str = "#ffffff") -> str:
+    """QSS sólido del reproductor (compat: ignora base/hover, usa acento)."""
+    _ = (base, hover, text)
+    return player_solid_button_qss()
 
 
 def _ghost_style() -> str:
-    """QSS para el botón pequeño de carpeta (secundario, con borde acento)."""
-    return (
-        "QPushButton {"
-        f" background-color: transparent; color: {TEXT_MUTED};"
-        f" border: 1px solid {BORDER}; border-radius: 8px;"
-        " padding: 6px 10px; font-size: 13px; }"
-        f"QPushButton:hover {{ color: {TEXT}; border-color: {ACCENT};"
-        f" background-color: {SURFACE_ALT}; }}"
-        "QPushButton:disabled { color: #6c6c75; border-color: #38383e; }"
-    )
+    """QSS para botones secundarios con borde (lee tokens de theme.py)."""
+    return player_icon_button_qss(size_px=40, radius_px=8)
+
+
+def player_button_qss() -> str:
+    """Alias público del estilo icono del reproductor."""
+    return player_icon_button_qss()
 
 # Tolerancia para confirmar que el seek de reanudación surtió efecto:
 # un eco de posición dentro de este margen del objetivo cuenta como
@@ -299,7 +294,7 @@ class PlayerWidget(QWidget):
         # Botón de siguiente episodio (solo visible al terminar).
         self.btn_next = self._btn("⏭ Reproducir siguiente episodio")
         self.btn_next.setToolTip("Reproduce el siguiente episodio identificado en la biblioteca")
-        self.btn_next.setStyleSheet(_action_style(NEXT_BASE, NEXT_HOVER))
+        self.btn_next.setStyleSheet(_action_style())
         self.btn_next.setVisible(False)
         self.btn_next.clicked.connect(self._on_next_clicked)
         outer.addWidget(self.btn_next)
@@ -335,32 +330,32 @@ class PlayerWidget(QWidget):
         controls = QHBoxLayout()
         controls.setSpacing(8)
         self.btn_play = self._btn("▶ Reproducir", "Reproducir / pausar (Espacio)")
-        self.btn_play.setStyleSheet(_action_style(PLAY_BASE, PLAY_HOVER))
+        self.btn_play.setStyleSheet(_action_style())
         self.btn_play.setFixedHeight(44)
         self.btn_play.setMinimumWidth(150)
         self.btn_play.clicked.connect(self.toggle_play)
         controls.addWidget(self.btn_play)
         self.btn_back20 = self._btn("⏪ −20 s", "Retroceder 20 segundos")
-        self.btn_back20.setStyleSheet(_action_style(SKIP_BASE, SKIP_HOVER))
+        self.btn_back20.setStyleSheet(_action_style())
         self.btn_back20.setFixedHeight(44)
         self.btn_back20.setMinimumWidth(110)
         self.btn_back20.clicked.connect(lambda: self.seek_by(-SKIP_MS))
         controls.addWidget(self.btn_back20)
         self.btn_fwd20 = self._btn("⏩ +20 s", "Adelantar 20 segundos")
-        self.btn_fwd20.setStyleSheet(_action_style(SKIP_BASE, SKIP_HOVER))
+        self.btn_fwd20.setStyleSheet(_action_style())
         self.btn_fwd20.setFixedHeight(44)
         self.btn_fwd20.setMinimumWidth(110)
         self.btn_fwd20.clicked.connect(lambda: self.seek_by(SKIP_MS))
         controls.addWidget(self.btn_fwd20)
         self.btn_stop = self._btn("⏹ Detener", "Detener y guardar el progreso (la próxima vez empieza desde cero)")
         self.btn_stop.setToolTip("Detener y guardar el progreso")
-        self.btn_stop.setStyleSheet(_action_style(STOP_BASE, STOP_HOVER))
+        self.btn_stop.setStyleSheet(_action_style())
         self.btn_stop.setFixedHeight(44)
         self.btn_stop.setMinimumWidth(120)
         self.btn_stop.clicked.connect(self.stop)
         controls.addWidget(self.btn_stop)
         self.btn_next_inline = self._btn("⏭ Siguiente", "Reproducir el siguiente episodio")
-        self.btn_next_inline.setStyleSheet(_action_style(NEXT_BASE, NEXT_HOVER))
+        self.btn_next_inline.setStyleSheet(_action_style())
         self.btn_next_inline.setFixedHeight(44)
         self.btn_next_inline.setMinimumWidth(130)
         self.btn_next_inline.setVisible(False)
@@ -379,7 +374,7 @@ class PlayerWidget(QWidget):
         self.volume_slider.valueChanged.connect(self._on_volume_changed)
         controls.addWidget(self.volume_slider)
         self.btn_fullscreen = self._btn("⛶ Pantalla completa", "Pantalla completa (Esc para salir)")
-        self.btn_fullscreen.setStyleSheet(_action_style(FS_BASE, FS_HOVER))
+        self.btn_fullscreen.setStyleSheet(_action_style())
         self.btn_fullscreen.setFixedHeight(44)
         self.btn_fullscreen.setMinimumWidth(170)
         self.btn_fullscreen.clicked.connect(self.toggle_fullscreen)
@@ -573,11 +568,11 @@ class PlayerWidget(QWidget):
             if playing:
                 if "⏸" not in self.btn_play.text():
                     self.btn_play.setText("⏸ Pausa")
-                self.btn_play.setStyleSheet(_action_style(PAUSE_BASE, PAUSE_HOVER))
+                self.btn_play.setStyleSheet(_action_style())
             else:
                 if "▶" not in self.btn_play.text():
                     self.btn_play.setText("▶ Reproducir")
-                self.btn_play.setStyleSheet(_action_style(PLAY_BASE, PLAY_HOVER))
+                self.btn_play.setStyleSheet(_action_style())
         except Exception:
             pass
 

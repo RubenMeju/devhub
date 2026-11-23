@@ -714,6 +714,148 @@ def placeholder_font(point_size: int, bold: bool = False) -> QFont:
     return font
 
 
+# Tokens del reproductor (Fase 0 rediseño player). Aditivos: no alteran
+# la base. Un único color de acento (ACCENT); todo lo demás en
+# blanco/gris translúcido. Sin verde/ámbar/rojo/morado/azul/cian.
+PLAYER_OSD_TOP = "rgba(0, 0, 0, 0)"
+PLAYER_OSD_MID = "rgba(0, 0, 0, 110)"
+PLAYER_OSD_BOTTOM = "rgba(0, 0, 0, 190)"
+PLAYER_BAR_BG = "rgba(15, 15, 20, 0.75)"
+PLAYER_ICON = "#ffffff"
+PLAYER_ICON_MUTED = "#dbe2ef"
+PLAYER_ICON_DISABLED = "#6c6c75"
+PLAYER_GHOST_BG = "rgba(255, 255, 255, 10)"
+PLAYER_GHOST_BG_HOVER = "rgba(255, 255, 255, 22)"
+PLAYER_GHOST_BG_PRESSED = "rgba(255, 255, 255, 32)"
+PLAYER_GHOST_BORDER = "rgba(255, 255, 255, 22)"
+PLAYER_GHOST_BORDER_HOVER = "rgba(255, 255, 255, 45)"
+PLAYER_TRACK_BG = "rgba(255, 255, 255, 30)"
+PLAYER_TRACK_BG_SOFT = "rgba(255, 255, 255, 28)"
+PLAYER_TRACK_REMAIN = "rgba(255, 255, 255, 85)"
+PLAYER_PLAY_SIZE = 64
+PLAYER_BTN_SIZE = 52
+PLAYER_ICON_PX = 26
+PLAYER_SEEK_H = 5
+PLAYER_SEEK_H_HOVER = 8
+PLAYER_SEEK_HANDLE = 14
+PLAYER_SEEK_HANDLE_HOVER = 16
+PLAYER_VOL_H = 4
+PLAYER_VOL_HANDLE = 12
+
+
+def player_icon_button_qss(*, size_px: int = 52, radius_px: int = 9) -> str:
+    """QSS para botón del reproductor solo-icono (monocromo translúcido)."""
+    return (
+        "QPushButton {"
+        f" color: {PLAYER_ICON}; background: {PLAYER_GHOST_BG};"
+        f" border: 1px solid {PLAYER_GHOST_BORDER}; border-radius: {radius_px}px;"
+        f" min-width: {size_px}px; max-width: {size_px}px;"
+        f" min-height: {size_px}px; max-height: {size_px}px;"
+        " padding: 0px; }"
+        "QPushButton:hover {"
+        f" background: {PLAYER_GHOST_BG_HOVER};"
+        f" border-color: {PLAYER_GHOST_BORDER_HOVER}; }}"
+        "QPushButton:pressed {"
+        f" background: {PLAYER_GHOST_BG_PRESSED}; }}"
+        "QPushButton:disabled {"
+        f" color: {PLAYER_ICON_DISABLED}; background: transparent;"
+        f" border-color: {PLAYER_GHOST_BORDER}; }}"
+    )
+
+
+def player_play_button_qss(*, size_px: int = 64, playing: bool = False) -> str:
+    """Play/pausa principal: círculo relleno con el acento, icono blanco.
+
+    ``playing`` se conserva por compatibilidad pero ya no cambia el
+    color: siempre acento (el estado se lee por icono play/pausa).
+    """
+    _ = playing
+    radius = max(16, int(size_px) // 2)
+    return (
+        "QPushButton {"
+        f" background-color: {ACCENT}; color: #ffffff;"
+        f" border: none; border-radius: {radius}px;"
+        f" min-width: {size_px}px; max-width: {size_px}px;"
+        f" min-height: {size_px}px; max-height: {size_px}px;"
+        " padding: 0px; font-weight: 800; }"
+        "QPushButton:hover {"
+        f" background-color: {ACCENT_HOVER}; }}"
+        "QPushButton:pressed { background-color: rgba(0,0,0,45); }"
+        "QPushButton:disabled {"
+        " background-color: #2a2a2e; color: #6c6c75;"
+        " border: 1px solid #38383e; }"
+    )
+
+
+def player_solid_button_qss(*, height_px: int = 44, radius_px: int = 9) -> str:
+    """Botón sólido secundario del reproductor (un único acento)."""
+    return (
+        "QPushButton {"
+        f" background-color: {ACCENT}; color: #ffffff;"
+        f" border: none; border-radius: {radius_px}px;"
+        f" min-height: {height_px}px;"
+        " padding: 9px 14px; font-size: 15px; font-weight: 700; }"
+        "QPushButton:hover {"
+        f" background-color: {ACCENT_HOVER}; color: #ffffff; }}"
+        "QPushButton:pressed { background-color: rgba(0,0,0,40); }"
+        "QPushButton:disabled {"
+        " background-color: #2a2a2e; color: #6c6c75;"
+        " border: 1px solid #38383e; }"
+    )
+
+
+def player_slider_qss(
+    *,
+    track_h: int = 5,
+    track_h_hover: int = 8,
+    handle_px: int = 14,
+    handle_hover_px: int = 16,
+) -> str:
+    """Seek estilo streaming: parte recorrida en acento, resto translúcido."""
+    margin = max(0, (handle_px - track_h) // 2)
+    margin_hover = max(0, (handle_hover_px - track_h_hover) // 2)
+    return (
+        "QSlider { background: transparent; min-height: 22px; }"
+        "QSlider::groove:horizontal {"
+        f" height: {track_h}px; border-radius: {max(2, track_h // 2)}px;"
+        f" background: {PLAYER_TRACK_BG}; margin: 0px 0px; }}"
+        "QSlider::sub-page:horizontal {"
+        f" background: {ACCENT}; border-radius: {max(2, track_h // 2)}px; }}"
+        "QSlider::handle:horizontal {"
+        " background: #ffffff; border: none;"
+        f" border-radius: {handle_px // 2}px;"
+        f" width: {handle_px}px; height: {handle_px}px;"
+        f" margin: -{margin}px 0px; }}"
+        "QSlider::handle:horizontal:hover {"
+        f" background: {ACCENT_HOVER};"
+        f" width: {handle_hover_px}px; height: {handle_hover_px}px;"
+        f" margin: -{margin_hover}px 0px; }}"
+        "QSlider::add-page:horizontal { background: transparent; }"
+    )
+
+
+def player_volume_slider_qss(
+    *, track_h: int = 4, handle_px: int = 12
+) -> str:
+    """Volumen compacto: pista fina blanca con handle pequeño."""
+    margin = max(0, (handle_px - track_h) // 2)
+    return (
+        "QSlider { background: transparent; min-height: 20px; }"
+        "QSlider::groove:horizontal {"
+        f" height: {track_h}px; border-radius: {max(2, track_h // 2)}px;"
+        f" background: {PLAYER_TRACK_BG_SOFT}; }}"
+        "QSlider::sub-page:horizontal {"
+        f" background: {PLAYER_TRACK_REMAIN};"
+        f" border-radius: {max(2, track_h // 2)}px; }}"
+        "QSlider::handle:horizontal {"
+        " background: #ffffff; border: none;"
+        f" border-radius: {handle_px // 2}px;"
+        f" width: {handle_px}px; height: {handle_px}px;"
+        f" margin: -{margin}px 0px; }}"
+        "QSlider::handle:horizontal:hover { background: #ffffff; }"
+    )
+
+
 # Tokens del Home de Ocio. Aditivos: no alteran la base.
 OCIO_BG = "#000000"
 HERO_HEIGHT = 260
