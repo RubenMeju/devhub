@@ -217,6 +217,8 @@ class PlayerWidget(QWidget):
         self._fs_window = None
         self._fs_overlay = None
         self._fs_title = None
+        self._fs_flash = None
+        self._fs_flash_suppress_until = 0.0
         self._fs_connected = False
         self._fs_key_value = -1
         self._hide_timer = QTimer(self)
@@ -1358,6 +1360,12 @@ class PlayerWidget(QWidget):
                     self._fs_title.setVisible(False)
                 except Exception:
                     pass
+            try:
+                _flash = getattr(self, "_fs_flash", None)
+                if _flash is not None:
+                    _flash.setVisible(False)
+            except Exception:
+                pass
             if self._fs_window is not None:
                 try:
                     self._fs_window.hide()
@@ -1386,11 +1394,34 @@ class PlayerWidget(QWidget):
             and self._fs_overlay is not None
             and self._fs_title is not None
         ):
+            # El flash puede faltar en ventanas creadas por versiones
+            # antiguas: crearlo de forma perezosa sin reconstruir todo.
+            try:
+                if getattr(self, "_fs_flash", None) is None:
+                    from ui.player_overlay import CenterFlashOverlay as _Flash
+
+                    flash = _Flash()
+                    self._fs_flash = flash
+                    try:
+                        self._fs_window.flash_overlay = flash
+                    except Exception:
+                        pass
+                    try:
+                        self._install_fs_tracking(flash)
+                    except Exception:
+                        pass
+            except Exception:
+                pass
             return True
         if not HAS_MULTIMEDIA or self._player is None:
             return False
         try:
-            from ui.player_overlay import ControlOverlay, FullscreenWindow, TitleOverlay
+            from ui.player_overlay import (
+                CenterFlashOverlay,
+                ControlOverlay,
+                FullscreenWindow,
+                TitleOverlay,
+            )
         except Exception:
             return False
         try:
@@ -1402,6 +1433,8 @@ class PlayerWidget(QWidget):
             title = TitleOverlay(None, top_level=True)
             title.set_title(format_fs_title(self._item))
             fs_window.title_overlay = title
+            flash = CenterFlashOverlay()
+            fs_window.flash_overlay = flash
         except Exception:
             return False
         try:
@@ -1432,7 +1465,7 @@ class PlayerWidget(QWidget):
                 fs_window.destroyed.connect(self._on_fs_window_destroyed)
             except Exception:
                 pass
-            for watched in [fs_window, fs_window.video_widget, overlay, title]:
+            for watched in [fs_window, fs_window.video_widget, overlay, title, flash]:
                 self._install_fs_tracking(watched)
             try:
                 for child in overlay.findChildren(QWidget):
@@ -1450,6 +1483,14 @@ class PlayerWidget(QWidget):
         self._fs_window = fs_window
         self._fs_overlay = overlay
         self._fs_title = title
+        self._fs_flash = flash
+        # Suprime el flash automático justo al entrar (autoplay inicial).
+        try:
+            import time as _time
+
+            self._fs_flash_suppress_until = _time.monotonic() + 1.0
+        except Exception:
+            self._fs_flash_suppress_until = 0.0
         self._fs_connected = True
         # Mismo menú contextual que en la vista integrada, sobre el
         # vídeo de pantalla completa (instalación única por widget).
@@ -1543,6 +1584,16 @@ class PlayerWidget(QWidget):
                     pass
         except Exception:
             pass
+        try:
+            _flash = getattr(self, "_fs_flash", None)
+            if _flash is not None:
+                watched.append(_flash)
+                try:
+                    watched.extend(_flash.findChildren(QWidget))
+                except Exception:
+                    pass
+        except Exception:
+            pass
         for obj in watched:
             try:
                 obj.removeEventFilter(self)
@@ -1572,6 +1623,19 @@ class PlayerWidget(QWidget):
         except Exception:
             pass
         try:
+            _flash = getattr(self, "_fs_flash", None)
+            if _flash is not None:
+                try:
+                    _flash.hide()
+                except Exception:
+                    pass
+                try:
+                    _flash.deleteLater()
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        try:
             if self._fs_window is not None:
                 self._fs_window.hide()
                 self._fs_window.deleteLater()
@@ -1581,6 +1645,10 @@ class PlayerWidget(QWidget):
         self._fs_window = None
         self._fs_overlay = None
         self._fs_title = None
+        try:
+            self._fs_flash = None
+        except Exception:
+            pass
         self._is_fullscreen = False
 
     def _on_fs_window_destroyed(self, _obj=None) -> None:
@@ -1614,6 +1682,13 @@ class PlayerWidget(QWidget):
             return
         self._is_fullscreen = True
         self.status_label.setText("Pantalla completa (Esc para salir)")
+        # Suprimir el flash del autoplay inicial (~1s).
+        try:
+            import time as _time
+
+            self._fs_flash_suppress_until = _time.monotonic() + 1.0
+        except Exception:
+            pass
         try:
             self._fs_window.showFullScreen()
         except Exception:
@@ -1637,27 +1712,74 @@ class PlayerWidget(QWidget):
     def _show_fs_controls(self) -> None:
         if self._fs_overlay is None or self._fs_window is None:
             return
+        # No recolocar ni re-animar si ya están visibles: cada MouseMove
+        # llama aquí y el setGeometry + reinicio de fade era el parpadeo.
         try:
-            self._fs_window.place_overlay(self._fs_overlay)
+            overlay_visible = bool(self._fs_overlay.isVisible())
         except Exception:
-            pass
+            overlay_visible = False
         try:
-            if not self._fs_overlay.isVisible():
-                self._fs_overlay.setVisible(True)
+            title_visible = bool(
+                self._fs_title is not None and self._fs_title.isVisible()
+            )
         except Exception:
-            pass
-        try:
-            if self._fs_title is not None:
+            title_visible = False
+        if not overlay_visible:
+            try:
+                self._fs_window.place_overlay(self._fs_overlay)
+            except Exception:
+                pass
+            # fade_in deja isVisible()==True de inmediato (tests) + anima
+            # solo en la transición oculto→visible (no-op si ya visible).
+            try:
+                fade = getattr(self._fs_overlay, "fade_in", None)
+                if callable(fade):
+                    fade()
+                else:
+                    self._fs_overlay.setVisible(True)
+            except Exception:
+                try:
+                    self._fs_overlay.setVisible(True)
+                except Exception:
+                    pass
+        else:
+            # Visible: asegurar opacidad completa si un fade-out quedó a
+            # medias (p. ej. movimiento justo al ocultar), sin reiniciar.
+            try:
+                fade = getattr(self._fs_overlay, "fade_in", None)
+                if callable(fade):
+                    fade()
+            except Exception:
+                pass
+        if self._fs_title is not None and not title_visible:
+            try:
                 self._fs_window.place_title(self._fs_title)
+            except Exception:
+                pass
+            try:
+                fade_t = getattr(self._fs_title, "fade_in", None)
+                if callable(fade_t):
+                    fade_t()
+                else:
+                    self._fs_title.setVisible(True)
+            except Exception:
+                try:
+                    self._fs_title.setVisible(True)
+                except Exception:
+                    pass
+        try:
+            if self._fs_window.cursor().shape() != Qt.CursorShape.ArrowCursor:
+                self._fs_window.setCursor(Qt.CursorShape.ArrowCursor)
         except Exception:
             pass
         try:
-            if self._fs_title is not None and not self._fs_title.isVisible():
-                self._fs_title.setVisible(True)
-        except Exception:
-            pass
-        try:
-            self._fs_window.setCursor(Qt.CursorShape.ArrowCursor)
+            if self._fs_overlay is not None:
+                try:
+                    cur = self._fs_overlay.cursor().shape()
+                except Exception:
+                    cur = None
+                if cur != Qt.CursorShape.ArrowCursor:
+                    self._fs_overlay.setCursor(Qt.CursorShape.ArrowCursor)
         except Exception:
             pass
         self._restart_hide_timer()
@@ -1665,17 +1787,55 @@ class PlayerWidget(QWidget):
     def _hide_fs_controls(self) -> None:
         if self._fs_overlay is None or self._fs_window is None:
             return
-        try:
-            self._fs_overlay.setVisible(False)
-        except Exception:
-            pass
-        try:
-            if self._fs_title is not None:
-                self._fs_title.setVisible(False)
-        except Exception:
-            pass
+        # Cursor oculto de inmediato (tests lo exigen) aunque el fade
+        # tarde ~180ms en ocultar la ventana en escritorio real.
         try:
             self._fs_window.setCursor(Qt.CursorShape.BlankCursor)
+        except Exception:
+            pass
+        try:
+            fade = getattr(self._fs_overlay, "fade_out", None)
+            if callable(fade):
+                fade()
+            else:
+                self._fs_overlay.setVisible(False)
+        except Exception:
+            try:
+                self._fs_overlay.setVisible(False)
+            except Exception:
+                pass
+        try:
+            if self._fs_title is not None:
+                fade_t = getattr(self._fs_title, "fade_out", None)
+                if callable(fade_t):
+                    fade_t()
+                else:
+                    self._fs_title.setVisible(False)
+        except Exception:
+            pass
+
+    def _flash_fs(self, playing: bool) -> None:
+        """Flash central ▶/⏸ (solo fullscreen, sin robar foco ni timers)."""
+        if not self._is_fullscreen:
+            return
+        try:
+            flash = getattr(self, "_fs_flash", None)
+            if flash is None or self._fs_window is None:
+                return
+            try:
+                self._fs_window.place_flash(flash)
+            except Exception:
+                pass
+            try:
+                flash.flash(bool(playing))
+            except Exception:
+                pass
+            # El movimiento para ver el flash no debe ocultar nada:
+            # rearmar la visibilidad sin cambiar el estado.
+            try:
+                self._restart_hide_timer()
+            except Exception:
+                pass
         except Exception:
             pass
 
@@ -1739,6 +1899,7 @@ class PlayerWidget(QWidget):
                 # Hijo tardío (p. ej. el contenedor interno de Qt6 al
                 # empezar a reproducir): rastrearlo al instante.
                 try:
+                    _flash = getattr(self, "_fs_flash", None)
                     if (
                         self._fs_window is not None
                         and watched
@@ -1747,6 +1908,7 @@ class PlayerWidget(QWidget):
                             self._fs_window.video_widget,
                             self._fs_overlay,
                             self._fs_title,
+                            _flash,
                         )
                     ):
                         self._install_fs_tracking(event.child())
@@ -1776,6 +1938,12 @@ class PlayerWidget(QWidget):
                         self._fs_window.place_title(self._fs_title)
                 except Exception:
                     pass
+                try:
+                    _flash = getattr(self, "_fs_flash", None)
+                    if _flash is not None and _flash.isVisible():
+                        self._fs_window.place_flash(_flash)
+                except Exception:
+                    pass
             if (
                 self._is_fullscreen
                 and self._fs_window is not None
@@ -1788,6 +1956,37 @@ class PlayerWidget(QWidget):
                     QEvent.Type.Wheel,
                 )
             ):
+                # Clic izquierdo sobre el vídeo = play/pausa (estilo
+                # Netflix/VLC). Doble clic sigue saliendo (señal propia
+                # de FullscreenWindow): el doble toggle previo se anula.
+                try:
+                    if event.type() == QEvent.Type.MouseButtonPress:
+                        from PySide6.QtCore import Qt as _Qt
+
+                        try:
+                            button = event.button()
+                        except Exception:
+                            button = None
+                        is_left = button == _Qt.MouseButton.LeftButton
+                        if is_left:
+                            try:
+                                video = self._fs_window.video_widget
+                            except Exception:
+                                video = None
+                            video_kids: tuple = ()
+                            try:
+                                if video is not None:
+                                    video_kids = tuple(video.findChildren(QWidget))
+                            except Exception:
+                                video_kids = ()
+                            if watched is self._fs_window or watched is video or (
+                                video_kids and watched in video_kids
+                            ):
+                                # No interferir con el menú contextual
+                                # (clic derecho) ni con la OSD.
+                                self.toggle_play()
+                except Exception:
+                    pass
                 self._on_fs_activity()
         except Exception:
             pass
@@ -2064,6 +2263,17 @@ class PlayerWidget(QWidget):
                 self._fs_overlay.set_playing(bool(playing))
             except Exception:
                 pass
+        # Flash central en fullscreen (solo cambios de usuario, no el
+        # autoplay inicial tras _enter_fullscreen).
+        try:
+            if self._is_fullscreen:
+                import time as _time
+
+                suppress_until = float(getattr(self, "_fs_flash_suppress_until", 0.0) or 0.0)
+                if _time.monotonic() >= suppress_until:
+                    self._flash_fs(bool(playing))
+        except Exception:
+            pass
         if paused:
             # Pausa conserva la posición: guardar una vez.
             self._emit_save(force=True)
