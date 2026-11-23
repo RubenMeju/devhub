@@ -368,9 +368,11 @@ class PlayerWidget(QWidget):
         outer.addWidget(self.btn_next)
 
         # Progreso a ancho completo (los tiempos viven junto a controles).
+        from ui.seek_slider import ClickSeekSlider
+
         seek_row = QHBoxLayout()
         seek_row.setSpacing(0)
-        self.seek_slider = QSlider(Qt.Orientation.Horizontal)
+        self.seek_slider = ClickSeekSlider(Qt.Orientation.Horizontal)
         self.seek_slider.setRange(0, 0)
         self.seek_slider.setSingleStep(1000)
         self.seek_slider.setPageStep(10000)

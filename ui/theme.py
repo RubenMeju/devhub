@@ -806,29 +806,39 @@ def player_solid_button_qss(*, height_px: int = 44, radius_px: int = 9) -> str:
 
 def player_slider_qss(
     *,
-    track_h: int = 5,
+    track_h: int = 4,
     track_h_hover: int = 8,
     handle_px: int = 14,
-    handle_hover_px: int = 16,
+    handle_hover_px: int = 18,
 ) -> str:
-    """Seek estilo streaming: parte recorrida en acento, resto translúcido."""
+    """Seek estilo streaming: parte recorrida en acento, resto translúcido.
+
+    Pista fina que crece en hover; tirador visible solo en hover o
+    arrastre (propiedad dinámica ``hovering`` de ``ClickSeekSlider``,
+    con ``:hover`` como respaldo para QSlider estándar).
+    """
     margin = max(0, (handle_px - track_h) // 2)
     margin_hover = max(0, (handle_hover_px - track_h_hover) // 2)
     return (
-        "QSlider { background: transparent; min-height: 22px; }"
+        "QSlider { background: transparent; min-height: 28px; }"
         "QSlider::groove:horizontal {"
         f" height: {track_h}px; border-radius: {max(2, track_h // 2)}px;"
         f" background: {PLAYER_TRACK_BG}; margin: 0px 0px; }}"
+        "QSlider:hover::groove:horizontal {"
+        f" height: {track_h_hover}px;"
+        f" border-radius: {max(2, track_h_hover // 2)}px; }}"
         "QSlider::sub-page:horizontal {"
         f" background: {ACCENT}; border-radius: {max(2, track_h // 2)}px; }}"
         "QSlider::handle:horizontal {"
-        " background: #ffffff; border: none;"
+        " background: transparent; border: none;"
         f" border-radius: {handle_px // 2}px;"
         f" width: {handle_px}px; height: {handle_px}px;"
         f" margin: -{margin}px 0px; }}"
-        "QSlider::handle:horizontal:hover {"
-        f" background: {ACCENT_HOVER};"
+        'QSlider[hovering="true"]::handle:horizontal,'
+        "QSlider:hover::handle:horizontal {"
+        " background: #ffffff;"
         f" width: {handle_hover_px}px; height: {handle_hover_px}px;"
+        f" border-radius: {handle_hover_px // 2}px;"
         f" margin: -{margin_hover}px 0px; }}"
         "QSlider::add-page:horizontal { background: transparent; }"
     )

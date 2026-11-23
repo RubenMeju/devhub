@@ -412,6 +412,8 @@ class ControlOverlay(QWidget):
         outer.setSpacing(2)
 
         # Fila superior: seek a ancho completo + tiempos.
+        from ui.seek_slider import ClickSeekSlider
+
         seek_row = QHBoxLayout()
         seek_row.setSpacing(10)
         seek_row.setContentsMargins(0, 0, 0, 0)
@@ -419,11 +421,11 @@ class ControlOverlay(QWidget):
         self.time_current.setMinimumWidth(44)
         seek_row.addWidget(self.time_current, 0)
 
-        self.seek_slider = QSlider(Qt.Orientation.Horizontal)
+        self.seek_slider = ClickSeekSlider(Qt.Orientation.Horizontal)
         self.seek_slider.setRange(0, 0)
         self.seek_slider.setSingleStep(1000)
         self.seek_slider.setPageStep(10000)
-        self.seek_slider.setToolTip("Arrastrar para avanzar o retroceder")
+        self.seek_slider.setToolTip("Clic para saltar a esa posición")
         self.seek_slider.setStyleSheet(_seek_slider_style())
         self.seek_slider.sliderMoved.connect(self.seek_requested.emit)
         self.seek_slider.sliderPressed.connect(self._on_slider_pressed)
