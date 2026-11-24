@@ -1,0 +1,40 @@
+name: Bug
+description: Informa de un fallo reproducible
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Versión de DevHub
+      description: La de Acerca de (p. ej. 0.1.0)
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: plataforma
+    attributes:
+      label: Plataforma
+      options:
+        - Linux AppImage
+        - Linux desde fuente
+        - Windows
+    validations:
+      required: true
+  - type: textarea
+    id: pasos
+    attributes:
+      label: Pasos para reproducir
+      placeholder: "1. … 2. … 3. …"
+    validations:
+      required: true
+  - type: textarea
+    id: esperado
+    attributes:
+      label: Comportamiento esperado
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Salida / trazas (sin datos personales ni contraseñas)
+      render: shell
