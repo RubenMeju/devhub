@@ -408,11 +408,13 @@ class SimulatedWidgetTests(unittest.TestCase):
             _teardown_player_widget(widget)
 
     def test_end_of_media_shows_manual_next(self) -> None:
+        """Caso autoplay OFF: tarjeta manual, sin cuenta atrás."""
         if not pw.has_multimedia():
             self.skipTest("Qt Multimedia unavailable")
         from PySide6.QtMultimedia import QMediaPlayer as _P
 
         widget = PlayerWidget()
+        widget.set_autoplay_enabled(False)
         nxt: list[dict] = []
         widget.next_requested.connect(nxt.append)
         try:
@@ -422,7 +424,34 @@ class SimulatedWidgetTests(unittest.TestCase):
             _app().processEvents()
             widget._on_media_status(_P.MediaStatus.EndOfMedia)
             self.assertTrue(widget.btn_next.isVisible())
+            self.assertFalse(widget._next_card.is_counting())
             widget.btn_next.click()
+            self.assertEqual(len(nxt), 1)
+            self.assertEqual(nxt[0]["path"], "/tmp/b.mp4")
+        finally:
+            _teardown_player_widget(widget)
+
+    def test_end_of_media_autoplay_counts_down_and_fires(self) -> None:
+        """Equivalente con autoplay ON: cuenta de 8 s y un solo disparo."""
+        if not pw.has_multimedia():
+            self.skipTest("Qt Multimedia unavailable")
+        from PySide6.QtMultimedia import QMediaPlayer as _P
+
+        from ui.next_episode_card import COUNTDOWN_SECONDS
+
+        widget = PlayerWidget()
+        widget.set_autoplay_enabled(True)
+        nxt: list[dict] = []
+        widget.next_requested.connect(nxt.append)
+        try:
+            widget._item = {"path": "/tmp/a.mp4", "title": "E01", "kind": "series"}
+            widget._next_item = {"path": "/tmp/b.mp4", "title": "E02", "kind": "series"}
+            widget.show()
+            _app().processEvents()
+            widget._on_media_status(_P.MediaStatus.EndOfMedia)
+            self.assertTrue(widget._next_card.is_counting())
+            for _ in range(COUNTDOWN_SECONDS):
+                widget._next_card._on_tick()
             self.assertEqual(len(nxt), 1)
             self.assertEqual(nxt[0]["path"], "/tmp/b.mp4")
         finally:
@@ -979,9 +1008,11 @@ class H612ManualNextTests(unittest.TestCase):
             self.skipTest("Qt Multimedia unavailable")
 
     def test_end_of_media_does_not_autoplay(self) -> None:
+        """Caso autoplay OFF: siguiente manual, sin cuenta ni apertura."""
         from PySide6.QtMultimedia import QMediaPlayer as _P
 
         widget = PlayerWidget()
+        widget.set_autoplay_enabled(False)
         nxt: list[dict] = []
         widget.next_requested.connect(nxt.append)
         try:
@@ -996,6 +1027,29 @@ class H612ManualNextTests(unittest.TestCase):
                 widget.open_item = orig_open  # type: ignore[method-assign]
             self.assertEqual(nxt, [], "sin click no hay siguiente")
             self.assertEqual(opened_calls, [], "sin autoplay: no se abre nada solo")
+            self.assertFalse(widget._next_card.is_counting())
+        finally:
+            _teardown_player_widget(widget)
+
+    def test_end_of_media_autoplay_fires_next_requested(self) -> None:
+        """Equivalente con autoplay ON: la cuenta dispara next_requested."""
+        from PySide6.QtMultimedia import QMediaPlayer as _P
+
+        from ui.next_episode_card import COUNTDOWN_SECONDS
+
+        widget = PlayerWidget()
+        widget.set_autoplay_enabled(True)
+        nxt: list[dict] = []
+        widget.next_requested.connect(nxt.append)
+        try:
+            widget._item = {"path": "/tmp/a.mp4", "title": "E01", "kind": "series"}
+            widget._next_item = {"path": "/tmp/b.mp4", "title": "E02", "kind": "series"}
+            widget._on_media_status(_P.MediaStatus.EndOfMedia)
+            self.assertTrue(widget._next_card.is_counting())
+            for _ in range(COUNTDOWN_SECONDS):
+                widget._next_card._on_tick()
+            self.assertEqual(len(nxt), 1)
+            self.assertEqual(nxt[0]["path"], "/tmp/b.mp4")
         finally:
             _teardown_player_widget(widget)
 

@@ -376,6 +376,8 @@ class NextEpisodeCard(QWidget):
 
     def _on_tick(self) -> None:
         try:
+            if self._state != self.COUNTDOWN:
+                return
             self._remaining = int(self._remaining) - 1
         except (TypeError, ValueError):
             self._remaining = 0
