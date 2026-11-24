@@ -296,6 +296,14 @@ class DashboardTab(QWidget):
         table.setShowGrid(False)
         table.setAlternatingRowColors(True)
         table.setMinimumHeight(156)
+        # Filas fijas de 48 px: caben los botones de 36 px + margen
+        # vertical sin que el contenido se corte.
+        try:
+            vertical = table.verticalHeader()
+            vertical.setDefaultSectionSize(48)
+            vertical.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+        except Exception:
+            pass
 
         header = table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
@@ -652,8 +660,12 @@ class DashboardTab(QWidget):
 
         wrap = QWidget()
         row = QHBoxLayout(wrap)
-        row.setContentsMargins(2, 2, 2, 2)
-        row.setSpacing(4)
+        row.setContentsMargins(6, 6, 6, 6)
+        row.setSpacing(6)
+        try:
+            row.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+        except Exception:
+            pass
         is_running = str(state or "") == "running"
         busy = str(name or "") in self._docker_running
         specs = (
@@ -665,7 +677,12 @@ class DashboardTab(QWidget):
         )
         for kind, icon, fallback, tooltip, disabled in specs:
             button = QPushButton()
-            button.setFixedSize(40, 30)
+            button.setFixedSize(36, 36)
+            try:
+                # Sin padding del QSS global: el icono de 16 px no se recorta.
+                button.setStyleSheet("padding: 0px; margin: 0px;")
+            except Exception:
+                pass
             button.setToolTip(tooltip)
             button.setAccessibleName(tooltip)
             try:
