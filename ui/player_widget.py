@@ -395,9 +395,8 @@ class PlayerWidget(QWidget):
             self._next_card.dismissed.connect(self._on_next_dismissed)
         except Exception:
             pass
-        # Fila propia bajo el vídeo, tarjeta a la derecha: el hueco de la
-        # izquierda muestra el fondo del reproductor, sin bloques extra.
-        outer.addWidget(self._next_card, 0, Qt.AlignmentFlag.AlignRight)
+        # La tarjeta vive en una fila propia justo encima de los
+        # controles (se añade al layout tras la barra de progreso).
 
         # Botón de siguiente episodio (solo visible al terminar). Texto
         # simple sin emojis; conserva atributo y comportamiento.
@@ -425,6 +424,13 @@ class PlayerWidget(QWidget):
         self.seek_slider.sliderMoved.connect(self._on_slider_moved)
         seek_row.addWidget(self.seek_slider, 1)
         outer.addLayout(seek_row)
+
+        # Tarjeta del siguiente capítulo: fila propia abajo a la derecha,
+        # justo encima de los controles y con la separación del layout.
+        # Panel real (nada sobre QVideoWidget: en X11 el vídeo nativo
+        # taparía cualquier hija); el hueco izquierdo es el fondo del
+        # reproductor, sin bloques extra.
+        outer.addWidget(self._next_card, 0, Qt.AlignmentFlag.AlignRight)
 
         # Pistas de audio y subtítulos: menú contextual con clic derecho
         # sobre el vídeo (se conserva) + botón dedicado en la barra.
