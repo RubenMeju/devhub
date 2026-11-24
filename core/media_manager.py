@@ -1899,9 +1899,13 @@ class MediaManager:
                     item_id = _stable_id(video_path)
                     record = history_by_path.get(str(video_path))
 
-                    # Si se fuerza el tipo, ignorar la lógica de episodios
-                    if kind:
-                        detected_kind = kind
+                    # Solo "movie"/"series" fuerzan el tipo; cualquier otro
+                    # valor (p. ej. "movies" en plural o "") se ignora y se
+                    # autodetecta por nombre (is_episode). Sin esto, un kind
+                    # inválido caía en series por la rama else de abajo.
+                    forced_kind = kind if kind in ("movie", "series") else None
+                    if forced_kind is not None:
+                        detected_kind = forced_kind
                     else:
                         detected_kind = "series" if is_episode(name) else "movie"
 

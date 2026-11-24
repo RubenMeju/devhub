@@ -136,5 +136,37 @@ class BuildGroupsTests(unittest.TestCase):
         self.assertEqual(len(groups), 2)
 
 
+class ScanKindTests(unittest.TestCase):
+    """kind forzado inválido no vuelca películas a series (autodetecta)."""
+
+    def _scan(self, kind) -> tuple[list, list]:
+        import tempfile
+
+        from core.media_manager import MediaManager
+
+        tmp = Path(tempfile.mkdtemp(prefix="dh-kind-"))
+        for name in ("Matrix (1999).mkv", "Se7en.1995.1080p.mkv"):
+            (tmp / name).write_bytes(b"\x00")
+        return MediaManager().scan_folder(str(tmp), kind=kind)
+
+    def test_plural_movies_falls_back_to_autodetect(self) -> None:
+        movies, series = self._scan("movies")
+        self.assertEqual(len(movies), 2)
+        self.assertEqual(series, [])
+
+    def test_empty_kind_falls_back_to_autodetect(self) -> None:
+        movies, series = self._scan("")
+        self.assertEqual(len(movies), 2)
+        self.assertEqual(series, [])
+
+    def test_valid_kinds_unchanged(self) -> None:
+        movies, series = self._scan("movie")
+        self.assertEqual(len(movies), 2)
+        self.assertEqual(series, [])
+        movies, series = self._scan("series")
+        self.assertEqual(movies, [])
+        self.assertEqual(len(series), 2)
+
+
 if __name__ == "__main__":
     unittest.main()
