@@ -362,8 +362,9 @@ class PlayerWidget(QWidget):
 
         # Zona de vídeo + tarjeta inferior (Fase 4): la tarjeta es un
         # panel REAL bajo el vídeo (nada sobre QVideoWidget: en X11 el
-        # vídeo nativo taparía cualquier hija). Franja a ancho completo
-        # de ~110 px: encoge menos el vídeo que una columna lateral.
+        # vídeo nativo taparía cualquier hija). Ocupa solo lo necesario
+        # (tope ~420 px) alineada a la derecha; el hueco izquierdo es el
+        # fondo del reproductor, sin bloques extra.
         from ui.next_episode_card import NextEpisodeCard
 
         video_row = QHBoxLayout()
@@ -394,7 +395,9 @@ class PlayerWidget(QWidget):
             self._next_card.dismissed.connect(self._on_next_dismissed)
         except Exception:
             pass
-        outer.addWidget(self._next_card, 0)
+        # Fila propia bajo el vídeo, tarjeta a la derecha: el hueco de la
+        # izquierda muestra el fondo del reproductor, sin bloques extra.
+        outer.addWidget(self._next_card, 0, Qt.AlignmentFlag.AlignRight)
 
         # Botón de siguiente episodio (solo visible al terminar). Texto
         # simple sin emojis; conserva atributo y comportamiento.

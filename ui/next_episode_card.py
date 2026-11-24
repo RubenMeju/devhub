@@ -65,6 +65,10 @@ THUMB_RADIUS = 8
 #: Alto máximo de la tarjeta en cualquier estado (ver tests).
 CARD_MAX_H = 130
 
+#: Ancho máximo en embebido: solo lo necesario, alineada a la derecha
+#: (ver PlayerWidget). En ventanas estrechas ocupa el ancho disponible.
+CARD_MAX_W = 420
+
 
 class NextEpisodeCard(QWidget):
     """Contenido, estados y señales de la tarjeta. Sin lógica de player."""
@@ -114,11 +118,13 @@ class NextEpisodeCard(QWidget):
             f" border: 1px solid {BORDER};"
             " border-radius: 12px; }"
         )
-        # Sin ancho fijo: en embebido ocupa la franja inferior completa;
-        # en fullscreen la geometría la pone place_card(). Altura acotada.
+        # Sin ancho fijo: en embebido ocupa solo lo necesario (tope
+        # CARD_MAX_W, alineada a la derecha por el padre); en fullscreen
+        # la geometría la pone place_card(). Altura acotada.
         self.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+            QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed
         )
+        self.setMaximumWidth(CARD_MAX_W)
         self.setMaximumHeight(CARD_MAX_H)
 
         root = QHBoxLayout(self)
