@@ -164,6 +164,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "series_folder": "",
         "scan_on_startup": True,
         "history_limit": 200,
+        # Autoplay del siguiente episodio (Fase 4): activado por defecto;
+        # los config antiguos (sin clave) migran a True por fusión.
+        "autoplay_next": True,
         # Legado: las bóvedas antiguas guardaban la key aquí en claro.
         # Siempre se purga al leer/escribir (L1); solo existe para que la
         # migración la detecte y la traslade a la bóveda. No documentar
@@ -809,6 +812,7 @@ def update_media_preferences(
     scan_on_startup: Any = _KEEP,
     history_limit: Any = _KEEP,
     download_posters: Any = _KEEP,
+    autoplay_next: Any = _KEEP,
 ) -> tuple[dict[str, Any], WriteResult]:
     """Conveniencia sobre update_config para Ocio (W4)."""
 
@@ -839,8 +843,26 @@ def update_media_preferences(
             if not isinstance(download_posters, bool):
                 raise ConfigWriteError("Opción download_posters no válida.")
             media["download_posters"] = download_posters
+        if autoplay_next is not _KEEP:
+            if not isinstance(autoplay_next, bool):
+                raise ConfigWriteError("Opción autoplay_next no válida.")
+            media["autoplay_next"] = autoplay_next
 
     return update_config(_mut)
+
+
+def sanitize_autoplay_next(raw: Any) -> bool:
+    """Sanea ``media.autoplay_next`` (Fase 4).
+
+    Ausente o no booleano -> ``True`` (ON por defecto, migración de
+    configs antiguos). Nunca lanza.
+    """
+    try:
+        if isinstance(raw, bool):
+            return raw
+    except Exception:
+        pass
+    return True
 
 
 def sanitize_vault_backup_settings(raw: Any) -> tuple[bool, int]:

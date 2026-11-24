@@ -2265,6 +2265,14 @@ class OcioTab(QWidget):
         known_ms = self._known_duration_ms(item)
         next_item = self._next_for_player(item)
         try:
+            from core.config import sanitize_autoplay_next
+
+            media = self.config.get("media")
+            raw = media.get("autoplay_next") if isinstance(media, dict) else None
+            player.set_autoplay_enabled(sanitize_autoplay_next(raw))
+        except Exception:
+            pass
+        try:
             opened = bool(
                 player.open_item(
                     item,
@@ -2361,7 +2369,23 @@ class OcioTab(QWidget):
                 "subtitle": str(item.get("episode_label") or item.get("subtitle") or ""),
             }
             nxt, _known = self._find_next_episode(record)
-            return dict(nxt) if nxt else None
+            if not nxt:
+                return None
+            out = dict(nxt)
+            # Póster para la tarjeta del siguiente (Fase 4, solo lectura):
+            # si el episodio no trae, resolver el de la serie.
+            try:
+                if not out.get("poster"):
+                    poster = self._resolve_history_poster(
+                        {"path": out.get("path") or record.get("path") or "",
+                         "title": out.get("title") or record.get("title") or "",
+                         "kind": "series"}
+                    )
+                    if poster:
+                        out["poster"] = poster
+            except Exception:
+                pass
+            return out
         except Exception:
             return None
 

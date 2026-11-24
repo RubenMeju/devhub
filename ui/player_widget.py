@@ -206,6 +206,9 @@ class PlayerWidget(QWidget):
         self._session_meta: dict[str, Any] | None = None
         self._session_open = False
         self._session_file = None
+        # Autoplay del siguiente episodio (Fase 4): ON por defecto;
+        # OcioTab lo sincroniza desde media.autoplay_next al abrir.
+        self._autoplay_enabled = True
         self._is_fullscreen = False
         self._muted_before = 0.7
         # Caché ligera de pistas para tests/regresión (el menú lee el
@@ -808,6 +811,16 @@ class PlayerWidget(QWidget):
             if self._item is None:
                 return
             self._emit_save(force=True)
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------------
+    # Autoplay del siguiente episodio (Fase 4): preferencia, sin lógica.
+    # ------------------------------------------------------------------
+    def set_autoplay_enabled(self, enabled: bool) -> None:
+        """Activa/desactiva la cuenta atrás de autoplay. Nunca lanza."""
+        try:
+            self._autoplay_enabled = bool(enabled)
         except Exception:
             pass
 
