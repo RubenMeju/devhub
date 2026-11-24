@@ -405,5 +405,73 @@ class SettingsTests(unittest.TestCase):
             dlg2.deleteLater()
 
 
+class CardHeightTests(unittest.TestCase):
+    """La tarjeta horizontal no supera ~130 px en ningún estado."""
+
+    def setUp(self) -> None:
+        _app()
+
+    def tearDown(self) -> None:
+        _app().processEvents()
+
+    def _heights(self, card: NextEpisodeCard) -> int:
+        card.show()
+        _app().processEvents()
+        hint = int(card.sizeHint().height())
+        card.hide()
+        return hint
+
+    def test_height_within_budget_in_all_states(self) -> None:
+        import tempfile
+
+        from PySide6.QtGui import QPixmap
+
+        for poster in (None, "poster"):
+            card = NextEpisodeCard()
+            try:
+                if poster is not None:
+                    tmp = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
+                    try:
+                        pix = QPixmap(320, 480)
+                        pix.fill("#123456")
+                        pix.save(tmp.name)
+                        tmp.close()
+                        card.set_next("Show", 8, 4, "Episodio", tmp.name)
+                    finally:
+                        Path(tmp.name).unlink(missing_ok=True)
+                else:
+                    card.set_next("Show", 8, 4, "Episodio", None)
+                for compact in (False, True):
+                    card.set_compact(compact)
+                    card.show_suggestion()
+                    self.assertLessEqual(self._heights(card), 130)
+                    card.show_finished()
+                    self.assertLessEqual(self._heights(card), 130)
+                    card.start_countdown(8)
+                    try:
+                        self.assertLessEqual(self._heights(card), 130)
+                        self.assertTrue(card.countdown_label.isVisibleTo(card))
+                        self.assertTrue(card.btn_cancel.isVisibleTo(card))
+                    finally:
+                        card.cancel_countdown()
+                    card.hide_card()
+            finally:
+                card.deleteLater()
+
+    def test_thumbnail_click_fires_play_once(self) -> None:
+        card = NextEpisodeCard()
+        try:
+            fired: list = []
+            card.play_requested.connect(lambda: fired.append(True))
+            card.set_next("Show", 8, 4, "Episodio", None)
+            card.show_suggestion()
+            _app().processEvents()
+            self.assertTrue(card.thumb_frame.isVisibleTo(card))
+            card.btn_play.click()
+            self.assertEqual(len(fired), 1)
+        finally:
+            card.deleteLater()
+
+
 if __name__ == "__main__":
     unittest.main()
