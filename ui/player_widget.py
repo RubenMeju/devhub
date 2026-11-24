@@ -1988,6 +1988,11 @@ class PlayerWidget(QWidget):
         finally:
             self._is_fullscreen = False
             self.status_label.setText("")
+        # Fase 4: trasladar la tarjeta al modo embebido (sin reiniciar).
+        try:
+            self._relocate_next_card()
+        except Exception:
+            pass
 
     # -- pantalla completa dedicada (opción A) ------------------------
     def _ensure_fs_window(self) -> bool:
@@ -2015,6 +2020,28 @@ class PlayerWidget(QWidget):
                         pass
             except Exception:
                 pass
+            # Fase 4: tarjeta FS perezosa para ventanas de versiones
+            # antiguas (mismo patrón que el flash).
+            try:
+                if getattr(self, "_next_card_fs", None) is None:
+                    from ui.next_episode_card import NextEpisodeCard as _Card
+
+                    card = _Card(None, top_level=True)
+                    card.setVisible(False)
+                    try:
+                        self._fs_window.card_overlay = card
+                    except Exception:
+                        pass
+                    try:
+                        card.play_requested.connect(self._on_next_clicked)
+                        card.cancel_requested.connect(self._on_next_cancel)
+                        card.dismissed.connect(self._on_next_dismissed)
+                    except Exception:
+                        pass
+                    self._next_card_fs = card
+                    self._fill_next_cards()
+            except Exception:
+                pass
             return True
         if not HAS_MULTIMEDIA or self._player is None:
             return False
@@ -2038,6 +2065,13 @@ class PlayerWidget(QWidget):
             fs_window.title_overlay = title
             flash = CenterFlashOverlay()
             fs_window.flash_overlay = flash
+            # Fase 4: tarjeta del siguiente como OSD top-level (mismas
+            # flags que ControlOverlay). Contenido sincronizado aparte.
+            from ui.next_episode_card import NextEpisodeCard as _Card
+
+            card = _Card(None, top_level=True)
+            card.setVisible(False)
+            fs_window.card_overlay = card
         except Exception:
             return False
         try:
@@ -2053,6 +2087,12 @@ class PlayerWidget(QWidget):
                 pass
             try:
                 overlay.folder_requested.connect(self._open_item_folder)
+            except Exception:
+                pass
+            try:
+                card.play_requested.connect(self._on_next_clicked)
+                card.cancel_requested.connect(self._on_next_cancel)
+                card.dismissed.connect(self._on_next_dismissed)
             except Exception:
                 pass
             fs_window.mouse_moved.connect(self._on_fs_activity)
@@ -2087,6 +2127,12 @@ class PlayerWidget(QWidget):
         self._fs_overlay = overlay
         self._fs_title = title
         self._fs_flash = flash
+        # Fase 4: guardar la tarjeta FS (contenido sync en _fill_next).
+        try:
+            self._next_card_fs = card
+            self._fill_next_cards()
+        except Exception:
+            pass
         # Suprime el flash automático justo al entrar (autoplay inicial).
         try:
             import time as _time
@@ -2197,6 +2243,18 @@ class PlayerWidget(QWidget):
                     pass
         except Exception:
             pass
+        # Fase 4: la tarjeta FS es top-level (padre None): no sale en los
+        # findChildren; retirarla explícitamente.
+        try:
+            _card = getattr(self, "_next_card_fs", None)
+            if _card is not None:
+                watched.append(_card)
+                try:
+                    watched.extend(_card.findChildren(QWidget))
+                except Exception:
+                    pass
+        except Exception:
+            pass
         for obj in watched:
             try:
                 obj.removeEventFilter(self)
@@ -2238,6 +2296,20 @@ class PlayerWidget(QWidget):
                     pass
         except Exception:
             pass
+        # Fase 4: destruir la OSD de tarjeta (nunca huérfana).
+        try:
+            _card = getattr(self, "_next_card_fs", None)
+            if _card is not None:
+                try:
+                    _card.hide()
+                except Exception:
+                    pass
+                try:
+                    _card.deleteLater()
+                except Exception:
+                    pass
+        except Exception:
+            pass
         try:
             if self._fs_window is not None:
                 self._fs_window.hide()
@@ -2250,6 +2322,10 @@ class PlayerWidget(QWidget):
         self._fs_title = None
         try:
             self._fs_flash = None
+        except Exception:
+            pass
+        try:
+            self._next_card_fs = None
         except Exception:
             pass
         self._is_fullscreen = False
@@ -2309,6 +2385,11 @@ class PlayerWidget(QWidget):
         try:
             if not self._poll_timer.isActive():
                 self._poll_timer.start()
+        except Exception:
+            pass
+        # Fase 4: trasladar la tarjeta al modo FS (sin reiniciar cuenta).
+        try:
+            self._relocate_next_card()
         except Exception:
             pass
 
@@ -2387,13 +2468,35 @@ class PlayerWidget(QWidget):
             pass
         self._restart_hide_timer()
 
+    def _place_fs_card(self) -> None:
+        """Recoloca la OSD de tarjeta si está visible. Nunca lanza."""
+        try:
+            if self._fs_window is None or self._next_card_fs is None:
+                return
+            if self._next_card_fs.isVisible():
+                self._fs_window.place_card(self._next_card_fs)
+        except Exception:
+            pass
+
     def _hide_fs_controls(self) -> None:
         if self._fs_overlay is None or self._fs_window is None:
             return
         # Cursor oculto de inmediato (tests lo exigen) aunque el fade
         # tarde ~180ms en ocultar la ventana en escritorio real.
+        # Fase 4: con tarjeta visible el cursor debe verse (Arrow) para
+        # poder pulsar ▶/Cancelar.
         try:
-            self._fs_window.setCursor(Qt.CursorShape.BlankCursor)
+            card_visible = (
+                self._next_card_fs is not None
+                and self._next_card_fs.isVisible()
+            )
+        except Exception:
+            card_visible = False
+        try:
+            if card_visible:
+                self._fs_window.setCursor(Qt.CursorShape.ArrowCursor)
+            else:
+                self._fs_window.setCursor(Qt.CursorShape.BlankCursor)
         except Exception:
             pass
         try:
@@ -2462,6 +2565,14 @@ class PlayerWidget(QWidget):
         # a que termine la interacción (evita parpadeos/desapariciones).
         try:
             if self._fs_overlay is not None and self._fs_overlay.is_interacting():
+                self._restart_hide_timer()
+                return
+        except Exception:
+            pass
+        # Fase 4: hover/botones de la tarjeta también cuentan.
+        try:
+            if (self._next_card_fs is not None
+                    and self._next_card_fs.is_interacting()):
                 self._restart_hide_timer()
                 return
         except Exception:
@@ -2545,6 +2656,11 @@ class PlayerWidget(QWidget):
                     _flash = getattr(self, "_fs_flash", None)
                     if _flash is not None and _flash.isVisible():
                         self._fs_window.place_flash(_flash)
+                except Exception:
+                    pass
+                # Fase 4: la tarjeta sigue la geometría igual que las demás.
+                try:
+                    self._place_fs_card()
                 except Exception:
                     pass
             if (

@@ -895,6 +895,8 @@ class FullscreenWindow(QWidget):
     - Fondo negro, el vídeo ocupa todo el espacio.
     - ``ControlOverlay`` flota abajo y ``TitleOverlay`` arriba
       (geometría adaptativa en resize); ambas son OSD top-level.
+    - ``card_overlay`` (tarjeta del siguiente, Fase 4) flota a la
+      derecha sobre la barra inferior, también top-level.
     - Emite ``mouse_moved`` con cualquier movimiento (la ventana, el
       vídeo y los overlays tienen mouse tracking) para que PlayerWidget
       muestre controles y reinicie el temporizador de ocultación.
@@ -911,6 +913,8 @@ class FullscreenWindow(QWidget):
     OVERLAY_HEIGHT = 96
     TITLE_MARGIN_TOP = 16
     TITLE_HEIGHT = 44
+    CARD_MARGIN = 16
+    CARD_WIDTH = 300
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(
@@ -937,6 +941,7 @@ class FullscreenWindow(QWidget):
         self.overlay: ControlOverlay | None = None
         self.title_overlay: TitleOverlay | None = None
         self.flash_overlay: CenterFlashOverlay | None = None
+        self.card_overlay: QWidget | None = None
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -981,6 +986,23 @@ class FullscreenWindow(QWidget):
         except Exception:
             pass
 
+    def place_card(self, card: QWidget) -> None:
+        """Tarjeta del siguiente a la derecha, sobre la barra inferior."""
+        try:
+            geo = self.geometry()
+            w = max(320, geo.width())
+            h = max(200, geo.height())
+            cw = int(self.CARD_WIDTH)
+            try:
+                ch = max(200, int(card.sizeHint().height()))
+            except Exception:
+                ch = 320
+            x = geo.x() + w - cw - self.CARD_MARGIN
+            y = geo.y() + max(0, h - self.OVERLAY_HEIGHT - ch - self.CARD_MARGIN)
+            card.setGeometry(x, y, cw, ch)
+        except Exception:
+            pass
+
     def resizeEvent(self, event) -> None:  # noqa: N802 (firma Qt)
         super().resizeEvent(event)
         try:
@@ -996,6 +1018,12 @@ class FullscreenWindow(QWidget):
         try:
             if self.flash_overlay is not None and self.flash_overlay.isVisible():
                 self.place_flash(self.flash_overlay)
+        except Exception:
+            pass
+        try:
+            card = getattr(self, "card_overlay", None)
+            if card is not None and card.isVisible():
+                self.place_card(card)
         except Exception:
             pass
 
@@ -1016,6 +1044,12 @@ class FullscreenWindow(QWidget):
                 self.place_flash(self.flash_overlay)
         except Exception:
             pass
+        try:
+            card = getattr(self, "card_overlay", None)
+            if card is not None and card.isVisible():
+                self.place_card(card)
+        except Exception:
+            pass
 
     def moveEvent(self, event) -> None:  # noqa: N802 (firma Qt)
         super().moveEvent(event)
@@ -1032,6 +1066,12 @@ class FullscreenWindow(QWidget):
         try:
             if self.flash_overlay is not None and self.flash_overlay.isVisible():
                 self.place_flash(self.flash_overlay)
+        except Exception:
+            pass
+        try:
+            card = getattr(self, "card_overlay", None)
+            if card is not None and card.isVisible():
+                self.place_card(card)
         except Exception:
             pass
 
