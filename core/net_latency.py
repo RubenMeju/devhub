@@ -1,0 +1,79 @@
+"""Sonda de latencia TCP en hilo propio (Fase C, opt-in).
+
+``LatencyProbe`` vive fuera de ``MetricsCollector.collect()`` para que
+un timeout nunca retrase CPU/RAM (~1,5 s). Emite ``latency_ready(ms)``
+con ``float`` o ``None`` (sin respuesta). Cancelación limpia con
+:met:`stop` (llamar desde ``MainWindow.shutdown``).
+"""
+
+from __future__ import annotations
+
+import threading
+
+from PySide6.QtCore import QThread, Signal
+
+PROBE_INTERVAL_S = 5.0
+PROBE_TIMEOUT_S = 1.0
+
+
+class LatencyProbe(QThread):
+    """Bucle de sonda TCP cada ~5 s. Nunca bloquea la UI."""
+
+    latency_ready = Signal(object)
+    latency_failed = Signal(str)
+
+    def __init__(
+        self,
+        host: str,
+        port: int,
+        interval_s: float = PROBE_INTERVAL_S,
+        timeout_s: float = PROBE_TIMEOUT_S,
+        parent=None,
+    ) -> None:
+        super().__init__(parent)
+        self._host = str(host or "")
+        self._port = int(port)
+        try:
+            self._interval = max(1.0, float(interval_s))
+        except (TypeError, ValueError):
+            self._interval = PROBE_INTERVAL_S
+        try:
+            self._timeout = float(timeout_s)
+        except (TypeError, ValueError):
+            self._timeout = PROBE_TIMEOUT_S
+        self._stop_event = threading.Event()
+
+    def stop(self) -> None:
+        """Pide parada y espera como máximo ~3 s. Nunca lanza."""
+        try:
+            self._stop_event.set()
+        except Exception:
+            pass
+        try:
+            self.wait(3000)
+        except Exception:
+            pass
+
+    def run(self) -> None:  # noqa: N802 - Qt API
+        try:
+            from core.netstats import probe_tcp
+        except Exception:
+            try:
+                self.latency_failed.emit("Sonda no disponible.")
+            except Exception:
+                pass
+            return
+        while not self._stop_event.is_set():
+            try:
+                ms, _error = probe_tcp(self._host, self._port, self._timeout)
+            except Exception:
+                ms = None
+            try:
+                self.latency_ready.emit(ms)
+            except Exception:
+                pass
+            try:
+                if self._stop_event.wait(self._interval):
+                    break
+            except Exception:
+                break

@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Callable
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QBrush, QColor
+from PySide6.QtGui import QBrush, QColor, QPainter
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QFrame,
@@ -24,11 +24,59 @@ from PySide6.QtWidgets import (
 
 from core.monitor import MonitorThread
 from ui.drives_widget import DrivesWidget
-from ui.theme import DANGER, SUCCESS, TEXT_FAINT, TEXT_MUTED
+from ui.theme import ACCENT, DANGER, SUCCESS, TEXT, TEXT_FAINT, TEXT_MUTED
 from ui.weather_widget import WeatherWidget
 from ui.widgets import CircularGauge
 
 _PLACEHOLDER = "-"
+
+#: Muestras del sparkline de red (~60 s a 1,5 s/muestra).
+_NET_SPARK_SAMPLES = 40
+
+
+class _NetSparkline(QWidget):
+    """Mini-gráfica del tráfico total (B/s). Solo QPainter + tokens."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._samples: list[float] = []
+        self.setMinimumHeight(64)
+
+    def push(self, value: float) -> None:
+        try:
+            self._samples.append(max(0.0, float(value)))
+        except (TypeError, ValueError):
+            return
+        del self._samples[: -_NET_SPARK_SAMPLES :]
+        try:
+            self.update()
+        except RuntimeError:
+            pass
+
+    def paintEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().paintEvent(event)
+        samples = list(self._samples)
+        if len(samples) < 2:
+            return
+        try:
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            width = max(1, self.width())
+            height = max(1, self.height())
+            peak = max(samples)
+            if peak <= 0:
+                peak = 1.0
+            step = width / max(1, len(samples) - 1)
+            painter.setPen(QColor(ACCENT))
+            for i in range(1, len(samples)):
+                x0 = int((i - 1) * step)
+                x1 = int(i * step)
+                y0 = int(height - 2 - (samples[i - 1] / peak) * (height - 6))
+                y1 = int(height - 2 - (samples[i] / peak) * (height - 6))
+                painter.drawLine(x0, y0, x1, y1)
+            painter.end()
+        except Exception:
+            pass
 
 
 class DashboardTab(QWidget):
@@ -124,6 +172,32 @@ class DashboardTab(QWidget):
         # ---- Almacenamiento por unidades -----------------------------
         self.drives_widget = DrivesWidget()
         right.addWidget(self.drives_widget)
+
+        # ---- Red (Fase C: velocidades + sparkline + latencia opt-in) --
+        net_group = QGroupBox("Red")
+        net_layout = QVBoxLayout(net_group)
+        net_layout.setContentsMargins(14, 16, 14, 14)
+        net_layout.setSpacing(8)
+
+        rates_row = QHBoxLayout()
+        rates_row.setSpacing(14)
+        self.net_down = QLabel("↓ —")
+        self.net_down.setStyleSheet(f"color: {TEXT}; font-size: 14px; font-weight: 700;")
+        self.net_up = QLabel("↑ —")
+        self.net_up.setStyleSheet(f"color: {TEXT}; font-size: 14px; font-weight: 700;")
+        rates_row.addWidget(self.net_down)
+        rates_row.addWidget(self.net_up)
+        rates_row.addStretch(1)
+        net_layout.addLayout(rates_row)
+
+        self.net_chart = _NetSparkline()
+        net_layout.addWidget(self.net_chart)
+
+        self.net_latency = QLabel("Latencia: desactivada (opcional en Ajustes)")
+        self.net_latency.setObjectName("muted")
+        net_layout.addWidget(self.net_latency)
+
+        left.addWidget(net_group)
 
         # ---- Top processes (columna izquierda, apilados) ------------
         processes_group = QGroupBox("Top 3 procesos consumidores")
@@ -414,6 +488,51 @@ class DashboardTab(QWidget):
         # Docker
         docker = metrics.get("docker")
         self._update_docker(docker if isinstance(docker, dict) else {})
+
+        # Red (Fase C): nunca excepción, sin datos -> placeholder.
+        try:
+            self._update_net(metrics.get("net"))
+        except Exception:
+            pass
+
+    def _update_net(self, net: object) -> None:
+        """Pinta ↓/↑ y alimenta el sparkline. Nunca lanza."""
+        from core.netstats import format_rate
+
+        if not isinstance(net, dict):
+            self.net_down.setText("↓ —")
+            self.net_up.setText("↑ —")
+            return
+        try:
+            down = float(net.get("down_bps") or 0.0)
+        except (TypeError, ValueError):
+            down = 0.0
+        try:
+            up = float(net.get("up_bps") or 0.0)
+        except (TypeError, ValueError):
+            up = 0.0
+        self.net_down.setText(f"↓ {format_rate(down)}")
+        self.net_up.setText(f"↑ {format_rate(up)}")
+        try:
+            self.net_chart.push(down + up)
+        except RuntimeError:
+            pass
+
+    def set_latency(self, ms: float | None, enabled: bool) -> None:
+        """Pinta la latencia TCP (solo si el opt-in está activo). Nunca lanza."""
+        try:
+            if not enabled:
+                self.net_latency.setText("Latencia: desactivada (opcional en Ajustes)")
+                return
+            if ms is None:
+                self.net_latency.setText("Latencia: sin respuesta")
+                return
+            try:
+                self.net_latency.setText(f"Latencia: {float(ms):.0f} ms")
+            except (TypeError, ValueError):
+                self.net_latency.setText("Latencia: sin respuesta")
+        except RuntimeError:
+            pass
 
     def _fill_process_table(
         self,

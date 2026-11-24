@@ -126,11 +126,13 @@ class SettingsDialog(QDialog):
         self._build_general_tab()
         self._build_appearance_tab()
         self._build_weather_tab()
+        self._build_network_tab()
         self._build_maintenance_tab()
         self.tabs.addTab(self._media_tab, "Multimedia")
         self.tabs.addTab(self._general_tab, "General")
         self.tabs.addTab(self._appearance_tab, "Apariencia")
         self.tabs.addTab(self._weather_tab, "Meteorología")
+        self.tabs.addTab(self._network_tab, "Red")
         self.tabs.addTab(self._maintenance_tab, "Mantenimiento")
 
         self._refresh_from_config(self._config)
@@ -463,6 +465,70 @@ class SettingsDialog(QDialog):
         self._weather_search_thread: _PlaceSearchThread | None = None
 
     # ------------------------------------------------------------------
+    # Tab Red (Fase C: velocidades locales + latencia TCP opt-in)
+    # ------------------------------------------------------------------
+    def _build_network_tab(self) -> None:
+        self._network_tab = QWidget()
+        layout = QVBoxLayout(self._network_tab)
+        layout.setSpacing(10)
+
+        info = QLabel(
+            "Las velocidades de subida/bajada se calculan en este equipo "
+            "y siempre están visibles en el Dashboard."
+        )
+        info.setWordWrap(True)
+        info.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
+        layout.addWidget(info)
+
+        self.chk_ping = QCheckBox("Medir latencia en el Dashboard")
+        self.chk_ping.setToolTip("Opt-in: desactivado no abre ninguna conexión")
+        self.chk_ping.setAccessibleName("Medir latencia en el Dashboard")
+        self.chk_ping.toggled.connect(self._on_ping_enabled_toggled)
+        layout.addWidget(self.chk_ping)
+
+        explain = QLabel(
+            "Cuando está activada, DevHub abre una conexión TCP vacía "
+            "(sin enviar datos) al host y puerto indicados, cada ~5 s, "
+            "solo para medir el tiempo de respuesta. Desactivada por "
+            "defecto: cero conexiones."
+        )
+        explain.setWordWrap(True)
+        explain.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
+        layout.addWidget(explain)
+
+        form = QFormLayout()
+        form.setSpacing(8)
+        self.ping_host_edit = QLineEdit()
+        self.ping_host_edit.setPlaceholderText("p. ej. 192.168.1.1")
+        self.ping_host_edit.setAccessibleName("Host para medir latencia")
+        self.ping_host_edit.editingFinished.connect(self._on_ping_target_changed)
+        host_wrap = QWidget()
+        host_row = QHBoxLayout(host_wrap)
+        host_row.setContentsMargins(0, 0, 0, 0)
+        host_row.addWidget(self.ping_host_edit, 1)
+        form.addRow("Host:", host_wrap)
+
+        self.spin_ping_port = QSpinBox()
+        self.spin_ping_port.setMinimum(1)
+        self.spin_ping_port.setMaximum(65535)
+        self.spin_ping_port.setValue(443)
+        self.spin_ping_port.setAccessibleName("Puerto para medir latencia")
+        self.spin_ping_port.valueChanged.connect(self._on_ping_target_changed)
+        port_wrap = QWidget()
+        port_row = QHBoxLayout(port_wrap)
+        port_row.setContentsMargins(0, 0, 0, 0)
+        port_row.addWidget(self.spin_ping_port)
+        port_row.addStretch(1)
+        form.addRow("Puerto:", port_wrap)
+        layout.addLayout(form)
+
+        self.network_status = QLabel("")
+        self.network_status.setWordWrap(True)
+        self.network_status.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
+        layout.addWidget(self.network_status)
+        layout.addStretch(1)
+
+    # ------------------------------------------------------------------
     # Tab Mantenimiento (Fase 4: informar + limpiar solo regenerable)
     # ------------------------------------------------------------------
     def _build_maintenance_tab(self) -> None:
@@ -663,6 +729,23 @@ class SettingsDialog(QDialog):
             self._update_weather_selected_label(
                 weather_place, weather_lat, weather_lon
             )
+            # Red (Fase C): latencia opt-in, desactivada y sin host por defecto.
+            try:
+                from core.config import sanitize_network_settings
+
+                ping_enabled, ping_host, ping_port = sanitize_network_settings(
+                    cfg.get("network")
+                )
+            except Exception:
+                ping_enabled, ping_host, ping_port = False, "", 443
+            self.chk_ping.setChecked(bool(ping_enabled))
+            self.ping_host_edit.setText(str(ping_host or ""))
+            try:
+                self.spin_ping_port.setValue(int(ping_port))
+            except (TypeError, ValueError):
+                self.spin_ping_port.setValue(443)
+            self.ping_host_edit.setEnabled(bool(ping_enabled))
+            self.spin_ping_port.setEnabled(bool(ping_enabled))
         finally:
             self._block_signals(False)
 
@@ -683,6 +766,9 @@ class SettingsDialog(QDialog):
             getattr(self, "chk_weather_show_precip", None),
             getattr(self, "chk_weather_show_humidity", None),
             getattr(self, "chk_weather_show_wind", None),
+            getattr(self, "chk_ping", None),
+            getattr(self, "ping_host_edit", None),
+            getattr(self, "spin_ping_port", None),
         ):
             try:
                 if w is not None:
@@ -1104,6 +1190,124 @@ class SettingsDialog(QDialog):
     def _on_weather_show_wind_toggled(self, checked: bool) -> None:
         if not self._save_weather(show_wind=bool(checked)):
             self.refresh()
+
+    # ------------------------------------------------------------------
+    # Tab Red (Fase C: latencia TCP opt-in)
+    # ------------------------------------------------------------------
+    def _save_network(
+        self,
+        enabled: bool | None = None,
+        host: str | None = None,
+        port: int | None = None,
+    ) -> bool:
+        """Persiste la sección ``network`` (update_config). Retorna éxito."""
+        if host is not None or port is not None:
+            from core.netstats import validate_ping_target
+
+            current_host = self.ping_host_edit.text()
+            current_port = self.spin_ping_port.value()
+            probe_host = host if host is not None else current_host
+            probe_port = port if port is not None else current_port
+            _clean, error = validate_ping_target(probe_host, probe_port)
+            if error is not None:
+                self.refresh()
+                try:
+                    self.network_status.setText(
+                        f"No se pudo guardar: {error}"
+                    )
+                except Exception:
+                    pass
+                return False
+
+        def _mut(c: dict[str, Any]) -> None:
+            section = c.get("network")
+            if not isinstance(section, dict):
+                section = {}
+                c["network"] = section
+            if enabled is not None:
+                section["ping_enabled"] = bool(enabled)
+            if host is not None:
+                section["ping_host"] = str(host).strip()
+            if port is not None:
+                try:
+                    section["ping_port"] = int(port)
+                except (TypeError, ValueError):
+                    from core.config import ConfigWriteError as _CWE
+
+                    raise _CWE("Puerto no válido.")
+
+        try:
+            from core.config import update_config
+
+            fresh, _res = update_config(_mut)
+        except Exception:
+            self.refresh()
+            try:
+                self.network_status.setText(
+                    "No se pudo guardar la preferencia de red. "
+                    "Se mantiene el último valor guardado."
+                )
+            except Exception:
+                pass
+            QMessageBox.warning(
+                self,
+                "Ajustes",
+                "No se pudo guardar la preferencia de red. "
+                "Se mantiene el último valor guardado.",
+            )
+            return False
+        self._emit_fresh(fresh)
+        return True
+
+    def _on_ping_enabled_toggled(self, checked: bool) -> None:
+        if bool(checked):
+            try:
+                pending_host = self.ping_host_edit.text().strip()
+            except Exception:
+                pending_host = ""
+            if not pending_host:
+                self.refresh()
+                try:
+                    self.network_status.setText(
+                        "Indica primero un host (p. ej. 192.168.1.1) para "
+                        "activar la sonda."
+                    )
+                except Exception:
+                    pass
+                return
+        if not self._save_network(enabled=bool(checked)):
+            self.refresh()
+            return
+        try:
+            self.ping_host_edit.setEnabled(bool(checked))
+            self.spin_ping_port.setEnabled(bool(checked))
+            if bool(checked):
+                self.network_status.setText(
+                    "Latencia activada: se abrirá una conexión TCP vacía "
+                    "al host indicado cada ~5 s."
+                )
+            else:
+                self.network_status.setText(
+                    "Latencia desactivada. No se abrirá ninguna conexión."
+                )
+        except Exception:
+            pass
+
+    def _on_ping_target_changed(self, *_args: object) -> None:
+        try:
+            host = self.ping_host_edit.text().strip()
+        except Exception:
+            return
+        try:
+            port = int(self.spin_ping_port.value())
+        except (TypeError, ValueError):
+            return
+        if not self._save_network(host=host, port=port):
+            return
+        try:
+            self.network_status.setText(f"Sonda: {host}:{port}.")
+        except Exception:
+            pass
 
     def _on_weather_search(self) -> None:
         query = ""

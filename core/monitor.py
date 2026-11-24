@@ -55,6 +55,9 @@ class MetricsCollector:
         self._docker_cache: dict[str, Any] | None = None
         self._docker_last = 0.0
         self._self_pid = os.getpid()
+        # Fase C: tasas de red (B/s por delta entre muestras). El tracker
+        # guarda el baseline; la primera muestra emite 0/0.
+        self._net_tracker = None
 
     # ------------------------------------------------------------------
     # Warm-up
@@ -382,6 +385,22 @@ class MetricsCollector:
         self._docker_last = now
         return result
 
+    def _get_net_rates(self) -> dict[str, Any]:
+        """Tasas de subida/bajada en B/s. Nunca lanza; sin datos -> 0/0."""
+        try:
+            if self._net_tracker is None:
+                from core.netstats import NetRateTracker
+
+                self._net_tracker = NetRateTracker()
+            from core.netstats import collect_net_counters
+
+            down, up = self._net_tracker.update(
+                collect_net_counters(), time.monotonic()
+            )
+            return {"down_bps": max(0.0, float(down)), "up_bps": max(0.0, float(up))}
+        except Exception:
+            return {"down_bps": 0.0, "up_bps": 0.0}
+
     # ------------------------------------------------------------------
     # Snapshot
     # ------------------------------------------------------------------
@@ -404,6 +423,7 @@ class MetricsCollector:
             "top_ram": top_ram,
             "top_gpu": self._get_top_processes_gpu(),
             "docker": self._get_docker_info(),
+            "net": self._get_net_rates(),
         }
 
 
