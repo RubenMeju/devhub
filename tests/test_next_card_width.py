@@ -124,5 +124,41 @@ class CardWidthTests(unittest.TestCase):
             _teardown(widget)
 
 
+class CompactPlayTests(unittest.TestCase):
+    def setUp(self) -> None:
+        _app()
+
+    def tearDown(self) -> None:
+        _app().processEvents()
+
+    def test_compact_has_visible_play_control(self) -> None:
+        card = NextEpisodeCard()
+        try:
+            fired: list = []
+            card.play_requested.connect(lambda: fired.append(True))
+            card.set_next("Show", 8, 4, "Episodio", None)
+            card.set_compact(True)
+            card.show_suggestion()
+            _app().processEvents()
+            self.assertFalse(card.thumb_frame.isVisibleTo(card))
+            self.assertTrue(card.btn_play_compact.isVisibleTo(card))
+            card.btn_play_compact.click()
+            self.assertEqual(len(fired), 1)
+        finally:
+            card.deleteLater()
+
+    def test_non_compact_hides_compact_play(self) -> None:
+        card = NextEpisodeCard()
+        try:
+            card.set_next("Show", 8, 4, "Episodio", None)
+            card.set_compact(False)
+            card.show_suggestion()
+            _app().processEvents()
+            self.assertFalse(card.btn_play_compact.isVisibleTo(card))
+            self.assertTrue(card.thumb_frame.isVisibleTo(card))
+        finally:
+            card.deleteLater()
+
+
 if __name__ == "__main__":
     unittest.main()

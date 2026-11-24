@@ -196,6 +196,25 @@ class NextEpisodeCard(QWidget):
         text_col.addWidget(self.episode_label)
         count_row = QHBoxLayout()
         count_row.setSpacing(8)
+        # Play compacto: en ventanas <640 px la miniatura se oculta y este
+        # es el único control visible para reproducir (36 px táctil).
+        self.btn_play_compact = QPushButton()
+        self.btn_play_compact.setToolTip("Reproducir el siguiente episodio")
+        self.btn_play_compact.setAccessibleName("Reproducir el siguiente episodio")
+        self.btn_play_compact.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_play_compact.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_play_compact.setFixedSize(36, 36)
+        try:
+            self.btn_play_compact.setStyleSheet(player_play_button_qss(size_px=36))
+        except Exception:
+            pass
+        self._refresh_compact_icon()
+        try:
+            self.btn_play_compact.clicked.connect(self._on_play)
+        except Exception:
+            pass
+        self.btn_play_compact.setVisible(False)
+        count_row.addWidget(self.btn_play_compact, 0)
         self.countdown_label = QLabel("")
         self.countdown_label.setWordWrap(True)
         self.countdown_label.setStyleSheet(
@@ -334,10 +353,12 @@ class NextEpisodeCard(QWidget):
         return str(self._state)
 
     def set_compact(self, compact: bool) -> None:
-        """Modo compacto (ventanas pequeñas): oculta la miniatura. Nunca lanza."""
+        """Modo compacto (ventanas pequeñas): oculta la miniatura y muestra
+        el play compacto. Nunca lanza."""
         try:
             self._compact = bool(compact)
             self.thumb_frame.setVisible(not bool(self._compact))
+            self.btn_play_compact.setVisible(bool(self._compact))
         except Exception:
             pass
 
@@ -449,6 +470,18 @@ class NextEpisodeCard(QWidget):
             self.countdown_label.setText(f"Reproduciendo en {int(self._remaining)}…")
         except Exception:
             pass
+
+    def _refresh_compact_icon(self) -> None:
+        try:
+            from ui.icons import set_button_icon
+
+            if not set_button_icon(self.btn_play_compact, "play", size_px=20):
+                self.btn_play_compact.setText("▶")
+        except Exception:
+            try:
+                self.btn_play_compact.setText("▶")
+            except Exception:
+                pass
 
     def _refresh_play_icon(self) -> None:
         try:
