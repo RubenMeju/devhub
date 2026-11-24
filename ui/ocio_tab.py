@@ -901,6 +901,7 @@ class OcioTab(QWidget):
             self._home_topbar.home_requested.connect(self._show_home_view)
             self._home_topbar.movies_requested.connect(self._show_movies_view)
             self._home_topbar.series_requested.connect(self._show_series_view)
+            self._home_topbar.stats_requested.connect(self._show_stats_view)
             self._home_topbar.search_changed.connect(self._on_home_search)
             # Estado TMDB + conteo debajo + Ajustes a la derecha de la TopBar.
             # El spinner de escaneo va junto al conteo (fila horizontal).
@@ -1022,6 +1023,83 @@ class OcioTab(QWidget):
                 stack.show_series()
             except RuntimeError:
                 pass
+
+    def _show_stats_view(self) -> None:
+        """Muestra Estadísticas y recarga datos en 2º plano (Fase B)."""
+        stack = getattr(self, "_home_stack", None)
+        bar = getattr(self, "_home_topbar", None)
+        if bar is not None:
+            try:
+                bar.set_section("stats")
+            except RuntimeError:
+                pass
+        if stack is not None:
+            try:
+                stack.show_stats()
+            except RuntimeError:
+                return
+        try:
+            self._refresh_stats()
+        except Exception:
+            pass
+
+    def _refresh_stats(self) -> None:
+        """Lanza StatsLoader; resultados viejos se ignoran por token."""
+        from ui.stats_view import StatsLoader
+
+        stack = getattr(self, "_home_stack", None)
+        page = getattr(stack, "stats_page", None) if stack is not None else None
+        if page is None:
+            return
+        try:
+            page.set_loading()
+        except RuntimeError:
+            pass
+        old = getattr(self, "_stats_loader", None)
+        try:
+            if old is not None and old.isRunning():
+                return  # una carga en curso basta; evita hilos encolados.
+        except RuntimeError:
+            pass
+        try:
+            loader = StatsLoader(
+                getattr(self, "_media_manager", None), parent=self
+            )
+            token = int(getattr(self, "_stats_token", 0) or 0) + 1
+            self._stats_token = token
+            loader.stats_ready.connect(
+                lambda data, _t=token: self._on_stats_ready(data, _t)
+            )
+            loader.stats_failed.connect(
+                lambda _msg, _t=token: self._on_stats_failed(_t)
+            )
+            loader.finished.connect(loader.deleteLater)
+            self._stats_loader = loader
+            loader.start()
+        except Exception:
+            pass
+
+    def _on_stats_ready(self, data: dict, token: int) -> None:
+        try:
+            if token != getattr(self, "_stats_token", None):
+                return
+            stack = getattr(self, "_home_stack", None)
+            page = getattr(stack, "stats_page", None) if stack is not None else None
+            if page is not None:
+                page.set_stats(dict(data or {}))
+        except (RuntimeError, TypeError, ValueError, AttributeError):
+            pass
+
+    def _on_stats_failed(self, token: int) -> None:
+        try:
+            if token != getattr(self, "_stats_token", None):
+                return
+            stack = getattr(self, "_home_stack", None)
+            page = getattr(stack, "stats_page", None) if stack is not None else None
+            if page is not None:
+                page.set_stats({})
+        except (RuntimeError, AttributeError):
+            pass
 
     def _on_home_search(self, _text: str) -> None:
         bar = getattr(self, "_home_topbar", None)

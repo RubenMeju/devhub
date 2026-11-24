@@ -92,6 +92,8 @@ TASKS_FILE = DATA_DIR / "tasks.json"
 MEDIA_HISTORY_FILE = DATA_DIR / "media_history.json"
 MEDIA_POSTERS_DIR = DATA_DIR / "media_posters"
 MEDIA_TMDB_CACHE_FILE = DATA_DIR / "media_tmdb_cache.json"
+# Sesiones de visionado (Fase A): un JSON por línea, solo append.
+WATCH_SESSIONS_FILE = DATA_DIR / "watch_sessions.jsonl"
 
 # Backups automáticos de la bóveda (Oleada 1): núcleo en vault_backup.py.
 # Directorio fijo DATA_DIR/vault_backups/, sin ruta configurable.
@@ -114,6 +116,15 @@ UI_DEFAULT_THEME = "dark"
 UI_DEFAULT_DENSITY = "comfortable"
 UI_THEMES = ("dark", "dark-high-contrast")
 UI_DENSITIES = ("comfortable", "compact")
+
+# Red (Fase C): velocidades siempre visibles (psutil, local);
+# latencia TCP opt-in, desactivada por defecto (sin host no hay red).
+NETWORK_PING_DEFAULT_ENABLED = False
+NETWORK_PING_DEFAULT_HOST = ""
+NETWORK_PING_DEFAULT_PORT = 443
+NETWORK_PING_MIN_PORT = 1
+NETWORK_PING_MAX_PORT = 65535
+NETWORK_PING_MAX_HOST_LEN = 253
 
 # Meteorología (Open-Meteo, sin API key): desactivada por defecto
 # (opt-in: sin ubicación no hay consultas de red). Intervalo en minutos,
@@ -186,6 +197,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "show_precip": WEATHER_DEFAULT_SHOW_PRECIP,
         "show_humidity": WEATHER_DEFAULT_SHOW_HUMIDITY,
         "show_wind": WEATHER_DEFAULT_SHOW_WIND,
+    },
+    "network": {
+        "ping_enabled": NETWORK_PING_DEFAULT_ENABLED,
+        "ping_host": NETWORK_PING_DEFAULT_HOST,
+        "ping_port": NETWORK_PING_DEFAULT_PORT,
     },
 }
 
@@ -983,3 +999,42 @@ def sanitize_weather_settings(
         show_humidity,
         show_wind,
     )
+
+
+def sanitize_network_settings(raw: Any) -> tuple[bool, str, int]:
+    """Sanea la sección ``network`` (Fase C: latencia TCP opt-in).
+
+    Retorna ``(ping_enabled, ping_host, ping_port)``. Desactivado por
+    defecto y sin host por defecto: valores ausentes o inválidos caen
+    a desactivado (migración segura: los config viejos no consultan
+    nada). Host con espacios/caracteres de control o > 253 chars se
+    descarta (y desactiva); puerto fuera de 1-65535 cae al 443. Nunca
+    lanza.
+    """
+    enabled = NETWORK_PING_DEFAULT_ENABLED
+    host = NETWORK_PING_DEFAULT_HOST
+    port = NETWORK_PING_DEFAULT_PORT
+    if isinstance(raw, dict):
+        raw_enabled = raw.get("ping_enabled", enabled)
+        if isinstance(raw_enabled, bool):
+            enabled = raw_enabled
+        raw_host = raw.get("ping_host", host)
+        if isinstance(raw_host, str):
+            cleaned = raw_host.strip()
+            if (
+                cleaned
+                and len(cleaned) <= NETWORK_PING_MAX_HOST_LEN
+                and all(ord(ch) >= 32 and not ch.isspace() for ch in cleaned)
+            ):
+                host = cleaned
+        raw_port = raw.get("ping_port", port)
+        if not isinstance(raw_port, bool):
+            try:
+                number = int(raw_port)
+            except (TypeError, ValueError, OverflowError):
+                number = NETWORK_PING_DEFAULT_PORT
+            if NETWORK_PING_MIN_PORT <= number <= NETWORK_PING_MAX_PORT:
+                port = number
+    if not host:
+        enabled = False
+    return enabled, host, port

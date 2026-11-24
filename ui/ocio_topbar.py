@@ -2,7 +2,7 @@
 
 Navegación integrada en la parte superior de Ocio, sin sustituir la
 navegación global de DevHub. Secciones: Inicio | Películas | Series |
-Buscar.
+Buscar | Estadísticas.
 """
 
 from __future__ import annotations
@@ -20,8 +20,9 @@ class OcioTopBar(QFrame):
     movies_requested = Signal()
     series_requested = Signal()
     search_changed = Signal(str)
+    stats_requested = Signal()
 
-    SECTIONS = ("home", "movies", "series", "search")
+    SECTIONS = ("home", "movies", "series", "search", "stats")
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -43,6 +44,7 @@ class OcioTopBar(QFrame):
             ("movies", "Películas"),
             ("series", "Series"),
             ("search", "Buscar"),
+            ("stats", "Estadísticas"),
         ):
             button = QPushButton(label)
             button.setObjectName("topBarButton")
@@ -73,6 +75,8 @@ class OcioTopBar(QFrame):
             self.movies_requested.emit()
         elif section == "series":
             self.series_requested.emit()
+        elif section == "stats":
+            self.stats_requested.emit()
         elif section == "search":
             self.search_edit.setFocus()
 

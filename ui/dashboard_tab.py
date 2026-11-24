@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Callable
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QBrush, QColor
+from PySide6.QtGui import QBrush, QColor, QPainter
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QFrame,
@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QMessageBox,
     QPushButton,
     QScrollArea,
     QTableWidget,
@@ -24,11 +25,59 @@ from PySide6.QtWidgets import (
 
 from core.monitor import MonitorThread
 from ui.drives_widget import DrivesWidget
-from ui.theme import DANGER, SUCCESS, TEXT_FAINT, TEXT_MUTED
+from ui.theme import ACCENT, DANGER, SUCCESS, TEXT, TEXT_FAINT, TEXT_MUTED
 from ui.weather_widget import WeatherWidget
 from ui.widgets import CircularGauge
 
 _PLACEHOLDER = "-"
+
+#: Muestras del sparkline de red (~60 s a 1,5 s/muestra).
+_NET_SPARK_SAMPLES = 40
+
+
+class _NetSparkline(QWidget):
+    """Mini-gráfica del tráfico total (B/s). Solo QPainter + tokens."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._samples: list[float] = []
+        self.setMinimumHeight(64)
+
+    def push(self, value: float) -> None:
+        try:
+            self._samples.append(max(0.0, float(value)))
+        except (TypeError, ValueError):
+            return
+        del self._samples[: -_NET_SPARK_SAMPLES :]
+        try:
+            self.update()
+        except RuntimeError:
+            pass
+
+    def paintEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().paintEvent(event)
+        samples = list(self._samples)
+        if len(samples) < 2:
+            return
+        try:
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            width = max(1, self.width())
+            height = max(1, self.height())
+            peak = max(samples)
+            if peak <= 0:
+                peak = 1.0
+            step = width / max(1, len(samples) - 1)
+            painter.setPen(QColor(ACCENT))
+            for i in range(1, len(samples)):
+                x0 = int((i - 1) * step)
+                x1 = int(i * step)
+                y0 = int(height - 2 - (samples[i - 1] / peak) * (height - 6))
+                y1 = int(height - 2 - (samples[i] / peak) * (height - 6))
+                painter.drawLine(x0, y0, x1, y1)
+            painter.end()
+        except Exception:
+            pass
 
 
 class DashboardTab(QWidget):
@@ -45,6 +94,10 @@ class DashboardTab(QWidget):
         super().__init__(parent)
         self._thread: MonitorThread | None = None
         self.drives_widget: DrivesWidget | None = None
+        # Fase D: control Docker (nombres conocidos + acciones en curso).
+        self._docker_names: set[str] = set()
+        self._docker_running: set[str] = set()
+        self._docker_last: dict = {}
         self._build_ui()
 
     # ------------------------------------------------------------------
@@ -124,6 +177,32 @@ class DashboardTab(QWidget):
         # ---- Almacenamiento por unidades -----------------------------
         self.drives_widget = DrivesWidget()
         right.addWidget(self.drives_widget)
+
+        # ---- Red (Fase C: velocidades + sparkline + latencia opt-in) --
+        net_group = QGroupBox("Red")
+        net_layout = QVBoxLayout(net_group)
+        net_layout.setContentsMargins(14, 16, 14, 14)
+        net_layout.setSpacing(8)
+
+        rates_row = QHBoxLayout()
+        rates_row.setSpacing(14)
+        self.net_down = QLabel("↓ —")
+        self.net_down.setStyleSheet(f"color: {TEXT}; font-size: 14px; font-weight: 700;")
+        self.net_up = QLabel("↑ —")
+        self.net_up.setStyleSheet(f"color: {TEXT}; font-size: 14px; font-weight: 700;")
+        rates_row.addWidget(self.net_down)
+        rates_row.addWidget(self.net_up)
+        rates_row.addStretch(1)
+        net_layout.addLayout(rates_row)
+
+        self.net_chart = _NetSparkline()
+        net_layout.addWidget(self.net_chart)
+
+        self.net_latency = QLabel("Latencia: desactivada (opcional en Ajustes)")
+        self.net_latency.setObjectName("muted")
+        net_layout.addWidget(self.net_latency)
+
+        left.addWidget(net_group)
 
         # ---- Top processes (columna izquierda, apilados) ------------
         processes_group = QGroupBox("Top 3 procesos consumidores")
@@ -206,8 +285,8 @@ class DashboardTab(QWidget):
 
     def _make_docker_table(self) -> QTableWidget:
         table = QTableWidget()
-        table.setColumnCount(3)
-        table.setHorizontalHeaderLabels(["Proyecto", "Contenedor", "Estado"])
+        table.setColumnCount(4)
+        table.setHorizontalHeaderLabels(["Proyecto", "Contenedor", "Estado", "Acciones"])
         table.verticalHeader().setVisible(False)
         table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
@@ -217,13 +296,23 @@ class DashboardTab(QWidget):
         table.setShowGrid(False)
         table.setAlternatingRowColors(True)
         table.setMinimumHeight(156)
+        # Filas fijas de 48 px: caben los botones de 36 px + margen
+        # vertical sin que el contenido se corte.
+        try:
+            vertical = table.verticalHeader()
+            vertical.setDefaultSectionSize(48)
+            vertical.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+        except Exception:
+            pass
 
         header = table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
-        table.setColumnWidth(0, 190)
-        table.setColumnWidth(2, 220)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
+        table.setColumnWidth(0, 150)
+        table.setColumnWidth(2, 170)
+        table.setColumnWidth(3, 190)
         return table
 
     # ------------------------------------------------------------------
@@ -415,6 +504,51 @@ class DashboardTab(QWidget):
         docker = metrics.get("docker")
         self._update_docker(docker if isinstance(docker, dict) else {})
 
+        # Red (Fase C): nunca excepción, sin datos -> placeholder.
+        try:
+            self._update_net(metrics.get("net"))
+        except Exception:
+            pass
+
+    def _update_net(self, net: object) -> None:
+        """Pinta ↓/↑ y alimenta el sparkline. Nunca lanza."""
+        from core.netstats import format_rate
+
+        if not isinstance(net, dict):
+            self.net_down.setText("↓ —")
+            self.net_up.setText("↑ —")
+            return
+        try:
+            down = float(net.get("down_bps") or 0.0)
+        except (TypeError, ValueError):
+            down = 0.0
+        try:
+            up = float(net.get("up_bps") or 0.0)
+        except (TypeError, ValueError):
+            up = 0.0
+        self.net_down.setText(f"↓ {format_rate(down)}")
+        self.net_up.setText(f"↑ {format_rate(up)}")
+        try:
+            self.net_chart.push(down + up)
+        except RuntimeError:
+            pass
+
+    def set_latency(self, ms: float | None, enabled: bool) -> None:
+        """Pinta la latencia TCP (solo si el opt-in está activo). Nunca lanza."""
+        try:
+            if not enabled:
+                self.net_latency.setText("Latencia: desactivada (opcional en Ajustes)")
+                return
+            if ms is None:
+                self.net_latency.setText("Latencia: sin respuesta")
+                return
+            try:
+                self.net_latency.setText(f"Latencia: {float(ms):.0f} ms")
+            except (TypeError, ValueError):
+                self.net_latency.setText("Latencia: sin respuesta")
+        except RuntimeError:
+            pass
+
     def _fill_process_table(
         self,
         table: QTableWidget,
@@ -454,11 +588,22 @@ class DashboardTab(QWidget):
             projects = []
 
         if not available:
+            self._docker_names = set()
             self.docker_summary.setText("Docker no disponible")
             self.docker_table.setVisible(False)
             self.docker_empty.setVisible(True)
             self.docker_empty.setText(docker.get("error") or "Docker no disponible.")
             return
+
+        try:
+            self._docker_names = {
+                str(c.get("name") or "")
+                for c in containers
+                if isinstance(c, dict) and str(c.get("name") or "")
+            }
+            self._docker_last = dict(docker)
+        except Exception:
+            pass
 
         self.docker_summary.setText(
             f"Proyectos: {len(projects)}    ·    "
@@ -499,6 +644,155 @@ class DashboardTab(QWidget):
             self.docker_table.setItem(row, 0, project_item)
             self.docker_table.setItem(row, 1, name_item)
             self.docker_table.setItem(row, 2, status_item)
+            try:
+                self.docker_table.setCellWidget(
+                    row, 3, self._make_docker_actions(name, state)
+                )
+            except Exception:
+                pass
+
+    # ------------------------------------------------------------------
+    # Control Docker (Fase D): botones por fila + worker + confirmación.
+    # ------------------------------------------------------------------
+    def _make_docker_actions(self, name: str, state: str) -> QWidget:
+        """Fila de botones Iniciar/Parar/Reiniciar/Logs. Nunca lanza."""
+        from ui.icons import set_button_icon
+
+        wrap = QWidget()
+        row = QHBoxLayout(wrap)
+        row.setContentsMargins(6, 6, 6, 6)
+        row.setSpacing(6)
+        try:
+            row.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+        except Exception:
+            pass
+        is_running = str(state or "") == "running"
+        busy = str(name or "") in self._docker_running
+        specs = (
+            ("start", "play", "Iniciar", f"Iniciar «{name}»", is_running),
+            ("stop", "docker_stop", "Parar", f"Parar «{name}»", (not is_running)),
+            ("restart", "docker_restart", "Reiniciar", f"Reiniciar «{name}»",
+             (not is_running)),
+            ("logs", "docker_logs", "Logs", f"Ver logs de «{name}»", False),
+        )
+        for kind, icon, fallback, tooltip, disabled in specs:
+            button = QPushButton()
+            button.setFixedSize(36, 36)
+            try:
+                # Sin padding del QSS global: el icono de 16 px no se recorta.
+                button.setStyleSheet("padding: 0px; margin: 0px;")
+            except Exception:
+                pass
+            button.setToolTip(tooltip)
+            button.setAccessibleName(tooltip)
+            try:
+                if not set_button_icon(button, icon, size_px=16):
+                    button.setText(fallback)
+            except Exception:
+                try:
+                    button.setText(fallback)
+                except Exception:
+                    pass
+            if disabled or busy:
+                try:
+                    button.setEnabled(False)
+                except Exception:
+                    pass
+            else:
+                try:
+                    button.clicked.connect(
+                        lambda _=False, k=kind, n=name: self._on_docker_action(k, n)
+                    )
+                except Exception:
+                    pass
+            row.addWidget(button)
+        row.addStretch(1)
+        return wrap
+
+    def _confirm_docker(self, kind: str, name: str) -> bool:
+        """Confirmación obligatoria para parar/reiniciar. Nunca lanza."""
+        try:
+            verb = "Parar" if kind == "stop" else "Reiniciar"
+            answer = QMessageBox.question(
+                self,
+                "Docker",
+                f"¿{verb} el contenedor «{name}»?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            return answer == QMessageBox.StandardButton.Yes
+        except Exception:
+            return False
+
+    def _on_docker_action(self, kind: str, name: str) -> None:
+        """Lanza la acción en 2º plano con botones deshabilitados."""
+        try:
+            name = str(name or "")
+            if not name or name in self._docker_running:
+                return
+            if kind in ("stop", "restart") and not self._confirm_docker(kind, name):
+                return
+            if kind == "logs":
+                self._open_docker_logs(name)
+                return
+            from core.docker_actions import DockerActionWorker
+
+            self._docker_running.add(name)
+            # Repintar la tabla cacheada para deshabilitar los botones.
+            try:
+                self._update_docker(dict(self._docker_last))
+            except Exception:
+                pass
+            worker = DockerActionWorker(kind, name, known=set(self._docker_names),
+                                       parent=self)
+            worker.action_finished.connect(self._on_docker_action_finished)
+            worker.finished.connect(worker.deleteLater)
+            worker.start()
+        except Exception:
+            pass
+
+    def _on_docker_action_finished(self, payload: dict) -> None:
+        try:
+            data = dict(payload or {})
+        except Exception:
+            data = {}
+        name = str(data.get("name") or "")
+        try:
+            self._docker_running.discard(name)
+        except Exception:
+            pass
+        try:
+            self._update_docker(dict(self._docker_last))
+        except Exception:
+            pass
+        if not bool(data.get("ok")):
+            try:
+                QMessageBox.warning(
+                    self, "Docker", str(data.get("message") or "Error.")
+                )
+            except Exception:
+                pass
+            return
+        # Refresco inmediato: invalida la caché de 5 s y pide ciclo nuevo.
+        try:
+            thread = self._thread
+            if thread is not None:
+                thread.collector.invalidate_docker()
+                thread.request_update()
+        except Exception:
+            pass
+
+    def _open_docker_logs(self, name: str) -> None:
+        """Abre el diálogo de logs (solo lectura). Nunca lanza."""
+        try:
+            from ui.docker_logs_dialog import DockerLogsDialog
+
+            dialog = DockerLogsDialog(name, parent=self)
+            dialog.set_known(set(self._docker_names))
+            dialog.refresh_logs()
+            dialog.exec()
+        except Exception:
+            pass
 
     # ------------------------------------------------------------------
     # Item helpers

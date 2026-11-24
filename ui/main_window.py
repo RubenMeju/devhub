@@ -185,6 +185,8 @@ class MainWindow(QMainWindow):
         self.monitor_thread = MonitorThread(interval_ms=interval, parent=self)
         self.dashboard_tab.set_monitor_thread(self.monitor_thread)
         self.monitor_thread.start()
+        # Fase C: sonda TCP opt-in (se crea en _refresh_network).
+        self.latency_probe = None
 
         # Unidades de almacenamiento: caché TTL propia, fuera del
         # ciclo de 1,5 s del monitor (ver core/drives_worker.py).
@@ -263,6 +265,11 @@ class MainWindow(QMainWindow):
         # currentChanged por sí solo).
         try:
             self.request_drives_refresh(force=True)
+        except Exception:
+            pass
+        # Sonda de latencia TCP (Fase C, opt-in): solo si hay host.
+        try:
+            self._refresh_network()
         except Exception:
             pass
 
@@ -496,6 +503,61 @@ class MainWindow(QMainWindow):
             return sanitize_weather_settings(self.config.get("weather"))
         except Exception:
             return (False, "", None, None, 30, True, True, True, True)
+
+    def _net_prefs(self) -> tuple[bool, str, int]:
+        """Lee y sanea la sección ``network`` (opt-in, off por defecto)."""
+        try:
+            from core.config import sanitize_network_settings
+
+            return sanitize_network_settings(self.config.get("network"))
+        except Exception:
+            return (False, "", 443)
+
+    def _refresh_network(self) -> None:
+        """Arranca/para la sonda TCP según Ajustes. Nunca lanza ni conecta
+        si el opt-in está desactivado o no hay host."""
+        try:
+            enabled, host, port = self._net_prefs()
+        except Exception:
+            enabled, host, port = False, "", 443
+        old = getattr(self, "latency_probe", None)
+        try:
+            if old is not None:
+                old.stop()
+        except (RuntimeError, AttributeError):
+            pass
+        self.latency_probe = None
+        if not enabled or not host:
+            try:
+                self.dashboard_tab.set_latency(None, False)
+            except (RuntimeError, AttributeError):
+                pass
+            return
+        try:
+            from core.net_latency import LatencyProbe
+
+            probe = LatencyProbe(host, int(port), parent=self)
+            probe.latency_ready.connect(self._on_latency_ready)
+            self.latency_probe = probe
+            probe.start()
+        except Exception:
+            try:
+                self.dashboard_tab.set_latency(None, False)
+            except (RuntimeError, AttributeError):
+                pass
+
+    def _on_latency_ready(self, ms: object) -> None:
+        """Pinta la latencia (float ms o None). Nunca lanza."""
+        try:
+            value: float | None = None
+            if ms is not None:
+                value = float(ms)  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            value = None
+        try:
+            self.dashboard_tab.set_latency(value, True)
+        except (RuntimeError, AttributeError):
+            pass
 
     def _paint_weather_state(self) -> None:
         """Pinta el estado de la tarjeta sin generar tráfico de red.
@@ -782,6 +844,11 @@ class MainWindow(QMainWindow):
             self._refresh_weather(force=False)
         except Exception:
             pass
+        # La sonda de latencia es opt-in: arranca/para según Ajustes.
+        try:
+            self._refresh_network()
+        except Exception:
+            pass
 
     def _on_ocio_config_fresh(self, fresh: dict) -> None:
         """M-1a: callback inyectado en OcioTab.
@@ -899,6 +966,13 @@ class MainWindow(QMainWindow):
             pass
         try:
             self.tasks_tab.cleanup()
+        except RuntimeError:
+            pass
+        # Fase C: parar la sonda de latencia (cancelación limpia).
+        try:
+            probe = getattr(self, "latency_probe", None)
+            if probe is not None:
+                probe.stop()
         except RuntimeError:
             pass
         try:

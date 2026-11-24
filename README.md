@@ -44,7 +44,7 @@ Lo comparto públicamente por si le resulta útil a alguien más. Eres libre de 
 <tr>
 <td width="50%" valign="top">
 ### 📊 Dashboard
-Métricas en vivo de **CPU / RAM / GPU**, top de procesos, contenedores **Docker** (si está disponible), estado de **discos** y **meteorología** (Open-Meteo, solo lectura).
+Métricas en vivo de **CPU / RAM / GPU**, top de procesos, contenedores **Docker** (si está disponible, con iniciar/parar/reiniciar y logs), estado de **discos**, estado de **red** (velocidades locales + latencia TCP opt-in) y **meteorología** (Open-Meteo, solo lectura).
 
 </td>
 <td width="50%" valign="top">
@@ -64,7 +64,7 @@ La contraseña maestra **nunca se guarda en disco** y `vault.enc` se escribe de 
 </td>
 <td width="50%" valign="top">
 ### 🎬 Ocio
-Biblioteca visual de películas y series locales: escaneo en segundo plano, pósters, búsqueda, continuar viendo / historial / **Novedades** (estrenos TMDB), **reproductor integrado** (QtMultimedia + backend FFmpeg incluido en el bundle Qt) y descarga opcional de pósters desde **TMDB**.
+Biblioteca visual de películas y series locales: escaneo en segundo plano, pósters, búsqueda, continuar viendo / historial / **Novedades** (estrenos TMDB), **reproductor integrado** (QtMultimedia + backend FFmpeg incluido en el bundle Qt), **Estadísticas** locales de visionado (horas, rachas, semana) y descarga opcional de pósters desde **TMDB**.
 
 </td>
 </tr>
@@ -175,6 +175,7 @@ DevHub separa estrictamente **programa** y **datos personales**. Los instaladore
 - `vault.enc` (bóveda cifrada)
 - `tasks.json`
 - `media_history.json`
+- `watch_sessions.jsonl` (sesiones de visionado para Estadísticas; rotadas como `watch_sessions.AAAA-MM-DD-HHMMSS.jsonl`, nunca se borran)
 - `media_tmdb_cache.json`
 - `media_posters/`
 - `migration_backup/`
@@ -214,6 +215,13 @@ Los pósters se descargan de [TMDB](https://www.themoviedb.org/) **solo si tú l
 - 🔔 **Comprobación de versiones (solo aviso):** DevHub puede consultar el último Release estable en GitHub (`core/update_check.py` + `core/update_worker.py`) y mostrarte un diálogo con la novedad, fecha y notas, con botones para descargar manualmente o ver la Release. **No descarga, ejecuta ni instala nada por sí mismo.** Incluye caché, omisión de versiones y comprobación manual (bandeja → *Buscar actualizaciones…*, o desde *Acerca de*). Ver [`docs/ACTUALIZAR.md`](docs/ACTUALIZAR.md).
 - 🚫 **No existe actualizador automático.** Una "actualización con un clic" sería trabajo futuro, con verificación de firma y hash, aún no implementado.
 - 🗑️ **Desinstalación:** conserva tus datos por defecto en ambos sistemas. Bórralos a mano solo si quieres eliminarlos definitivamente. Ver [`docs/DESINSTALAR.md`](docs/DESINSTALAR.md).
+
+## 🔒 Privacidad de red y estadísticas
+
+- Las **Estadísticas** se calculan solo con datos locales (`watch_sessions.jsonl` + `media_history.json`); nada sale de tu máquina.
+- Las **velocidades de red** se miden con contadores locales (`psutil`); no generan tráfico.
+- La **latencia** está **desactivada por defecto** (opt-in en Ajustes → Red): solo cuando la activas, DevHub abre una conexión TCP vacía (sin enviar datos) al host y puerto que indiques, cada ~5 s. Sin host configurado no hay ninguna conexión.
+- El resto del tráfico existente no cambia: solo TMDB (pósters, si lo activas), Open-Meteo (si lo activas) y la comprobación de versiones de GitHub (solo aviso).
 ---
  
 ## 🧱 Estructura del proyecto
@@ -226,6 +234,8 @@ devhub/
 ├── core/
 │   ├── config.py config_lock.py  # rutas XDG/APPDATA + load/save config + lock
 │   ├── monitor.py drives_info.py drives_worker.py storage_info.py  # CPU/RAM/GPU/Docker + discos
+│   ├── netstats.py net_latency.py docker_actions.py  # red local + sonda TCP opt-in + control Docker
+│   ├── watch_sessions.py stats.py  # sesiones de visionado + estadísticas locales
 │   ├── weather_client.py weather_cache.py  # meteorología Open-Meteo (solo lectura)
 │   ├── task_manager.py tasks_watcher.py  # modelo de tareas manuales (headless)
 │   ├── vault_manager.py vault_backup.py  # bóveda Fernet + PBKDF2 + backups
@@ -241,8 +251,8 @@ devhub/
 │   ├── history_progress.py
 ├── ui/                  # MainWindow + 4 pestañas: Dashboard (dashboard_tab + drives_widget + weather_widget),
 │                        # Actividad (opencode_tab), Bóveda (vault_tab + vault_dialogs), Ocio
-│                        # (ocio_tab + ocio_home + ocio_topbar + media_card + rail_widget + player_widget + player_overlay + diálogos),
-│                        # además: theme, tray, settings_dialog, about, update_dialog, shortcuts, tasks_components, widgets
+│                        # (ocio_tab + ocio_home + ocio_topbar + stats_view + media_card + rail_widget + player_widget + player_overlay + diálogos),
+│                        # además: theme, tray, settings_dialog, about, update_dialog, shortcuts, tasks_components, widgets, docker_logs_dialog
 ├── bin/
 │   ├── devhub-task     # CLI de tareas
 │   └── devhub-notify   # helper de notificaciones
