@@ -8,7 +8,7 @@
   Los rails se reutilizan por ``row_id`` y se reordenan según el orden
   canónico de las filas: Continuar viendo, Novedades, Películas, Series.
 - ``OcioStack``: páginas persistentes Inicio | Películas | Series |
-  Buscar. Cambiar de vista no reconstruye nada: conserva modelos, widgets
+  Buscar | Estadísticas. Cambiar de vista no reconstruye nada: conserva modelos, widgets
   y posiciones de scroll.
 """
 
@@ -589,14 +589,14 @@ class _GridPage(QWidget):
 
 
 class OcioStack(QStackedWidget):
-    """Las cuatro vistas persisten: sin reconstrucción al alternar."""
+    """Las cinco vistas persisten: sin reconstrucción al alternar."""
 
     card_clicked = Signal(dict)
     card_double_clicked = Signal(dict)
     hero_play_requested = Signal(dict)
     hero_info_requested = Signal(dict)
 
-    HOME, MOVIES, SERIES, SEARCH = 0, 1, 2, 3
+    HOME, MOVIES, SERIES, SEARCH, STATS = 0, 1, 2, 3, 4
 
     def __init__(
         self,
@@ -620,10 +620,14 @@ class OcioStack(QStackedWidget):
         self.search_page = _GridPage("Sin resultados para la búsqueda.", image_service, self)
         self.search_page.card_clicked.connect(self.card_clicked.emit)
         self.search_page.card_double_clicked.connect(self.card_double_clicked.emit)
+        from ui.stats_view import StatsView
+
+        self.stats_page = StatsView(self)
         self.addWidget(self.home)
         self.addWidget(self.movies_page)
         self.addWidget(self.series_page)
         self.addWidget(self.search_page)
+        self.addWidget(self.stats_page)
         self.setCurrentIndex(self.HOME)
 
     def show_home(self) -> None:
@@ -637,6 +641,9 @@ class OcioStack(QStackedWidget):
 
     def show_search(self) -> None:
         self.setCurrentIndex(self.SEARCH)
+
+    def show_stats(self) -> None:
+        self.setCurrentIndex(self.STATS)
 
     def alive_widgets(self) -> int:
         total = self.home.alive_widgets()
