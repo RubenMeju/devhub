@@ -441,6 +441,17 @@ class PlayerWidget(QWidget):
                 self._install_track_menu(self._video)
             except Exception:
                 pass
+        # Clic central embebido (play/pausa estilo Netflix): mismo
+        # eventFilter que en fullscreen, instalado una sola vez.
+        try:
+            self._install_fs_tracking(self.video_container)
+        except Exception:
+            pass
+        if getattr(self, "_video", None) is not None:
+            try:
+                self._install_fs_tracking(self._video)
+            except Exception:
+                pass
 
         # Barra inferior única: tiempos junto a los controles.
         controls = QHBoxLayout()
@@ -720,6 +731,13 @@ class PlayerWidget(QWidget):
                 except Exception:
                     pass
             self._player.setSource(new_source)
+            # Suprime el flash del autoplay inicial (embebido y FS).
+            try:
+                import time as _st
+
+                self._fs_flash_suppress_until = _st.monotonic() + 1.0
+            except Exception:
+                pass
             if self._seeking_resume:
                 # El backend aún no es seekeable: intentarlo ya sería
                 # prematuro; ``durationChanged`` / medio cargado lo
@@ -2530,28 +2548,96 @@ class PlayerWidget(QWidget):
         except Exception:
             pass
 
-    def _flash_fs(self, playing: bool) -> None:
-        """Flash central ▶/⏸ (solo fullscreen, sin robar foco ni timers)."""
-        if not self._is_fullscreen:
-            return
+    def _ensure_center_flash(self):
+        """Crea el flash central compartido (embebido + fullscreen)."""
         try:
             flash = getattr(self, "_fs_flash", None)
-            if flash is None or self._fs_window is None:
-                return
+            if flash is not None:
+                return flash
+            from ui.player_overlay import CenterFlashOverlay as _Flash
+
+            flash = _Flash()
             try:
-                self._fs_window.place_flash(flash)
+                flash.setVisible(False)
             except Exception:
                 pass
+            self._fs_flash = flash
+            try:
+                if self._fs_window is not None:
+                    self._fs_window.flash_overlay = flash
+            except Exception:
+                pass
+            return flash
+        except Exception:
+            return None
+
+    def _place_embedded_flash(self, flash) -> bool:
+        """Posiciona el flash sobre el centro del vídeo embebido."""
+        try:
+            from PySide6.QtCore import QRect
+        except Exception:
+            return False
+        try:
+            container = getattr(self, "video_container", None)
+            if container is None:
+                return False
+            top_left = container.mapToGlobal(container.rect().topLeft())
+            w = max(200, int(container.width() or 0))
+            h = max(120, int(container.height() or 0))
+            try:
+                from ui.player_overlay import CenterFlashOverlay as _FO
+
+                size = int(_FO.FLASH_SIZE)
+            except Exception:
+                size = 104
+            x = int(top_left.x() + (w - size) // 2)
+            y = int(top_left.y() + (h - size) // 2)
+            flash.setGeometry(QRect(x, y, size, size))
+            return True
+        except Exception:
+            return False
+
+    def _flash_center(self, playing: bool) -> None:
+        """Flash central play/pausa en fullscreen o embebido."""
+        try:
+            flash = self._ensure_center_flash()
+            if flash is None:
+                return
+            if bool(getattr(self, "_is_fullscreen", False)):
+                if self._fs_window is None:
+                    return
+                try:
+                    self._fs_window.place_flash(flash)
+                except Exception:
+                    pass
+                try:
+                    flash.flash(bool(playing))
+                except Exception:
+                    pass
+                try:
+                    self._restart_hide_timer()
+                except Exception:
+                    pass
+                return
+            # Embebido: solo si hay item en reproducción y vídeo visible.
+            try:
+                if self._item is None or self._player is None:
+                    return
+            except Exception:
+                return
+            if not self._place_embedded_flash(flash):
+                return
             try:
                 flash.flash(bool(playing))
             except Exception:
                 pass
-            # El movimiento para ver el flash no debe ocultar nada:
-            # rearmar la visibilidad sin cambiar el estado.
-            try:
-                self._restart_hide_timer()
-            except Exception:
-                pass
+        except Exception:
+            pass
+
+    def _flash_fs(self, playing: bool) -> None:
+        """Compat: antes solo fullscreen; ahora delega al flash unificado."""
+        try:
+            self._flash_center(bool(playing))
         except Exception:
             pass
 
@@ -2638,6 +2724,15 @@ class PlayerWidget(QWidget):
                         self._install_fs_tracking(event.child())
                 except Exception:
                     pass
+                # Embebido: el hijo interno de QVideoWidget también
+                # necesita tracking para el clic central.
+                try:
+                    _emb_video = getattr(self, "_video", None)
+                    _emb_container = getattr(self, "video_container", None)
+                    if watched in (_emb_video, _emb_container) and watched is not None:
+                        self._install_fs_tracking(event.child())
+                except Exception:
+                    pass
             if (
                 event is not None
                 and self._fs_window is not None
@@ -2717,6 +2812,61 @@ class PlayerWidget(QWidget):
                 except Exception:
                     pass
                 self._on_fs_activity()
+            if (
+                not bool(getattr(self, "_is_fullscreen", False))
+                and event is not None
+                and event.type()
+                in (QEvent.Type.Resize, QEvent.Type.Move, QEvent.Type.Show)
+            ):
+                # El flash embebido es top-level: sigue al vídeo.
+                try:
+                    _flash = getattr(self, "_fs_flash", None)
+                    _container = getattr(self, "video_container", None)
+                    _video = getattr(self, "_video", None)
+                    if (
+                        _flash is not None
+                        and _flash.isVisible()
+                        and watched in (_container, _video)
+                        and watched is not None
+                    ):
+                        self._place_embedded_flash(_flash)
+                except Exception:
+                    pass
+            if (
+                not bool(getattr(self, "_is_fullscreen", False))
+                and event is not None
+                and event.type() == QEvent.Type.MouseButtonPress
+            ):
+                # Clic izquierdo central en embebido = play/pausa.
+                # El clic derecho se reserva al menú de pistas.
+                try:
+                    from PySide6.QtCore import Qt as _Qt
+
+                    try:
+                        button = event.button()
+                    except Exception:
+                        button = None
+                    if button == _Qt.MouseButton.LeftButton:
+                        _container = getattr(self, "video_container", None)
+                        _video = getattr(self, "_video", None)
+                        _kids: tuple = ()
+                        try:
+                            if _video is not None:
+                                _kids = tuple(_video.findChildren(QWidget))
+                        except Exception:
+                            _kids = ()
+                        _kids2: tuple = ()
+                        try:
+                            if _container is not None:
+                                _kids2 = tuple(_container.findChildren(QWidget))
+                        except Exception:
+                            _kids2 = ()
+                        candidates = {_container, _video} | set(_kids) | set(_kids2)
+                        candidates.discard(None)
+                        if watched in candidates:
+                            self.toggle_play()
+                except Exception:
+                    pass
         except Exception:
             pass
         try:
@@ -3033,24 +3183,35 @@ class PlayerWidget(QWidget):
             # Nueva reproducción en marcha: volver a aceptar guardados.
             self._stopping = False
             # El hijo interno de Qt6 puede crearse al empezar a
-            # reproducir: re-escanear si estamos en fullscreen.
+            # reproducir: re-escanear (fullscreen + embebido).
             if self._is_fullscreen:
                 self._track_fs_video_children()
+            else:
+                try:
+                    _emb_v = getattr(self, "_video", None)
+                    if _emb_v is not None:
+                        self._install_fs_tracking(_emb_v)
+                        try:
+                            for _ch in _emb_v.findChildren(QWidget):
+                                self._install_fs_tracking(_ch)
+                        except Exception:
+                            pass
+                except Exception:
+                    pass
         self._refresh_play_button(bool(playing))
         if self._fs_overlay is not None:
             try:
                 self._fs_overlay.set_playing(bool(playing))
             except Exception:
                 pass
-        # Flash central en fullscreen (solo cambios de usuario, no el
-        # autoplay inicial tras _enter_fullscreen).
+        # Flash central (ambos modos; no el autoplay inicial tras
+        # open_item/_enter_fullscreen).
         try:
-            if self._is_fullscreen:
-                import time as _time
+            import time as _time
 
-                suppress_until = float(getattr(self, "_fs_flash_suppress_until", 0.0) or 0.0)
-                if _time.monotonic() >= suppress_until:
-                    self._flash_fs(bool(playing))
+            suppress_until = float(getattr(self, "_fs_flash_suppress_until", 0.0) or 0.0)
+            if _time.monotonic() >= suppress_until:
+                self._flash_center(bool(playing))
         except Exception:
             pass
         if paused:

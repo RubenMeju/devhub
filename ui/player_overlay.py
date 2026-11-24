@@ -152,8 +152,63 @@ def _fade_widget(
                 if not visible:
                     widget.setVisible(True)
                 return
-            if visible and not hiding and opacity >= 0.98:
-                # Ya mostrado y opaco: no reiniciar nada.
+            if visible and not hiding:
+                if opacity >= 0.98:
+                    # Ya mostrado y opaco: no reiniciar nada. Limpia
+                    # una referencia a una animación ya terminada.
+                    try:
+                        _existing_done = widget.property("_fs_anim")
+                    except Exception:
+                        _existing_done = None
+                    if _existing_done is not None:
+                        try:
+                            if _existing_done.state() != QPropertyAnimation.State.Running:
+                                widget.setProperty("_fs_anim", None)
+                            else:
+                                return
+                        except Exception:
+                            pass
+                    return
+                # Visible pero aún translúcido (fade-in en curso): NO
+                # reiniciar desde 0. Cada MouseMove llegaba aquí y
+                # reseteaba opacity a 0.0, por eso parpadeaba hasta que
+                # el ratón se quedaba quieto. Si ya hay animación de
+                # mostrar corriendo, dejarla terminar.
+                try:
+                    _existing_show = widget.property("_fs_anim")
+                except Exception:
+                    _existing_show = None
+                if _existing_show is not None:
+                    try:
+                        if _existing_show.state() == QPropertyAnimation.State.Running:
+                            return
+                    except Exception:
+                        # Si no se puede saber el estado, no reiniciar:
+                        # es más seguro dejar terminar que parpadear.
+                        return
+                # Sin animación corriendo pero aún translúcido (p. ej. el
+                # primer frame no se ha aplicado): retomar desde la
+                # opacidad actual en vez de resetear a 0.
+                start = max(0.0, min(1.0, opacity))
+                try:
+                    widget.setProperty("_fs_hiding", False)
+                except Exception:
+                    pass
+                try:
+                    _stop_prop_anim(widget, "_fs_anim")
+                    anim = QPropertyAnimation(widget, b"windowOpacity", widget)
+                    anim.setDuration(max(0, int(duration_ms)))
+                    anim.setStartValue(start)
+                    anim.setEndValue(1.0)
+                    anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+                    anim.finished.connect(lambda: widget.setProperty("_fs_anim", None))
+                    widget.setProperty("_fs_anim", anim)
+                    anim.start()
+                except Exception:
+                    try:
+                        widget.setWindowOpacity(1.0)
+                    except Exception:
+                        pass
                 return
             if visible and hiding:
                 # Interrumpe el fade-out: vuelve a opaco desde el nivel
@@ -440,10 +495,13 @@ class ControlOverlay(QWidget):
         seek_row.addWidget(self.time_remaining, 0)
         outer.addLayout(seek_row)
 
-        # Fila inferior: acciones a la izquierda, salida a la derecha.
+        # Fila inferior: grupo central (play/±20s/siguiente/sonido)
+        # centrado, carpeta + salir a la derecha.
         btn_row = QHBoxLayout()
         btn_row.setSpacing(8)
         btn_row.setContentsMargins(0, 2, 0, 0)
+
+        btn_row.addStretch(1)
 
         self.btn_play = self._icon_btn(
             "play", "Reproducir (Espacio o clic en el vídeo)",
@@ -811,13 +869,21 @@ class TitleOverlay(QWidget):
 
 
 class CenterFlashOverlay(QWidget):
-    """Icono gigante central (▶/⏸) que parpadea al alternar reproducción.
+    """Icono central play/pausa con animación pop + fade.
 
     OSD top-level con las mismas flags (queda sobre el vídeo nativo).
-    Sin interacción: solo muestra + fade-out automático.
+    Sin interacción: solo muestra + auto-oculta.
+
+    Estilo YouTube: play = círculo en acento, pausa = círculo oscuro
+    con borde. Animación: pop-in con rebote (escala 0.7→1.0, 180ms),
+    pausa breve y fundido de salida con ligero crecimiento.
     """
 
-    FLASH_SIZE = 132
+    FLASH_SIZE = 104
+    ICON_PX = 48
+    POP_MS = 180
+    HOLD_MS = 220
+    FADE_MS = 200
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(None, OSD_WINDOW_FLAGS)
@@ -831,57 +897,224 @@ class CenterFlashOverlay(QWidget):
         outer.setContentsMargins(0, 0, 0, 0)
         self.icon_label = QLabel("", self)
         self.icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.icon_label.setStyleSheet(
-            "QLabel {"
-            " color: #ffffff; font-size: 52px; font-weight: 900;"
-            " background: rgba(0, 0, 0, 110);"
-            " border: 2px solid rgba(255, 255, 255, 70);"
-            " border-radius: 66px; }"
-        )
         self.icon_label.setFixedSize(self.FLASH_SIZE, self.FLASH_SIZE)
         outer.addWidget(self.icon_label, 0, Qt.AlignmentFlag.AlignCenter)
-        self._hide_timer = QTimer(self)
-        self._hide_timer.setSingleShot(True)
-        self._hide_timer.setInterval(550)
+        self._hold_timer = QTimer(self)
+        self._hold_timer.setSingleShot(True)
         try:
-            self._hide_timer.timeout.connect(self._on_hide_tick)
+            self._hold_timer.timeout.connect(self._on_hold_tick)
+        except Exception:
+            pass
+        self._pop_anim = None
+        self._fade_anim = None
+        self._grow_anim = None
+
+    def _apply_style(self, playing: bool) -> None:
+        try:
+            from ui.theme import center_flash_qss
+        except Exception:
+            center_flash_qss = None  # type: ignore[assignment]
+        try:
+            if center_flash_qss is not None:
+                self.icon_label.setStyleSheet(
+                    center_flash_qss(playing=bool(playing), size_px=self.FLASH_SIZE)
+                )
+            else:  # Fallback sin theme (tests mínimos).
+                bg = "#3b9dff" if playing else "rgba(0, 0, 0, 140)"
+                bd = "none" if playing else "1px solid rgba(255, 255, 255, 80)"
+                self.icon_label.setStyleSheet(
+                    "QLabel { color: #ffffff;"
+                    f" background-color: {bg}; border: {bd};"
+                    f" border-radius: {self.FLASH_SIZE // 2}px; }}"
+                )
+        except Exception:
+            pass
+
+    def _set_icon(self, playing: bool) -> None:
+        try:
+            from ui.icons import player_icon
+
+            icon = player_icon(
+                "play" if playing else "pause", size_px=self.ICON_PX
+            )
+            if icon is not None and not icon.isNull():
+                self.icon_label.setPixmap(icon.pixmap(self.ICON_PX, self.ICON_PX))
+                try:
+                    self.icon_label.setText("")
+                except Exception:
+                    pass
+                return
+        except Exception:
+            pass
+        try:
+            self.icon_label.setText(">" if playing else "||")
+        except Exception:
+            pass
+
+    def _stop_anims(self) -> None:
+        for name in ("_pop_anim", "_fade_anim", "_grow_anim"):
+            try:
+                anim = getattr(self, name, None)
+                if anim is not None:
+                    try:
+                        anim.stop()
+                    except Exception:
+                        pass
+                    setattr(self, name, None)
+            except Exception:
+                pass
+        try:
+            self._hold_timer.stop()
+        except Exception:
+            pass
+
+    def cancel(self) -> None:
+        """Detiene la animación y oculta (llamadas rápidas / limpieza)."""
+        try:
+            self._stop_anims()
+        except Exception:
+            pass
+        try:
+            self.setVisible(False)
+        except Exception:
+            pass
+        try:
+            self.setWindowOpacity(1.0)
         except Exception:
             pass
 
     def flash(self, playing: bool) -> None:
-        """Muestra el icono play/pausa (SVG) y se auto-oculta."""
-        try:
-            from ui.icons import player_icon
-
-            icon = player_icon("play" if playing else "pause", size_px=52)
-            if icon is not None and not icon.isNull():
-                self.icon_label.setPixmap(icon.pixmap(52, 52))
-            else:
-                self.icon_label.setText(">" if playing else "||")
-        except Exception:
-            try:
-                self.icon_label.setText(">" if playing else "||")
-            except Exception:
-                pass
+        """Muestra el icono con pop + fade y se auto-oculta."""
+        playing = bool(playing)
+        self._apply_style(playing)
+        self._set_icon(playing)
         try:
             if _is_offscreen():
                 # En tests no molestar: visible breve y síncrono.
                 self.setVisible(True)
                 self.setVisible(False)
                 return
+            self._stop_anims()
+            base = self.geometry()
+            cx, cy = base.center().x(), base.center().y()
+            size = max(32, int(base.width() or self.FLASH_SIZE))
+            if size <= 0:
+                size = int(self.FLASH_SIZE)
+            small = max(24, int(size * 0.7))
+            big = int(size * 1.08)
+
+            def _rect(side: int):
+                from PySide6.QtCore import QRect
+
+                half = max(1, int(side) // 2)
+                return QRect(int(cx - half), int(cy - half), int(side), int(side))
+
             self.setVisible(True)
             try:
-                self.setWindowOpacity(0.92)
+                self.setWindowOpacity(0.0)
             except Exception:
                 pass
-            self._hide_timer.stop()
-            self._hide_timer.start(550)
+            try:
+                self.setGeometry(_rect(small))
+            except Exception:
+                pass
+            try:
+                pop = QPropertyAnimation(self, b"geometry", self)
+                pop.setDuration(int(self.POP_MS))
+                pop.setStartValue(_rect(small))
+                pop.setEndValue(_rect(size))
+                pop.setEasingCurve(QEasingCurve.Type.OutBack)
+                fade_in = QPropertyAnimation(self, b"windowOpacity", self)
+                fade_in.setDuration(int(self.POP_MS))
+                fade_in.setStartValue(0.0)
+                fade_in.setEndValue(0.95)
+                fade_in.setEasingCurve(QEasingCurve.Type.OutCubic)
+                pop.start()
+                fade_in.start()
+                self._pop_anim = pop
+                self._fade_anim = fade_in
+            except Exception:
+                try:
+                    self.setWindowOpacity(0.95)
+                except Exception:
+                    pass
+            try:
+                self._hold_timer.stop()
+                self._hold_timer.start(int(self.POP_MS + self.HOLD_MS))
+            except Exception:
+                pass
+            self._flash_big = big
         except Exception:
             pass
 
-    def _on_hide_tick(self) -> None:
+    def _on_hold_tick(self) -> None:
         try:
-            _fade_widget(self, show=False)
+            if _is_offscreen():
+                try:
+                    self.setVisible(False)
+                except Exception:
+                    pass
+                return
+            base = self.geometry()
+            cx, cy = base.center().x(), base.center().y()
+            try:
+                big = int(getattr(self, "_flash_big", base.width() or self.FLASH_SIZE))
+            except Exception:
+                big = int(self.FLASH_SIZE)
+            try:
+                from PySide6.QtCore import QRect
+
+                half = max(1, int(big) // 2)
+                end = QRect(int(cx - half), int(cy - half), int(big), int(big))
+                grow = QPropertyAnimation(self, b"geometry", self)
+                grow.setDuration(int(self.FADE_MS))
+                grow.setStartValue(base)
+                grow.setEndValue(end)
+                grow.setEasingCurve(QEasingCurve.Type.InCubic)
+                fade = QPropertyAnimation(self, b"windowOpacity", self)
+                fade.setDuration(int(self.FADE_MS))
+                try:
+                    fade.setStartValue(float(self.windowOpacity() or 0.95))
+                except Exception:
+                    fade.setStartValue(0.95)
+                fade.setEndValue(0.0)
+                fade.setEasingCurve(QEasingCurve.Type.InCubic)
+
+                def _done() -> None:
+                    try:
+                        self.setVisible(False)
+                    except Exception:
+                        pass
+                    try:
+                        self.setWindowOpacity(1.0)
+                    except Exception:
+                        pass
+                    # Restaura el tamaño base para el próximo flash.
+                    try:
+                        from PySide6.QtCore import QRect as _R
+
+                        s = int(self.FLASH_SIZE)
+                        self.setGeometry(
+                            _R(int(cx - s // 2), int(cy - s // 2), s, s)
+                        )
+                    except Exception:
+                        pass
+                    try:
+                        self._fade_anim = None
+                        self._grow_anim = None
+                    except Exception:
+                        pass
+
+                try:
+                    fade.finished.connect(_done)
+                except Exception:
+                    pass
+                grow.start()
+                fade.start()
+                self._grow_anim = grow
+                self._fade_anim = fade
+            except Exception:
+                _fade_widget(self, show=False)
         except Exception:
             try:
                 self.setVisible(False)

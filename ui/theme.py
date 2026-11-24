@@ -785,13 +785,17 @@ PLAYER_GHOST_BG_PRESSED = "rgba(255, 255, 255, 32)"
 PLAYER_GHOST_BORDER = "rgba(255, 255, 255, 22)"
 PLAYER_GHOST_BORDER_HOVER = "rgba(255, 255, 255, 45)"
 PLAYER_TRACK_BG = "rgba(255, 255, 255, 30)"
+# Pista del seek: gris pizarra casi opaco. A propósito NO es blanco
+# translúcido: así el brillo del vídeo de detrás no lo aclara y el
+# gris oscuro se ve igual en escenas claras y oscuras.
+PLAYER_TRACK_SEEK = "rgba(58, 64, 76, 235)"
 PLAYER_TRACK_BG_SOFT = "rgba(255, 255, 255, 28)"
 PLAYER_TRACK_REMAIN = "rgba(255, 255, 255, 85)"
 PLAYER_PLAY_SIZE = 64
 PLAYER_BTN_SIZE = 52
 PLAYER_ICON_PX = 26
-PLAYER_SEEK_H = 5
-PLAYER_SEEK_H_HOVER = 8
+PLAYER_SEEK_H = 8
+PLAYER_SEEK_H_HOVER = 11
 PLAYER_SEEK_HANDLE = 14
 PLAYER_SEEK_HANDLE_HOVER = 16
 PLAYER_VOL_H = 4
@@ -815,6 +819,28 @@ def player_icon_button_qss(*, size_px: int = 52, radius_px: int = 9) -> str:
         "QPushButton:disabled {"
         f" color: {PLAYER_ICON_DISABLED}; background: transparent;"
         f" border-color: {PLAYER_GHOST_BORDER}; }}"
+    )
+
+
+def center_flash_qss(*, playing: bool, size_px: int = 104) -> str:
+    """QSS del icono central play/pausa estilo YouTube.
+
+    - ``playing=True`` (se acaba de dar a play): círculo en acento.
+    - ``playing=False`` (pausa): círculo negro translúcido con borde.
+    """
+    radius = max(16, int(size_px) // 2)
+    if playing:
+        return (
+            "QLabel {"
+            f" color: #ffffff; background-color: {ACCENT};"
+            " border: none;"
+            f" border-radius: {radius}px; }}"
+        )
+    return (
+        "QLabel {"
+        " color: #ffffff; background: rgba(0, 0, 0, 140);"
+        " border: 1px solid rgba(255, 255, 255, 80);"
+        f" border-radius: {radius}px; }}"
     )
 
 
@@ -861,29 +887,41 @@ def player_solid_button_qss(*, height_px: int = 44, radius_px: int = 9) -> str:
 
 def player_slider_qss(
     *,
-    track_h: int = 4,
-    track_h_hover: int = 8,
+    track_h: int = 8,
+    track_h_hover: int = 11,
     handle_px: int = 14,
     handle_hover_px: int = 18,
 ) -> str:
-    """Seek estilo streaming: parte recorrida en acento, resto translúcido.
+    """Seek estilo streaming: parte recorrida en acento, resto gris oscuro.
 
-    Pista fina que crece en hover; tirador visible solo en hover o
-    arrastre (propiedad dinámica ``hovering`` de ``ClickSeekSlider``,
-    con ``:hover`` como respaldo para QSlider estándar).
+    Pista gris pizarra casi opaca (no la aclara el vídeo de detrás) que
+    crece en hover; tirador blanco visible solo en hover o arrastre
+    (propiedad dinámica ``hovering`` de ``ClickSeekSlider``, con
+    ``:hover`` como respaldo para QSlider estándar). El tramo recorrido
+    aclara al acento hover al pasar el ratón, como feedback.
+
+    OJO: cada variante con pseudo-estado repite su ``background`` de
+    forma explícita. Sin eso, al activarse ``:hover`` Qt resolvía el
+    surco con el blanco por defecto del estilo y aparecía el
+    "contenedor claro" alrededor de la barra.
     """
     margin = max(0, (handle_px - track_h) // 2)
     margin_hover = max(0, (handle_hover_px - track_h_hover) // 2)
     return (
         "QSlider { background: transparent; min-height: 28px; }"
+        "QSlider:hover { background: transparent; }"
         "QSlider::groove:horizontal {"
         f" height: {track_h}px; border-radius: {max(2, track_h // 2)}px;"
-        f" background: {PLAYER_TRACK_BG}; margin: 0px 0px; }}"
+        f" background: {PLAYER_TRACK_SEEK}; margin: 0px 0px; }}"
         "QSlider:hover::groove:horizontal {"
         f" height: {track_h_hover}px;"
-        f" border-radius: {max(2, track_h_hover // 2)}px; }}"
+        f" border-radius: {max(2, track_h_hover // 2)}px;"
+        f" background: {PLAYER_TRACK_SEEK}; margin: 0px 0px; }}"
         "QSlider::sub-page:horizontal {"
         f" background: {ACCENT}; border-radius: {max(2, track_h // 2)}px; }}"
+        "QSlider:hover::sub-page:horizontal {"
+        f" background: {ACCENT_HOVER};"
+        f" border-radius: {max(2, track_h_hover // 2)}px; }}"
         "QSlider::handle:horizontal {"
         " background: transparent; border: none;"
         f" border-radius: {handle_px // 2}px;"
@@ -896,6 +934,7 @@ def player_slider_qss(
         f" border-radius: {handle_hover_px // 2}px;"
         f" margin: -{margin_hover}px 0px; }}"
         "QSlider::add-page:horizontal { background: transparent; }"
+        "QSlider:hover::add-page:horizontal { background: transparent; }"
     )
 
 
