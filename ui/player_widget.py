@@ -206,6 +206,17 @@ class PlayerWidget(QWidget):
         self._session_meta: dict[str, Any] | None = None
         self._session_open = False
         self._session_file = None
+        # Autoplay del siguiente episodio (Fase 4): ON por defecto;
+        # OcioTab lo sincroniza desde media.autoplay_next al abrir.
+        self._autoplay_enabled = True
+        # Tarjeta del siguiente (Fase 4): la cuenta vive en la tarjeta
+        # activa; al cambiar de modo se traslada el restante (no reinicia).
+        # ``_next_dismissed``: descartada en este episodio (no reaparece).
+        # ``_next_no_rearm``: seek atrás durante la cuenta (no rearmar).
+        self._next_card = None
+        self._next_card_fs = None
+        self._next_dismissed = False
+        self._next_no_rearm = False
         self._is_fullscreen = False
         self._muted_before = 0.7
         # Caché ligera de pistas para tests/regresión (el menú lee el
@@ -349,7 +360,14 @@ class PlayerWidget(QWidget):
         top.addLayout(title_col, 1)
         outer.addLayout(top)
 
-        # Zona de vídeo a sangre: ocupa todo el espacio disponible.
+        # Zona de vídeo + tarjeta lateral (Fase 4): panel REAL a la
+        # derecha, nada sobre QVideoWidget (X11 taparía cualquier hija).
+        # El vídeo se encoge mientras la tarjeta está visible.
+        from ui.next_episode_card import NextEpisodeCard
+
+        video_row = QHBoxLayout()
+        video_row.setContentsMargins(0, 0, 0, 0)
+        video_row.setSpacing(12)
         self.video_container = QWidget()
         self.video_container.setMinimumHeight(280)
         self.video_container.setStyleSheet("background-color: #000000;")
@@ -365,7 +383,17 @@ class PlayerWidget(QWidget):
         self.fallback_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 13px; padding: 24px;")
         self.fallback_label.setVisible(False)
         video_layout.addWidget(self.fallback_label)
-        outer.addWidget(self.video_container, 1)
+        video_row.addWidget(self.video_container, 1)
+        self._next_card = NextEpisodeCard(parent=self)
+        self._next_card.setVisible(False)
+        try:
+            self._next_card.play_requested.connect(self._on_next_clicked)
+            self._next_card.cancel_requested.connect(self._on_next_cancel)
+            self._next_card.dismissed.connect(self._on_next_dismissed)
+        except Exception:
+            pass
+        video_row.addWidget(self._next_card, 0)
+        outer.addLayout(video_row, 1)
 
         # Botón de siguiente episodio (solo visible al terminar). Texto
         # simple sin emojis; conserva atributo y comportamiento.
@@ -535,6 +563,17 @@ class PlayerWidget(QWidget):
         self.btn_tracks.setEnabled(False)
         self.seek_slider.setEnabled(False)
 
+    def resizeEvent(self, event) -> None:  # noqa: N802 (firma Qt)
+        try:
+            super().resizeEvent(event)
+        except Exception:
+            pass
+        # Fase 4: ventanas pequeñas -> tarjeta compacta. Aislado.
+        try:
+            self._fit_next_card()
+        except Exception:
+            pass
+
     # ------------------------------------------------------------------
     # Apertura / cierre
     # ------------------------------------------------------------------
@@ -563,6 +602,12 @@ class PlayerWidget(QWidget):
             self._close_session()
         except Exception:
             pass
+        # Fase 4: episodio nuevo: la cuenta cancelada no reabre segmento
+        # y la tarjeta descartada se olvida (aislado, al inicio).
+        try:
+            self._reset_next_episode()
+        except Exception:
+            pass
         try:
             self.exit_fullscreen()
         except Exception:
@@ -578,6 +623,11 @@ class PlayerWidget(QWidget):
         self.btn_next.setVisible(False)
         self._next_item = dict(next_item) if next_item else None
         self._item = dict(item)
+        # Fase 4: rellenar la tarjeta con el nuevo siguiente (una vez).
+        try:
+            self._fill_next_cards()
+        except Exception:
+            pass
         # Fase A: nueva sesión de visionado (pura, sin tocar el guardado).
         try:
             self._start_session(dict(item))
@@ -808,6 +858,321 @@ class PlayerWidget(QWidget):
             if self._item is None:
                 return
             self._emit_save(force=True)
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------------
+    # Autoplay del siguiente episodio (Fase 4): preferencia, sin lógica.
+    # ------------------------------------------------------------------
+    def set_autoplay_enabled(self, enabled: bool) -> None:
+        """Activa/desactiva la cuenta atrás de autoplay. Nunca lanza."""
+        try:
+            self._autoplay_enabled = bool(enabled)
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------------
+    # Tarjeta del siguiente + autoplay (Fase 4). Solo escucha al final
+    # de los slots; nunca toca _emit_save, resume, clamp ni señales.
+    # ------------------------------------------------------------------
+    #: Ventana (ms) para mostrar la sugerencia antes del final.
+    NEXT_SUGGEST_MS = 30000
+
+    def _next_cards(self) -> list:
+        """Tarjetas existentes (embebida + FS). Nunca lanza."""
+        try:
+            return [c for c in (self._next_card, self._next_card_fs)
+                    if c is not None]
+        except Exception:
+            return []
+
+    def _next_active_card(self):
+        """Tarjeta del modo actual (o la embebida si no hay FS)."""
+        try:
+            if bool(self._is_fullscreen) and self._next_card_fs is not None:
+                return self._next_card_fs
+        except Exception:
+            pass
+        return self._next_card
+
+    def _next_eligible(self) -> bool:
+        """Misma condición que btn_next_inline + no descartada."""
+        try:
+            if bool(self._next_dismissed):
+                return False
+            if self._next_item is None:
+                return False
+            item = self._item or {}
+            return str(item.get("kind") or "") == "series"
+        except Exception:
+            return False
+
+    def _fill_next_cards(self) -> None:
+        """Rellena contenido (una vez por episodio). Nunca lanza."""
+        try:
+            nxt = self._next_item or {}
+            item = self._item or {}
+            show = str(nxt.get("show") or item.get("title") or "")
+            season = nxt.get("season")
+            episode = nxt.get("episode")
+            ep_title = str(nxt.get("episode_title") or "")
+            poster = nxt.get("poster")
+            for card in self._next_cards():
+                try:
+                    card.set_next(show, season, episode, ep_title, poster)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+    def _sync_next_visibility(self) -> None:
+        """Solo la tarjeta del modo actual puede estar visible."""
+        try:
+            active = self._next_active_card()
+            for card in self._next_cards():
+                try:
+                    if card is active:
+                        if card.state() != card.HIDDEN:
+                            card.setVisible(True)
+                    else:
+                        card.setVisible(False)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+    def _hide_next_cards(self) -> None:
+        """Oculta ambas (para timers). No toca flags. Nunca lanza."""
+        try:
+            for card in self._next_cards():
+                try:
+                    if card.is_counting():
+                        return  # cuenta en curso: no interferir
+                except Exception:
+                    pass
+            for card in self._next_cards():
+                try:
+                    card.hide_card()
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+    def _cancel_next_timers(self) -> None:
+        """Para las cuentas sin cambiar estados ni flags. Nunca lanza."""
+        try:
+            for card in self._next_cards():
+                try:
+                    card.cancel_countdown()
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+    def _reset_next_episode(self) -> None:
+        """Episodio nuevo: oculta y limpia flags. Nunca lanza.
+
+        El contenido se rellena aparte (``_fill_next_cards``) cuando el
+        nuevo ``_next_item`` ya está asignado.
+        """
+        try:
+            self._cancel_next_timers()
+            for card in self._next_cards():
+                try:
+                    card.hide_card()
+                except Exception:
+                    pass
+            self._next_dismissed = False
+            self._next_no_rearm = False
+        except Exception:
+            pass
+
+    def _start_next_countdown(self) -> None:
+        """Cuenta atrás solo en la tarjeta activa. Nunca lanza."""
+        try:
+            if not bool(self._autoplay_enabled):
+                return
+            if bool(self._next_no_rearm):
+                return
+            active = self._next_active_card()
+            if active is None:
+                return
+            try:
+                if active.is_counting():
+                    return
+            except Exception:
+                pass
+            from ui.next_episode_card import COUNTDOWN_SECONDS
+
+            active.start_countdown(COUNTDOWN_SECONDS)
+            self._sync_next_visibility()
+        except Exception:
+            pass
+
+    def _update_next_state(self) -> None:
+        """Decide el estado de la tarjeta. Idempotente. Nunca lanza.
+
+        Llamar SOLO al final de los slots existentes (nunca antes de la
+        lógica actual ni dentro de ``_emit_save``).
+        """
+        try:
+            if not self._next_eligible():
+                self._hide_next_cards()
+                return
+            if bool(self._ended):
+                # Al terminar: tarjeta + cuenta (solo autoplay ON).
+                active = self._next_active_card()
+                try:
+                    counting = bool(active is not None and active.is_counting())
+                except Exception:
+                    counting = False
+                if counting:
+                    self._sync_next_visibility()
+                    return
+                for card in self._next_cards():
+                    try:
+                        card.show_finished()
+                    except Exception:
+                        pass
+                if bool(self._autoplay_enabled) and not bool(self._next_no_rearm):
+                    self._start_next_countdown()
+                else:
+                    self._sync_next_visibility()
+                return
+            # Sugerencia en los últimos 30 s (con duración conocida).
+            try:
+                if bool(self._stopping) or bool(self._seeking_resume):
+                    return
+                duration = int(self._duration_ms or 0)
+                position = int(self._position_ms or 0)
+            except (TypeError, ValueError):
+                return
+            if duration <= 0:
+                return
+            try:
+                if any(c.is_counting() for c in self._next_cards()):
+                    self._sync_next_visibility()
+                    return
+            except Exception:
+                pass
+            if 0 <= duration - position <= self.NEXT_SUGGEST_MS:
+                active = self._next_active_card()
+                try:
+                    if (active is not None
+                            and active.state() == active.SUGGESTION):
+                        self._sync_next_visibility()
+                        return
+                except Exception:
+                    pass
+                for card in self._next_cards():
+                    try:
+                        card.show_suggestion()
+                    except Exception:
+                        pass
+                self._sync_next_visibility()
+                return
+            self._hide_next_cards()
+        except Exception:
+            pass
+
+    def _relocate_next_card(self) -> None:
+        """Cambio de modo: traslada el restante sin reiniciar. Nunca lanza."""
+        try:
+            cards = self._next_cards()
+            if not cards:
+                return
+            remaining = 0
+            prior = None
+            for card in cards:
+                try:
+                    if card.state() != card.HIDDEN and prior is None:
+                        prior = card.state()
+                except Exception:
+                    pass
+                try:
+                    remaining = max(remaining, int(card.countdown_remaining()))
+                except Exception:
+                    pass
+            for card in cards:
+                try:
+                    card.hide_card()
+                except Exception:
+                    pass
+            if prior is None:
+                return
+            active = self._next_active_card()
+            if active is None:
+                return
+            if prior == active.COUNTDOWN and remaining > 0:
+                active.start_countdown(remaining)
+            elif prior == active.SUGGESTION:
+                active.show_suggestion()
+            else:
+                active.show_finished()
+            self._sync_next_visibility()
+        except Exception:
+            pass
+
+    def _fit_next_card(self) -> None:
+        """Ventanas pequeñas: tarjeta compacta sin póster. Nunca lanza."""
+        try:
+            card = self._next_card
+            if card is None or not card.isVisible():
+                return
+            try:
+                card.set_compact(int(self.width() or 0) < 640)
+            except Exception:
+                pass
+        except Exception:
+            pass
+
+    def _note_manual_seek(self, target_ms: int) -> None:
+        """Seek atrás durante la cuenta: cancela y no rearma. Nunca lanza."""
+        try:
+            counting = any(c.is_counting() for c in self._next_cards())
+            if not counting:
+                return
+            try:
+                position = int(self._position_ms or 0)
+                target = int(target_ms)
+            except (TypeError, ValueError):
+                return
+            if target < position - 2000:
+                self._next_no_rearm = True
+                self._cancel_next_timers()
+                for card in self._next_cards():
+                    try:
+                        card.show_finished()
+                    except Exception:
+                        pass
+                self._sync_next_visibility()
+        except Exception:
+            pass
+
+    def _on_next_cancel(self) -> None:
+        """Botón Cancelar: para la cuenta, queda ▶ manual. Nunca lanza."""
+        try:
+            self._next_no_rearm = True
+            self._cancel_next_timers()
+            for card in self._next_cards():
+                try:
+                    card.show_finished()
+                except Exception:
+                    pass
+            self._sync_next_visibility()
+        except Exception:
+            pass
+
+    def _on_next_dismissed(self) -> None:
+        """X: no reaparece en este episodio. Nunca lanza."""
+        try:
+            self._next_dismissed = True
+            self._cancel_next_timers()
+            for card in self._next_cards():
+                try:
+                    card.hide_card()
+                except Exception:
+                    pass
         except Exception:
             pass
 
@@ -1392,6 +1757,16 @@ class PlayerWidget(QWidget):
             self._close_session()
         except Exception:
             pass
+        # Fase 4: apagar cuentas y tarjetas (aislado).
+        try:
+            self._cancel_next_timers()
+            for card in self._next_cards():
+                try:
+                    card.hide_card()
+                except Exception:
+                    pass
+        except Exception:
+            pass
         # Nunca dejar ventanas huérfanas ni filtros colgando al cerrar.
         try:
             self._cleanup_fs()
@@ -1470,6 +1845,16 @@ class PlayerWidget(QWidget):
         # Fase A: Detener expreso cierra la sesión (aislado, idempotente).
         try:
             self._close_session()
+        except Exception:
+            pass
+        # Fase 4: Detener cierra la tarjeta (episodio terminado).
+        try:
+            self._cancel_next_timers()
+            for card in self._next_cards():
+                try:
+                    card.hide_card()
+                except Exception:
+                    pass
         except Exception:
             pass
 
@@ -1603,6 +1988,11 @@ class PlayerWidget(QWidget):
         finally:
             self._is_fullscreen = False
             self.status_label.setText("")
+        # Fase 4: trasladar la tarjeta al modo embebido (sin reiniciar).
+        try:
+            self._relocate_next_card()
+        except Exception:
+            pass
 
     # -- pantalla completa dedicada (opción A) ------------------------
     def _ensure_fs_window(self) -> bool:
@@ -1630,6 +2020,28 @@ class PlayerWidget(QWidget):
                         pass
             except Exception:
                 pass
+            # Fase 4: tarjeta FS perezosa para ventanas de versiones
+            # antiguas (mismo patrón que el flash).
+            try:
+                if getattr(self, "_next_card_fs", None) is None:
+                    from ui.next_episode_card import NextEpisodeCard as _Card
+
+                    card = _Card(None, top_level=True)
+                    card.setVisible(False)
+                    try:
+                        self._fs_window.card_overlay = card
+                    except Exception:
+                        pass
+                    try:
+                        card.play_requested.connect(self._on_next_clicked)
+                        card.cancel_requested.connect(self._on_next_cancel)
+                        card.dismissed.connect(self._on_next_dismissed)
+                    except Exception:
+                        pass
+                    self._next_card_fs = card
+                    self._fill_next_cards()
+            except Exception:
+                pass
             return True
         if not HAS_MULTIMEDIA or self._player is None:
             return False
@@ -1653,6 +2065,13 @@ class PlayerWidget(QWidget):
             fs_window.title_overlay = title
             flash = CenterFlashOverlay()
             fs_window.flash_overlay = flash
+            # Fase 4: tarjeta del siguiente como OSD top-level (mismas
+            # flags que ControlOverlay). Contenido sincronizado aparte.
+            from ui.next_episode_card import NextEpisodeCard as _Card
+
+            card = _Card(None, top_level=True)
+            card.setVisible(False)
+            fs_window.card_overlay = card
         except Exception:
             return False
         try:
@@ -1668,6 +2087,12 @@ class PlayerWidget(QWidget):
                 pass
             try:
                 overlay.folder_requested.connect(self._open_item_folder)
+            except Exception:
+                pass
+            try:
+                card.play_requested.connect(self._on_next_clicked)
+                card.cancel_requested.connect(self._on_next_cancel)
+                card.dismissed.connect(self._on_next_dismissed)
             except Exception:
                 pass
             fs_window.mouse_moved.connect(self._on_fs_activity)
@@ -1702,6 +2127,12 @@ class PlayerWidget(QWidget):
         self._fs_overlay = overlay
         self._fs_title = title
         self._fs_flash = flash
+        # Fase 4: guardar la tarjeta FS (contenido sync en _fill_next).
+        try:
+            self._next_card_fs = card
+            self._fill_next_cards()
+        except Exception:
+            pass
         # Suprime el flash automático justo al entrar (autoplay inicial).
         try:
             import time as _time
@@ -1812,6 +2243,18 @@ class PlayerWidget(QWidget):
                     pass
         except Exception:
             pass
+        # Fase 4: la tarjeta FS es top-level (padre None): no sale en los
+        # findChildren; retirarla explícitamente.
+        try:
+            _card = getattr(self, "_next_card_fs", None)
+            if _card is not None:
+                watched.append(_card)
+                try:
+                    watched.extend(_card.findChildren(QWidget))
+                except Exception:
+                    pass
+        except Exception:
+            pass
         for obj in watched:
             try:
                 obj.removeEventFilter(self)
@@ -1853,6 +2296,20 @@ class PlayerWidget(QWidget):
                     pass
         except Exception:
             pass
+        # Fase 4: destruir la OSD de tarjeta (nunca huérfana).
+        try:
+            _card = getattr(self, "_next_card_fs", None)
+            if _card is not None:
+                try:
+                    _card.hide()
+                except Exception:
+                    pass
+                try:
+                    _card.deleteLater()
+                except Exception:
+                    pass
+        except Exception:
+            pass
         try:
             if self._fs_window is not None:
                 self._fs_window.hide()
@@ -1865,6 +2322,10 @@ class PlayerWidget(QWidget):
         self._fs_title = None
         try:
             self._fs_flash = None
+        except Exception:
+            pass
+        try:
+            self._next_card_fs = None
         except Exception:
             pass
         self._is_fullscreen = False
@@ -1924,6 +2385,11 @@ class PlayerWidget(QWidget):
         try:
             if not self._poll_timer.isActive():
                 self._poll_timer.start()
+        except Exception:
+            pass
+        # Fase 4: trasladar la tarjeta al modo FS (sin reiniciar cuenta).
+        try:
+            self._relocate_next_card()
         except Exception:
             pass
 
@@ -2002,13 +2468,35 @@ class PlayerWidget(QWidget):
             pass
         self._restart_hide_timer()
 
+    def _place_fs_card(self) -> None:
+        """Recoloca la OSD de tarjeta si está visible. Nunca lanza."""
+        try:
+            if self._fs_window is None or self._next_card_fs is None:
+                return
+            if self._next_card_fs.isVisible():
+                self._fs_window.place_card(self._next_card_fs)
+        except Exception:
+            pass
+
     def _hide_fs_controls(self) -> None:
         if self._fs_overlay is None or self._fs_window is None:
             return
         # Cursor oculto de inmediato (tests lo exigen) aunque el fade
         # tarde ~180ms en ocultar la ventana en escritorio real.
+        # Fase 4: con tarjeta visible el cursor debe verse (Arrow) para
+        # poder pulsar ▶/Cancelar.
         try:
-            self._fs_window.setCursor(Qt.CursorShape.BlankCursor)
+            card_visible = (
+                self._next_card_fs is not None
+                and self._next_card_fs.isVisible()
+            )
+        except Exception:
+            card_visible = False
+        try:
+            if card_visible:
+                self._fs_window.setCursor(Qt.CursorShape.ArrowCursor)
+            else:
+                self._fs_window.setCursor(Qt.CursorShape.BlankCursor)
         except Exception:
             pass
         try:
@@ -2077,6 +2565,14 @@ class PlayerWidget(QWidget):
         # a que termine la interacción (evita parpadeos/desapariciones).
         try:
             if self._fs_overlay is not None and self._fs_overlay.is_interacting():
+                self._restart_hide_timer()
+                return
+        except Exception:
+            pass
+        # Fase 4: hover/botones de la tarjeta también cuentan.
+        try:
+            if (self._next_card_fs is not None
+                    and self._next_card_fs.is_interacting()):
                 self._restart_hide_timer()
                 return
         except Exception:
@@ -2160,6 +2656,11 @@ class PlayerWidget(QWidget):
                     _flash = getattr(self, "_fs_flash", None)
                     if _flash is not None and _flash.isVisible():
                         self._fs_window.place_flash(_flash)
+                except Exception:
+                    pass
+                # Fase 4: la tarjeta sigue la geometría igual que las demás.
+                try:
+                    self._place_fs_card()
                 except Exception:
                     pass
             if (
@@ -2259,6 +2760,11 @@ class PlayerWidget(QWidget):
                             target = max(0, target)
                         self._player.setPosition(target)
                         self._emit_save(force=True)
+                        # Fase 4: seek atrás de teclado cancela la cuenta.
+                        try:
+                            self._note_manual_seek(target)
+                        except Exception:
+                            pass
                     except Exception:
                         pass
             elif action == "vol_delta":
@@ -2327,11 +2833,26 @@ class PlayerWidget(QWidget):
             self._close_session()
         except Exception:
             pass
+        # Fase 4: Volver cierra la tarjeta (aislado).
+        try:
+            self._cancel_next_timers()
+            for card in self._next_cards():
+                try:
+                    card.hide_card()
+                except Exception:
+                    pass
+        except Exception:
+            pass
         self.back_requested.emit()
 
     def _on_next_clicked(self) -> None:
         if self._next_item is None:
             return
+        # Fase 4: parar cuentas antes de emitir (un solo next_requested).
+        try:
+            self._cancel_next_timers()
+        except Exception:
+            pass
         nxt = dict(self._next_item)
         self.stop_and_save()
         # Fase A: cambio de episodio cierra la sesión (aislado).
@@ -2365,6 +2886,11 @@ class PlayerWidget(QWidget):
                 except Exception:
                     pass
             self._emit_save(force=True)
+            # Fase 4: seek atrás durante la cuenta la cancela (aislado).
+            try:
+                self._note_manual_seek(int(value))
+            except Exception:
+                pass
         except Exception:
             pass
 
@@ -2440,6 +2966,11 @@ class PlayerWidget(QWidget):
             self._feed_session()
         except Exception:
             pass
+        # Fase 4: decidir tarjeta AL FINAL del slot (solo escucha).
+        try:
+            self._update_next_state()
+        except Exception:
+            pass
 
     def _on_duration_changed(self, duration: int) -> None:
         # H2: ignorar duraciones tardías de una parada propia en curso.
@@ -2469,6 +3000,11 @@ class PlayerWidget(QWidget):
             self._try_apply_resume()
             return
         self._emit_save(force=True)
+        # Fase 4: decidir tarjeta AL FINAL del slot (solo escucha).
+        try:
+            self._update_next_state()
+        except Exception:
+            pass
 
     def _on_state_changed(self, _state: object) -> None:
         if self._player is None:
@@ -2577,6 +3113,11 @@ class PlayerWidget(QWidget):
                 # Fase A: fin de medio cierra la sesión (una sola escritura).
                 try:
                     self._close_session()
+                except Exception:
+                    pass
+                # Fase 4: tarjeta + cuenta atrás AL FINAL (solo escucha).
+                try:
+                    self._update_next_state()
                 except Exception:
                     pass
         except Exception:

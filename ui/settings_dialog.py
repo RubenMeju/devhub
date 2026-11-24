@@ -194,6 +194,16 @@ class SettingsDialog(QDialog):
         self.chk_scan_startup.toggled.connect(self._on_scan_startup_toggled)
         layout.addWidget(self.chk_scan_startup)
 
+        self.chk_autoplay_next = QCheckBox(
+            "Reproducir automáticamente el siguiente episodio"
+        )
+        self.chk_autoplay_next.setToolTip(
+            "Al terminar un capítulo de una serie, cuenta atrás de 8 s "
+            "y reproduce el siguiente. Se puede cancelar."
+        )
+        self.chk_autoplay_next.toggled.connect(self._on_autoplay_next_toggled)
+        layout.addWidget(self.chk_autoplay_next)
+
         hist_row = QHBoxLayout()
         hist_row.addWidget(QLabel("Límite de historial:"))
         self.spin_history = QSpinBox()
@@ -654,6 +664,13 @@ class SettingsDialog(QDialog):
             self.series_edit.setText(str(media.get("series_folder") or ""))
             self.chk_scan_startup.setChecked(bool(media.get("scan_on_startup", True)))
             try:
+                from core.config import sanitize_autoplay_next
+
+                autoplay = sanitize_autoplay_next(media.get("autoplay_next"))
+            except Exception:
+                autoplay = True
+            self.chk_autoplay_next.setChecked(bool(autoplay))
+            try:
                 self.spin_history.setValue(int(media.get("history_limit", 200)))
             except (TypeError, ValueError):
                 self.spin_history.setValue(200)
@@ -752,6 +769,7 @@ class SettingsDialog(QDialog):
     def _block_signals(self, block: bool) -> None:
         for w in (
             getattr(self, "chk_scan_startup", None),
+            getattr(self, "chk_autoplay_next", None),
             getattr(self, "spin_history", None),
             getattr(self, "chk_close_to_tray", None),
             getattr(self, "chk_autostart", None),
@@ -899,6 +917,10 @@ class SettingsDialog(QDialog):
 
     def _on_scan_startup_toggled(self, checked: bool) -> None:
         if not self._save_media(scan_on_startup=bool(checked)):
+            self.refresh()
+
+    def _on_autoplay_next_toggled(self, checked: bool) -> None:
+        if not self._save_media(autoplay_next=bool(checked)):
             self.refresh()
 
     def _on_history_limit_changed(self, value: int) -> None:

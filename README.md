@@ -64,7 +64,7 @@ La contraseña maestra **nunca se guarda en disco** y `vault.enc` se escribe de 
 </td>
 <td width="50%" valign="top">
 ### 🎬 Ocio
-Biblioteca visual de películas y series locales: escaneo en segundo plano, pósters, búsqueda, continuar viendo / historial / **Novedades** (estrenos TMDB), **reproductor integrado** (QtMultimedia + backend FFmpeg incluido en el bundle Qt), **Estadísticas** locales de visionado (horas, rachas, semana) y descarga opcional de pósters desde **TMDB**.
+Biblioteca visual de películas y series locales: escaneo en segundo plano, pósters, búsqueda, continuar viendo / historial / **Novedades** (estrenos TMDB), **reproductor integrado** (QtMultimedia + backend FFmpeg incluido en el bundle Qt) con **tarjeta del siguiente capítulo y autoplay** (cuenta atrás de 8 s cancelable, desactivable en Ajustes → Multimedia), **Estadísticas** locales de visionado (horas, rachas, semana) y descarga opcional de pósters desde **TMDB**.
 
 </td>
 </tr>
