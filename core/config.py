@@ -92,6 +92,8 @@ TASKS_FILE = DATA_DIR / "tasks.json"
 MEDIA_HISTORY_FILE = DATA_DIR / "media_history.json"
 MEDIA_POSTERS_DIR = DATA_DIR / "media_posters"
 MEDIA_TMDB_CACHE_FILE = DATA_DIR / "media_tmdb_cache.json"
+# Sesiones de visionado (Fase A): un JSON por línea, solo append.
+WATCH_SESSIONS_FILE = DATA_DIR / "watch_sessions.jsonl"
 
 # Backups automáticos de la bóveda (Oleada 1): núcleo en vault_backup.py.
 # Directorio fijo DATA_DIR/vault_backups/, sin ruta configurable.

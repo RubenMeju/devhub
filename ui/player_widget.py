@@ -197,6 +197,15 @@ class PlayerWidget(QWidget):
         # ese cero; el flag las ignora para no sobrescribir el progreso real.
         self._stopping = False
         self._last_save_wall_ms: float | None = None
+        # Sesiones de visionado (Fase A): SOLO ESCUCHA. El tracker se
+        # alimenta al final de los slots ya conectados y se escribe en
+        # puntos de cierre; nunca altera guardado, resume ni señales.
+        # ``_session_file`` permite a los tests usar un jsonl temporal
+        # (None = ruta de core/config.py).
+        self._session_tracker = None
+        self._session_meta: dict[str, Any] | None = None
+        self._session_open = False
+        self._session_file = None
         self._is_fullscreen = False
         self._muted_before = 0.7
         # Caché ligera de pistas para tests/regresión (el menú lee el
@@ -548,6 +557,12 @@ class PlayerWidget(QWidget):
         aún no informa; nunca sobrescribe el progreso previo con ceros.
         """
         # Seguridad: abrir un item nuevo siempre parte de vista normal.
+        # Fase A: cerrar la sesión anterior (cambio de item). Aislado:
+        # idempotente, nunca altera la apertura ni lanza.
+        try:
+            self._close_session()
+        except Exception:
+            pass
         try:
             self.exit_fullscreen()
         except Exception:
@@ -563,6 +578,11 @@ class PlayerWidget(QWidget):
         self.btn_next.setVisible(False)
         self._next_item = dict(next_item) if next_item else None
         self._item = dict(item)
+        # Fase A: nueva sesión de visionado (pura, sin tocar el guardado).
+        try:
+            self._start_session(dict(item))
+        except Exception:
+            pass
         self._refresh_series_buttons()
         self._refresh_file_buttons()
         path = str(item.get("path") or "")
@@ -788,6 +808,99 @@ class PlayerWidget(QWidget):
             if self._item is None:
                 return
             self._emit_save(force=True)
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------------
+    # Sesiones de visionado (Fase A): solo escucha, nunca altera el flujo.
+    # ------------------------------------------------------------------
+    def _start_session(self, item: dict[str, Any]) -> None:
+        """Crea el tracker y su meta (started_at/date locales). No hace I/O."""
+        try:
+            from datetime import datetime as _dt
+
+            from core import watch_sessions as _ws
+
+            now = _dt.now().astimezone()
+            self._session_meta = _ws.build_session_meta(
+                dict(item), now.isoformat(), now.date().isoformat()
+            )
+            self._session_tracker = _ws.SessionTracker()
+            self._session_open = True
+        except Exception:
+            self._session_tracker = None
+            self._session_meta = None
+            self._session_open = False
+
+    def _feed_session(self) -> None:
+        """Alimenta el tracker con la posición/estado actuales. Nunca lanza."""
+        try:
+            tracker = self._session_tracker
+            if tracker is None or not self._session_open:
+                return
+            if self._player is None:
+                return
+            try:
+                from PySide6.QtMultimedia import QMediaPlayer as _P
+
+                playing = (
+                    self._player.playbackState() == _P.PlaybackState.PlayingState
+                )
+            except Exception:
+                return
+            tracker.feed(self._position_ms, playing, time.monotonic())
+        except Exception:
+            pass
+
+    def _flush_session_pause(self) -> None:
+        """Checkpoint en pausa: si hay >= 10 s, escribe el segmento.
+
+        Evita duplicar dividiendo la sesión en segmentos: tras un append
+        con éxito se renueva ``started_at``/``date`` y se reinicia el
+        acumulado; el cierre final solo escribe el resto pendiente.
+        """
+        try:
+            tracker = self._session_tracker
+            if tracker is None or not self._session_open:
+                return
+            if tracker.seconds() < 10.0:
+                return
+            from datetime import datetime as _dt
+
+            from core import watch_sessions as _ws
+
+            record = tracker.finalize(self._session_meta or {})
+            if record is None:
+                return
+            if not _ws.append_session(record, path=self._session_file):
+                return
+            now = _dt.now().astimezone()
+            meta = dict(self._session_meta or {})
+            meta["started_at"] = now.isoformat()
+            meta["date"] = now.date().isoformat()
+            self._session_meta = meta
+            tracker.reset()
+        except Exception:
+            pass
+
+    def _close_session(self) -> None:
+        """Cierra y escribe la sesión si dura >= 10 s. Idempotente."""
+        try:
+            tracker = self._session_tracker
+            meta = self._session_meta
+            if tracker is None or not self._session_open:
+                return
+            self._session_open = False
+            try:
+                record = tracker.finalize(meta or {})
+            finally:
+                self._session_tracker = None
+                self._session_meta = None
+            if record is None:
+                return
+            from core import watch_sessions as _ws
+
+            _ws.append_session(record, path=self._session_file)
         except Exception:
             pass
 
@@ -1274,6 +1387,11 @@ class PlayerWidget(QWidget):
             self.stop_and_save()
         except Exception:
             pass
+        # Fase A: cierre final de sesión (idempotente, nunca lanza).
+        try:
+            self._close_session()
+        except Exception:
+            pass
         # Nunca dejar ventanas huérfanas ni filtros colgando al cerrar.
         try:
             self._cleanup_fs()
@@ -1349,6 +1467,11 @@ class PlayerWidget(QWidget):
                 self.stopped.emit(dict(self._item))
             except Exception:
                 pass
+        # Fase A: Detener expreso cierra la sesión (aislado, idempotente).
+        try:
+            self._close_session()
+        except Exception:
+            pass
 
     def seek_by(self, delta_ms: int) -> None:
         """Desplaza la posición en ``delta_ms`` (p. ej. ±``SKIP_MS``).
@@ -2199,6 +2322,11 @@ class PlayerWidget(QWidget):
     # ------------------------------------------------------------------
     def _on_back(self) -> None:
         self.stop_and_save()
+        # Fase A: Volver cierra la sesión (aislado, idempotente).
+        try:
+            self._close_session()
+        except Exception:
+            pass
         self.back_requested.emit()
 
     def _on_next_clicked(self) -> None:
@@ -2206,6 +2334,11 @@ class PlayerWidget(QWidget):
             return
         nxt = dict(self._next_item)
         self.stop_and_save()
+        # Fase A: cambio de episodio cierra la sesión (aislado).
+        try:
+            self._close_session()
+        except Exception:
+            pass
         self.next_requested.emit(nxt)
 
     def _on_slider_moved(self, value: int) -> None:
@@ -2302,6 +2435,11 @@ class PlayerWidget(QWidget):
             except Exception:
                 pass
         self._emit_save(force=False)
+        # Fase A: alimentar el tracker AL FINAL del slot (solo escucha).
+        try:
+            self._feed_session()
+        except Exception:
+            pass
 
     def _on_duration_changed(self, duration: int) -> None:
         # H2: ignorar duraciones tardías de una parada propia en curso.
@@ -2378,6 +2516,14 @@ class PlayerWidget(QWidget):
             self._stopping = False
         # Nota: en Stopped ajeno (p. ej. tras EndOfMedia) no se guarda:
         # ese camino ya persistió su posición y así nunca se escribe un 0.
+        # Fase A: re-baselinar en cambios de estado + checkpoint en pausa
+        # (al final del slot, sin tocar lo anterior).
+        try:
+            self._feed_session()
+            if paused:
+                self._flush_session_pause()
+        except Exception:
+            pass
 
     def _on_media_status(self, status: object) -> None:
         try:
@@ -2428,6 +2574,11 @@ class PlayerWidget(QWidget):
                     self.status_label.setText("Episodio terminado: puedes reproducir el siguiente.")
                 else:
                     self.status_label.setText("Reproducción terminada.")
+                # Fase A: fin de medio cierra la sesión (una sola escritura).
+                try:
+                    self._close_session()
+                except Exception:
+                    pass
         except Exception:
             pass
 
