@@ -317,6 +317,14 @@ class MetricsCollector:
     # ------------------------------------------------------------------
     # Docker
     # ------------------------------------------------------------------
+    def invalidate_docker(self) -> None:
+        """Olvida la caché de Docker para que el próximo collect() consulte
+        de nuevo (Fase D: refresco tras una acción). Nunca lanza."""
+        try:
+            self._docker_last = 0.0
+        except Exception:
+            pass
+
     def _get_docker_info(self) -> dict[str, Any]:
         """List Docker containers grouped by compose project (briefly cached)."""
         now = time.monotonic()

@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QMessageBox,
     QPushButton,
     QScrollArea,
     QTableWidget,
@@ -93,6 +94,10 @@ class DashboardTab(QWidget):
         super().__init__(parent)
         self._thread: MonitorThread | None = None
         self.drives_widget: DrivesWidget | None = None
+        # Fase D: control Docker (nombres conocidos + acciones en curso).
+        self._docker_names: set[str] = set()
+        self._docker_running: set[str] = set()
+        self._docker_last: dict = {}
         self._build_ui()
 
     # ------------------------------------------------------------------
@@ -280,8 +285,8 @@ class DashboardTab(QWidget):
 
     def _make_docker_table(self) -> QTableWidget:
         table = QTableWidget()
-        table.setColumnCount(3)
-        table.setHorizontalHeaderLabels(["Proyecto", "Contenedor", "Estado"])
+        table.setColumnCount(4)
+        table.setHorizontalHeaderLabels(["Proyecto", "Contenedor", "Estado", "Acciones"])
         table.verticalHeader().setVisible(False)
         table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
@@ -296,8 +301,10 @@ class DashboardTab(QWidget):
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
-        table.setColumnWidth(0, 190)
-        table.setColumnWidth(2, 220)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
+        table.setColumnWidth(0, 150)
+        table.setColumnWidth(2, 170)
+        table.setColumnWidth(3, 190)
         return table
 
     # ------------------------------------------------------------------
@@ -573,11 +580,22 @@ class DashboardTab(QWidget):
             projects = []
 
         if not available:
+            self._docker_names = set()
             self.docker_summary.setText("Docker no disponible")
             self.docker_table.setVisible(False)
             self.docker_empty.setVisible(True)
             self.docker_empty.setText(docker.get("error") or "Docker no disponible.")
             return
+
+        try:
+            self._docker_names = {
+                str(c.get("name") or "")
+                for c in containers
+                if isinstance(c, dict) and str(c.get("name") or "")
+            }
+            self._docker_last = dict(docker)
+        except Exception:
+            pass
 
         self.docker_summary.setText(
             f"Proyectos: {len(projects)}    ·    "
@@ -618,6 +636,146 @@ class DashboardTab(QWidget):
             self.docker_table.setItem(row, 0, project_item)
             self.docker_table.setItem(row, 1, name_item)
             self.docker_table.setItem(row, 2, status_item)
+            try:
+                self.docker_table.setCellWidget(
+                    row, 3, self._make_docker_actions(name, state)
+                )
+            except Exception:
+                pass
+
+    # ------------------------------------------------------------------
+    # Control Docker (Fase D): botones por fila + worker + confirmación.
+    # ------------------------------------------------------------------
+    def _make_docker_actions(self, name: str, state: str) -> QWidget:
+        """Fila de botones Iniciar/Parar/Reiniciar/Logs. Nunca lanza."""
+        from ui.icons import set_button_icon
+
+        wrap = QWidget()
+        row = QHBoxLayout(wrap)
+        row.setContentsMargins(2, 2, 2, 2)
+        row.setSpacing(4)
+        is_running = str(state or "") == "running"
+        busy = str(name or "") in self._docker_running
+        specs = (
+            ("start", "play", "Iniciar", f"Iniciar «{name}»", is_running),
+            ("stop", "docker_stop", "Parar", f"Parar «{name}»", (not is_running)),
+            ("restart", "docker_restart", "Reiniciar", f"Reiniciar «{name}»",
+             (not is_running)),
+            ("logs", "docker_logs", "Logs", f"Ver logs de «{name}»", False),
+        )
+        for kind, icon, fallback, tooltip, disabled in specs:
+            button = QPushButton()
+            button.setFixedSize(40, 30)
+            button.setToolTip(tooltip)
+            button.setAccessibleName(tooltip)
+            try:
+                if not set_button_icon(button, icon, size_px=16):
+                    button.setText(fallback)
+            except Exception:
+                try:
+                    button.setText(fallback)
+                except Exception:
+                    pass
+            if disabled or busy:
+                try:
+                    button.setEnabled(False)
+                except Exception:
+                    pass
+            else:
+                try:
+                    button.clicked.connect(
+                        lambda _=False, k=kind, n=name: self._on_docker_action(k, n)
+                    )
+                except Exception:
+                    pass
+            row.addWidget(button)
+        row.addStretch(1)
+        return wrap
+
+    def _confirm_docker(self, kind: str, name: str) -> bool:
+        """Confirmación obligatoria para parar/reiniciar. Nunca lanza."""
+        try:
+            verb = "Parar" if kind == "stop" else "Reiniciar"
+            answer = QMessageBox.question(
+                self,
+                "Docker",
+                f"¿{verb} el contenedor «{name}»?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            return answer == QMessageBox.StandardButton.Yes
+        except Exception:
+            return False
+
+    def _on_docker_action(self, kind: str, name: str) -> None:
+        """Lanza la acción en 2º plano con botones deshabilitados."""
+        try:
+            name = str(name or "")
+            if not name or name in self._docker_running:
+                return
+            if kind in ("stop", "restart") and not self._confirm_docker(kind, name):
+                return
+            if kind == "logs":
+                self._open_docker_logs(name)
+                return
+            from core.docker_actions import DockerActionWorker
+
+            self._docker_running.add(name)
+            # Repintar la tabla cacheada para deshabilitar los botones.
+            try:
+                self._update_docker(dict(self._docker_last))
+            except Exception:
+                pass
+            worker = DockerActionWorker(kind, name, known=set(self._docker_names),
+                                       parent=self)
+            worker.action_finished.connect(self._on_docker_action_finished)
+            worker.finished.connect(worker.deleteLater)
+            worker.start()
+        except Exception:
+            pass
+
+    def _on_docker_action_finished(self, payload: dict) -> None:
+        try:
+            data = dict(payload or {})
+        except Exception:
+            data = {}
+        name = str(data.get("name") or "")
+        try:
+            self._docker_running.discard(name)
+        except Exception:
+            pass
+        try:
+            self._update_docker(dict(self._docker_last))
+        except Exception:
+            pass
+        if not bool(data.get("ok")):
+            try:
+                QMessageBox.warning(
+                    self, "Docker", str(data.get("message") or "Error.")
+                )
+            except Exception:
+                pass
+            return
+        # Refresco inmediato: invalida la caché de 5 s y pide ciclo nuevo.
+        try:
+            thread = self._thread
+            if thread is not None:
+                thread.collector.invalidate_docker()
+                thread.request_update()
+        except Exception:
+            pass
+
+    def _open_docker_logs(self, name: str) -> None:
+        """Abre el diálogo de logs (solo lectura). Nunca lanza."""
+        try:
+            from ui.docker_logs_dialog import DockerLogsDialog
+
+            dialog = DockerLogsDialog(name, parent=self)
+            dialog.set_known(set(self._docker_names))
+            dialog.refresh_logs()
+            dialog.exec()
+        except Exception:
+            pass
 
     # ------------------------------------------------------------------
     # Item helpers
