@@ -69,6 +69,8 @@ class NextEpisodeCard(QWidget):
         self._state = self.HIDDEN
         self._remaining = 0
         self._hover = False
+        self._compact = False
+        self._has_poster = False
         self._timer = QTimer(self)
         self._timer.setInterval(1000)
         try:
@@ -225,8 +227,10 @@ class NextEpisodeCard(QWidget):
                     POSTER_WIDTH, Qt.TransformationMode.SmoothTransformation
                 )
                 self.poster_label.setPixmap(scaled)
-                self.poster_label.setVisible(True)
+                self._has_poster = True
+                self.poster_label.setVisible(not bool(self._compact))
             else:
+                self._has_poster = False
                 self.poster_label.setVisible(False)
         except Exception:
             try:
@@ -238,11 +242,31 @@ class NextEpisodeCard(QWidget):
     def state(self) -> str:
         return str(self._state)
 
+    def set_compact(self, compact: bool) -> None:
+        """Modo compacto (ventanas pequeñas): oculta el póster. Nunca lanza."""
+        try:
+            self._compact = bool(compact)
+            if self._compact:
+                self.poster_label.setVisible(False)
+            elif bool(getattr(self, "_has_poster", False)):
+                self.poster_label.setVisible(True)
+        except Exception:
+            pass
+
     def is_counting(self) -> bool:
         try:
             return bool(self._timer.isActive()) and self._state == self.COUNTDOWN
         except Exception:
             return False
+
+    def countdown_remaining(self) -> int:
+        """Segundos restantes si hay cuenta atrás, 0 si no. Nunca lanza."""
+        try:
+            if self.is_counting():
+                return max(0, int(self._remaining))
+        except Exception:
+            pass
+        return 0
 
     def show_suggestion(self) -> None:
         """Últimos 30 s: ▶ grande, sin cuenta atrás."""
