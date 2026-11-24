@@ -26,6 +26,12 @@ Ficheros: `config.json`, `vault.enc` (bóveda cifrada Fernet), `tasks.json`,
    o en terminal: `chmod +x DevHub-*.AppImage`.
 4. Ejecuta el AppImage desde cualquier carpeta (no lo muevas a rutas
    temporales si quieres usar inicio automático).
+
+> **Si no arranca (Ubuntu 22.04+/24.04, Mint 21/22):** las distribuciones
+> recientes ya no traen `libfuse2`, que el runtime AppImage necesita para
+> montarse. Instálalo (`sudo apt install libfuse2`) o usa el modo sin
+> FUSE: `DevHub-*.AppImage --appimage-extract-and-run` (más lento al
+> arrancar, misma app).
 5. Opcional: al primer arranque la app puede crear
    `~/.config/autostart/devhub.desktop` si activas *Iniciar con el sistema*
    desde la bandeja.

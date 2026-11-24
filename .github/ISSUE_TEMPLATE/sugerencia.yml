@@ -1,0 +1,23 @@
+name: Sugerencia
+description: Propuesta de mejora o funcionalidad
+labels: [enhancement]
+body:
+  - type: textarea
+    id: propuesta
+    attributes:
+      label: ¿Qué propones?
+      placeholder: "Me gustaría que DevHub…"
+    validations:
+      required: true
+  - type: textarea
+    id: contexto
+    attributes:
+      label: Contexto de uso (pestaña, escenario)
+  - type: dropdown
+    id: plataforma
+    attributes:
+      label: Plataforma
+      options:
+        - Linux AppImage
+        - Linux desde fuente
+        - Windows

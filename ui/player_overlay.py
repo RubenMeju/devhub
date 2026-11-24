@@ -914,7 +914,9 @@ class FullscreenWindow(QWidget):
     TITLE_MARGIN_TOP = 16
     TITLE_HEIGHT = 44
     CARD_MARGIN = 16
-    CARD_WIDTH = 300
+    CARD_WIDTH = 400
+    CARD_MIN_H = 96
+    CARD_MAX_H = 140
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(
@@ -987,16 +989,17 @@ class FullscreenWindow(QWidget):
             pass
 
     def place_card(self, card: QWidget) -> None:
-        """Tarjeta del siguiente a la derecha, sobre la barra inferior."""
+        """Tarjeta horizontal abajo a la derecha, sobre la barra inferior."""
         try:
             geo = self.geometry()
             w = max(320, geo.width())
             h = max(200, geo.height())
-            cw = int(self.CARD_WIDTH)
+            cw = min(int(self.CARD_WIDTH), max(280, w - 2 * self.CARD_MARGIN))
             try:
-                ch = max(200, int(card.sizeHint().height()))
+                ch = int(card.sizeHint().height())
             except Exception:
-                ch = 320
+                ch = 120
+            ch = max(int(self.CARD_MIN_H), min(int(self.CARD_MAX_H), ch))
             x = geo.x() + w - cw - self.CARD_MARGIN
             y = geo.y() + max(0, h - self.OVERLAY_HEIGHT - ch - self.CARD_MARGIN)
             card.setGeometry(x, y, cw, ch)

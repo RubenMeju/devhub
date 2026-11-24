@@ -248,7 +248,7 @@ class ScanUiTests(unittest.TestCase):
                 self._pump()
                 self.assertFalse(tab._is_scanning)
                 self.assertIsNone(tab._last_scan.get("error"))
-                self.assertIn("actualizado", tab.scan_label.text())
+                self.assertEqual(tab.scan_label.text(), "1 película · 0 series")
                 self.assertTrue(tab._btn_scan_retry.isHidden())
             finally:
                 tab.cleanup()
@@ -267,7 +267,7 @@ class ScanUiTests(unittest.TestCase):
                 self.assertTrue(tab._scan_thread.wait(10000))
                 self._pump()
                 self.assertIn("película", tab.scan_label.text())
-                self.assertIn("actualizado", tab.scan_label.text())
+                self.assertEqual(tab.scan_label.text(), "1 película · 0 series")
                 self.assertEqual(tab._last_scan.get("movies"), 1)
             finally:
                 tab.cleanup()

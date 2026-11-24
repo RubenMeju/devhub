@@ -2,9 +2,15 @@
 
 UNA sola clase reutilizada en los dos contenedores:
 
-- Embebido: panel lateral real (padre = layout del reproductor).
+- Embebido: franja inferior a ancho completo bajo el vídeo (panel real,
+  nunca overlay por X11: el vídeo nativo taparía cualquier hija).
 - Fullscreen: la misma clase como OSD top-level (``top_level=True``,
-  mismas flags que ``ControlOverlay``).
+  mismas flags que ``ControlOverlay``), abajo a la derecha.
+
+Diseño horizontal compacto estilo Netflix (~96-120 px de alto):
+miniatura 16:9 con el póster recortado "cover" y ▶ superpuesto,
+columna de texto (kicker, título a 2 líneas, serie) y X de cierre.
+La cuenta atrás no añade más de ~30 px.
 
 Estados: oculta / sugerencia (últimos 30 s) / terminado con ▶ manual /
 cuenta atrás. Señales: ``play_requested``, ``cancel_requested``,
@@ -21,9 +27,12 @@ from typing import Any
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
+    QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -31,19 +40,30 @@ from PySide6.QtWidgets import (
 from ui.theme import (
     ACCENT,
     BORDER,
+    BORDER_LIGHT,
     SURFACE,
+    SURFACE_ALT,
+    SURFACE_HOVER,
     TEXT,
     TEXT_MUTED,
     player_icon_button_qss,
     player_play_button_qss,
-    player_solid_button_qss,
 )
 
 #: Segundos de la cuenta atrás de autoplay.
 COUNTDOWN_SECONDS = 8
 
-#: Ancho del póster en la tarjeta.
+#: Ancho del póster en la tarjeta (compatibilidad; el diseño actual usa
+#: miniatura 16:9 ``THUMB_W`` x ``THUMB_H``).
 POSTER_WIDTH = 112
+
+#: Miniatura 16:9 de la tarjeta horizontal.
+THUMB_W = 160
+THUMB_H = 90
+THUMB_RADIUS = 8
+
+#: Alto máximo de la tarjeta en cualquier estado (ver tests).
+CARD_MAX_H = 130
 
 
 class NextEpisodeCard(QWidget):
@@ -78,6 +98,10 @@ class NextEpisodeCard(QWidget):
         except Exception:
             pass
         self._build_ui()
+        try:
+            self.thumb_frame.installEventFilter(self)
+        except Exception:
+            pass
         self.setVisible(False)
 
     # -- construcción -------------------------------------------------
@@ -90,19 +114,113 @@ class NextEpisodeCard(QWidget):
             f" border: 1px solid {BORDER};"
             " border-radius: 12px; }"
         )
-        self.setFixedWidth(300)
+        # Sin ancho fijo: en embebido ocupa la franja inferior completa;
+        # en fullscreen la geometría la pone place_card(). Altura acotada.
+        self.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
+        self.setMaximumHeight(CARD_MAX_H)
 
-        root = QVBoxLayout(self)
-        root.setContentsMargins(12, 10, 12, 10)
-        root.setSpacing(8)
+        root = QHBoxLayout(self)
+        root.setContentsMargins(10, 8, 10, 8)
+        root.setSpacing(12)
 
-        head = QHBoxLayout()
-        head.setSpacing(8)
+        # Miniatura 16:9 con ▶ superpuesto (clic = reproducir).
+        self.thumb_frame = QFrame()
+        self.thumb_frame.setFixedSize(THUMB_W, THUMB_H)
+        self.thumb_frame.setStyleSheet(
+            "QFrame {"
+            f" background-color: {SURFACE_ALT};"
+            f" border: 1px solid {BORDER};"
+            f" border-radius: {THUMB_RADIUS}px; }}"
+        )
+        thumb_grid = QGridLayout(self.thumb_frame)
+        thumb_grid.setContentsMargins(0, 0, 0, 0)
+        thumb_grid.setSpacing(0)
+        self.poster_label = QLabel()
+        self.poster_label.setFixedSize(THUMB_W, THUMB_H)
+        self.poster_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.poster_label.setStyleSheet(
+            f"color: {TEXT_MUTED}; font-size: 13px;"
+            f" background: transparent; border: none;")
+        thumb_grid.addWidget(self.poster_label, 0, 0)
+        self.btn_play = QPushButton()
+        self.btn_play.setToolTip("Reproducir el siguiente episodio")
+        self.btn_play.setAccessibleName("Reproducir el siguiente episodio")
+        self.btn_play.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_play.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_play.setFixedSize(44, 44)
+        try:
+            self.btn_play.setStyleSheet(player_play_button_qss(size_px=44))
+        except Exception:
+            pass
+        self._refresh_play_icon()
+        try:
+            self.btn_play.clicked.connect(self._on_play)
+        except Exception:
+            pass
+        # Misma celda: ▶ centrado sobre la miniatura.
+        thumb_wrap = QWidget()
+        thumb_wrap.setStyleSheet("background: transparent; border: none;")
+        wrap_layout = QHBoxLayout(thumb_wrap)
+        wrap_layout.setContentsMargins(0, 0, 0, 0)
+        wrap_layout.addStretch(1)
+        wrap_layout.addWidget(self.btn_play, 0, Qt.AlignmentFlag.AlignCenter)
+        wrap_layout.addStretch(1)
+        thumb_grid.addWidget(thumb_wrap, 0, 0)
+        root.addWidget(self.thumb_frame, 0)
+
+        # Columna de texto + cuenta atrás.
+        text_col = QVBoxLayout()
+        text_col.setSpacing(2)
         self.kicker = QLabel("Siguiente")
         self.kicker.setStyleSheet(
             f"color: {TEXT_MUTED}; font-size: 11px; font-weight: 700;"
         )
-        head.addWidget(self.kicker, 1)
+        text_col.addWidget(self.kicker)
+        self.title_label = QLabel("—")
+        self.title_label.setWordWrap(True)
+        # Dos líneas como máximo (el exceso se recorta).
+        self.title_label.setMaximumHeight(44)
+        self.title_label.setStyleSheet(f"color: {TEXT}; font-size: 15px; font-weight: 700;")
+        text_col.addWidget(self.title_label)
+        self.episode_label = QLabel("")
+        self.episode_label.setWordWrap(True)
+        self.episode_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
+        text_col.addWidget(self.episode_label)
+        count_row = QHBoxLayout()
+        count_row.setSpacing(8)
+        self.countdown_label = QLabel("")
+        self.countdown_label.setWordWrap(True)
+        self.countdown_label.setStyleSheet(
+            f"color: {ACCENT}; font-size: 13px; font-weight: 700;"
+        )
+        self.countdown_label.setVisible(False)
+        count_row.addWidget(self.countdown_label, 1)
+        self.btn_cancel = QPushButton("Cancelar")
+        self.btn_cancel.setToolTip("Cancelar la reproducción automática")
+        self.btn_cancel.setAccessibleName("Cancelar autoplay")
+        self.btn_cancel.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_cancel.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_cancel.setFixedHeight(26)
+        self.btn_cancel.setStyleSheet(
+            "QPushButton {"
+            f" background-color: {SURFACE_HOVER}; color: {TEXT};"
+            f" border: 1px solid {BORDER_LIGHT}; border-radius: 6px;"
+            " padding: 2px 12px; font-size: 12px; font-weight: 600; }"
+            "QPushButton:hover {"
+            f" border-color: {ACCENT}; }}"
+        )
+        self.btn_cancel.setVisible(False)
+        try:
+            self.btn_cancel.clicked.connect(self._on_cancel)
+        except Exception:
+            pass
+        count_row.addWidget(self.btn_cancel, 0)
+        text_col.addLayout(count_row)
+        root.addLayout(text_col, 1)
+
+        # X de cierre arriba a la derecha.
         self.btn_close = QPushButton("×")
         self.btn_close.setToolTip("Descartar")
         self.btn_close.setAccessibleName("Descartar tarjeta")
@@ -117,77 +235,11 @@ class NextEpisodeCard(QWidget):
             self.btn_close.clicked.connect(self._on_dismiss)
         except Exception:
             pass
-        head.addWidget(self.btn_close, 0)
-        root.addLayout(head)
-
-        body = QHBoxLayout()
-        body.setSpacing(10)
-        self.poster_label = QLabel()
-        self.poster_label.setFixedWidth(POSTER_WIDTH)
-        self.poster_label.setAlignment(Qt.AlignmentFlag.AlignTop)
-        self.poster_label.setVisible(False)
-        body.addWidget(self.poster_label, 0)
-
-        text_col = QVBoxLayout()
-        text_col.setSpacing(4)
-        self.title_label = QLabel("—")
-        self.title_label.setWordWrap(True)
-        self.title_label.setStyleSheet(f"color: {TEXT}; font-size: 15px; font-weight: 700;")
-        text_col.addWidget(self.title_label)
-        self.episode_label = QLabel("")
-        self.episode_label.setWordWrap(True)
-        self.episode_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 13px;")
-        text_col.addWidget(self.episode_label)
-        text_col.addStretch(1)
-        body.addLayout(text_col, 1)
-        root.addLayout(body)
-
-        action_row = QHBoxLayout()
-        action_row.setSpacing(10)
-        self.btn_play = QPushButton()
-        self.btn_play.setToolTip("Reproducir el siguiente episodio")
-        self.btn_play.setAccessibleName("Reproducir el siguiente episodio")
-        self.btn_play.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_play.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.btn_play.setFixedSize(64, 64)
-        try:
-            self.btn_play.setStyleSheet(player_play_button_qss(size_px=64))
-        except Exception:
-            pass
-        self._refresh_play_icon()
-        try:
-            self.btn_play.clicked.connect(self._on_play)
-        except Exception:
-            pass
-        action_row.addWidget(self.btn_play, 0)
-
-        count_col = QVBoxLayout()
-        count_col.setSpacing(4)
-        self.countdown_label = QLabel("")
-        self.countdown_label.setWordWrap(True)
-        self.countdown_label.setStyleSheet(
-            f"color: {ACCENT}; font-size: 13px; font-weight: 700;"
-        )
-        self.countdown_label.setVisible(False)
-        count_col.addWidget(self.countdown_label)
-        self.btn_cancel = QPushButton("Cancelar")
-        self.btn_cancel.setToolTip("Cancelar la reproducción automática")
-        self.btn_cancel.setAccessibleName("Cancelar autoplay")
-        self.btn_cancel.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_cancel.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        try:
-            self.btn_cancel.setStyleSheet(player_solid_button_qss())
-        except Exception:
-            pass
-        self.btn_cancel.setVisible(False)
-        try:
-            self.btn_cancel.clicked.connect(self._on_cancel)
-        except Exception:
-            pass
-        count_col.addWidget(self.btn_cancel)
-        count_col.addStretch(1)
-        action_row.addLayout(count_col, 1)
-        root.addLayout(action_row)
+        close_col = QVBoxLayout()
+        close_col.setSpacing(0)
+        close_col.addWidget(self.btn_close, 0, Qt.AlignmentFlag.AlignTop)
+        close_col.addStretch(1)
+        root.addLayout(close_col)
 
     # -- contenido ----------------------------------------------------
     def set_next(
@@ -198,7 +250,7 @@ class NextEpisodeCard(QWidget):
         episode_title: str = "",
         poster: str | None = None,
     ) -> None:
-        """Rellena la tarjeta. Sin póster válido: layout sin imagen."""
+        """Rellena la tarjeta. Sin póster válido: bloque con icono play."""
         try:
             label = ""
             try:
@@ -212,8 +264,8 @@ class NextEpisodeCard(QWidget):
         except Exception:
             pass
         try:
-            self.title_label.setText(str(show or "—"))
-            self.episode_label.setText(str(episode_title or ""))
+            self.title_label.setText(str(episode_title or "—"))
+            self.episode_label.setText(str(show or ""))
         except Exception:
             pass
         try:
@@ -223,33 +275,63 @@ class NextEpisodeCard(QWidget):
                 if path.is_file():
                     pixmap = QPixmap(str(path))
             if pixmap is not None and not pixmap.isNull():
-                scaled = pixmap.scaledToWidth(
-                    POSTER_WIDTH, Qt.TransformationMode.SmoothTransformation
-                )
-                self.poster_label.setPixmap(scaled)
+                self.poster_label.setPixmap(self._cover_thumb(pixmap))
                 self._has_poster = True
-                self.poster_label.setVisible(not bool(self._compact))
             else:
                 self._has_poster = False
-                self.poster_label.setVisible(False)
+                self.poster_label.setPixmap(QPixmap())
+                self.poster_label.setText("")
+            self.thumb_frame.setVisible(not bool(self._compact))
         except Exception:
             try:
-                self.poster_label.setVisible(False)
+                self.thumb_frame.setVisible(not bool(self._compact))
             except Exception:
                 pass
+
+    @staticmethod
+    def _cover_thumb(source: QPixmap) -> QPixmap:
+        """Recorta ``source`` al formato 16:9 centrado, esquinas redondeadas."""
+        try:
+            scaled = source.scaled(
+                THUMB_W, THUMB_H,
+                Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            x = max(0, (scaled.width() - THUMB_W) // 2)
+            y = max(0, (scaled.height() - THUMB_H) // 2)
+            cropped = scaled.copy(x, y, THUMB_W, THUMB_H)
+            try:
+                from PySide6.QtCore import QRectF
+                from PySide6.QtGui import QPainter, QPainterPath
+
+                rounded = QPixmap(THUMB_W, THUMB_H)
+                rounded.fill(Qt.GlobalColor.transparent)
+                painter = QPainter(rounded)
+                try:
+                    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+                    clip = QPainterPath()
+                    clip.addRoundedRect(
+                        QRectF(0, 0, THUMB_W, THUMB_H),
+                        THUMB_RADIUS, THUMB_RADIUS)
+                    painter.setClipPath(clip)
+                    painter.drawPixmap(0, 0, cropped)
+                finally:
+                    painter.end()
+                return rounded
+            except Exception:
+                return cropped
+        except Exception:
+            return source
 
     # -- estados ------------------------------------------------------
     def state(self) -> str:
         return str(self._state)
 
     def set_compact(self, compact: bool) -> None:
-        """Modo compacto (ventanas pequeñas): oculta el póster. Nunca lanza."""
+        """Modo compacto (ventanas pequeñas): oculta la miniatura. Nunca lanza."""
         try:
             self._compact = bool(compact)
-            if self._compact:
-                self.poster_label.setVisible(False)
-            elif bool(getattr(self, "_has_poster", False)):
-                self.poster_label.setVisible(True)
+            self.thumb_frame.setVisible(not bool(self._compact))
         except Exception:
             pass
 
@@ -405,6 +487,24 @@ class NextEpisodeCard(QWidget):
             self.play_requested.emit()
         except Exception:
             pass
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802 (firma Qt)
+        """Clic en la miniatura = reproducir. Nunca lanza."""
+        try:
+            from PySide6.QtCore import QEvent
+
+            if (
+                watched is getattr(self, "thumb_frame", None)
+                and event.type() == QEvent.Type.MouseButtonPress
+            ):
+                self._on_play()
+                return True
+        except Exception:
+            pass
+        try:
+            return super().eventFilter(watched, event)
+        except Exception:
+            return False
 
     def _on_cancel(self) -> None:
         self.cancel_countdown()

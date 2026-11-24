@@ -23,6 +23,9 @@ RELEASES_LIST_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases?per_pa
 USER_AGENT = "devhub-update-check"
 TIMEOUT_S = 10
 NOTES_MAX_CHARS = 4000
+#: Cota de lectura igual que en ``weather_client``: las releases de GitHub
+#: pesan unos KB; más allá se descarta sin parsear.
+MAX_BODY_BYTES = 512 * 1024
 
 _STABLE_RE = re.compile(
     r"^[vV]?(\d+(?:\.\d+){0,2})"
@@ -163,11 +166,34 @@ class UpdateInfo:
 
 
 def _get_json(url: str, open_fn) -> tuple[object, str | None]:
-    """GET JSON. Retorna (payload, error). 404 → (None, 'not_found')."""
+    """GET JSON. Retorna (payload, error). 404 → (None, 'not_found').
+
+    Lectura acotada a ``MAX_BODY_BYTES`` y con ``Content-Type`` JSON
+    validado, igual que ``weather_client``: una respuesta enorme o con
+    otro tipo se descarta sin parsear.
+    """
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
         with open_fn(request, timeout=TIMEOUT_S) as response:
-            return json.loads(response.read().decode("utf-8")), None
+            try:
+                raw = response.read(MAX_BODY_BYTES + 1)
+            except TypeError:
+                raw = response.read()
+            if isinstance(raw, (bytes, bytearray)) and len(raw) > MAX_BODY_BYTES:
+                return None, "Respuesta demasiado grande"
+            try:
+                content_type = str(
+                    response.headers.get_content_type()
+                    if hasattr(response, "headers")
+                    and hasattr(response.headers, "get_content_type")
+                    else (response.info().get_content_type()
+                          if hasattr(response, "info") else "")
+                )
+            except Exception:
+                content_type = ""
+            if content_type and "json" not in content_type.lower():
+                return None, "Respuesta no es JSON"
+            return json.loads(bytes(raw).decode("utf-8")), None
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
             return None, "not_found"

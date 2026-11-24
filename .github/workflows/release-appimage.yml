@@ -84,6 +84,19 @@ jobs:
           test -e squashfs-root/usr/lib/python3.10/site-packages/PySide6/QtMultimedia.abi3.so
           test -e squashfs-root/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/multimedia/libffmpegmediaplugin.so
           test ! -e squashfs-root/usr/lib/python3.10/site-packages/PySide6/QtCharts.abi3.so
+          # F-03: el bundle debe traer iconos, carga de SVG, plataforma xcb
+          # y materiales legales (un bundle sin ellos arranca "bien" pero
+          # con reproductor/iconos/licencias rotos).
+          test -e squashfs-root/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/imageformats/libqsvg.so
+          test -e squashfs-root/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/platforms/libqxcb.so
+          test -e squashfs-root/usr/src/devhub/assets/icons/player/play.svg
+          test -e squashfs-root/usr/src/devhub/LICENSE
+          test -e squashfs-root/usr/src/devhub/THIRD-PARTY-NOTICES.md
+          if command -v desktop-file-validate >/dev/null 2>&1; then
+            desktop-file-validate squashfs-root/usr/share/applications/devhub.desktop
+          else
+            echo "desktop-file-validate no disponible; validación .desktop omitida"
+          fi
           rm -rf squashfs-root
 
       - name: Subir artefacto de CI

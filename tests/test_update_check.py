@@ -208,5 +208,37 @@ class ReleasePayloadTests(unittest.TestCase):
         self.assertLessEqual(len(info.notes), uc.NOTES_MAX_CHARS + 1)
 
 
+class BoundedReadTests(unittest.TestCase):
+    """La respuesta se acota (tamaño + Content-Type) sin red real."""
+
+    def test_huge_response_discarded(self) -> None:
+        big = b'{"tag_name": "v9.9.9", "x": "' + b"y" * (uc.MAX_BODY_BYTES + 10) + b'"}'
+
+        def opener(_request: object, timeout: object = None):
+            return io.BytesIO(big)
+
+        info = uc.check_for_updates(current="0.1.0", opener=opener)
+        self.assertFalse(info.available)
+        self.assertEqual(info.error, "Respuesta demasiado grande")
+
+    def test_non_json_content_type_rejected(self) -> None:
+        import email.message
+
+        payload = json.dumps({"tag_name": "v9.9.9"}).encode("utf-8")
+
+        class _Resp(io.BytesIO):
+            def info(self):  # noqa: N802 - API urllib
+                msg = email.message.Message()
+                msg["Content-Type"] = "text/html"
+                return msg
+
+        def opener(_request: object, timeout: object = None):
+            return _Resp(payload)
+
+        info = uc.check_for_updates(current="0.1.0", opener=opener)
+        self.assertFalse(info.available)
+        self.assertEqual(info.error, "Respuesta no es JSON")
+
+
 if __name__ == "__main__":
     unittest.main()

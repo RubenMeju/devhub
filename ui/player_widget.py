@@ -360,9 +360,10 @@ class PlayerWidget(QWidget):
         top.addLayout(title_col, 1)
         outer.addLayout(top)
 
-        # Zona de vídeo + tarjeta lateral (Fase 4): panel REAL a la
-        # derecha, nada sobre QVideoWidget (X11 taparía cualquier hija).
-        # El vídeo se encoge mientras la tarjeta está visible.
+        # Zona de vídeo + tarjeta inferior (Fase 4): la tarjeta es un
+        # panel REAL bajo el vídeo (nada sobre QVideoWidget: en X11 el
+        # vídeo nativo taparía cualquier hija). Franja a ancho completo
+        # de ~110 px: encoge menos el vídeo que una columna lateral.
         from ui.next_episode_card import NextEpisodeCard
 
         video_row = QHBoxLayout()
@@ -384,6 +385,7 @@ class PlayerWidget(QWidget):
         self.fallback_label.setVisible(False)
         video_layout.addWidget(self.fallback_label)
         video_row.addWidget(self.video_container, 1)
+        outer.addLayout(video_row, 1)
         self._next_card = NextEpisodeCard(parent=self)
         self._next_card.setVisible(False)
         try:
@@ -392,8 +394,7 @@ class PlayerWidget(QWidget):
             self._next_card.dismissed.connect(self._on_next_dismissed)
         except Exception:
             pass
-        video_row.addWidget(self._next_card, 0)
-        outer.addLayout(video_row, 1)
+        outer.addWidget(self._next_card, 0)
 
         # Botón de siguiente episodio (solo visible al terminar). Texto
         # simple sin emojis; conserva atributo y comportamiento.

@@ -500,6 +500,7 @@ class OcioTab(QWidget):
         # Raw series episodes (the series grid shows one card per show).
         self._series_episodes: list[dict[str, Any]] = []
         self._active_series_dialog = None
+        self._series_pending_play: dict[str, Any] | None = None
         # Per-load indexes to resolve history posters / next episodes without
         # extra scans, plus a poster-path cache to avoid repeated disk hits.
         self._history_lib_by_path: dict[str, dict[str, Any]] = {}
@@ -2012,16 +2013,57 @@ class OcioTab(QWidget):
                 parent=self,
                 worker_registry=getattr(self, "_worker_registry", None),
             )
-            dialog.play_requested.connect(self._on_card_double_clicked)
+            dialog.play_requested.connect(self._on_series_dialog_play)
             dialog.poster_redownload_requested.connect(self._on_redownload_poster)
             self._active_series_dialog = dialog
+            self._series_pending_play = None
             try:
                 dialog.exec()
             finally:
                 self._active_series_dialog = None
+            pending = getattr(self, "_series_pending_play", None)
+            self._series_pending_play = None
+            if isinstance(pending, dict) and pending:
+                # Tras el cierre: una sola petición de reproducción.
+                self._play_item(pending)
         except Exception as exc:
             self._active_series_dialog = None
             QMessageBox.critical(self, "Error", f"No se pudo abrir la ficha: {exc}")
+
+    def _on_series_dialog_play(self, item: dict[str, Any]) -> None:
+        """Ver en la ficha de serie: cierra el diálogo y reproduce tras el cierre.
+
+        El diálogo se abre con ``exec()`` (bucle modal): aceptar aquí y
+        reproducir después evita reentradas y dobles reproducciones.
+        Si el archivo no existe, no se cierra: ``_play_item`` muestra el
+        aviso actual con el diálogo aún abierto.
+        """
+        try:
+            target = dict(item) if isinstance(item, dict) else {}
+        except Exception:
+            target = {}
+        if "seasons" in target:
+            try:
+                episode = self._first_unwatched_episode(target)
+            except Exception:
+                episode = None
+            if episode is None:
+                return
+            target = dict(episode)
+        try:
+            path = str(target.get("path") or "")
+        except Exception:
+            path = ""
+        if path and not Path(path).is_file():
+            self._play_item(target)
+            return
+        self._series_pending_play = target
+        dlg = getattr(self, "_active_series_dialog", None)
+        if dlg is not None:
+            try:
+                dlg.accept()
+            except Exception:
+                pass
 
     def _on_card_double_clicked(self, item: dict[str, Any]) -> None:
         # Estreno externo: el doble-clic abre la misma ficha informativa.
