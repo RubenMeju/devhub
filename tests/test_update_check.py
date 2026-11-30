@@ -127,6 +127,11 @@ class ReleasePayloadTests(unittest.TestCase):
                     "size": 123456789,
                 },
                 {
+                    "name": "DevHub-Setup-0.2.0.exe",
+                    "browser_download_url": "https://example.invalid/dl/Setup",
+                    "size": 456789,
+                },
+                {
                     "name": "SHA256.txt",
                     "browser_download_url": "https://example.invalid/dl/SHA256.txt",
                     "size": 300,
@@ -147,6 +152,55 @@ class ReleasePayloadTests(unittest.TestCase):
         self.assertEqual(info.published_at, "2026-11-01T10:00:00Z")
         self.assertEqual(info.notes, "Novedades")
         self.assertEqual(info.hash_asset_url, "https://example.invalid/dl/SHA256.txt")
+
+    def test_windows_asset_selected(self) -> None:
+        opener = _fake_opener(self._release())
+        info = uc.check_for_updates(
+            current="0.1.0", opener=opener, platform="win32")
+        self.assertTrue(info.available)
+        self.assertEqual(info.asset_name, "DevHub-Setup-0.2.0.exe")
+        self.assertEqual(info.asset_url, "https://example.invalid/dl/Setup")
+        self.assertEqual(info.asset_size, 456789)
+
+    def test_linux_asset_selected_explicitly(self) -> None:
+        opener = _fake_opener(self._release())
+        info = uc.check_for_updates(
+            current="0.1.0", opener=opener, platform="linux")
+        self.assertEqual(info.asset_name, "DevHub-0.2.0-x86_64.AppImage")
+
+    def test_windows_without_installer_falls_back_to_release_page(self) -> None:
+        assets = [
+            {
+                "name": "DevHub-0.2.0-x86_64.AppImage",
+                "browser_download_url": "https://example.invalid/dl/AppImage",
+                "size": 123456789,
+            },
+        ]
+        opener = _fake_opener(self._release(assets=assets))
+        info = uc.check_for_updates(
+            current="0.1.0", opener=opener, platform="win32")
+        self.assertTrue(info.available)
+        self.assertIsNone(info.asset_url)
+        self.assertEqual(info.url, "https://example.invalid/r")
+
+    def test_windows_ignores_plain_devhub_exe(self) -> None:
+        assets = [
+            {
+                "name": "devhub.exe",
+                "browser_download_url": "https://example.invalid/dl/devhub.exe",
+                "size": 1,
+            },
+        ]
+        opener = _fake_opener(self._release(assets=assets))
+        info = uc.check_for_updates(
+            current="0.1.0", opener=opener, platform="windows")
+        self.assertIsNone(info.asset_url)
+
+    def test_default_platform_uses_runtime_os(self) -> None:
+        opener = _fake_opener(self._release())
+        with mock.patch.object(uc, "is_windows", return_value=True):
+            info = uc.check_for_updates(current="0.1.0", opener=opener)
+        self.assertEqual(info.asset_name, "DevHub-Setup-0.2.0.exe")
 
     def test_no_asset_still_available(self) -> None:
         opener = _fake_opener(self._release(assets=[]))

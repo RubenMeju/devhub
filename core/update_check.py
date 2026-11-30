@@ -1,7 +1,8 @@
 """Comprobación de actualizaciones en modo exclusivamente informativo.
 
 Puede: consultar el último Release estable de GitHub, comparar versiones
-SemVer y localizar el AppImage y su SHA256 publicado.
+SemVer y localizar el asset de la plataforma (AppImage en Linux,
+instalador en Windows) y su SHA256 publicado.
 NO puede: descargar, ejecutar, sobrescribir ni modificar nada.
 
 La actualización es siempre manual: el usuario descarga desde la URL
@@ -16,6 +17,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 
+from core.platform_utils import is_windows
 from core.version import GITHUB_REPO, __version__
 
 RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
@@ -134,6 +136,45 @@ def _pick_appimage_asset(assets: object) -> dict | None:
     return sorted(candidates)[0][1]
 
 
+def _pick_windows_asset(assets: object) -> dict | None:
+    """Mejor instalador Windows (``DevHub-Setup-*.exe``) de la lista."""
+    if not isinstance(assets, list):
+        return None
+    candidates = []
+    for asset in assets:
+        if not isinstance(asset, dict):
+            continue
+        name = str(asset.get("name") or "")
+        lowered = name.lower()
+        if not lowered.endswith(".exe"):
+            continue
+        if "setup" not in lowered or "devhub" not in lowered:
+            continue
+        candidates.append((name, asset))
+    if not candidates:
+        return None
+    # Preferir el nombre canónico DevHub-Setup-*.exe.
+    for name, asset in sorted(candidates):
+        if name.lower().startswith("devhub-setup-"):
+            return asset
+    return sorted(candidates)[0][1]
+
+
+def _is_windows_platform(platform: str | None) -> bool:
+    """True para Windows. ``platform`` permite fijarlo en tests."""
+    if platform is None:
+        return is_windows()
+    return platform.strip().lower() in {
+        "win", "win32", "windows", "nt", "cygwin", "msys",
+    }
+
+
+def _pick_platform_asset(assets: object, platform: str | None) -> dict | None:
+    if _is_windows_platform(platform):
+        return _pick_windows_asset(assets)
+    return _pick_appimage_asset(assets)
+
+
 def _pick_hash_asset(assets: object) -> dict | None:
     """Asset con SHA256 publicado (o None si la release no lo publica)."""
     if not isinstance(assets, list):
@@ -202,7 +243,9 @@ def _get_json(url: str, open_fn) -> tuple[object, str | None]:
         return None, str(exc)
 
 
-def _info_from_release(current: str, payload: dict) -> UpdateInfo:
+def _info_from_release(
+    current: str, payload: dict, platform: str | None = None
+) -> UpdateInfo:
     tag = str(payload.get("tag_name") or "").strip()
     url = str(payload.get("html_url") or "").strip() or None
     if not tag:
@@ -211,7 +254,7 @@ def _info_from_release(current: str, payload: dict) -> UpdateInfo:
         return UpdateInfo(current, tag, False, url, f"Tag inválido: {tag!r}")
     available = is_newer(tag, current)
     assets = payload.get("assets")
-    appimage = _pick_appimage_asset(assets)
+    asset = _pick_platform_asset(assets, platform)
     hash_asset = _pick_hash_asset(assets)
     notes = payload.get("body")
     if isinstance(notes, str) and len(notes) > NOTES_MAX_CHARS:
@@ -223,11 +266,11 @@ def _info_from_release(current: str, payload: dict) -> UpdateInfo:
         available=available,
         url=url,
         error=None,
-        asset_name=str(appimage.get("name")) if appimage else None,
-        asset_url=str(appimage.get("browser_download_url") or "") or None
-        if appimage
+        asset_name=str(asset.get("name")) if asset else None,
+        asset_url=str(asset.get("browser_download_url") or "") or None
+        if asset
         else None,
-        asset_size=appimage.get("size") if isinstance(appimage, dict) else None,
+        asset_size=asset.get("size") if isinstance(asset, dict) else None,
         published_at=str(published) if published else None,
         notes=notes if isinstance(notes, str) else None,
         hash_asset_name=str(hash_asset.get("name")) if hash_asset else None,
@@ -240,12 +283,16 @@ def _info_from_release(current: str, payload: dict) -> UpdateInfo:
 def check_for_updates(
     current: str = __version__,
     opener: object = None,
+    platform: str | None = None,
 ) -> UpdateInfo:
     """Consulta el último Release estable. Nunca lanza excepción ni modifica nada.
 
     Usa ``/releases/latest`` (GitHub excluye drafts y prereleases). Si no
     hay releases, consulta la lista para distinguir "sin releases" de
     "solo prereleases" (ambos: sin actualización disponible).
+
+    ``platform`` (``sys.platform``; ``None`` = SO actual) decide qué asset
+    se ofrece: AppImage x86_64 en Linux, ``DevHub-Setup-*.exe`` en Windows.
     """
     open_fn = opener or urllib.request.urlopen
     payload, error = _get_json(RELEASES_API, open_fn)
@@ -278,4 +325,4 @@ def check_for_updates(
         tag = str(payload.get("tag_name") or "").strip() or None
         url = str(payload.get("html_url") or "").strip() or None
         return UpdateInfo(current, tag, False, url, None, prerelease_only=True)
-    return _info_from_release(current, payload)
+    return _info_from_release(current, payload, platform=platform)

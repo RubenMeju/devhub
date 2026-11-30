@@ -97,7 +97,8 @@ class UpdateDialog(QDialog):
             hint = QLabel(
                 "La release publica un SHA256. Tras descargar, verifícalo con "
                 f"<a href=\"{info.hash_asset_url}\">{info.hash_asset_name or 'SHA256'}</a> "
-                "y <i>sha256sum</i> antes de usar el AppImage."
+                "y <i>sha256sum</i> (Linux) o <i>Get-FileHash</i> (Windows) "
+                "antes de usar el binario."
             )
             hint.setWordWrap(True)
             hint.setOpenExternalLinks(True)
