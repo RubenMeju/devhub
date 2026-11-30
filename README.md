@@ -77,8 +77,8 @@ Biblioteca visual de películas y series locales: escaneo en segundo plano, pós
  
 | Sistema | Estado | Notas |
 |---|:---:|---|
-| 🐧 **Linux** | ✅ Probado | Entorno principal de desarrollo. Primera release probada en **Ubuntu 24.04 (x86_64, X11)**. AppImage basado en Ubuntu 22.04 (glibc 2.35) para compatibilidad con Mint 21.x/22.x y Ubuntu 22.04+ *(pendiente de validar en máquina real)*. CI construye y testea en `ubuntu-22.04` (ver `.github/workflows/release-appimage.yml`). |
-| 🪟 **Windows 10 / 11** | ⚠️ Experimental | Se publica un instalador experimental, pero **no ha sido probado ni validado en Windows real; la compatibilidad no está garantizada**. Si lo pruebas, ¡agradeceré el reporte! Ver [`docs/VALIDACION-WINDOWS.md`](docs/VALIDACION-WINDOWS.md). |
+| 🐧 **Linux** | ✅ Probado | Entorno principal de desarrollo. Primera release probada en **Ubuntu 24.04 (x86_64, X11)**. AppImage basado en Ubuntu 22.04 (glibc 2.35) para compatibilidad con Mint 21.x/22.x y Ubuntu 22.04+ *(pendiente de validar en máquina real)*. CI construye y testea en `ubuntu-22.04` (ver `.github/workflows/release.yml`). |
+| 🪟 **Windows 10 / 11** | ⚠️ Experimental | Se publica un instalador experimental, pero **no ha sido probado ni validado en Windows real; la compatibilidad no está garantizada**. El CI (`windows-latest`) compila y valida el onedir y el instalador; los tests de Windows aún no bloquean el artefacto. Si lo pruebas, ¡agradeceré el reporte! Ver [`docs/VALIDACION-WINDOWS.md`](docs/VALIDACION-WINDOWS.md). |
 | 🍎 **macOS** / otras arquitecturas | ❌ Sin soporte | No se promete compatibilidad con macOS ni con arquitecturas distintas de `x86_64`. |
  
 ---

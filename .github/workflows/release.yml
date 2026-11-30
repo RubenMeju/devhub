@@ -1,0 +1,302 @@
+# Release Linux AppImage + instalador Windows de DevHub.
+#
+# - CI (`push`/`pull_request` en main): tests + build + validación.
+#   Publica AppImage e instalador como artefactos de CI (NO como Release).
+# - Publicación: SOLO manual vía `workflow_dispatch` con confirmación
+#   y tag `vX.Y.Z`. El tag debe coincidir con `core/version.py`.
+#   Un push de tag construye y valida, pero no publica.
+# - Windows se publica como experimental: aún no está validado en una
+#   máquina real. Sus tests no bloquean el artefacto (ver comentario
+#   en el job); el binario y el instalador sí se validan.
+#
+# NUNCA se publica por cada push: la Release de GitHub la crea una
+# persona deliberadamente.
+
+name: release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publicar Release de GitHub (requiere tag vX.Y.Z)"
+        required: false
+        default: "no"
+
+permissions:
+  contents: write
+
+env:
+  PYTHON_VERSION: "3.10"
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    steps:
+      - name: Checkout (incluye tags para versionado)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Python 3.10 (versión del bundle)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: Dependencias del sistema (build)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y squashfs-tools file git wget fuse \
+            libfuse2 patchelf zsync desktop-file-utils \
+            gtk-update-icon-cache
+
+      - name: Dependencias Python fijadas + appimage-builder
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "packaging==21.3" appimage-builder
+          python -m pip install -r requirements.txt
+
+      - name: Comprobar versión (tag == core/version.py)
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          TAG="${GITHUB_REF#refs/tags/v}"
+          VER="$(python -c "from core.version import __version__; print(__version__)")"
+          echo "tag=$TAG version.py=$VER"
+          test "$TAG" = "$VER"
+
+      - name: Suite de tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Construir AppImage
+        run: |
+          appimage-builder \
+            --recipe packaging/linux/AppImageBuilder.yml --skip-test
+
+      - name: Validar artefacto
+        run: |
+          test -f DevHub-*-x86_64.AppImage
+          chmod +x DevHub-*-x86_64.AppImage
+          file DevHub-*-x86_64.AppImage
+          sha256sum DevHub-*-x86_64.AppImage | tee SHA256.txt
+          ./DevHub-*-x86_64.AppImage --appimage-extract >/dev/null
+          test -e squashfs-root/usr/src/devhub/main.py
+          test -e squashfs-root/usr/lib/python3.10/site-packages/PySide6/QtMultimedia.abi3.so
+          test -e squashfs-root/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/multimedia/libffmpegmediaplugin.so
+          test ! -e squashfs-root/usr/lib/python3.10/site-packages/PySide6/QtCharts.abi3.so
+          # F-03: el bundle debe traer iconos, carga de SVG, plataforma xcb
+          # y materiales legales (un bundle sin ellos arranca "bien" pero
+          # con reproductor/iconos/licencias rotos).
+          test -e squashfs-root/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/imageformats/libqsvg.so
+          test -e squashfs-root/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/platforms/libqxcb.so
+          test -e squashfs-root/usr/src/devhub/assets/icons/player/play.svg
+          test -e squashfs-root/usr/src/devhub/LICENSE
+          test -e squashfs-root/usr/src/devhub/THIRD-PARTY-NOTICES.md
+          if command -v desktop-file-validate >/dev/null 2>&1; then
+            desktop-file-validate squashfs-root/usr/share/applications/devhub.desktop
+          else
+            echo "desktop-file-validate no disponible; validación .desktop omitida"
+          fi
+          rm -rf squashfs-root
+
+      - name: Subir artefacto de CI
+        uses: actions/upload-artifact@v4
+        with:
+          name: devhub-appimage
+          path: |
+            DevHub-*-x86_64.AppImage
+            DevHub-*-x86_64.AppImage.zsync
+            SHA256.txt
+          if-no-files-found: error
+
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - name: Checkout (incluye tags para versionado)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Python 3.10 (versión del bundle)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Dependencias Python fijadas + PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pyinstaller
+
+      - name: Comprobar versión (tag == core/version.py)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $ref = $env:GITHUB_REF
+          $tag = $ref.Substring("refs/tags/v".Length)
+          $ver = (python -c "from core.version import __version__; print(__version__)").Trim()
+          Write-Host "tag=$tag version.py=$ver"
+          if ($tag -ne $ver) { throw "El tag no coincide con core/version.py" }
+
+      - name: Comprobar sintaxis/imports (bloqueante)
+        run: python -m compileall -q core ui main.py
+
+      # Windows es experimental y su suite aún no se ha validado en una
+      # máquina real: los fallos se muestran en CI pero no bloquean el
+      # instalador. Quitar `continue-on-error` tras la validación real.
+      - name: Suite de tests (Windows, experimental)
+        continue-on-error: true
+        run: python -m unittest discover -s tests -v
+
+      - name: Construir onedir con PyInstaller
+        run: python -m PyInstaller --noconfirm --clean packaging/windows/devhub.spec
+
+      - name: Validar binario y materiales legales
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $exe = "dist\devhub\devhub.exe"
+          $taskExe = "dist\devhub\devhub-task.exe"
+          foreach ($path in @($exe, $taskExe)) {
+            if (!(Test-Path $path)) { throw "Falta el ejecutable: $path" }
+          }
+
+          # PyInstaller 6 coloca los datas en _internal; se aceptan ambas.
+          $roots = @("dist\devhub", "dist\devhub\_internal")
+          $required = @(
+            "LICENSE",
+            "THIRD-PARTY-NOTICES.md",
+            "licenses\LGPL-3.0-only.txt",
+            "licenses\GPL-3.0-only.txt",
+            "docs\BUILDING.md",
+            "assets\devhub.svg",
+            "assets\devhub-256.png",
+            "assets\icons\player\play.svg"
+          )
+          foreach ($name in $required) {
+            $found = $false
+            foreach ($root in $roots) {
+              if (Test-Path (Join-Path $root $name)) { $found = $true }
+            }
+            if (!$found) { throw "Falta un recurso obligatorio: $name" }
+          }
+
+          # Plugins que deben viajar en el bundle (multimedia/SVG/plataforma).
+          foreach ($plugin in @("qwindows.dll", "qsvg.dll", "ffmpegmediaplugin.dll")) {
+            $hit = Get-ChildItem "dist\devhub" -Recurse -File -Filter $plugin -ErrorAction SilentlyContinue
+            if (!$hit) { throw "Falta el plugin Qt: $plugin" }
+          }
+
+          # Módulos Qt prohibidos (GPL o innecesarios); deben estar ausentes.
+          $forbiddenStems = @(
+            "QtCharts", "Qt6Charts",
+            "QtGraphs", "Qt6Graphs",
+            "QtDataVisualization", "Qt6DataVisualization",
+            "QtVirtualKeyboard", "Qt6VirtualKeyboard",
+            "QtHttpServer", "Qt6HttpServer",
+            "QtNetworkAuth", "Qt6NetworkAuth",
+            "QtWebEngine", "Qt6WebEngine",
+            "QtPdf", "Qt6Pdf"
+          )
+          $hits = Get-ChildItem "dist\devhub" -Recurse -File | Where-Object {
+            $name = $_.Name
+            $bad = $false
+            foreach ($stem in $forbiddenStems) {
+              if ($name.StartsWith($stem)) { $bad = $true; break }
+            }
+            $bad
+          }
+          if ($hits) {
+            $hits | ForEach-Object { Write-Host "PROHIBIDO: $($_.FullName)" }
+            throw "El bundle contiene módulos Qt prohibidos"
+          }
+
+          $proc = Start-Process -FilePath $exe -ArgumentList "--version" -Wait -PassThru
+          if ($proc.ExitCode -ne 0) {
+            throw "devhub.exe --version terminó con código $($proc.ExitCode)"
+          }
+
+      - name: Instalar Inno Setup 6
+        run: choco install innosetup --no-progress -y
+
+      - name: Construir instalador
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ver = (python -c "from core.version import __version__; print(__version__)").Trim()
+          $env:DEVHUB_VERSION = $ver
+          Add-Content -Path $env:GITHUB_ENV -Value "DEVHUB_VERSION=$ver" -Encoding ascii
+
+          $iscc = (Get-Command iscc.exe -ErrorAction SilentlyContinue).Source
+          if (!$iscc) {
+            $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
+          }
+          if (!(Test-Path $iscc)) { throw "No se encontró ISCC.exe" }
+          & $iscc "packaging\windows\installer.iss"
+          if ($LASTEXITCODE -ne 0) { throw "ISCC falló con código $LASTEXITCODE" }
+
+          $setup = Get-ChildItem "dist-installer\DevHub-Setup-*.exe" | Select-Object -First 1
+          if (!$setup) { throw "No se generó el instalador" }
+          $hash = (Get-FileHash $setup.FullName -Algorithm SHA256).Hash.ToLower()
+          "$hash  $($setup.Name)" | Set-Content -Path "SHA256-windows.txt" -Encoding ascii
+          Write-Host "Instalador: $($setup.FullName)"
+
+      - name: Subir artefacto de CI
+        uses: actions/upload-artifact@v4
+        with:
+          name: devhub-windows
+          path: |
+            dist-installer/DevHub-Setup-*.exe
+            SHA256-windows.txt
+          if-no-files-found: error
+
+  publish:
+    needs: [build-linux, build-windows]
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.event.inputs.publish == 'yes' &&
+      startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    environment:
+      name: release
+    steps:
+      - name: Descargar AppImage
+        uses: actions/download-artifact@v4
+        with:
+          name: devhub-appimage
+          path: linux
+
+      - name: Descargar instalador Windows
+        uses: actions/download-artifact@v4
+        with:
+          name: devhub-windows
+          path: windows
+
+      - name: Preparar artefactos y SHA256 combinado
+        run: |
+          cp linux/DevHub-*.AppImage .
+          cp linux/DevHub-*.AppImage.zsync .
+          cp windows/DevHub-Setup-*.exe .
+          sha256sum DevHub-*.AppImage DevHub-Setup-*.exe > SHA256.txt
+          ls -lh DevHub-* SHA256.txt
+
+      - name: Crear Release de GitHub (borrador para revisión)
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          prerelease: false
+          generate_release_notes: true
+          files: |
+            DevHub-*.AppImage
+            DevHub-*.AppImage.zsync
+            DevHub-Setup-*.exe
+            SHA256.txt

@@ -20,11 +20,18 @@ def _candidate_roots() -> list[Path]:
 
     1) Windows onedir congelado: junto al .exe (sys.executable), porque
        __file__ apunta al temporal _MEI y NO al directorio instalado.
+       PyInstaller 6 mueve los datas a ``_internal``; se cubren ambas
+       ubicaciones y ``sys._MEIPASS``.
     2) Repo / AppImage: junto al código (usr/src/devhub).
     """
     roots: list[Path] = []
     if getattr(sys, "frozen", False):
-        roots.append(Path(sys.executable).resolve().parent)
+        exe_dir = Path(sys.executable).resolve().parent
+        roots.append(exe_dir)
+        roots.append(exe_dir / "_internal")
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            roots.append(Path(meipass))
     roots.append(_PROJECT_ROOT)
     return roots
 

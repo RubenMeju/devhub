@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -13,7 +15,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from ui.about import build_about_text  # noqa: E402
+from ui.about import build_about_text, find_legal_dir  # noqa: E402
 
 
 class AboutAttributionTests(unittest.TestCase):
@@ -27,6 +29,19 @@ class AboutAttributionTests(unittest.TestCase):
 
     def test_openmeteo_attribution_present(self) -> None:
         self.assertIn("Open-Meteo", build_about_text())
+
+    def test_frozen_onedir_pyinstaller6_finds_internal_legal_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "devhub.exe"
+            exe.touch()
+            internal = Path(tmp) / "_internal"
+            internal.mkdir()
+            (internal / "LICENSE").write_text("MIT", encoding="utf-8")
+            with (
+                mock.patch.object(sys, "frozen", True, create=True),
+                mock.patch.object(sys, "executable", str(exe)),
+            ):
+                self.assertEqual(find_legal_dir(), internal)
 
 
 if __name__ == "__main__":

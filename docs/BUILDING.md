@@ -228,20 +228,25 @@ cierre limpio con código 0 y SHA256 registrado.
 
 ## 5. Reconstruir en Windows (onedir, sin onefile)
 
-En un Windows 10/11 real con Python 3.10+ y PyInstaller:
+En Windows 10/11 con Python 3.10 y PyInstaller 6+ (el CI usa
+`windows-latest`):
 
 ```bat
 pip install -r requirements.txt
 pip install pyinstaller
-pyinstaller packaging\windows\devhub.spec
+python -m PyInstaller --noconfirm --clean packaging\windows\devhub.spec
 ```
 
 Salida: `dist\devhub\devhub.exe` (+ `devhub-task.exe`, carpeta onedir).
+PyInstaller 6 coloca los datas y DLLs en `dist\devhub\_internal\`;
+el diálogo Acerca de busca los materiales legales junto al `.exe`,
+en `_internal\` y en `sys._MEIPASS`, así que ambas disposiciones valen.
 Verificación pendiente tras compilar: listar `dist\devhub` y confirmar
 que no hay `Qt{Charts,Graphs,DataVisualization,VirtualKeyboard,
 HttpServer,NetworkAuth,WebEngine,Pdf}*` ni `PySide6\QtCharts*.pyd`,
 y que `LICENSE`, `THIRD-PARTY-NOTICES.md`, `licenses\` y `docs\`
-quedan junto al `.exe`.
+están presentes. El job `build-windows` del CI hace esta comprobación
+de forma bloqueante y sube el `.exe` del instalador + `SHA256-windows.txt`.
 El instalador:
 
 ```bat

@@ -30,7 +30,7 @@ UninstallDisplayIcon={app}\{#MyAppExeName}
 ; Licencias mostradas por el asistente (MIT propia + avisos de terceros
 ; incluidos como ficheros en {app}\LICENSE, THIRD-PARTY-NOTICES.md,
 ; licenses\ y docs\BUILDING.md). [Files] copia todo dist\devhub tal cual,
-; así que basta con que el spec ponga esos ficheros junto al .exe.
+; incluida la subcarpeta _internal\ de PyInstaller 6.
 ; Formato onedir a propósito: las DLL de Qt/PySide6 quedan como ficheros
 ; separados para permitir su sustitución (LGPL §4(d)(1)). No usar onefile.
 LicenseFile=..\..\LICENSE
