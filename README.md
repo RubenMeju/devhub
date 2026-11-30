@@ -78,7 +78,7 @@ Biblioteca visual de películas y series locales: escaneo en segundo plano, pós
 | Sistema | Estado | Notas |
 |---|:---:|---|
 | 🐧 **Linux** | ✅ Probado | Entorno principal de desarrollo. Primera release probada en **Ubuntu 24.04 (x86_64, X11)**. AppImage basado en Ubuntu 22.04 (glibc 2.35) para compatibilidad con Mint 21.x/22.x y Ubuntu 22.04+ *(pendiente de validar en máquina real)*. CI construye y testea en `ubuntu-22.04` (ver `.github/workflows/release-appimage.yml`). |
-| 🪟 **Windows 10 / 11** | ⚠️ Experimental | Empaquetado y adaptación preliminar implementados, pero **no probados en Windows real; la compatibilidad no está garantizada**. Si lo pruebas, ¡agradeceré el reporte! Ver [`docs/VALIDACION-WINDOWS.md`](docs/VALIDACION-WINDOWS.md). |
+| 🪟 **Windows 10 / 11** | ⚠️ Experimental | Se publica un instalador experimental, pero **no ha sido probado ni validado en Windows real; la compatibilidad no está garantizada**. Si lo pruebas, ¡agradeceré el reporte! Ver [`docs/VALIDACION-WINDOWS.md`](docs/VALIDACION-WINDOWS.md). |
 | 🍎 **macOS** / otras arquitecturas | ❌ Sin soporte | No se promete compatibilidad con macOS ni con arquitecturas distintas de `x86_64`. |
  
 ---
@@ -108,7 +108,7 @@ Biblioteca visual de películas y series locales: escaneo en segundo plano, pós
  
 ### 🐧 Linux
  
-#### Opción A: AppImage *(recomendada, cuando haya Release)*
+#### Opción A: AppImage *(recomendada)*
  
 ```bash
 # 1. Descarga DevHub-<versión>-x86_64.AppImage desde GitHub Releases
@@ -138,7 +138,9 @@ python main.py
  
 > [!WARNING]
 > **Empaquetado y adaptación preliminar implementados, pero no probados ni validados en Windows real. La compatibilidad no está garantizada.** No se afirma que el instalador funcione, ni que la bandeja, el autostart, la instancia única o las ACL NTFS funcionen.
- 
+
+La Release incluye `DevHub-Setup-<versión>.exe` como **experimental**. Descárgalo desde GitHub Releases y ejecuta el asistente; instala solo para tu usuario.
+
 <details>
 <summary><b>Ver pasos para construir el instalador</b></summary>
 <br>
@@ -155,7 +157,7 @@ iscc packaging\windows\installer.iss
    → `dist-installer\DevHub-Setup-<versión>.exe`
  
 3. El instalador funciona **por usuario** (no pide administrador) e incluye inicio automático opcional (`HKCU\...\Run`) y acceso directo opcional.
-Cuando haya una Release pública, bastará con descargar `DevHub-Setup-<versión>.exe` y seguir el asistente. Ver [`docs/INSTALAR.md`](docs/INSTALAR.md).
+La Release publica también `DevHub-Setup-<versión>.exe`; descárgalo y sigue el asistente. Ver [`docs/INSTALAR.md`](docs/INSTALAR.md).
  
 </details>
 ---
@@ -212,7 +214,7 @@ Los pósters se descargan de [TMDB](https://www.themoviedb.org/) **solo si tú l
  
 ## 🔄 Actualización y desinstalación
  
-- 🔔 **Comprobación de versiones (solo aviso):** DevHub puede consultar el último Release estable en GitHub (`core/update_check.py` + `core/update_worker.py`) y mostrarte un diálogo con la novedad, fecha y notas, con botones para descargar manualmente o ver la Release. **No descarga, ejecuta ni instala nada por sí mismo.** Incluye caché, omisión de versiones y comprobación manual (bandeja → *Buscar actualizaciones…*, o desde *Acerca de*). Ver [`docs/ACTUALIZAR.md`](docs/ACTUALIZAR.md).
+- 🔔 **Comprobación de versiones (solo aviso):** DevHub puede consultar el último Release estable en GitHub (`core/update_check.py` + `core/update_worker.py`) y mostrarte un diálogo con la novedad, fecha y notas, con botones para descargar manualmente (AppImage en Linux, instalador `.exe` en Windows) o ver la Release. **No descarga, ejecuta ni instala nada por sí mismo.** Incluye caché, omisión de versiones y comprobación manual (bandeja → *Buscar actualizaciones…*, o desde *Acerca de*). Ver [`docs/ACTUALIZAR.md`](docs/ACTUALIZAR.md).
 - 🚫 **No existe actualizador automático.** Una "actualización con un clic" sería trabajo futuro, con verificación de firma y hash, aún no implementado.
 - 🗑️ **Desinstalación:** conserva tus datos por defecto en ambos sistemas. Bórralos a mano solo si quieres eliminarlos definitivamente. Ver [`docs/DESINSTALAR.md`](docs/DESINSTALAR.md).
 

@@ -7,6 +7,9 @@
 > No afirmar que el instalador, la bandeja, el autostart, la instancia
 > única o las ACL NTFS funcionan hasta completar este protocolo.
 
+El instalador se publica desde la v0.1.0 como **experimental**, pero este
+protocolo de validación sigue pendiente.
+
 Requisitos del equipo de prueba: Windows 10 1809+ / 11 x64,
 usuario estándar (sin administrador), Python 3.10+ solo si se
 reconstruye desde fuente.

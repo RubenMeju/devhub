@@ -29,15 +29,17 @@ hay una versión nueva. Es **exclusivamente informativo**
 Cuando hay novedad verás un diálogo con versión instalada y nueva, fecha
 de publicación y resumen de novedades, y acciones:
 
-- **Descargar actualización**: abre en tu navegador la URL oficial de la
-  Release (o del asset `.AppImage` x86_64). La descarga e instalación
-  son manuales.
+- **Descargar actualización**: abre en tu navegador la URL oficial del
+  asset correspondiente: `.AppImage` x86_64 en Linux o instalador `.exe`
+  en Windows. Si la Release no publica asset para tu plataforma, abre la
+  página general de la Release. La descarga e instalación son manuales.
 - **Ver novedades**: abre la página de la Release.
 - **Omitir esta versión**: no volver a avisar de esa versión.
 - **Cerrar**: posponer el aviso (no vuelve a aparecer en la sesión).
 
 Si la Release publica un SHA256, el diálogo lo enlaza: verifica con
-`sha256sum` tras descargar, antes de usar el AppImage.
+`sha256sum` (Linux) o `Get-FileHash` (Windows) tras descargar, antes de
+usar el binario.
 
 Comprobación manual: bandeja → *Buscar actualizaciones…* o
 *Acerca de DevHub* → *Buscar actualizaciones*. El resultado siempre se
@@ -56,7 +58,11 @@ muestra (incluido «ya tienes la última versión» o el motivo del fallo).
 > pierde al reemplazar el AppImage: repite la sustitución sobre el
 > paquete nuevo. Los datos personales no se ven afectados.
 
-## Actualizar en Windows (instalador)
+## Actualizar en Windows (instalador experimental)
+
+> **Aviso:** el instalador Windows es experimental y aún no está validado
+> en Windows real. La actualización no ha sido probada de extremo a
+> extremo en ese sistema.
 
 1. Haz copia de `%APPDATA%\DevHub` y `%LOCALAPPDATA%\DevHub`.
 2. Ejecuta el nuevo `DevHub-Setup-<versión>.exe` (misma carpeta).

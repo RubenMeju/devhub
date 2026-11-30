@@ -50,10 +50,11 @@ cryptography 50.0.2/cffi 2.1.1/**pycparser 3.12**. Herramientas: pip,
 PyInstaller, appimage-builder, appimagetool, Inno Setup 6,
 pytest/unittest. Nada de esto entra en los paquetes.
 
-## Windows previsto (NO validado, sin construir)
+## Windows experimental (se construye en CI; NO validado)
 
 Mismo `requirements.txt` (Essentials 6.11.3 + pins idénticos) vía
 `pip install` nativo en Windows + `pyinstaller packaging/windows/devhub.spec`.
 Las ruedas Windows son variantes `win_amd64` de los mismos proyectos
-y versiones; sus hashes deberán registrarse en la primera construcción
-real. **Windows 10/11 no probado ni validado; compatibilidad no garantizada.**
+y versiones; los hashes del instalador se publican junto a cada Release.
+**Windows 10/11 no está probado ni validado en hardware real; la
+compatibilidad no está garantizada.**

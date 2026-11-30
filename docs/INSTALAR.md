@@ -58,7 +58,11 @@ necesitas instalar nada más. Probado en 0.1.0:
 Si un formato no abre, DevHub lo indica y conserva la opción de abrirlo
 con tu reproductor externo habitual (vía `xdg-open`).
 
-## Windows 10/11 — instalador
+## Windows 10/11 — instalador (experimental)
+
+> **Aviso:** el instalador se publica como experimental. No ha sido
+> probado ni validado en Windows real; la compatibilidad no está
+> garantizada. Ver `docs/VALIDACION-WINDOWS.md`.
 
 1. Descarga `DevHub-Setup-<versión>.exe` desde GitHub Releases.
 2. Ejecútalo (no pide administrador: instala solo para tu usuario en
