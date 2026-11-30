@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -29,7 +30,12 @@ from ui import opencode_tab  # noqa: E402
 SECRET_OTHER = "SECRET_OTHER_SESSION_ui9x"
 
 
+def _iso(moment: datetime) -> str:
+    return moment.replace(microsecond=0).isoformat()
+
+
 def _make_session(session_id: str, **extra) -> dict:
+    updated_at = datetime.now(timezone.utc)
     record = {
         "id": session_id,
         "source": "opencode",
@@ -39,8 +45,8 @@ def _make_session(session_id: str, **extra) -> dict:
         "model_id": "m-test",
         "provider_id": "p-test",
         "agent": "build",
-        "created_at": "2026-11-19T08:00:00+00:00",
-        "updated_at": "2026-11-19T08:30:00+00:00",
+        "created_at": _iso(updated_at - timedelta(minutes=30)),
+        "updated_at": _iso(updated_at),
         "tokens_input": 100,
         "tokens_output": 20,
         "tokens_reasoning": 5,
@@ -554,7 +560,9 @@ class OpencodeTabTests(unittest.TestCase):
         finally:
             connection.close()
         self._sync_with([_make_session(
-            "s1", updated_at="2026-11-19T09:30:00+00:00")])
+            "s1",
+            updated_at=_iso(datetime.now(timezone.utc)
+                            + timedelta(minutes=1)))])
         # Old count no longer shown, no query fired by the sync itself.
         self.assertEqual(self._cell_text("s1"), "—")
         self.assertNotIn("s1", self.tab._todo_cache)
