@@ -12,6 +12,9 @@ Definiciones (documentadas para la UI):
 - Sesiones que cruzan medianoche: se asignan ENTERAS a la fecha de
   inicio (``date``). No se parten: es simple, honesto y auditable.
 - Semana: últimos 7 días naturales incluyendo hoy. Mes/año: naturales.
+- Comparativas: ventanas rolling de igual longitud que el periodo
+  (7d vs 7d anteriores, 30d vs 30d anteriores, 12m vs 12m anteriores).
+  Así el periodo actual, aún en curso, se compara con uno completo.
 - Episodios por serie: retroactivo desde ``media_history.json``
   (registros ``kind == "series"`` con ``progress_ms > 0``, agrupados por
   título, episodios distintos por ``subtitle`` o ``path``). NO incluye
@@ -21,10 +24,24 @@ Definiciones (documentadas para la UI):
 from __future__ import annotations
 
 from datetime import date as _date
+from datetime import datetime as _datetime
+from datetime import timedelta as _timedelta
 from typing import Any, Iterable, Mapping
 
 #: Segundos para que un día cuente como activo (10 min).
 ACTIVE_DAY_SECONDS = 600
+
+#: Orden de los periodos que ofrece la vista.
+PERIODS = ("7d", "30d", "12m")
+
+_MONTHS_ES = (
+    "ene", "feb", "mar", "abr", "may", "jun",
+    "jul", "ago", "sep", "oct", "nov", "dic",
+)
+_WEEKDAYS_ES = (
+    "lunes", "martes", "miércoles", "jueves",
+    "viernes", "sábado", "domingo",
+)
 
 
 def _parse_day(value: Any) -> _date | None:
@@ -32,6 +49,122 @@ def _parse_day(value: Any) -> _date | None:
         return _date.fromisoformat(str(value)[:10])
     except (ValueError, TypeError):
         return None
+
+
+def _parse_started_at(value: Any) -> _datetime | None:
+    """ISO 8601 con offset local. ``None`` si no se puede interpretar."""
+    text = str(value or "").strip()
+    if not text:
+        return None
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        return _datetime.fromisoformat(text)
+    except (ValueError, TypeError):
+        return None
+
+
+def _shift_month(ref: _date, delta: int) -> tuple[int, int]:
+    """Desplaza ``delta`` meses desde ``ref`` y devuelve ``(año, mes)``."""
+    total = ref.year * 12 + (ref.month - 1) + int(delta)
+    year, month = divmod(total, 12)
+    return year, month + 1
+
+
+def _month_key(ref: _date, delta: int) -> str:
+    year, month = _shift_month(ref, delta)
+    return f"{year:04d}-{month:02d}"
+
+
+def _comparison(current: float, previous: float) -> dict[str, Any]:
+    """Compara dos ventanas de igual longitud sin dividir entre cero."""
+    try:
+        current = float(current)
+        previous = float(previous)
+    except (TypeError, ValueError):
+        current = previous = 0.0
+    delta = current - previous
+    if previous > 0:
+        pct: float | None = round(delta / previous * 100.0, 1)
+    else:
+        pct = None
+    if abs(delta) < 1e-9:
+        direction = "flat"
+    elif delta > 0:
+        direction = "up"
+    else:
+        direction = "down"
+    return {
+        "current_seconds": current,
+        "previous_seconds": previous,
+        "delta_seconds": delta,
+        "delta_pct": pct,
+        "direction": direction,
+    }
+
+
+def _daily_buckets(days: list[_date], per_day: Mapping[str, float]) -> list[dict[str, Any]]:
+    buckets: list[dict[str, Any]] = []
+    for day in days:
+        try:
+            iso = day.isoformat()
+            buckets.append(
+                {
+                    "key": iso,
+                    "date": iso,
+                    "label": str(day.day),
+                    "seconds": per_day.get(iso, 0.0),
+                }
+            )
+        except Exception:
+            continue
+    return buckets
+
+
+def _month_buckets(ref: _date, per_day: Mapping[str, float]) -> list[dict[str, Any]]:
+    totals: dict[str, float] = {}
+    for iso, total in per_day.items():
+        try:
+            totals[str(iso)[:7]] = totals.get(str(iso)[:7], 0.0) + float(total)
+        except (TypeError, ValueError):
+            continue
+    buckets: list[dict[str, Any]] = []
+    for delta in range(-11, 1):
+        year, month = _shift_month(ref, delta)
+        key = f"{year:04d}-{month:02d}"
+        buckets.append(
+            {
+                "key": key,
+                "date": key,
+                "label": _MONTHS_ES[month - 1],
+                "seconds": totals.get(key, 0.0),
+            }
+        )
+    return buckets
+
+
+def _sum_days(per_day: Mapping[str, float], start: _date, end: _date) -> float:
+    total = 0.0
+    cursor = start
+    while cursor <= end:
+        try:
+            total += float(per_day.get(cursor.isoformat(), 0.0))
+        except (TypeError, ValueError):
+            pass
+        cursor += _timedelta(days=1)
+    return total
+
+
+def _sum_months(per_day: Mapping[str, float], ref: _date, start_delta: int, end_delta: int) -> float:
+    keys = {_month_key(ref, delta) for delta in range(start_delta, end_delta + 1)}
+    total = 0.0
+    for iso, seconds in per_day.items():
+        if str(iso)[:7] in keys:
+            try:
+                total += float(seconds)
+            except (TypeError, ValueError):
+                continue
+    return total
 
 
 def compute_stats(
@@ -47,6 +180,9 @@ def compute_stats(
 
     per_day: dict[str, float] = {}
     per_key: dict[tuple[str, str], float] = {}
+    weekday_seconds: dict[int, float] = {}
+    hour_seconds: dict[int, float] = {}
+    session_lengths: list[float] = []
     try:
         items = list(sessions or [])
     except Exception:
@@ -64,6 +200,15 @@ def compute_stats(
                 continue
             key = day.isoformat()
             per_day[key] = per_day.get(key, 0.0) + seconds
+            session_lengths.append(seconds)
+            started = _parse_started_at(sess.get("started_at"))
+            if started is not None:
+                weekday_seconds[started.weekday()] = (
+                    weekday_seconds.get(started.weekday(), 0.0) + seconds
+                )
+                hour_seconds[started.hour] = (
+                    hour_seconds.get(started.hour, 0.0) + seconds
+                )
             kind = str(sess.get("kind") or "movie")
             if kind not in ("movie", "series"):
                 kind = "movie"
@@ -88,46 +233,31 @@ def compute_stats(
     # Racha actual: hoy, o ayer si hoy aún no es activo.
     end = ref if _is_active(ref) else None
     if end is None:
-        try:
-            from datetime import timedelta as _td
-
-            yesterday = ref - _td(days=1)
-        except Exception:
-            yesterday = None
-        if yesterday is not None and _is_active(yesterday):
+        yesterday = ref - _timedelta(days=1)
+        if _is_active(yesterday):
             end = yesterday
     streak_current = 0
     if end is not None:
-        try:
-            from datetime import timedelta as _td
-
-            cursor = end
-            while _is_active(cursor):
-                streak_current += 1
-                cursor = cursor - _td(days=1)
-        except Exception:
-            pass
+        cursor = end
+        while _is_active(cursor):
+            streak_current += 1
+            cursor = cursor - _timedelta(days=1)
 
     # Mejor racha sobre días activos ordenados.
     streak_best = 0
-    try:
-        from datetime import timedelta as _td
-
-        ordered = sorted(active)
-        run = 0
-        prev: _date | None = None
-        for iso in ordered:
-            day = _parse_day(iso)
-            if day is None:
-                continue
-            if prev is not None and day == prev + _td(days=1):
-                run += 1
-            else:
-                run = 1
-            prev = day
-            streak_best = max(streak_best, run)
-    except Exception:
-        pass
+    ordered = sorted(active)
+    run = 0
+    prev: _date | None = None
+    for iso in ordered:
+        day = _parse_day(iso)
+        if day is None:
+            continue
+        if prev is not None and day == prev + _timedelta(days=1):
+            run += 1
+        else:
+            run = 1
+        prev = day
+        streak_best = max(streak_best, run)
 
     def _sum_range(days: list[_date]) -> float:
         total = 0.0
@@ -138,13 +268,14 @@ def compute_stats(
                 continue
         return total
 
-    try:
-        from datetime import timedelta as _td
-
-        last7 = [ref - _td(days=i) for i in range(6, -1, -1)]
-    except Exception:
-        last7 = [ref]
+    last7 = [ref - _timedelta(days=i) for i in range(6, -1, -1)]
+    prev7 = [ref - _timedelta(days=i) for i in range(13, 6, -1)]
+    last30 = [ref - _timedelta(days=i) for i in range(29, -1, -1)]
+    prev30 = [ref - _timedelta(days=i) for i in range(59, 29, -1)]
     week_seconds = _sum_range(last7)
+    prev_week_seconds = _sum_range(prev7)
+    last30_seconds = _sum_range(last30)
+    prev30_seconds = _sum_range(prev30)
     try:
         month_seconds = sum(
             total
@@ -159,6 +290,13 @@ def compute_stats(
     except Exception:
         month_seconds = 0.0
         year_seconds = 0.0
+    prev_year_seconds = sum(
+        total
+        for iso, total in per_day.items()
+        if iso[:4] == str(ref.year - 1)
+    )
+    last12m_seconds = _sum_months(per_day, ref, -11, 0)
+    prev12m_seconds = _sum_months(per_day, ref, -23, -12)
     total_seconds = sum(per_day.values())
 
     most: dict[str, Any] = {"kind": None, "title": None, "seconds": 0}
@@ -169,14 +307,82 @@ def compute_stats(
     except Exception:
         pass
 
-    buckets: list[dict[str, Any]] = []
-    for day in last7:
+    top_rows = sorted(
+        per_key.items(),
+        key=lambda item: (-float(item[1]), str(item[0][1]).lower()),
+    )[:5]
+
+    movie_seconds = 0.0
+    series_seconds = 0.0
+    for (kind, _name), total in per_key.items():
         try:
-            buckets.append(
-                {"date": day.isoformat(), "seconds": per_day.get(day.isoformat(), 0.0)}
-            )
-        except Exception:
+            if kind == "series":
+                series_seconds += float(total)
+            else:
+                movie_seconds += float(total)
+        except (TypeError, ValueError):
             continue
+    split_total = movie_seconds + series_seconds
+    movie_pct = round(movie_seconds / split_total * 100.0, 1) if split_total > 0 else 0.0
+    series_pct = round(100.0 - movie_pct, 1) if split_total > 0 else 0.0
+
+    busiest_weekday: dict[str, Any] | None = None
+    if weekday_seconds:
+        index = max(weekday_seconds, key=lambda k: weekday_seconds[k])
+        busiest_weekday = {
+            "index": int(index),
+            "name": _WEEKDAYS_ES[index],
+            "seconds": weekday_seconds[index],
+        }
+    busiest_hour: dict[str, Any] | None = None
+    if hour_seconds:
+        hour = max(hour_seconds, key=lambda k: hour_seconds[k])
+        busiest_hour = {"hour": int(hour), "seconds": hour_seconds[hour]}
+
+    avg_per_active_day = (
+        total_seconds / len(active) if active else 0.0
+    )
+    longest_session = max(session_lengths) if session_lengths else 0.0
+    active_days_30d = sum(
+        1 for day in last30 if _is_active(day)
+    )
+
+    buckets_7d = _daily_buckets(last7, per_day)
+    buckets_30d = _daily_buckets(last30, per_day)
+    buckets_12m = _month_buckets(ref, per_day)
+
+    comparisons = {
+        "7d": _comparison(week_seconds, prev_week_seconds),
+        "30d": _comparison(last30_seconds, prev30_seconds),
+        "12m": _comparison(last12m_seconds, prev12m_seconds),
+        "year": _comparison(year_seconds, prev_year_seconds),
+    }
+    periods = {
+        "7d": {
+            "key": "7d",
+            "title": "Últimos 7 días",
+            "comparison_label": "vs 7 días anteriores",
+            "buckets": buckets_7d,
+            "total_seconds": week_seconds,
+            "comparison": comparisons["7d"],
+        },
+        "30d": {
+            "key": "30d",
+            "title": "Últimos 30 días",
+            "comparison_label": "vs 30 días anteriores",
+            "buckets": buckets_30d,
+            "total_seconds": last30_seconds,
+            "comparison": comparisons["30d"],
+        },
+        "12m": {
+            "key": "12m",
+            "title": "Últimos 12 meses",
+            "comparison_label": "vs 12 meses anteriores",
+            "buckets": buckets_12m,
+            "total_seconds": last12m_seconds,
+            "comparison": comparisons["12m"],
+        },
+    }
 
     episodes = _episodes_by_show(history)
 
@@ -201,10 +407,41 @@ def compute_stats(
             "seconds": most["seconds"],
             "hours": _hours(most["seconds"]),
         },
+        "top_content": [
+            {
+                "kind": kind,
+                "title": name,
+                "seconds": total,
+                "hours": _hours(total),
+            }
+            for (kind, name), total in top_rows
+        ],
+        "split": {
+            "movie_seconds": movie_seconds,
+            "series_seconds": series_seconds,
+            "movie_hours": _hours(movie_seconds),
+            "series_hours": _hours(series_seconds),
+            "movie_pct": movie_pct,
+            "series_pct": series_pct,
+            "has_data": split_total > 0,
+        },
+        "metrics": {
+            "sessions_count": len(session_lengths),
+            "longest_session_seconds": longest_session,
+            "longest_session_hours": _hours(longest_session),
+            "avg_per_active_day_seconds": avg_per_active_day,
+            "avg_per_active_day_hours": _hours(avg_per_active_day),
+            "active_days": len(active),
+            "active_days_30d": active_days_30d,
+            "busiest_weekday": busiest_weekday,
+            "busiest_hour": busiest_hour,
+        },
+        "comparisons": comparisons,
+        "periods": periods,
         "streak_current": streak_current,
         "streak_best": streak_best,
         "active_days": len(active),
-        "buckets_7d": buckets,
+        "buckets_7d": buckets_7d,
         "episodes_by_show": episodes,
         "has_sessions": total_seconds > 0,
         "ref_date": ref.isoformat(),

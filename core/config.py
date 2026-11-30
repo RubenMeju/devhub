@@ -167,6 +167,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # Autoplay del siguiente episodio (Fase 4): activado por defecto;
         # los config antiguos (sin clave) migran a True por fusión.
         "autoplay_next": True,
+        # Salida de audio del reproductor: "default" sigue la salida
+        # predeterminada del sistema; cualquier otro valor es el id de
+        # un QAudioDevice concreto (p. ej. auriculares o monitor).
+        "audio_output": "default",
         # Legado: las bóvedas antiguas guardaban la key aquí en claro.
         # Siempre se purga al leer/escribir (L1); solo existe para que la
         # migración la detecte y la traslade a la bóveda. No documentar
@@ -813,6 +817,7 @@ def update_media_preferences(
     history_limit: Any = _KEEP,
     download_posters: Any = _KEEP,
     autoplay_next: Any = _KEEP,
+    audio_output: Any = _KEEP,
 ) -> tuple[dict[str, Any], WriteResult]:
     """Conveniencia sobre update_config para Ocio (W4)."""
 
@@ -847,6 +852,8 @@ def update_media_preferences(
             if not isinstance(autoplay_next, bool):
                 raise ConfigWriteError("Opción autoplay_next no válida.")
             media["autoplay_next"] = autoplay_next
+        if audio_output is not _KEEP:
+            media["audio_output"] = sanitize_audio_output(audio_output)
 
     return update_config(_mut)
 
@@ -863,6 +870,24 @@ def sanitize_autoplay_next(raw: Any) -> bool:
     except Exception:
         pass
     return True
+
+
+#: Valor que sigue la salida predeterminada del sistema.
+AUDIO_OUTPUT_DEFAULT = "default"
+
+
+def sanitize_audio_output(raw: Any) -> str:
+    """Sanea ``media.audio_output`` (salida de audio del reproductor).
+
+    ``""``/ausente/no texto -> ``"default"`` (sigue al sistema).
+    Cualquier otro texto se conserva como id de dispositivo. Nunca lanza.
+    """
+    try:
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip()
+    except Exception:
+        pass
+    return AUDIO_OUTPUT_DEFAULT
 
 
 def sanitize_vault_backup_settings(raw: Any) -> tuple[bool, int]:

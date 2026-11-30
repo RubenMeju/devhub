@@ -75,17 +75,22 @@ class HomeReuseTests(unittest.TestCase):
         stack.movies_page.set_model(movies)
         self._pump()
         rails_before = {rid: rail for rid, rail in stack.home._rails.items()}
-        home_alive = stack.home.alive_widgets()
-        grid_alive = stack.movies_page.alive_widgets()
-        misses_before = self.service.stats()["decodes"]
-
+        # Primera pasada de estabilización: parrillas y rails corrigen
+        # su ventana al volverse visibles (el viewport oculto mide
+        # menos y da menos columnas). La base se toma ya estabilizada.
         stack.show_movies()
         self._pump()
         stack.show_home()
         self._pump()
+        home_alive = stack.home.alive_widgets()
+        grid_alive = stack.movies_page.alive_widgets()
+        misses_before = self.service.stats()["decodes"]
+
         stack.show_series()
         self._pump()
         stack.show_home()
+        self._pump()
+        stack.show_movies()
         self._pump()
 
         # Mismas rails (reutilizadas por row_id), mismos widgets vivos.

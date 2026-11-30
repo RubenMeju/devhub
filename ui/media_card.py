@@ -196,9 +196,17 @@ class MediaCard(QFrame):
 
         Invalida solicitudes anteriores (por token) e incrementa la
         generación: resultados antiguos nunca pintan sobre el nuevo.
+
+        La ruta anterior nunca se conserva: si el nuevo elemento no
+        trae póster, ``_poster_path`` queda en ``None`` y se pinta un
+        placeholder (antes se reutilizaba por error la imagen del
+        elemento anterior). Si la ruta cambia, el pixmap obsoleto se
+        limpia de inmediato para no mostrar la carátula equivocada
+        mientras llega la nueva imagen asíncrona.
         """
-        if poster_path is not None:
-            self._poster_path = poster_path
+        old_path = self._poster_path
+        # Asignación incondicional: None limpia, no conserva.
+        self._poster_path = poster_path if poster_path else None
         self._cancel_image_request()
         self._bind_generation += 1
         self._bound_item_id = item_id
@@ -207,7 +215,23 @@ class MediaCard(QFrame):
         self._image_box: dict[str, Any] | None = box
         service = self._image_service
         if service is None or not self._poster_path:
+            # Sin imagen que cargar: placeholder acorde al contenido
+            # nuevo (self._title ya se actualizó vía set_content).
+            self._image_box = None
+            try:
+                self._generate_placeholder()
+            except (RuntimeError, AttributeError):
+                pass
             return
+        if self._poster_path != old_path or self._poster_pixmap is None:
+            # La imagen anterior es de otro elemento: limpiarla ya.
+            # Evita que al hacer scroll se vea la carátula vieja hasta
+            # que el pipeline entregue la nueva.
+            try:
+                self._poster_pixmap = None
+                self._generate_placeholder()
+            except (RuntimeError, AttributeError):
+                pass
         try:
             from functools import partial
 

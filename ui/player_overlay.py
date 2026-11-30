@@ -401,6 +401,7 @@ class ControlOverlay(QWidget):
     skip_requested = Signal(int)
     volume_changed = Signal(int)
     mute_toggled = Signal()
+    output_requested = Signal()
     exit_requested = Signal()
     next_requested = Signal()
     folder_requested = Signal()
@@ -529,7 +530,8 @@ class ControlOverlay(QWidget):
         self.btn_next.clicked.connect(self.next_requested.emit)
         btn_row.addWidget(self.btn_next)
 
-        # Volumen colapsable: icono siempre visible, slider solo en hover.
+        # Volumen siempre visible: el slider colapsable en hover
+        # desplazaba los botones vecinos al aparecer. Fijo no hay saltos.
         self.btn_mute = self._icon_btn(
             "volume", "Silenciar / activar sonido (M)", fallback_text="Sonido"
         )
@@ -545,8 +547,14 @@ class ControlOverlay(QWidget):
         self.volume_slider.valueChanged.connect(self.volume_changed.emit)
         self.volume_slider.sliderPressed.connect(self._on_slider_pressed)
         self.volume_slider.sliderReleased.connect(self._on_slider_released)
-        self.volume_slider.setVisible(False)
+        self.volume_slider.setVisible(True)
         btn_row.addWidget(self.volume_slider)
+
+        self.btn_output = self._icon_btn(
+            "audio_output", "Salida de audio", fallback_text="Salida"
+        )
+        self.btn_output.clicked.connect(self.output_requested.emit)
+        btn_row.addWidget(self.btn_output)
 
         btn_row.addStretch(1)
 
@@ -570,7 +578,8 @@ class ControlOverlay(QWidget):
         for w in (self.seek_slider, self.volume_slider):
             w.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
-        # Volumen: expandir en hover sobre icono/slider, colapsar al salir.
+        # Volumen fijo siempre visible (sin colapsar en hover):
+        # el temporizador se conserva como no-op por compatibilidad.
         self._vol_collapse = QTimer(self)
         self._vol_collapse.setSingleShot(True)
         self._vol_collapse.setInterval(600)
@@ -578,13 +587,8 @@ class ControlOverlay(QWidget):
             self._vol_collapse.timeout.connect(self._collapse_volume)
         except Exception:
             pass
-        for watched in (self.btn_mute, self.volume_slider):
-            try:
-                watched.installEventFilter(self)
-            except Exception:
-                pass
 
-    # -- volumen colapsable -------------------------------------------
+    # -- volumen fijo (antes colapsable en hover) -----------------------
     def _expand_volume(self) -> None:
         try:
             self._vol_collapse.stop()
@@ -597,17 +601,17 @@ class ControlOverlay(QWidget):
             pass
 
     def _collapse_volume(self) -> None:
+        # No-op: el slider queda siempre visible para evitar saltos
+        # de layout al aparecer en hover. Se mantiene por compat.
         try:
-            if self.is_interacting():
-                return
-            self.volume_slider.setVisible(False)
+            self.volume_slider.setVisible(True)
         except Exception:
             pass
 
     def _schedule_vol_collapse(self) -> None:
+        # No-op: no se programa ningún colapso.
         try:
             self._vol_collapse.stop()
-            self._vol_collapse.start(600)
         except Exception:
             pass
 

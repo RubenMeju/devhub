@@ -256,20 +256,45 @@ def append_session(
         return False
 
 
-def read_sessions(path: Path | str | None = None) -> list[dict[str, Any]]:
-    """Lee sesiones ignorando líneas corruptas. Nunca lanza."""
+def _archived_paths(target: Path) -> list[Path]:
+    """Ficheros archivados por rotación (``base.AAAA-MM-DD-HHMMSS.jsonl``)."""
+    try:
+        pattern = f"{target.stem}.*{target.suffix}"
+        return sorted(
+            candidate
+            for candidate in target.parent.glob(pattern)
+            if candidate != target and candidate.is_file()
+        )
+    except Exception:
+        return []
+
+
+def read_sessions(
+    path: Path | str | None = None,
+    include_archived: bool = True,
+) -> list[dict[str, Any]]:
+    """Lee sesiones ignorando líneas corruptas. Nunca lanza.
+
+    Incluye por defecto los ficheros archivados por rotación para que
+    las estadísticas no pierdan histórico al superar ``ROTATE_MAX_BYTES``.
+    """
     try:
         target = Path(path) if path is not None else _default_path()
     except Exception:
         return []
+    sources = [target]
+    if include_archived:
+        sources.extend(_archived_paths(target))
     sessions: list[dict[str, Any]] = []
-    try:
-        with open(target, encoding="utf-8") as handle:
-            lines = handle.readlines()
-    except OSError:
-        return []
-    except Exception:
-        return []
+    lines: list[str] = []
+    for source in sources:
+        try:
+            with open(source, encoding="utf-8") as handle:
+                lines.extend(handle.readlines())
+        except OSError:
+            continue
+        except Exception:
+            continue
     for line in lines:
         line = line.strip()
         if not line:

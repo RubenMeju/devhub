@@ -538,6 +538,15 @@ class VirtualCardGrid(QWidget):
 
         self.scroll.verticalScrollBar().valueChanged.connect(lambda _v: self._schedule())
         self.scroll.horizontalScrollBar().valueChanged.connect(lambda _v: self._schedule())
+        # El ancho del viewport solo es fiable cuando la página está
+        # visible (en QStackedWidget oculto mide ~640px -> 2 columnas).
+        # Reaccionar al resize real del viewport y al mostrarse corrige
+        # las columnas sin esperar al primer scroll del usuario.
+        try:
+            self.scroll.viewport().installEventFilter(self)
+        except (RuntimeError, AttributeError):
+            pass
+        self._last_columns = 0
 
     # ------------------------------------------------------------------
     # API pública
@@ -571,6 +580,33 @@ class VirtualCardGrid(QWidget):
 
     def _card_height(self) -> int:
         return (self._card_width * 3) // 2 + 62
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt API
+        try:
+            from PySide6.QtCore import QEvent
+
+            if watched is self.scroll.viewport() and event.type() == QEvent.Type.Resize:
+                self._schedule()
+        except (RuntimeError, AttributeError):
+            pass
+        return super().eventFilter(watched, event)
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().showEvent(event)
+        # Al volverse visible el viewport ya tiene su ancho real:
+        # recalcular columnas (corrige el layout de 2 columnas creado
+        # en oculto) de forma diferida para que el layout esté resuelto.
+        try:
+            from PySide6.QtCore import QTimer
+
+            QTimer.singleShot(0, self._schedule)
+        except (RuntimeError, AttributeError):
+            pass
+        self._schedule()
+
+    def refresh(self) -> None:
+        """Recalcula la ventana con el ancho vigente (llamar al mostrar)."""
+        self._schedule()
 
     def _schedule(self) -> None:
         if self._pending:
@@ -645,6 +681,7 @@ class VirtualCardGrid(QWidget):
         # Altura fija (no mínima): con widgetResizable=False el scroll
         # dimensiona por sizeHint y el mínimo no genera rango de scroll.
         self.container.setFixedHeight(max(viewport_h, total_rows * row_h))
+        self._last_columns = columns
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
         super().resizeEvent(event)

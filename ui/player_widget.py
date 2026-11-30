@@ -146,6 +146,158 @@ def has_multimedia() -> bool:
     return bool(HAS_MULTIMEDIA)
 
 
+def is_supported_video_path(path: str) -> bool:
+    """Indica si ``path`` es un vídeo reproducible por extensión."""
+    try:
+        from core.media_manager import VIDEO_EXTENSIONS
+
+        return Path(path).suffix.lower() in VIDEO_EXTENSIONS
+    except Exception:
+        return Path(path).suffix.lower() in {".mp4", ".mkv", ".avi", ".webm"}
+
+
+def extract_dropped_video_path(mime_data) -> str | None:
+    """Extrae la primera ruta de vídeo válida de un ``QMimeData`` de drop.
+
+    Acepta ``file://`` URLs (arrastrar desde el explorador). Devuelve la
+    ruta local del primer archivo de vídeo existente, o ``None`` si no hay
+    ninguno. Nunca lanza.
+    """
+    try:
+        if mime_data is None or not mime_data.hasUrls():
+            return None
+        for url in mime_data.urls():
+            try:
+                local = url.toLocalFile() if hasattr(url, "toLocalFile") else ""
+            except Exception:
+                continue
+            if not local:
+                continue
+            try:
+                candidate = Path(local)
+            except Exception:
+                continue
+            if not candidate.is_file():
+                continue
+            if is_supported_video_path(str(candidate)):
+                return str(candidate)
+    except Exception:
+        return None
+    return None
+
+
+def build_dropped_item(path: str) -> dict[str, Any]:
+    """Construye el item mínimo para reproducir un archivo arrastrado."""
+    try:
+        name = Path(path).name
+    except Exception:
+        name = str(path)
+    title = name
+    year = None
+    try:
+        from core.media_manager import clean_title, extract_year
+
+        title = clean_title(name) or Path(name).stem
+        year = extract_year(name)
+    except Exception:
+        try:
+            title = Path(name).stem or name
+        except Exception:
+            pass
+    item: dict[str, Any] = {"path": str(path), "title": str(title), "kind": "movie"}
+    if year is not None:
+        item["year"] = year
+    # Si parece un episodio, marcarlo como serie para que el historial
+    # y el "siguiente" funcionen igual que con la biblioteca.
+    try:
+        from core.media_manager import is_episode, parse_episode
+
+        if is_episode(name):
+            try:
+                info = parse_episode(path)
+            except Exception:
+                info = {}
+            season = info.get("season") if isinstance(info, dict) else None
+            episode = info.get("episode") if isinstance(info, dict) else None
+            item["kind"] = "series"
+            if season is not None and episode is not None:
+                try:
+                    item["episode_label"] = f"S{int(season):02d}E{int(episode):02d}"
+                except (TypeError, ValueError):
+                    pass
+    except Exception:
+        pass
+    return item
+
+
+#: Preferencia que sigue la salida predeterminada del sistema.
+AUDIO_OUTPUT_DEFAULT = "default"
+
+
+def audio_device_id_str(device) -> str:
+    """Id estable de un ``QAudioDevice`` como texto (``""`` si no hay).
+
+    Lógica pura testeable sin backend: acepta cualquier objeto con
+    ``id()`` (QByteArray, bytes o str). Nunca lanza.
+    """
+    try:
+        if device is None:
+            return ""
+        raw = device.id() if callable(getattr(device, "id", None)) else device
+        if raw is None:
+            return ""
+        if isinstance(raw, str):
+            return raw
+        if isinstance(raw, (bytes, bytearray)):
+            try:
+                return bytes(raw).decode("utf-8", "ignore")
+            except Exception:
+                return ""
+        # QByteArray (PySide6) no es bytes/bytearray: su data() sí lo es.
+        data_fn = getattr(raw, "data", None)
+        if callable(data_fn):
+            try:
+                data = data_fn()
+                if isinstance(data, (bytes, bytearray)) and bytes(data):
+                    return bytes(data).decode("utf-8", "ignore")
+            except Exception:
+                pass
+        to_string = getattr(raw, "toString", None)
+        if callable(to_string):
+            try:
+                return audio_device_id_str(to_string())
+            except Exception:
+                return ""
+        to_latin = getattr(raw, "toLatin1", None)
+        if callable(to_latin):
+            try:
+                return audio_device_id_str(bytes(to_latin()))
+            except Exception:
+                return ""
+        return str(raw)
+    except Exception:
+        return ""
+
+
+def audio_device_label(device) -> str:
+    """Etiqueta legible de un ``QAudioDevice`` (``""`` si no hay).
+
+    Prefiere ``description()``; cae al id cuando está vacía. Nunca lanza.
+    """
+    try:
+        if device is None:
+            return ""
+        desc = device.description() if callable(getattr(device, "description", None)) else ""
+        if isinstance(desc, str) and desc.strip():
+            return desc.strip()
+    except Exception:
+        pass
+    try:
+        return audio_device_id_str(device)
+    except Exception:
+        return ""
+
+
 class PlayerWidget(QWidget):
     """Vista de reproducción integrada (zona de vídeo + controles).
 
@@ -155,6 +307,8 @@ class PlayerWidget(QWidget):
       ``{path,title,kind,progress_ms,duration_ms,year,subtitle}``.
     - ``error_message(str)``: error comprensible para mostrar en Ocio.
     - ``next_requested(dict)``: el usuario pulsa «Reproducir siguiente».
+    - ``audio_output_changed(str)``: el usuario eligió otra salida de
+      audio (``"default"`` = sistema, o id de ``QAudioDevice``).
     """
 
     back_requested = Signal()
@@ -162,9 +316,17 @@ class PlayerWidget(QWidget):
     error_message = Signal(str)
     next_requested = Signal(dict)
     stopped = Signal(dict)  # Detener expreso: guarda y la próxima vez reinicia
+    file_dropped = Signal(str)  # Archivo de vídeo arrastrado al reproductor
+    audio_output_changed = Signal(str)  # Nueva salida de audio elegida
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
+        # Arrastrar una película al reproductor la reproduce de inmediato
+        # (ver ``dragEnterEvent``/``dropEvent`` + señal ``file_dropped``).
+        try:
+            self.setAcceptDrops(True)
+        except Exception:
+            pass
         self._item: dict[str, Any] | None = None
         self._next_item: dict[str, Any] | None = None
         self._player: Any | None = None
@@ -219,6 +381,13 @@ class PlayerWidget(QWidget):
         self._next_no_rearm = False
         self._is_fullscreen = False
         self._muted_before = 0.7
+        # Salida de audio (auriculares/monitor/sistema): "default" sigue
+        # la predeterminada del sistema; otro valor es el id de un
+        # QAudioDevice concreto (persistido en media.audio_output).
+        self._audio_output_pref = AUDIO_OUTPUT_DEFAULT
+        # QMediaDevices vivo (para audioOutputsChanged): se crea en
+        # _build_player; None sin Multimedia.
+        self._media_devices = None
         # Caché ligera de pistas para tests/regresión (el menú lee el
         # backend en cada apertura; esto solo refleja el último
         # ``tracksChanged`` sin tocar reproducción ni historial).
@@ -498,6 +667,11 @@ class PlayerWidget(QWidget):
             pass
         self.volume_slider.valueChanged.connect(self._on_volume_changed)
         controls.addWidget(self.volume_slider)
+        self.btn_output = self._icon_btn(
+            "audio_output", "Salida de audio", fallback_text="Salida"
+        )
+        self.btn_output.clicked.connect(self._show_output_menu_from_button)
+        controls.addWidget(self.btn_output)
         self.time_current = QLabel("0:00")
         self.time_current.setStyleSheet(f"color: {TEXT}; font-size: 13px; font-weight: 600;")
         controls.addWidget(self.time_current)
@@ -569,6 +743,22 @@ class PlayerWidget(QWidget):
                 tracks_changed.connect(self._on_tracks_changed)
         except Exception:
             pass
+        # Cambios de dispositivos (enchufar/desconectar auriculares):
+        # seguir al sistema en modo "default" o re-elegir si el
+        # dispositivo desaparece. Sin recrear nada: la reproducción sigue.
+        try:
+            from PySide6.QtMultimedia import QMediaDevices
+
+            self._media_devices = QMediaDevices(self)
+            self._media_devices.audioOutputsChanged.connect(
+                self._on_audio_outputs_changed
+            )
+        except Exception:
+            self._media_devices = None
+        try:
+            self._apply_audio_output_pref()
+        except Exception:
+            pass
 
     def _show_unavailable(self) -> None:
         self.fallback_label.setText(
@@ -582,6 +772,7 @@ class PlayerWidget(QWidget):
         self.btn_next_inline.setEnabled(False)
         self.btn_fullscreen.setEnabled(False)
         self.btn_tracks.setEnabled(False)
+        self.btn_output.setEnabled(False)
         self.seek_slider.setEnabled(False)
 
     def resizeEvent(self, event) -> None:  # noqa: N802 (firma Qt)
@@ -592,6 +783,81 @@ class PlayerWidget(QWidget):
         # Fase 4: ventanas pequeñas -> tarjeta compacta. Aislado.
         try:
             self._fit_next_card()
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------------
+    # Arrastrar y soltar: soltar una película la reproduce de inmediato.
+    # ------------------------------------------------------------------
+    def dragEnterEvent(self, event) -> None:  # noqa: N802 (firma Qt)
+        try:
+            if extract_dropped_video_path(event.mimeData()) is not None:
+                event.acceptProposedAction()
+                return
+        except Exception:
+            pass
+        try:
+            super().dragEnterEvent(event)
+        except Exception:
+            try:
+                event.ignore()
+            except Exception:
+                pass
+
+    def dragMoveEvent(self, event) -> None:  # noqa: N802 (firma Qt)
+        try:
+            if extract_dropped_video_path(event.mimeData()) is not None:
+                event.acceptProposedAction()
+                return
+        except Exception:
+            pass
+        try:
+            super().dragMoveEvent(event)
+        except Exception:
+            try:
+                event.ignore()
+            except Exception:
+                pass
+
+    def dropEvent(self, event) -> None:  # noqa: N802 (firma Qt)
+        path: str | None = None
+        try:
+            path = extract_dropped_video_path(event.mimeData())
+        except Exception:
+            path = None
+        if not path:
+            try:
+                event.ignore()
+            except Exception:
+                pass
+            return
+        try:
+            event.acceptProposedAction()
+        except Exception:
+            pass
+        # Se emite siempre: OcioTab reproduce (historial, resume y cambio
+        # de vista). Si el widget vive fuera de Ocio (sin antecesor con
+        # ``play_external_file``), él mismo abre el archivo para que
+        # empiece a sonar ya.
+        try:
+            self.file_dropped.emit(path)
+        except Exception:
+            pass
+        try:
+            ancestor = self.parentWidget()
+            handled = False
+            while ancestor is not None:
+                if hasattr(ancestor, "play_external_file") or hasattr(
+                    ancestor, "_on_external_file_dropped"
+                ):
+                    handled = True
+                    break
+                try:
+                    ancestor = ancestor.parentWidget()
+                except Exception:
+                    break
+            if not handled:
+                self.open_item(build_dropped_item(path))
         except Exception:
             pass
 
@@ -1501,6 +1767,302 @@ class PlayerWidget(QWidget):
         except Exception:
             pass
 
+    def _select_subtitle_track(self, track_index: int) -> None:
+        """Activa una pista de subtítulos (``-1`` = Desactivados)."""
+        if not HAS_MULTIMEDIA or self._player is None:
+            return
+        try:
+            index = int(track_index)
+        except (TypeError, ValueError):
+            return
+        except Exception:
+            return
+        try:
+            self._player.setActiveSubtitleTrack(index)
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------------
+    # Salida de audio (auriculares / monitor / sistema). Sin recrear el
+    # player: QAudioOutput.setDevice() conmuta en caliente y la
+    # reproducción continúa (sin corte de posición ni de volumen/mute).
+    # ------------------------------------------------------------------
+    def set_audio_output(self, pref: Any) -> None:
+        """Aplica la preferencia de salida sin emitir ni persistir.
+
+        ``"default"`` (o valor vacío/inválido) = predeterminada del
+        sistema. OcioTab la llama al abrir con el valor de
+        ``media.audio_output``; el guardado solo ocurre ante elección
+        explícita del usuario (ver ``_select_audio_output_device``).
+        Nunca lanza.
+        """
+        try:
+            from core.config import sanitize_audio_output
+
+            pref = sanitize_audio_output(pref)
+        except Exception:
+            try:
+                pref = str(pref).strip() or AUDIO_OUTPUT_DEFAULT
+            except Exception:
+                pref = AUDIO_OUTPUT_DEFAULT
+        self._audio_output_pref = pref
+        try:
+            self._apply_audio_output_pref()
+        except Exception:
+            pass
+
+    def audio_output_devices(self) -> list:
+        """Dispositivos de salida no nulos (nunca lanza)."""
+        try:
+            if not HAS_MULTIMEDIA:
+                return []
+            from PySide6.QtMultimedia import QMediaDevices
+
+            devs = QMediaDevices.audioOutputs()
+        except Exception:
+            return []
+        try:
+            return [d for d in (devs or []) if not d.isNull()]
+        except Exception:
+            return []
+
+    def current_audio_output_label(self) -> str:
+        """Etiqueta de la salida efectiva (para tooltips). Nunca lanza."""
+        try:
+            if not HAS_MULTIMEDIA or self._audio is None:
+                return "No disponible"
+            label = audio_device_label(self._audio.device())
+            if not label:
+                return "No disponible"
+            if self._audio_output_pref == AUDIO_OUTPUT_DEFAULT:
+                return f"{label} (sistema)"
+            return label
+        except Exception:
+            return "—"
+
+    def _apply_audio_output_pref(self) -> None:
+        """Conmuta QAudioOutput a la preferencia (o al sistema).
+
+        Si el dispositivo elegido ya no existe (desconectado), cae a la
+        predeterminada del sistema sin tocar la preferencia: al
+        reconectarlo, el siguiente ``audioOutputsChanged`` la restaura.
+        Conserva volumen y mute. Nunca lanza ni detiene la reproducción.
+        """
+        if not HAS_MULTIMEDIA or self._audio is None:
+            return
+        try:
+            from PySide6.QtMultimedia import QMediaDevices
+
+            target = None
+            if self._audio_output_pref != AUDIO_OUTPUT_DEFAULT:
+                for dev in self.audio_output_devices():
+                    if audio_device_id_str(dev) == self._audio_output_pref:
+                        target = dev
+                        break
+            if target is None:
+                target = QMediaDevices.defaultAudioOutput()
+            if target is None or target.isNull():
+                return
+            try:
+                current_id = audio_device_id_str(self._audio.device())
+            except Exception:
+                current_id = ""
+            if current_id != audio_device_id_str(target):
+                try:
+                    volume = float(self._audio.volume())
+                except Exception:
+                    volume = 0.7
+                try:
+                    muted = bool(self._audio.isMuted())
+                except Exception:
+                    muted = False
+                try:
+                    self._audio.setDevice(target)
+                except Exception:
+                    return
+                try:
+                    self._audio.setVolume(volume)
+                    self._audio.setMuted(muted)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        finally:
+            try:
+                self._refresh_output_button()
+            except Exception:
+                pass
+
+    def _on_audio_outputs_changed(self) -> None:
+        """Dispositivos enchufados/desconectados o cambio del sistema.
+
+        En modo ``"default"`` sigue a la nueva predeterminada; con un
+        dispositivo fijo, restaura la preferencia si volvió o cae al
+        sistema si desapareció. Nunca lanza ni interrumpe la escucha.
+        """
+        try:
+            self._apply_audio_output_pref()
+        except Exception:
+            pass
+
+    def _select_audio_output_device(self, pref: str) -> None:
+        """Elección explícita del usuario: aplica, avisa y persiste (vía Ocio)."""
+        try:
+            from core.config import sanitize_audio_output
+
+            pref = sanitize_audio_output(pref)
+        except Exception:
+            try:
+                pref = str(pref).strip() or AUDIO_OUTPUT_DEFAULT
+            except Exception:
+                pref = AUDIO_OUTPUT_DEFAULT
+        self._audio_output_pref = pref
+        try:
+            self._apply_audio_output_pref()
+        except Exception:
+            pass
+        try:
+            self.audio_output_changed.emit(pref)
+        except Exception:
+            pass
+
+    def _refresh_output_button(self) -> None:
+        """Tooltip del botón con la salida efectiva. Solo visual."""
+        try:
+            btn = getattr(self, "btn_output", None)
+            if btn is None:
+                return
+            btn.setToolTip(f"Salida de audio: {self.current_audio_output_label()}")
+            if getattr(self, "_fs_overlay", None) is not None:
+                try:
+                    anchor = getattr(self._fs_overlay, "btn_output", None)
+                    if anchor is not None:
+                        anchor.setToolTip(
+                            f"Salida de audio: {self.current_audio_output_label()}"
+                        )
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+    def _fill_output_menu(self, menu: QMenu) -> None:
+        """Rellena ``menu`` con predeterminada + dispositivos (exclusivo).
+
+        Usado por el botón dedicado y por el submenú del menú de pistas.
+        Nunca inventa dispositivos: solo ``QMediaDevices``. Nunca lanza.
+        """
+        try:
+            from PySide6.QtGui import QAction, QActionGroup
+        except Exception:
+            return
+        try:
+            group = QActionGroup(menu)
+            group.setExclusive(True)
+            try:
+                from PySide6.QtMultimedia import QMediaDevices
+
+                system_label = audio_device_label(QMediaDevices.defaultAudioOutput())
+            except Exception:
+                system_label = ""
+            default_text = "Predeterminado del sistema"
+            if system_label:
+                default_text += f" ({system_label})"
+            default_act = QAction(default_text, menu)
+            default_act.setCheckable(True)
+            try:
+                default_act.setChecked(
+                    self._audio_output_pref == AUDIO_OUTPUT_DEFAULT
+                )
+            except Exception:
+                pass
+            default_act.triggered.connect(
+                lambda _checked=False: self._select_audio_output_device(
+                    AUDIO_OUTPUT_DEFAULT
+                )
+            )
+            group.addAction(default_act)
+            menu.addAction(default_act)
+            devices = self.audio_output_devices()
+            if devices:
+                try:
+                    menu.addSeparator()
+                except Exception:
+                    pass
+                for dev in devices:
+                    dev_id = audio_device_id_str(dev)
+                    label = audio_device_label(dev) or dev_id or "Dispositivo"
+                    act = QAction(str(label), menu)
+                    act.setCheckable(True)
+                    try:
+                        act.setChecked(
+                            self._audio_output_pref != AUDIO_OUTPUT_DEFAULT
+                            and dev_id == self._audio_output_pref
+                        )
+                    except Exception:
+                        act.setChecked(False)
+                    act.triggered.connect(
+                        lambda _checked=False, i=str(dev_id): (
+                            self._select_audio_output_device(i)
+                        )
+                    )
+                    group.addAction(act)
+                    menu.addAction(act)
+            else:
+                empty = QAction("No hay salidas de audio disponibles", menu)
+                empty.setEnabled(False)
+                menu.addAction(empty)
+        except Exception:
+            pass
+
+    def _build_output_menu(self) -> QMenu:
+        """Menú de salida de audio (fresco en cada apertura). Nunca lanza."""
+        menu = QMenu(self)
+        try:
+            menu.setStyleSheet(self._track_menu_style())
+        except Exception:
+            pass
+        try:
+            self._fill_output_menu(menu)
+        except Exception:
+            pass
+        return menu
+
+    def _show_output_menu_from_button(self) -> None:
+        """Abre el menú de salida anclado al botón dedicado."""
+        try:
+            menu = self._build_output_menu()
+        except Exception:
+            return
+        try:
+            pos = self.btn_output.mapToGlobal(self.btn_output.rect().bottomLeft())
+            menu.exec(pos)
+        except Exception:
+            try:
+                menu.deleteLater()
+            except Exception:
+                pass
+
+    def _show_output_menu_fs(self) -> None:
+        """Abre el menú de salida anclado al botón del overlay (FS)."""
+        try:
+            menu = self._build_output_menu()
+        except Exception:
+            return
+        try:
+            anchor = getattr(getattr(self, "_fs_overlay", None), "btn_output", None)
+            if anchor is not None:
+                pos = anchor.mapToGlobal(anchor.rect().bottomLeft())
+            else:
+                from PySide6.QtGui import QCursor
+
+                pos = QCursor.pos()
+            menu.exec(pos)
+        except Exception:
+            try:
+                menu.deleteLater()
+            except Exception:
+                pass
+
     def _install_track_menu(self, widget: QWidget | None) -> None:
         """Activa el menú contextual de pistas UNA sola vez por widget."""
         if widget is None:
@@ -1549,6 +2111,12 @@ class PlayerWidget(QWidget):
             )
         except Exception:
             audio_entries, subs_entries, active_audio, active_subs = [], [], None, None
+        # --- Salida de audio: auriculares / monitor / sistema. ---
+        try:
+            output_menu = menu.addMenu("Salida de audio")
+            self._fill_output_menu(output_menu)
+        except Exception:
+            pass
         # --- Audio: visible siempre; deshabilitado si no hay pistas. ---
         audio_menu = menu.addMenu("Audio")
         try:
@@ -2108,6 +2676,10 @@ class PlayerWidget(QWidget):
             overlay.skip_requested.connect(self._on_fs_skip)
             overlay.volume_changed.connect(self._on_fs_volume)
             overlay.mute_toggled.connect(self.toggle_mute)
+            try:
+                overlay.output_requested.connect(self._show_output_menu_fs)
+            except Exception:
+                pass
             overlay.exit_requested.connect(self.exit_fullscreen)
             try:
                 overlay.next_requested.connect(self._on_next_clicked)
@@ -2173,6 +2745,11 @@ class PlayerWidget(QWidget):
         # vídeo de pantalla completa (instalación única por widget).
         try:
             self._install_track_menu(fs_window.video_widget)
+        except Exception:
+            pass
+        # Tooltip de salida de audio al día en el botón del overlay.
+        try:
+            self._refresh_output_button()
         except Exception:
             pass
         return True

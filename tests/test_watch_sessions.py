@@ -126,6 +126,35 @@ class IoTests(unittest.TestCase):
     def test_missing_file_reads_empty(self) -> None:
         self.assertEqual(ws.read_sessions(self.tmp / "nope.jsonl"), [])
 
+    def test_read_includes_archived_rotation(self) -> None:
+        archived = self.tmp / "watch_sessions.2026-01-01-000000.jsonl"
+        archived.write_text(
+            '{"v": 1, "path": "/old", "title": "Old", "kind": "movie", '
+            '"started_at": "2026-01-01T10:00:00+01:00", "date": "2026-01-01", '
+            '"seconds_played": 60}\n',
+            encoding="utf-8",
+        )
+        self.assertTrue(
+            ws.append_session(
+                {
+                    "v": 1,
+                    "path": "/new",
+                    "title": "New",
+                    "kind": "movie",
+                    "started_at": "2026-01-02T10:00:00+01:00",
+                    "date": "2026-01-02",
+                    "seconds_played": 90,
+                },
+                path=self.path,
+            )
+        )
+        out = ws.read_sessions(self.path)
+        self.assertEqual(len(out), 2)
+        self.assertEqual({row["title"] for row in out}, {"Old", "New"})
+        only_current = ws.read_sessions(self.path, include_archived=False)
+        self.assertEqual(len(only_current), 1)
+        self.assertEqual(only_current[0]["title"], "New")
+
     def test_append_failure_never_raises(self) -> None:
         # Apuntar a un directorio: debe devolver False, no lanzar.
         self.assertFalse(ws.append_session({"a": 1}, path=self.tmp))

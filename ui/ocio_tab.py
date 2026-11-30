@@ -490,7 +490,8 @@ class OcioTab(QWidget):
         # películas cuando el modo "both" encadena el escaneo de series.
         self._last_scan: dict[str, Any] = {
             "movies": 0,
-            "series": 0,
+            "series": 0,  # número de series (shows), no de episodios
+            "episodes": 0,
             "at": None,
             "error": None,
             "partial": False,
@@ -956,9 +957,25 @@ class OcioTab(QWidget):
         self._player_widget.error_message.connect(self._on_player_error)
         self._player_widget.next_requested.connect(self._on_player_next)
         self._player_widget.stopped.connect(self._on_player_stopped)
+        try:
+            self._player_widget.file_dropped.connect(self._on_external_file_dropped)
+        except Exception:
+            pass
+        try:
+            self._player_widget.audio_output_changed.connect(
+                self._on_player_audio_output
+            )
+        except Exception:
+            pass
         player_page_layout.addWidget(self._player_widget, 1)
         self.view_stack.addWidget(self.player_page)
         self.view_stack.setCurrentWidget(self.library_page)
+        # Arrastrar una película a Ocio (biblioteca o reproductor) la
+        # reproduce de inmediato en el reproductor integrado.
+        try:
+            self.setAcceptDrops(True)
+        except Exception:
+            pass
 
         # Load initial history
         self._load_history()
@@ -1098,7 +1115,7 @@ class OcioTab(QWidget):
             stack = getattr(self, "_home_stack", None)
             page = getattr(stack, "stats_page", None) if stack is not None else None
             if page is not None:
-                page.set_stats({})
+                page.set_failed()
         except (RuntimeError, AttributeError):
             pass
 
@@ -1631,10 +1648,36 @@ class OcioTab(QWidget):
         )
         self._scan_thread.start()
 
+    def _shows_count(self, episodes: list[dict[str, Any]] | None = None) -> int:
+        """Número de series (shows) a partir de la lista de episodios.
+
+        El escáner devuelve un dict por capítulo; la parrilla agrupa
+        por serie con ``build_series_groups``. Contar la lista plana
+        daría capítulos (p. ej. 1777) en vez de series (p. ej. 13).
+        """
+        eps = episodes if episodes is not None else getattr(self, "_series_episodes", None) or []
+        try:
+            return len(build_series_groups([e for e in eps if isinstance(e, dict)]))
+        except Exception:
+            return 0
+
     def _on_scan_progress(self, files_seen: int, movies_count: int, series_count: int) -> None:
         # El progreso vive en la TopBar: spinner + conteo, sin barra azul.
+        # ``series_count`` del worker son CAPÍTULOS vistos hasta ahora
+        # (el escáner emite un dict por episodio), no series: se rotula
+        # como episodios para no confundir. Se suman los acumulados de
+        # la fase anterior en modo "both" (si no, al escanear series
+        # pondría "0 películas").
+        try:
+            movies_total = int(getattr(self, "_scan_movies_seen", 0) or 0) + int(movies_count or 0)
+        except (TypeError, ValueError):
+            movies_total = int(movies_count or 0)
+        try:
+            episodes_total = int(getattr(self, "_scan_series_seen", 0) or 0) + int(series_count or 0)
+        except (TypeError, ValueError):
+            episodes_total = int(series_count or 0)
         self._set_scan_spinning(True, tip=f"Escaneando… {files_seen} archivos")
-        self.scan_label.setText(f"{movies_count} películas · {series_count} series")
+        self.scan_label.setText(f"{movies_total} películas · {episodes_total} episodios")
 
     def _retry_scan(self) -> None:
         """Reintento explícito tras fallo o aviso parcial (Fase 1, F2).
@@ -1718,7 +1761,12 @@ class OcioTab(QWidget):
             pass
 
     def _scan_summary_text(self, movies: int, series: int, partial: bool = False) -> str:
-        """Resumen persistente del último escaneo (solo conteos)."""
+        """Resumen persistente del último escaneo (solo conteos).
+
+        ``series`` es número de SERIES (shows, p. ej. 13), no de
+        capítulos. El detalle de episodios va en el tooltip
+        (ver ``_series_tooltip``).
+        """
         base = (
             f"{movies} película{'s' if movies != 1 else ''} · "
             f"{series} serie{'s' if series != 1 else ''}"
@@ -1726,6 +1774,17 @@ class OcioTab(QWidget):
         if partial:
             return f"⚠ Escaneo parcial: {base}"
         return base
+
+    @staticmethod
+    def _series_tooltip(shows: int, episodes: int, note: str = "") -> str:
+        """Detalle para el tooltip: capítulos agrupados en series."""
+        if shows > 0:
+            tip = f"{episodes} episodio{'s' if episodes != 1 else ''} en {shows} serie{'s' if shows != 1 else ''}"
+        else:
+            tip = ""
+        if note:
+            tip = f"{tip} ({note})" if tip else note
+        return tip
 
     def _on_scan_completed(
         self,
@@ -1760,9 +1819,12 @@ class OcioTab(QWidget):
             self.btn_scan.setText("🔄 Escanear bibliotecas")
             self._is_scanning = False
             self._pending_partial = None
+            # En fallo se conserva lo ya conocido: las series son shows,
+            # no capítulos (ver _shows_count).
             self._last_scan = {
                 "movies": getattr(self, "_scan_movies_seen", 0),
-                "series": getattr(self, "_scan_series_seen", 0),
+                "series": self._shows_count(),
+                "episodes": len(getattr(self, "_series_episodes", None) or []),
                 "at": datetime.now().isoformat(timespec="seconds"),
                 "error": str(error),
                 "partial": False,
@@ -1808,6 +1870,8 @@ class OcioTab(QWidget):
             return
 
         # Scan completed: reset UI state, keep persistent summary (F2).
+        # ``total_series`` son SERIES (shows agrupados, p. ej. 13), no
+        # capítulos: el escáner devuelve un dict por episodio.
         notes = []
         if getattr(self, "_pending_partial", None):
             notes.append(self._pending_partial)
@@ -1817,13 +1881,16 @@ class OcioTab(QWidget):
         combined_note = "; ".join(n for n in notes if n)
         is_partial = bool(combined_note)
         total_movies = getattr(self, "_scan_movies_seen", 0)
-        total_series = getattr(self, "_scan_series_seen", 0)
+        total_episodes = len(getattr(self, "_series_episodes", None) or [])
+        total_shows = self._shows_count()
         try:
-            text = self._scan_summary_text(total_movies, total_series, is_partial)
+            text = self._scan_summary_text(total_movies, total_shows, is_partial)
             if is_partial and combined_note:
                 text += f" ({combined_note})"
             self.scan_label.setText(text)
-            self.scan_label.setToolTip(combined_note if is_partial else "")
+            self.scan_label.setToolTip(
+                self._series_tooltip(total_shows, total_episodes, combined_note if is_partial else "")
+            )
             self._btn_scan_retry.setVisible(is_partial)
         except RuntimeError:
             pass
@@ -1835,7 +1902,8 @@ class OcioTab(QWidget):
         self._is_scanning = False
         self._last_scan = {
             "movies": total_movies,
-            "series": total_series,
+            "series": total_shows,
+            "episodes": total_episodes,
             "at": datetime.now().isoformat(timespec="seconds"),
             "error": None,
             "partial": is_partial,
@@ -2314,6 +2382,15 @@ class OcioTab(QWidget):
             player.set_autoplay_enabled(sanitize_autoplay_next(raw))
         except Exception:
             pass
+        # Salida de audio recordada (auriculares/monitor/sistema).
+        try:
+            from core.config import sanitize_audio_output
+
+            media = self.config.get("media")
+            raw_out = media.get("audio_output") if isinstance(media, dict) else None
+            player.set_audio_output(sanitize_audio_output(raw_out))
+        except Exception:
+            pass
         try:
             opened = bool(
                 player.open_item(
@@ -2491,6 +2568,126 @@ class OcioTab(QWidget):
     def _on_player_next(self, next_item: dict[str, Any]) -> None:
         """El usuario pulsa «Reproducir siguiente»: decisión manual explícita."""
         self._play_item(dict(next_item))
+
+    def _on_player_audio_output(self, pref: str) -> None:
+        """El usuario eligió salida de audio: persistir la preferencia.
+
+        Nunca muestra diálogos ni toca la reproducción (el player ya
+        conmutó en caliente). Ante fallo de escritura se conserva el
+        comportamiento en memoria y se realinea al estado persistido.
+        """
+        try:
+            fresh, _res = update_media_preferences(audio_output=pref)
+            self._notify_config_fresh(fresh)
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------------
+    # Arrastrar y soltar: soltar una película la reproduce de inmediato.
+    # ------------------------------------------------------------------
+    def _on_external_file_dropped(self, path: str) -> None:
+        """Slot de ``PlayerWidget.file_dropped``: reproduce el archivo."""
+        try:
+            self.play_external_file(str(path))
+        except Exception:
+            pass
+
+    def play_external_file(self, path: str) -> bool:
+        """Reproduce un archivo de vídeo arrastrado desde el explorador.
+
+        Construye el item mínimo (título limpio + año + detección de
+        episodio) y lo cede a :meth:`_play_item`, que ya gestiona el
+        reproductor integrado, el historial y el cambio de vista.
+        Devuelve ``True`` si se inició la reproducción. Nunca lanza.
+        """
+        try:
+            from ui.player_widget import build_dropped_item, is_supported_video_path
+        except Exception:
+            build_dropped_item = None  # type: ignore[assignment]
+            is_supported_video_path = None  # type: ignore[assignment]
+        try:
+            if not path:
+                return False
+            if callable(is_supported_video_path) and not is_supported_video_path(path):
+                return False
+            if not Path(path).is_file():
+                return False
+            item = build_dropped_item(path) if callable(build_dropped_item) else {
+                "path": str(path),
+                "title": Path(path).stem,
+                "kind": "movie",
+            }
+            self._play_item(dict(item))
+            return True
+        except Exception:
+            return False
+
+    def dragEnterEvent(self, event) -> None:  # noqa: N802 - Qt API
+        try:
+            from ui.player_widget import extract_dropped_video_path
+
+            if extract_dropped_video_path(event.mimeData()) is not None:
+                event.acceptProposedAction()
+                return
+        except Exception:
+            pass
+        try:
+            super().dragEnterEvent(event)
+        except Exception:
+            try:
+                event.ignore()
+            except Exception:
+                pass
+
+    def dragMoveEvent(self, event) -> None:  # noqa: N802 - Qt API
+        try:
+            from ui.player_widget import extract_dropped_video_path
+
+            if extract_dropped_video_path(event.mimeData()) is not None:
+                event.acceptProposedAction()
+                return
+        except Exception:
+            pass
+        try:
+            super().dragMoveEvent(event)
+        except Exception:
+            try:
+                event.ignore()
+            except Exception:
+                pass
+
+    def dropEvent(self, event) -> None:  # noqa: N802 - Qt API
+        try:
+            from ui.player_widget import extract_dropped_video_path
+
+            path = extract_dropped_video_path(event.mimeData())
+        except Exception:
+            path = None
+        if not path:
+            try:
+                event.ignore()
+            except Exception:
+                pass
+            return
+        try:
+            event.acceptProposedAction()
+        except Exception:
+            pass
+        # Si el drop cayó sobre el reproductor, su propio dropEvent ya
+        # emitió ``file_dropped`` y esto sería duplicado: OcioTab solo
+        # reproduce aquí cuando el reproductor no lo gestionó (p. ej.
+        # arrastrado a la biblioteca). Detectarlo es barato: si el
+        # reproductor ya tiene ese path como item actual, no repetir.
+        try:
+            current = getattr(getattr(self, "_player_widget", None), "_item", None) or {}
+            if str(current.get("path") or "") == str(path):
+                return
+        except Exception:
+            pass
+        try:
+            self.play_external_file(str(path))
+        except Exception:
+            pass
 
     def save_player_progress(self) -> None:
         """Guardado pasivo del progreso (Fase 3: pestaña/minimizar).
@@ -2946,9 +3143,13 @@ class OcioTab(QWidget):
             last = getattr(self, "_last_scan", None) or {}
             movies = int(last.get("movies", 0) or 0)
             series = int(last.get("series", 0) or 0)
+            episodes = int(last.get("episodes", 0) or 0)
+            if not episodes:
+                # Compatibilidad con cachés antiguos sin "episodes".
+                episodes = len(getattr(self, "_series_episodes", None) or [])
             if movies or series:
                 self.scan_label.setText(self._scan_summary_text(movies, series))
-                self.scan_label.setToolTip("")
+                self.scan_label.setToolTip(self._series_tooltip(series, episodes))
         except (RuntimeError, TypeError, ValueError):
             pass
         self.btn_posters.setEnabled(True)

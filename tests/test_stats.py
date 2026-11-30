@@ -149,6 +149,70 @@ class StatsTests(unittest.TestCase):
         self.assertEqual(out["total_seconds"], 0)
         self.assertEqual(out["episodes_by_show"], [])
 
+    def test_periods_and_rolling_comparisons(self) -> None:
+        today = date(2026, 3, 10)
+        sessions = [
+            _sess(today, 3600),
+            _sess(today - timedelta(days=7), 1800),
+            _sess(today - timedelta(days=29), 900),
+        ]
+        out = compute_stats(sessions, [], today=today)
+        self.assertEqual(len(out["periods"]["7d"]["buckets"]), 7)
+        self.assertEqual(len(out["periods"]["30d"]["buckets"]), 30)
+        self.assertEqual(len(out["periods"]["12m"]["buckets"]), 12)
+        comp7 = out["comparisons"]["7d"]
+        self.assertEqual(comp7["current_seconds"], 3600)
+        self.assertEqual(comp7["previous_seconds"], 1800)
+        self.assertEqual(comp7["delta_pct"], 100.0)
+        self.assertEqual(comp7["direction"], "up")
+        comp30 = out["comparisons"]["30d"]
+        self.assertEqual(comp30["current_seconds"], 6300)
+        self.assertEqual(comp30["previous_seconds"], 0)
+        self.assertIsNone(comp30["delta_pct"])
+        self.assertEqual(comp30["direction"], "up")
+
+    def test_12m_bucket_labels_are_month_names(self) -> None:
+        out = compute_stats([], [], today=date(2026, 3, 10))
+        buckets = out["periods"]["12m"]["buckets"]
+        self.assertEqual(buckets[-1]["key"], "2026-03")
+        self.assertEqual(buckets[-1]["label"], "mar")
+        self.assertEqual(buckets[0]["key"], "2025-04")
+
+    def test_top_content_split_and_metrics(self) -> None:
+        today = date(2026, 3, 10)
+        sessions = [
+            _sess(today, 7200, title="Peli A"),
+            _sess(today, 3600, title="Peli B"),
+            _sess(today, 10800, kind="series", title="Show", show="Show"),
+        ]
+        out = compute_stats(sessions, [], today=today)
+        top = out["top_content"]
+        self.assertEqual(top[0]["title"], "Show")
+        self.assertEqual(top[0]["kind"], "series")
+        self.assertEqual([row["title"] for row in top], ["Show", "Peli A", "Peli B"])
+        split = out["split"]
+        self.assertTrue(split["has_data"])
+        self.assertEqual(split["movie_seconds"], 10800)
+        self.assertEqual(split["series_seconds"], 10800)
+        self.assertEqual(split["movie_pct"], 50.0)
+        self.assertEqual(split["series_pct"], 50.0)
+        metrics = out["metrics"]
+        self.assertEqual(metrics["sessions_count"], 3)
+        self.assertEqual(metrics["longest_session_seconds"], 10800)
+        self.assertEqual(metrics["active_days"], 1)
+        self.assertEqual(metrics["avg_per_active_day_seconds"], 21600)
+        self.assertIsNotNone(metrics["busiest_weekday"])
+        self.assertEqual(metrics["busiest_weekday"]["index"], today.weekday())
+        self.assertEqual(metrics["busiest_hour"]["hour"], 10)
+
+    def test_zero_previous_comparison_has_no_percentage(self) -> None:
+        today = date(2026, 3, 10)
+        out = compute_stats([_sess(today, 600)], [], today=today)
+        comp = out["comparisons"]["year"]
+        self.assertEqual(comp["previous_seconds"], 0)
+        self.assertIsNone(comp["delta_pct"])
+        self.assertEqual(comp["direction"], "up")
+
 
 class StatsUiTests(unittest.TestCase):
     @classmethod
@@ -198,6 +262,55 @@ class StatsUiTests(unittest.TestCase):
         view.set_stats(out)
         self.assertFalse(view._empty.isVisibleTo(view))
         self.assertEqual(view._cards["total"].text(), "1,0 h")
+
+    def _sample_view(self):
+        from ui.stats_view import StatsView
+
+        today = date(2026, 3, 10)
+        sessions = [
+            _sess(today, 7200, title="Peli A"),
+            _sess(today, 3600, title="Peli B"),
+            _sess(today, 10800, kind="series", title="Show", show="Show"),
+            _sess(today - timedelta(days=7), 3600, title="Peli A"),
+        ]
+        view = StatsView()
+        view.set_stats(compute_stats(sessions, [], today=today))
+        return view
+
+    def test_period_selector_switches_chart(self) -> None:
+        view = self._sample_view()
+        self.assertEqual(view._current_period, "7d")
+        self.assertEqual(len(view._chart._buckets), 7)
+        view._period_switcher.set_section(1)
+        self.assertEqual(view._current_period, "30d")
+        self.assertEqual(len(view._chart._buckets), 30)
+        view._period_switcher.set_section(2)
+        self.assertEqual(view._current_period, "12m")
+        self.assertEqual(len(view._chart._buckets), 12)
+
+    def test_comparison_badge_and_sections(self) -> None:
+        view = self._sample_view()
+        self.assertIn("▲", view._sub_cards["week"].text())
+        self.assertTrue(view._split_bar._has_data)
+        self.assertIn("Películas", view._split_movie.text())
+        self.assertEqual(view._top_list.layout().count(), 3)
+        self.assertEqual(view._metric_values["sessions"].text(), "4")
+
+    def test_failed_state_is_distinct_from_empty(self) -> None:
+        view = self._sample_view()
+        view.set_failed("detalle técnico")
+        self.assertTrue(view._error.isVisibleTo(view))
+        self.assertFalse(view._content.isVisibleTo(view))
+        self.assertFalse(view._empty.isVisibleTo(view))
+        self.assertIn("detalle técnico", view._error.text())
+
+    def test_empty_state_hides_content(self) -> None:
+        from ui.stats_view import StatsView
+
+        view = StatsView()
+        view.set_stats({})
+        self.assertTrue(view._empty.isVisibleTo(view))
+        self.assertFalse(view._content.isVisibleTo(view))
 
 
 if __name__ == "__main__":

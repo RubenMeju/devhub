@@ -49,11 +49,17 @@ def _read_text(path: Path) -> str | None:
 class MetricsCollector:
     """Collects a complete snapshot of hardware, process and Docker state."""
 
-    def __init__(self, docker_ttl: float = 5.0, process_limit: int = 3):
+    def __init__(self, docker_ttl: float = 5.0, process_limit: int = 3,
+                 headset_ttl: float = 30.0):
         self.process_limit = max(1, process_limit)
         self._docker_ttl = max(0.0, float(docker_ttl))
         self._docker_cache: dict[str, Any] | None = None
         self._docker_last = 0.0
+        # Auriculares (Arctis Nova 5 vía HeadsetControl/sysfs): el HID no
+        # debe sondearse cada 1,5 s; caché propia de ~30 s.
+        self._headset_ttl = max(0.0, float(headset_ttl))
+        self._headset_cache: dict[str, Any] | None = None
+        self._headset_last = 0.0
         self._self_pid = os.getpid()
         # Fase C: tasas de red (B/s por delta entre muestras). El tracker
         # guarda el baseline; la primera muestra emite 0/0.
@@ -325,6 +331,39 @@ class MetricsCollector:
         except Exception:
             pass
 
+    def invalidate_headset(self) -> None:
+        """Olvida la caché de auriculares (forzar relectura). Nunca lanza."""
+        try:
+            self._headset_last = 0.0
+        except Exception:
+            pass
+
+    def _get_headset_info(self) -> dict[str, Any]:
+        """Batería Arctis Nova 5 con caché de ~30 s. Nunca lanza."""
+        now = time.monotonic()
+        if self._headset_cache is not None and now - self._headset_last < self._headset_ttl:
+            return self._headset_cache
+        try:
+            from core.headset_battery import get_headset_snapshot
+
+            snapshot = get_headset_snapshot()
+            if not isinstance(snapshot, dict):
+                snapshot = {}
+        except Exception:
+            snapshot = {}
+        if not snapshot:
+            try:
+                from core.headset_battery import empty_snapshot
+
+                snapshot = empty_snapshot("off")
+            except Exception:
+                snapshot = {"available": False, "connected": False,
+                            "percent": None, "device": "Arctis Nova 5",
+                            "source": "none", "needs_tool": False}
+        self._headset_cache = snapshot
+        self._headset_last = now
+        return snapshot
+
     def _get_docker_info(self) -> dict[str, Any]:
         """List Docker containers grouped by compose project (briefly cached)."""
         now = time.monotonic()
@@ -432,6 +471,7 @@ class MetricsCollector:
             "top_gpu": self._get_top_processes_gpu(),
             "docker": self._get_docker_info(),
             "net": self._get_net_rates(),
+            "headset": self._get_headset_info(),
         }
 
 

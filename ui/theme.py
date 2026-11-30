@@ -492,6 +492,29 @@ QProgressBar#driveBar::chunk {{
     background-color: {ACCENT};
     border-radius: 3px;
 }}
+/* Batería de auriculares (Dashboard): color por nivel vía la
+   propiedad dinámica ``level`` (ok/warn/low). El reposicionado del
+   estilo (unpolish/polish) lo hace el propio DashboardTab. */
+QProgressBar#headsetBar {{
+    background-color: {SURFACE_ALT};
+    border: 1px solid {BORDER};
+    border-radius: 4px;
+    min-height: 10px;
+    max-height: 10px;
+    text-align: center;
+}}
+QProgressBar#headsetBar[level="ok"]::chunk {{
+    background-color: {SUCCESS};
+    border-radius: 3px;
+}}
+QProgressBar#headsetBar[level="warn"]::chunk {{
+    background-color: {WARNING};
+    border-radius: 3px;
+}}
+QProgressBar#headsetBar[level="low"]::chunk {{
+    background-color: {DANGER};
+    border-radius: 3px;
+}}
 /* Segmented usage bar (custom paint): orange consumed + green
    available. Threshold levels (ok/warn/crit) are intentionally NOT
    encoded with colour anymore; the widget keeps the ``level`` dynamic
@@ -1041,6 +1064,105 @@ QPushButton#railArrow {{
 QPushButton#railArrow:hover {{
     background-color: {SURFACE_HOVER};
     border-color: {ACCENT};
+}}
+"""
+
+# Estadísticas de Ocio. QSS scoped por objectName para no tocar el resto
+# de la app; se aplica solo sobre StatsView.
+OCIO_STATS_QSS = f"""
+QWidget#ocioStatsView {{
+    background-color: {OCIO_BG};
+}}
+QWidget#ocioStatsContainer {{
+    background: transparent;
+}}
+QLabel#ocioStatsTitle {{
+    color: {TEXT};
+    font-size: 22px;
+    font-weight: 700;
+}}
+QLabel#ocioStatsSubtitle {{
+    color: {TEXT_MUTED};
+    font-size: 12px;
+}}
+QFrame#ocioStatsCard {{
+    background-color: {SURFACE};
+    border: 1px solid {BORDER};
+    border-radius: 12px;
+}}
+QLabel#ocioStatsCaption {{
+    color: {TEXT_MUTED};
+    font-size: 11px;
+    font-weight: 600;
+}}
+QLabel#ocioStatsValue {{
+    color: {TEXT};
+    font-size: 20px;
+    font-weight: 700;
+}}
+QLabel#ocioStatsSub {{
+    color: {TEXT_MUTED};
+    font-size: 11px;
+}}
+QLabel#ocioStatsComparison {{
+    color: {TEXT_MUTED};
+    font-size: 11px;
+    font-weight: 700;
+}}
+QLabel#ocioStatsComparison[trend="up"] {{
+    color: {ACCENT};
+}}
+QLabel#ocioStatsComparison[trend="down"] {{
+    color: {TEXT_MUTED};
+}}
+QLabel#ocioStatsComparison[trend="flat"] {{
+    color: {TEXT_MUTED};
+}}
+QFrame#ocioStatsPanel {{
+    background-color: {SURFACE};
+    border: 1px solid {BORDER};
+    border-radius: 12px;
+}}
+QLabel#ocioStatsPanelTitle {{
+    color: {TEXT};
+    font-size: 14px;
+    font-weight: 700;
+}}
+QLabel#ocioStatsNote {{
+    color: {TEXT_MUTED};
+    font-size: 11px;
+}}
+QLabel#ocioStatsAxis {{
+    color: {TEXT_MUTED};
+    font-size: 10px;
+}}
+QLabel#ocioStatsMetricKey {{
+    color: {TEXT_MUTED};
+    font-size: 11px;
+}}
+QLabel#ocioStatsMetricValue {{
+    color: {TEXT};
+    font-size: 15px;
+    font-weight: 700;
+}}
+QLabel#ocioStatsRowTitle {{
+    color: {TEXT};
+    font-size: 13px;
+    font-weight: 600;
+}}
+QLabel#ocioStatsRowMeta {{
+    color: {TEXT_MUTED};
+    font-size: 11px;
+}}
+QLabel#ocioStatsEmpty {{
+    color: {TEXT_MUTED};
+    font-size: 14px;
+    font-weight: 600;
+}}
+QFrame#ocioStatsEmptyCard {{
+    background-color: {SURFACE};
+    border: 1px dashed {BORDER_LIGHT};
+    border-radius: 12px;
 }}
 """
 

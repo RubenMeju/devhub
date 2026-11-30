@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QMessageBox,
     QPushButton,
+    QProgressBar,
     QScrollArea,
     QTableWidget,
     QTableWidgetItem,
@@ -30,6 +31,27 @@ from ui.weather_widget import WeatherWidget
 from ui.widgets import CircularGauge
 
 _PLACEHOLDER = "-"
+
+#: Umbrales de color de la batería de auriculares (%).
+_HEADSET_LOW_PCT = 20
+_HEADSET_WARN_PCT = 50
+
+
+def _format_age(seconds: object) -> str:
+    """«hace 12 s» / «hace 4 min» / «hace 2 h» / «desactualizado» / «»."""
+    try:
+        age = int(float(seconds))  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return ""
+    if age < 0:
+        return ""
+    if age < 90:
+        return f"hace {age} s"
+    if age < 5400:
+        return f"hace {age // 60} min"
+    if age < 172800:
+        return f"hace {age // 3600} h"
+    return "desactualizado"
 
 #: Muestras del sparkline de red (~60 s a 1,5 s/muestra).
 _NET_SPARK_SAMPLES = 40
@@ -98,6 +120,13 @@ class DashboardTab(QWidget):
         self._docker_names: set[str] = set()
         self._docker_running: set[str] = set()
         self._docker_last: dict = {}
+        # Auriculares: flanco de aviso de batería baja (una sola vez
+        # por descarga; se rearma al superar el umbral o desconectar).
+        self._headset_low_notified: bool = False
+        # Última lectura válida (%, cargando, instante): con los
+        # auriculares apagados el dongle no responde y no hay forma de
+        # saber si cargan por cable; se muestra la última conocida.
+        self._headset_last_known: dict | None = None
         self._build_ui()
 
     # ------------------------------------------------------------------
@@ -177,6 +206,39 @@ class DashboardTab(QWidget):
         # ---- Almacenamiento por unidades -----------------------------
         self.drives_widget = DrivesWidget()
         right.addWidget(self.drives_widget)
+
+        # ---- Auriculares (Arctis Nova 5: batería vía HeadsetControl) ---
+        headset_group = QGroupBox("Auriculares")
+        self.headset_group = headset_group
+        headset_layout = QVBoxLayout(headset_group)
+        headset_layout.setContentsMargins(14, 16, 14, 14)
+        headset_layout.setSpacing(8)
+
+        self.headset_title = QLabel("Arctis Nova 5")
+        self.headset_title.setStyleSheet(f"color: {TEXT}; font-size: 14px; font-weight: 700;")
+        self.headset_title.setAccessibleName("Auriculares")
+        headset_layout.addWidget(self.headset_title)
+
+        self.headset_bar = QProgressBar()
+        self.headset_bar.setObjectName("headsetBar")
+        self.headset_bar.setProperty("level", "ok")
+        self.headset_bar.setRange(0, 100)
+        self.headset_bar.setValue(0)
+        self.headset_bar.setTextVisible(True)
+        self.headset_bar.setFormat("—")
+        self.headset_bar.setAccessibleName("Batería de auriculares")
+        headset_layout.addWidget(self.headset_bar)
+
+        self.headset_status = QLabel("Consultando auriculares...")
+        self.headset_status.setObjectName("muted")
+        self.headset_status.setWordWrap(True)
+        headset_layout.addWidget(self.headset_status)
+
+        self.headset_source = QLabel("")
+        self.headset_source.setObjectName("muted")
+        self.headset_source.setWordWrap(True)
+        headset_layout.addWidget(self.headset_source)
+        right.addWidget(headset_group)
 
         # ---- Red (Fase C: velocidades + sparkline + latencia opt-in) --
         net_group = QGroupBox("Red")
@@ -338,6 +400,10 @@ class DashboardTab(QWidget):
 
     def _request_update(self) -> None:
         if self._thread is not None:
+            try:
+                self._thread.collector.invalidate_headset()
+            except Exception:
+                pass
             self._thread.request_update()
         try:
             self.refresh_requested.emit()
@@ -510,6 +576,12 @@ class DashboardTab(QWidget):
         except Exception:
             pass
 
+        # Auriculares: nunca excepción, sin datos -> apagado.
+        try:
+            self._update_headset(metrics.get("headset"))
+        except Exception:
+            pass
+
     def _update_net(self, net: object) -> None:
         """Pinta ↓/↑ y alimenta el sparkline. Nunca lanza."""
         from core.netstats import format_rate
@@ -547,6 +619,207 @@ class DashboardTab(QWidget):
             except (TypeError, ValueError):
                 self.net_latency.setText("Latencia: sin respuesta")
         except RuntimeError:
+            pass
+
+    def _update_headset(self, headset: object) -> None:
+        """Pinta la batería Arctis Nova 5 (color por nivel). Nunca lanza."""
+        try:
+            bar = getattr(self, "headset_bar", None)
+            status = getattr(self, "headset_status", None)
+            title = getattr(self, "headset_title", None)
+            source = getattr(self, "headset_source", None)
+            if bar is None or status is None:
+                return
+
+            def _paint_off(extra: str = "") -> None:
+                try:
+                    bar.setValue(0)
+                    bar.setFormat("—")
+                    self._set_headset_level(bar, "ok")
+                except Exception:
+                    pass
+                try:
+                    status.setText(
+                        f"Apagados o desconectados{self._headset_last_known_text()}"
+                        if not extra
+                        else f"Apagados o desconectados. {extra}"
+                    )
+                except Exception:
+                    pass
+                self._set_headset_source(source, headset)
+                # Sin lectura válida se rearma el aviso de batería baja.
+                try:
+                    self._headset_low_notified = False
+                except Exception:
+                    pass
+
+            if not isinstance(headset, dict):
+                _paint_off()
+                return
+            device = str(headset.get("device") or "Arctis Nova 5")
+            try:
+                if title is not None:
+                    title.setText(device)
+            except Exception:
+                pass
+            available = bool(headset.get("available"))
+            percent_raw = headset.get("percent")
+            try:
+                percent = int(round(float(percent_raw))) if percent_raw is not None else None
+                if percent is not None:
+                    percent = max(0, min(100, percent))
+            except (TypeError, ValueError):
+                percent = None
+            if not available or percent is None:
+                if available:
+                    # Encendidos pero sin % (rara vez): no es apagado.
+                    try:
+                        bar.setValue(0)
+                        bar.setFormat("—")
+                        self._set_headset_level(bar, "ok")
+                        status.setText("Encendidos")
+                    except Exception:
+                        pass
+                    self._set_headset_source(source, headset)
+                    return
+                needs_tool = bool(headset.get("needs_tool"))
+                hint = headset.get("hint")
+                if needs_tool and isinstance(hint, str) and hint.strip():
+                    _paint_off(extra=hint.strip())
+                elif needs_tool:
+                    _paint_off(extra="Falta HeadsetControl.")
+                else:
+                    _paint_off()
+                return
+            # Lectura válida: color por nivel + texto de estado.
+            level = (
+                "low" if percent < _HEADSET_LOW_PCT
+                else "warn" if percent < _HEADSET_WARN_PCT
+                else "ok"
+            )
+            try:
+                bar.setValue(percent)
+                bar.setFormat(f"{percent}%")
+                self._set_headset_level(bar, level)
+            except Exception:
+                pass
+            charging = headset.get("charging")
+            if charging is True:
+                text = f"{percent}% · Cargando"
+            elif headset.get("source") == "kernel":
+                text = f"{percent}% · Encendidos"
+            else:
+                text = f"{percent}% · En uso"
+            try:
+                status.setText(text)
+            except Exception:
+                pass
+            try:
+                import time as _time
+
+                self._headset_last_known = {
+                    "percent": percent,
+                    "charging": charging is True,
+                    "at": _time.time(),
+                }
+            except Exception:
+                pass
+            self._set_headset_source(source, headset)
+            self._maybe_notify_headset_low(percent, charging)
+        except Exception:
+            pass
+
+    def _headset_last_known_text(self) -> str:
+        """« · último: 1% (cargando) hace 4 min» o «» si no hay memoria."""
+        try:
+            known = self._headset_last_known
+            if not isinstance(known, dict):
+                return ""
+            percent = known.get("percent")
+            if percent is None:
+                return ""
+            import time as _time
+
+            detail = f"{int(percent)}%"
+            if known.get("charging") is True:
+                detail += " (cargando)"
+            age = _format_age(_time.time() - float(known.get("at") or 0.0))
+            return f" · último: {detail} {age}" if age else f" · último: {detail}"
+        except Exception:
+            return ""
+
+    @staticmethod
+    def _set_headset_level(bar, level: str) -> None:
+        """Aplica el color de la barra (propiedad dinámica + repolish)."""
+        try:
+            if bar.property("level") != level:
+                bar.setProperty("level", level)
+                bar.style().unpolish(bar)
+                bar.style().polish(bar)
+        except Exception:
+            pass
+
+    @staticmethod
+    def _set_headset_source(source_label, headset: object, extra: str = "") -> None:
+        """Línea secundaria: fuente de la lectura y frescura. Nunca lanza."""
+        try:
+            if source_label is None:
+                return
+            if extra:
+                source_label.setText(extra)
+                return
+            if not isinstance(headset, dict):
+                source_label.setText("")
+                return
+            origin = headset.get("source")
+            origin_text = (
+                "vía HeadsetControl" if origin == "headsetcontrol"
+                else "vía kernel" if origin == "kernel"
+                else ""
+            )
+            age_text = ""
+            try:
+                import time as _time
+
+                read_at = headset.get("read_at")
+                if read_at is not None:
+                    age_text = _format_age(_time.time() - float(read_at))
+            except (TypeError, ValueError):
+                age_text = ""
+            except Exception:
+                age_text = ""
+            if origin_text and age_text:
+                source_label.setText(f"{origin_text} · {age_text}")
+            elif origin_text:
+                source_label.setText(origin_text)
+            elif age_text:
+                # Sin fuente (apagado): la edad es la última comprobación.
+                source_label.setText(f"comprobado {age_text}")
+            else:
+                source_label.setText("")
+        except Exception:
+            pass
+
+    def _maybe_notify_headset_low(self, percent: int, charging: object) -> None:
+        """Aviso de batería baja por flanco (<20%, una vez). Nunca lanza."""
+        try:
+            if charging is True or percent >= _HEADSET_LOW_PCT:
+                self._headset_low_notified = False
+                return
+            if self._headset_low_notified:
+                return
+            self._headset_low_notified = True
+        except Exception:
+            return
+        try:
+            from core.notifications import send
+
+            send(
+                "Auriculares · batería baja",
+                f"Tus Arctis Nova 5 están al {percent}%. Ponlos a cargar.",
+                urgency="normal",
+            )
+        except Exception:
             pass
 
     def _fill_process_table(

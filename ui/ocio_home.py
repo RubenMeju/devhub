@@ -578,6 +578,21 @@ class _GridPage(QWidget):
         else:
             self.count_label.setText(f"{count} elementos")
 
+    def refresh(self) -> None:
+        """Recalcula columnas con el ancho ya visible."""
+        try:
+            self.grid.refresh()
+        except (RuntimeError, AttributeError):
+            pass
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().showEvent(event)
+        self.refresh()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().resizeEvent(event)
+        self.refresh()
+
     def model_size(self) -> int:
         return self.grid.model_size()
 
@@ -632,15 +647,37 @@ class OcioStack(QStackedWidget):
 
     def show_home(self) -> None:
         self.setCurrentIndex(self.HOME)
+        # Las rails horizontales también dependen del ancho visible:
+        # recolocar la ventana al volver al Inicio.
+        try:
+            for rail in list(getattr(self.home, "_rails", {}).values()):
+                try:
+                    rail._layout_window()
+                except (RuntimeError, AttributeError):
+                    continue
+        except (RuntimeError, AttributeError):
+            pass
 
     def show_movies(self) -> None:
         self.setCurrentIndex(self.MOVIES)
+        try:
+            self.movies_page.refresh()
+        except (RuntimeError, AttributeError):
+            pass
 
     def show_series(self) -> None:
         self.setCurrentIndex(self.SERIES)
+        try:
+            self.series_page.refresh()
+        except (RuntimeError, AttributeError):
+            pass
 
     def show_search(self) -> None:
         self.setCurrentIndex(self.SEARCH)
+        try:
+            self.search_page.refresh()
+        except (RuntimeError, AttributeError):
+            pass
 
     def show_stats(self) -> None:
         self.setCurrentIndex(self.STATS)

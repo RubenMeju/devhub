@@ -502,8 +502,9 @@ class DashboardLayoutTests(unittest.TestCase):
         ]
         self.assertEqual(len(docker_groups), 1)
         self.assertEqual(
-            widgets[:3],
-            [tab.weather_widget, tab.drives_widget, docker_groups[0]],
+            widgets[:4],
+            [tab.weather_widget, tab.drives_widget,
+             tab.headset_group, docker_groups[0]],
         )
 
     def test_update_still_works(self) -> None:
