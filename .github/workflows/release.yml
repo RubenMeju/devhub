@@ -39,7 +39,7 @@ jobs:
     timeout-minutes: 40
     steps:
       - name: Checkout (incluye tags para versionado)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
@@ -53,7 +53,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y squashfs-tools file git wget fuse \
             libfuse2 patchelf zsync desktop-file-utils \
-            gtk-update-icon-cache
+            gtk-update-icon-cache \
+            libegl1 libgl1 libxkbcommon0
 
       - name: Dependencias Python fijadas + appimage-builder
         run: |
@@ -115,12 +116,12 @@ jobs:
 
   build-windows:
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 90
     env:
       QT_QPA_PLATFORM: offscreen
     steps:
       - name: Checkout (incluye tags para versionado)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
