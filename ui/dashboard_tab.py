@@ -1,4 +1,4 @@
-"""Dashboard tab: hardware gauges, top processes and Docker containers."""
+"""Dashboard tab: hardware gauges (CPU/RAM/GPU/Disco), top processes and Docker."""
 
 from __future__ import annotations
 
@@ -103,7 +103,7 @@ class _NetSparkline(QWidget):
 
 
 class DashboardTab(QWidget):
-    """Live view of CPU/RAM/GPU usage, heaviest processes and Docker."""
+    """Live view of CPU/RAM/GPU/Disk usage, heaviest processes and Docker."""
 
     # Se emite al pulsar «Actualizar ahora»: el shell refresca las
     # unidades sin acoplar este tab a DrivesCache ni al worker.
@@ -189,7 +189,9 @@ class DashboardTab(QWidget):
         self.cpu_gauge = CircularGauge("CPU", QColor(59, 157, 255))
         self.ram_gauge = CircularGauge("RAM", QColor(52, 199, 89))
         self.gpu_gauge = CircularGauge("GPU", QColor(176, 108, 240))
-        for gauge in (self.cpu_gauge, self.ram_gauge, self.gpu_gauge):
+        self.disk_gauge = CircularGauge("DISCO", QColor(255, 176, 32))
+        for gauge in (self.cpu_gauge, self.ram_gauge, self.gpu_gauge,
+                      self.disk_gauge):
             gauge_row.addWidget(gauge, 1)
         left.addLayout(gauge_row)
 
@@ -554,6 +556,43 @@ class DashboardTab(QWidget):
         else:
             gpu_memory = ""
         self.gpu_gauge.set_metrics(gpu.get("utilization"), gpu_detail, gpu_memory)
+
+        # Disco (raíz del sistema; «—» si no hay datos)
+        disk = metrics.get("disk")
+        if not isinstance(disk, dict):
+            disk = {}
+        disk_percent = disk.get("percent", metrics.get("disk_percent"))
+        try:
+            disk_used = disk.get("used_gb", metrics.get("disk_used_gb"))
+            disk_total = disk.get("total_gb", metrics.get("disk_total_gb"))
+            disk_free = disk.get("free_gb", metrics.get("disk_free_gb"))
+            disk_path = disk.get("path", metrics.get("disk_path")) or ""
+            used_f = float(disk_used) if disk_used is not None else None
+            total_f = float(disk_total) if disk_total is not None else None
+            free_f = float(disk_free) if disk_free is not None else None
+        except (TypeError, ValueError):
+            used_f = total_f = free_f = None
+            disk_path = ""
+        if used_f is not None and total_f is not None:
+            disk_detail = f"{used_f:.1f} / {total_f:.1f} GB"
+        elif total_f is not None:
+            disk_detail = f"{total_f:.1f} GB total"
+        elif disk_percent is None:
+            disk_detail = "—"
+        else:
+            disk_detail = ""
+        if free_f:
+            disk_subdetail = f"Libre: {free_f:.1f} GB"
+            if disk_path:
+                disk_subdetail = f"{disk_path} · {disk_subdetail}"
+        elif disk_path:
+            disk_subdetail = str(disk_path)
+        else:
+            disk_subdetail = ""
+        try:
+            self.disk_gauge.set_metrics(disk_percent, disk_detail, disk_subdetail)
+        except Exception:
+            pass
 
         # Processes
         self._fill_process_table(

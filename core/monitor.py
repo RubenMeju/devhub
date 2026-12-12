@@ -432,6 +432,46 @@ class MetricsCollector:
         self._docker_last = now
         return result
 
+    def _get_disk_metrics(self) -> dict[str, Any]:
+        """Uso del disco del sistema (raíz). Nunca lanza; sin datos -> None."""
+        fallback = {
+            "percent": None,
+            "used_gb": None,
+            "total_gb": None,
+            "free_gb": None,
+            "path": None,
+        }
+        try:
+            anchor = os.path.abspath(os.sep)  # "/" en Linux, "C:\\" en Windows
+            try:
+                usage = psutil.disk_usage(anchor)
+                path = anchor
+            except Exception:
+                try:
+                    usage = psutil.disk_usage("/")
+                    path = "/"
+                except Exception:
+                    return fallback
+            try:
+                percent = max(0.0, min(100.0, float(usage.percent)))
+            except (TypeError, ValueError):
+                percent = None
+            try:
+                total_gb = round(float(usage.total) / GIB, 1)
+                used_gb = round(float(usage.used) / GIB, 1)
+                free_gb = round(float(usage.free) / GIB, 1)
+            except (TypeError, ValueError, AttributeError):
+                return {**fallback, "percent": percent, "path": path}
+            return {
+                "percent": percent,
+                "used_gb": used_gb,
+                "total_gb": total_gb,
+                "free_gb": free_gb,
+                "path": path,
+            }
+        except Exception:
+            return fallback
+
     def _get_net_rates(self) -> dict[str, Any]:
         """Tasas de subida/bajada en B/s. Nunca lanza; sin datos -> 0/0."""
         try:
@@ -455,6 +495,7 @@ class MetricsCollector:
         """Collect a complete metrics snapshot."""
         vm = psutil.virtual_memory()
         top_cpu, top_ram = self._get_top_processes()
+        disk = self._get_disk_metrics()
 
         return {
             "timestamp": time.time(),
@@ -465,6 +506,12 @@ class MetricsCollector:
             "ram_used_gb": round(vm.used / GIB, 1),
             "ram_total_gb": round(vm.total / GIB, 1),
             "ram_available_gb": round(vm.available / GIB, 1),
+            "disk_percent": disk.get("percent"),
+            "disk_used_gb": disk.get("used_gb"),
+            "disk_total_gb": disk.get("total_gb"),
+            "disk_free_gb": disk.get("free_gb"),
+            "disk_path": disk.get("path"),
+            "disk": disk,
             "gpu": self._get_gpu_metrics(),
             "top_cpu": top_cpu,
             "top_ram": top_ram,
@@ -521,6 +568,20 @@ class MonitorThread(QThread):
         """Ask the thread to refresh immediately (used by the UI button)."""
         if self.isRunning():
             self._wake.set()
+
+    def set_interval_ms(self, interval_ms: int) -> None:
+        """Cambia la cadencia de muestreo en caliente (hilo seguro).
+
+        Se usa para aliviar el hilo UI durante la reproducción en
+        pantalla completa (p. ej. 1500 → 5000 ms): el worker sigue
+        vivo pero emite (y el dashboard repinta) con menos frecuencia.
+        No despierta al hilo a propósito: el nuevo intervalo aplica
+        desde el siguiente ciclo. Nunca lanza.
+        """
+        try:
+            self._interval_s = min(30.0, max(0.25, float(interval_ms) / 1000.0))
+        except Exception:
+            pass
 
     def stop(self) -> None:
         """Stop the thread cooperatively and wait for it to finish."""

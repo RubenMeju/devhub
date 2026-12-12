@@ -34,6 +34,33 @@ ACTIVE_DAY_SECONDS = 600
 #: Orden de los periodos que ofrece la vista.
 PERIODS = ("7d", "30d", "12m")
 
+# Alias ES <-> EN de una misma serie (clave normalizada -> canónica).
+# Duplica core.media_manager._SHOW_ALIASES sin importar Qt: stats debe
+# seguir siendo puro. "Hijos de la anarquía" y "Sons of Anarchy" cuentan
+# como la misma serie venga de Descargadas o de la biblioteca.
+_SERIES_ALIASES = {
+    "hijosdelaanarquia": "sonsofanarchy",
+}
+
+
+def _series_canonical(name: Any) -> str:
+    """Clave canónica para agrupar una serie (alias ES/EN incluidos)."""
+    try:
+        import re as _re
+        import unicodedata as _ud
+
+        text = str(name or "")
+        folded = "".join(
+            ch for ch in _ud.normalize("NFKD", text) if not _ud.combining(ch)
+        ).lower()
+        key = _re.sub(r"[^a-z0-9]+", "", folded)
+        return _SERIES_ALIASES.get(key, key) or key
+    except Exception:
+        try:
+            return str(name or "").strip().lower()
+        except Exception:
+            return ""
+
 _MONTHS_ES = (
     "ene", "feb", "mar", "abr", "may", "jun",
     "jul", "ago", "sep", "oct", "nov", "dic",
@@ -180,6 +207,10 @@ def compute_stats(
 
     per_day: dict[str, float] = {}
     per_key: dict[tuple[str, str], float] = {}
+    # Segundos por nombre original dentro de cada serie canónica
+    # (alias ES/EN): "Hijos..." y "Sons..." suman juntas y se muestran
+    # con el nombre con más segundos (estable ante empates).
+    _series_name_secs: dict[str, dict[str, float]] = {}
     weekday_seconds: dict[int, float] = {}
     hour_seconds: dict[int, float] = {}
     session_lengths: list[float] = []
@@ -218,8 +249,18 @@ def compute_stats(
                 name = str(sess.get("title") or "")
             name = name.strip()
             if name:
-                k = (kind, name)
-                per_key[k] = per_key.get(k, 0.0) + seconds
+                if kind == "series":
+                    key_name = _series_canonical(name)
+                    k = (kind, key_name)
+                    per_key[k] = per_key.get(k, 0.0) + seconds
+                    try:
+                        bucket = _series_name_secs.setdefault(key_name, {})
+                        bucket[name] = bucket.get(name, 0.0) + seconds
+                    except Exception:
+                        pass
+                else:
+                    k = (kind, name)
+                    per_key[k] = per_key.get(k, 0.0) + seconds
         except Exception:
             continue
 
@@ -299,16 +340,36 @@ def compute_stats(
     prev12m_seconds = _sum_months(per_day, ref, -23, -12)
     total_seconds = sum(per_day.values())
 
+    # Display: la clave canónica vuelve al nombre con más segundos.
+    def _best_series_name(canonical: str) -> str:
+        try:
+            bucket = _series_name_secs.get(canonical, {})
+            if not bucket:
+                return canonical
+            return sorted(
+                bucket.items(), key=lambda kv: (-float(kv[1]), str(kv[0]).lower())
+            )[0][0]
+        except Exception:
+            return canonical
+
+    per_display: dict[tuple[str, str], float] = {}
+    for (kind, key), total in per_key.items():
+        try:
+            disp = _best_series_name(key) if kind == "series" else key
+            per_display[(kind, disp)] = per_display.get((kind, disp), 0.0) + float(total)
+        except Exception:
+            continue
+
     most: dict[str, Any] = {"kind": None, "title": None, "seconds": 0}
     try:
-        for (kind, name), total in per_key.items():
+        for (kind, name), total in per_display.items():
             if total > float(most["seconds"]):
                 most = {"kind": kind, "title": name, "seconds": total}
     except Exception:
         pass
 
     top_rows = sorted(
-        per_key.items(),
+        per_display.items(),
         key=lambda item: (-float(item[1]), str(item[0][1]).lower()),
     )[:5]
 
@@ -451,8 +512,13 @@ def compute_stats(
 def _episodes_by_show(
     history: Iterable[Mapping[str, Any]] | None,
 ) -> list[dict[str, Any]]:
-    """Episodios vistos por serie desde el historial (retroactivo)."""
+    """Episodios vistos por serie desde el historial (retroactivo).
+
+    Agrupa por clave canónica (alias ES/EN): "Hijos..." y "Sons..."
+    cuentan como la misma serie venga de Descargadas o la biblioteca.
+    """
     grouped: dict[str, set[str]] = {}
+    names: dict[str, dict[str, int]] = {}
     try:
         records = list(history or [])
     except Exception:
@@ -475,12 +541,23 @@ def _episodes_by_show(
             ep_id = str(rec.get("subtitle") or rec.get("path") or "").strip()
             if not ep_id:
                 continue
-            grouped.setdefault(show, set()).add(ep_id)
+            key = _series_canonical(show)
+            grouped.setdefault(key, set()).add(ep_id)
+            bucket = names.setdefault(key, {})
+            bucket[show] = bucket.get(show, 0) + 1
         except Exception:
             continue
-    shows = [
-        {"show": show, "episodes": len(eps)}
-        for show, eps in grouped.items()
-    ]
+    shows = []
+    for key, eps in grouped.items():
+        try:
+            bucket = names.get(key, {})
+            display = (
+                sorted(bucket.items(), key=lambda kv: (-int(kv[1]), str(kv[0]).lower()))[0][0]
+                if bucket
+                else key
+            )
+        except Exception:
+            display = key
+        shows.append({"show": display, "episodes": len(eps)})
     shows.sort(key=lambda row: (-int(row["episodes"]), str(row["show"]).lower()))
     return shows

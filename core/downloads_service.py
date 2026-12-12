@@ -1,0 +1,547 @@
+"""Copiado de archivos desde Descargadas a la biblioteca (Ocio).
+
+Puro y testeable sin Qt: resuelve un destino único (``nombre (1).ext``)
+y copia con ``shutil.copy2`` conservando metadatos. Nunca mueve ni
+sobrescribe: ante colisión genera un nombre libre.
+
+Además filtra lo que no es cine/series (``is_excluded_download``):
+vídeos de juegos, samples, trailers y extras sueltos que suelen
+acompañar a las descargas.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+from pathlib import Path
+
+
+class DownloadsError(Exception):
+    """Error público de copiado (mensaje apto para mostrar al usuario)."""
+
+
+# Sufijos de descargas incompletas (eMule, gestores): nunca se ofrecen ni copian.
+INCOMPLETE_SUFFIXES = (".part", ".tmp", ".!ut", ".bc!")
+
+
+def is_incomplete_download(name: str) -> bool:
+    """True si el nombre indica descarga incompleta."""
+    try:
+        low = str(name).lower()
+    except Exception:
+        return False
+    return low.endswith(INCOMPLETE_SUFFIXES)
+
+
+# ----------------------------------------------------------------------
+# Exclusiones de Descargadas: solo pelis y series
+# ----------------------------------------------------------------------
+
+# Carpetas de material auxiliar (scene): su contenido nunca es la obra.
+_JUNK_DIR_NAMES = frozenset({
+    "sample", "samples", "trailer", "trailers", "extras",
+    "featurettes", "proof", "proofs",
+})
+
+# Carpetas que delatan volcado de juego (Nintendo Switch, updates, DLC):
+# su contenido nunca es cine/series.
+_GAME_DIR_NAMES = frozenset({
+    "romfs", "exefs", "updates", "update", "dlc", "dlcs",
+})
+
+# Marcadores sueltos de sample/trailer/extras en el nombre del archivo.
+# Solo valen como primer o último token: «Trailer Park Boys» (token
+# intermedio) debe sobrevivir.
+_JUNK_FILE_TOKENS = frozenset({
+    "sample", "samples", "trailer", "trailers", "teaser", "teasers",
+    "extra", "extras", "featurette", "featurettes", "proof",
+})
+
+# Grupos de scene de juegos: el nombre ya dice que no es cine.
+# Los largos y distintivos valen como token suelto en cualquier posición;
+# los cortos solo en posición de grupo (final tras separador o entre
+# corchetes/paréntesis) para no cazar títulos («Gog», «Plaza», …).
+_GAME_GROUPS_LONG = (
+    "skidrow", "codex", "reloaded", "prophet", "hoodlum", "tenoke",
+    "runez", "empress", "steampunks", "fitgirl", "elamigos", "razor1911",
+    "tinyiso", "corepack", "anadius", "masquerade", "postmortem",
+    "unleashed", "decepticon", "vitality", "0xdeadc0de",
+)
+_GAME_GROUPS_SHORT = ("flt", "cpy", "gog", "doge", "dodi", "kaos", "xatab", "plaza", "voksi")
+_GAME_GROUPS_LONG_RE = re.compile(
+    r"(?<![a-z0-9])(" + "|".join(_GAME_GROUPS_LONG) + r")(?![a-z0-9])"
+)
+_GAME_GROUPS_SHORT_RE = re.compile(
+    r"(?:^|[\s._\-\[\]()]+)(" + "|".join(_GAME_GROUPS_SHORT) + r")(?:$|[\s._\-\[\]()]+)",
+    re.IGNORECASE,
+)
+# Marcadores de contenido de juego: solo como sufijo («Game + Update»,
+# «Game [DLC]») o entre corchetes, nunca a mitad de título.
+_GAME_MARKERS = ("update", "updates", "dlc", "dlcs", "addon", "addons", "crack", "crackfix")
+_GAME_MARKERS_RE = re.compile(
+    r"(?:[\s._\-]+\(?(" + "|".join(_GAME_MARKERS) + r")\)?(?:[\s._\-]*\d*)?$"
+    r"|\[(" + "|".join(_GAME_MARKERS) + r")[^\]]*\])",
+    re.IGNORECASE,
+)
+
+# Vídeos guía/tutorial de juegos («GuidePunch.webm», «TutorialJump»):
+# nombre pegado en camelCase tras guide/tutorial. Un título real nunca
+# viene así pegado («Guide Dog» lleva espacio y sobrevive).
+_GUIDE_CAMEL_RE = re.compile(r"^guides?[A-Z0-9]|^tutorial[A-Z0-9]", re.IGNORECASE)
+
+# Artefactos de instalación de juegos en carpetas hermanas.
+_GAME_SIBLING_PATTERNS = ("setup.exe", "unins000.exe")
+_GAME_SIBLING_PREFIXES = ("setup_", "unins0")
+
+
+def _split_tokens(stem: str) -> list[str]:
+    try:
+        return [t for t in re.split(r"[\s._\-–—\[\]()]+", str(stem).lower()) if t]
+    except Exception:
+        return []
+
+
+def _looks_like_release(text: str) -> bool:
+    """True si el texto parece nombre de release (año o marca técnica)."""
+    try:
+        low = str(text).lower()
+    except Exception:
+        return False
+    if re.search(r"(?<!\d)(?:19|20)\d{2}(?!\d)", low):
+        return True
+    return bool(
+        re.search(
+            r"(?<![a-z0-9])(?:1080p?|720p?|2160p?|4k|x264|x265|h264|h265|hevc|"
+            r"bluray|brrip|bdrip|web[\-]?dl|web[\-]?rip|hdtv|dvdrip|"
+            r"aac|ac3|eac3|dts|multi|castellano|spanish|subs?)(?![a-z0-9])",
+            low,
+        )
+    )
+
+
+def _has_game_artifacts(directory: Path) -> bool:
+    """True si la carpeta contiene instaladores típicos de juegos."""
+    try:
+        names = [p.name.lower() for p in directory.iterdir()]
+    except OSError:
+        return False
+    for name in names:
+        if name in _GAME_SIBLING_PATTERNS:
+            return True
+        if name.startswith(_GAME_SIBLING_PREFIXES) and (
+            name.endswith(".exe") or name.endswith(".bin")
+        ):
+            return True
+    return False
+
+
+def _is_junk_stem(stem: str) -> bool:
+    """Sample/trailer/extras sueltos por posición de token (nunca intermedio)."""
+    try:
+        raw = str(stem)
+    except Exception:
+        return False
+    # Guías de juegos pegadas («GuidePunch», «TutorialJump»).
+    try:
+        if _GUIDE_CAMEL_RE.match(raw):
+            return True
+    except Exception:
+        pass
+    tokens = _split_tokens(raw)
+    if not tokens:
+        return False
+    first, last = tokens[0], tokens[-1]
+    if last in _JUNK_FILE_TOKENS:
+        return True
+    if first in _JUNK_FILE_TOKENS:
+        if len(tokens) > 1:
+            # «sample-film-1080p» sí; «Trailer Park Boys S01E01» no: el resto
+            # debe parecer release (año o marca técnica).
+            return _looks_like_release(raw)
+        return True
+    if first == "guide":
+        # Tutoriales de juegos («Guide Punch», «Guide Throw»): solo si el
+        # resto NO parece release. «Guide.1965.BluRay» (la peli) sobrevive.
+        if len(tokens) == 1:
+            return True
+        return not _looks_like_release(raw)
+    return False
+
+
+def _has_game_tag(text: str) -> bool:
+    try:
+        low = str(text).lower()
+    except Exception:
+        return False
+    if _GAME_GROUPS_LONG_RE.search(low):
+        return True
+    if _GAME_GROUPS_SHORT_RE.search(str(text)):
+        return True
+    return bool(_GAME_MARKERS_RE.search(str(text)))
+
+
+def is_excluded_download(path: str | Path, roots: list[str | Path] | None = None) -> bool:
+    """True si el archivo no debe aparecer en Descargadas.
+
+    Excluye vídeos de juegos (por grupo de scene, por instaladores
+    hermanos o por marcadores update/DLC), samples, trailers y extras
+    sueltos. ``roots`` limita la búsqueda de instaladores hermanos a
+    la carpeta de descarga (sin ella no se comprueban hermanos para
+    no criminalizar la propia raíz).
+    """
+    try:
+        video = Path(str(path))
+    except Exception:
+        return True
+    name = video.name
+    if is_incomplete_download(name):
+        return True
+    stem = video.stem
+    if _is_junk_stem(stem):
+        return True
+    if _has_game_tag(stem):
+        return True
+    try:
+        parts = list(video.parent.parts)
+    except Exception:
+        parts = []
+    # Componentes de carpeta: grupo de juego o carpeta auxiliar exacta.
+    # Sin raíces conocidas solo se mira el contexto cercano (3 niveles)
+    # para no criminalizar rutas del sistema.
+    start = max(0, len(parts) - 3)
+    if roots:
+        try:
+            resolved_roots = [os.path.realpath(str(r)) for r in roots]
+            real_parent = os.path.realpath(str(video.parent))
+            for root in resolved_roots:
+                if real_parent == root or real_parent.startswith(root + os.sep):
+                    try:
+                        rel = os.path.relpath(real_parent, root)
+                    except ValueError:
+                        continue
+                    depth = 0 if rel == "." else len(rel.split(os.sep))
+                    start = len(parts) - depth
+                    break
+            else:
+                return False
+        except Exception:
+            return False
+    for component in parts[start:]:
+        try:
+            low = str(component).lower()
+        except Exception:
+            continue
+        if low in _JUNK_DIR_NAMES or low in _GAME_DIR_NAMES:
+            return True
+        if _has_game_tag(component):
+            return True
+    # Instaladores hermanos: señal fuerte de que es un juego (máx. 3 niveles).
+    if roots:
+        try:
+            current = video.parent
+            for _ in range(3):
+                real_current = os.path.realpath(str(current))
+                if not any(
+                    real_current == r or real_current.startswith(r + os.sep)
+                    for r in resolved_roots
+                ):
+                    break
+                if real_current in resolved_roots:
+                    break
+                if _has_game_artifacts(current):
+                    return True
+                parent = current.parent
+                if parent == current:
+                    break
+                current = parent
+        except Exception:
+            pass
+    return False
+
+
+def resolve_unique_dest(dest_dir: Path, filename: str) -> Path:
+    """Ruta libre dentro de ``dest_dir`` sin sobrescribir.
+
+    ``video.mkv`` ocupado -> ``video (1).mkv``, ``video (2).mkv``, …
+    """
+    base = dest_dir / filename
+    if not base.exists():
+        return base
+    stem = base.stem
+    suffix = base.suffix
+    for index in range(1, 10000):
+        candidate = dest_dir / f"{stem} ({index}){suffix}"
+        if not candidate.exists():
+            return candidate
+    raise DownloadsError("No se encontró un nombre libre en el destino.")
+
+
+# ----------------------------------------------------------------------
+# Serie completa: Serie/T1, T2… + borrado seguro de originales
+# ----------------------------------------------------------------------
+
+_ILLEGAL_NAME_CHARS_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+
+
+def sanitize_folder_name(name: str, fallback: str = "Sin título") -> str:
+    """Nombre apto como carpeta (sin caracteres ilegales ni puntos finales)."""
+    try:
+        text = re.sub(r"\s+", " ", str(name or "")).strip().strip(".")
+        text = _ILLEGAL_NAME_CHARS_RE.sub("", text).strip()
+    except Exception:
+        text = ""
+    if not text:
+        return fallback
+    return text[:120]
+
+
+def plan_series_copy(
+    show_title: str, episodes: list[dict]
+) -> tuple[str, list[tuple[str, str]]]:
+    """Planifica la copia de una serie: ``(carpeta_serie, [(origen, relativo)])``.
+
+    ``relativo`` tiene forma ``Serie/T1/archivo.mkv`` (temporada sin
+    número -> T1). No toca disco; el llamante ejecuta con
+    :func:`copy_series_to_library`.
+    """
+    safe_show = sanitize_folder_name(show_title)
+    planned: list[tuple[str, str]] = []
+    for ep in episodes or []:
+        if not isinstance(ep, dict):
+            continue
+        src = str(ep.get("path") or "")
+        if not src:
+            continue
+        try:
+            season = int(ep.get("season") or 1)
+        except (TypeError, ValueError):
+            season = 1
+        if season < 0:
+            season = 1
+        filename = Path(src).name
+        planned.append((src, f"{safe_show}/T{season}/{filename}"))
+    # Orden estable: por temporada y nombre.
+    planned.sort(key=lambda pair: (pair[1].lower(), pair[0].lower()))
+    return safe_show, planned
+
+
+def copy_series_to_library(
+    show_title: str,
+    episodes: list[dict],
+    series_root: str | Path,
+    on_progress: Any = None,
+    is_cancelled: Any = None,
+) -> dict:
+    """Copia los episodios a ``<series_root>/<Serie>/T<n>/``.
+
+    ``on_progress(index, total, name)`` y ``is_cancelled()`` son
+    opcionales (hilo de la UI). Retorna ``{"copied": [(origen,
+    destino)], "errors": [...], "dest_show_dir": str}``. Nunca mueve ni
+    sobrescribe (``(1)`` ante colisión). Lanza :class:`DownloadsError`
+    si no hay nada que copiar. Ante cancelación retorna lo copiado
+    hasta el momento con ``"cancelled": True``.
+    """
+    try:
+        root = Path(str(series_root)).expanduser()
+    except Exception:
+        raise DownloadsError("La carpeta de series no es válida.")
+    safe_show, planned = plan_series_copy(show_title, episodes)
+    if not planned:
+        raise DownloadsError("No hay episodios para copiar.")
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        raise DownloadsError("No se pudo crear la carpeta de series.")
+    if not root.is_dir():
+        raise DownloadsError("El destino no es una carpeta válida.")
+    copied: list[tuple[str, str]] = []
+    errors: list[str] = []
+    cancelled = False
+    total = len(planned)
+    for index, (src, relative) in enumerate(planned, start=1):
+        try:
+            if callable(is_cancelled) and bool(is_cancelled()):
+                cancelled = True
+                break
+        except Exception:
+            pass
+        try:
+            if callable(on_progress):
+                on_progress(index, total, Path(src).name)
+        except Exception:
+            pass
+        try:
+            source = Path(src)
+            if not source.is_file():
+                errors.append(f"{source.name}: ya no existe o no es accesible.")
+                continue
+            if is_incomplete_download(source.name):
+                errors.append(f"{source.name}: aún se está descargando.")
+                continue
+            dest_dir = root / Path(relative).parent
+            try:
+                dest_dir.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                errors.append(f"{source.name}: no se pudo crear la carpeta de temporada.")
+                continue
+            dest = resolve_unique_dest(dest_dir, source.name)
+            try:
+                shutil.copy2(str(source), str(dest))
+            except OSError as exc:
+                errors.append(f"{source.name}: {exc.strerror or exc}.")
+                continue
+            try:
+                os.chmod(str(dest), 0o644)
+            except OSError:
+                pass
+            copied.append((str(source), str(dest)))
+        except DownloadsError as exc:
+            errors.append(str(exc))
+        except Exception as exc:
+            errors.append(f"{src}: {exc}.")
+    if not copied:
+        raise DownloadsError(
+            "No se pudo copiar ningún episodio."
+            + (f" {errors[0]}" if errors else "")
+        )
+    return {
+        "copied": copied,
+        "errors": errors,
+        "dest_show_dir": str(root / safe_show),
+        "cancelled": cancelled,
+    }
+
+
+def _is_within(path: str, roots: list[str]) -> bool:
+    """True si ``path`` está estrictamente dentro de alguna raíz."""
+    try:
+        real = os.path.realpath(path)
+    except Exception:
+        return False
+    for root in roots:
+        try:
+            if real == root or real.startswith(root + os.sep):
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def delete_copied_sources(
+    src_paths: list[str],
+    roots: list[str | Path],
+    remove_empty_parents: bool = False,
+) -> dict:
+    """Borra originales ya copiados. Solo dentro de ``roots`` (seguro).
+
+    Con ``remove_empty_parents`` también elimina las carpetas de origen
+    que queden vacías, subiendo hasta (sin incluir) la raíz de descarga.
+    Retorna ``{"deleted": [...], "removed_dirs": [...], "errors": [...]}``.
+    """
+    try:
+        resolved_roots = [os.path.realpath(str(r)) for r in (roots or [])]
+    except Exception:
+        resolved_roots = []
+    resolved_roots = [r for r in resolved_roots if r and r != os.path.realpath(os.sep)]
+    deleted: list[str] = []
+    errors: list[str] = []
+    touched_dirs: list[str] = []
+    for src in src_paths or []:
+        try:
+            real = os.path.realpath(str(src))
+        except Exception:
+            continue
+        if not _is_within(real, resolved_roots):
+            errors.append(f"{src}: fuera de las carpetas de descarga, se conserva.")
+            continue
+        try:
+            if not os.path.isfile(real):
+                continue
+            os.remove(real)
+            deleted.append(real)
+            parent = os.path.dirname(real)
+            if parent and parent not in touched_dirs:
+                touched_dirs.append(parent)
+        except OSError as exc:
+            errors.append(f"{src}: {exc.strerror or exc}.")
+    removed_dirs: list[str] = []
+    if remove_empty_parents:
+        for directory in sorted(set(touched_dirs), key=len, reverse=True):
+            current = directory
+            for _ in range(8):
+                try:
+                    real_current = os.path.realpath(current)
+                except Exception:
+                    break
+                if real_current in resolved_roots:
+                    break
+                if not _is_within(real_current, resolved_roots):
+                    break
+                try:
+                    if os.path.isdir(real_current) and not os.listdir(real_current):
+                        os.rmdir(real_current)
+                        removed_dirs.append(real_current)
+                    else:
+                        break
+                except OSError:
+                    break
+                parent = os.path.dirname(real_current)
+                if not parent or parent == real_current:
+                    break
+                current = parent
+    return {"deleted": deleted, "removed_dirs": removed_dirs, "errors": errors}
+
+
+def copy_to_library(src: str | Path, dest_dir: str | Path) -> Path:
+    """Copia ``src`` dentro de ``dest_dir``. Retorna la ruta final.
+
+    Lanza :class:`DownloadsError` con mensaje público ante cualquier
+    problema (origen ausente, destino inválido, mismo archivo, E/S).
+    """
+    try:
+        source = Path(str(src)).expanduser()
+    except Exception:
+        raise DownloadsError("El archivo de origen no es válido.")
+    try:
+        target_dir = Path(str(dest_dir)).expanduser()
+    except Exception:
+        raise DownloadsError("La carpeta de destino no es válida.")
+    if not source.is_file():
+        raise DownloadsError("El archivo ya no existe o no es accesible.")
+    if is_incomplete_download(source.name):
+        raise DownloadsError("El archivo aún se está descargando.")
+    try:
+        target_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        raise DownloadsError("No se pudo crear la carpeta de destino.")
+    if not target_dir.is_dir():
+        raise DownloadsError("El destino no es una carpeta válida.")
+    try:
+        if source.resolve() == (target_dir / source.name).resolve():
+            raise DownloadsError("El archivo ya está en esa carpeta.")
+    except DownloadsError:
+        raise
+    except OSError:
+        pass
+    # Misma carpeta (aunque el destino sea la propia descarga): evitar
+    # duplicar «nombre (1).ext» junto al original.
+    try:
+        if source.parent.resolve() == target_dir.resolve():
+            raise DownloadsError("El archivo ya está en esa carpeta.")
+    except DownloadsError:
+        raise
+    except OSError:
+        pass
+    dest = resolve_unique_dest(target_dir, source.name)
+    try:
+        shutil.copy2(str(source), str(dest))
+    except OSError as exc:
+        raise DownloadsError(f"No se pudo copiar el archivo: {exc.strerror or exc}.")
+    # copy2 puede crear el destino y fallar en metadatos en FS raros;
+    # garantizar modo legible best-effort sin fallar la operación.
+    try:
+        os.chmod(str(dest), 0o644)
+    except OSError:
+        pass
+    return dest

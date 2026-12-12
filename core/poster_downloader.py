@@ -169,6 +169,7 @@ class PosterDownloader(QObject):
         poster_dir: Path | str | None = None,
         timeout: float = 15.0,
         kinds: str | list[str | None] | None = None,
+        exclude: list[bool] | None = None,
     ):
         super().__init__()
         self._manager = manager
@@ -180,6 +181,12 @@ class PosterDownloader(QObject):
         elif isinstance(kinds, str):
             kinds = [kinds] * len(self._folders)
         self._kinds = list(kinds) + [None] * max(0, len(self._folders) - len(kinds))
+        # Carpetas de descargas: excluyen juegos/samples/trailers
+        # (ver core.downloads_service.is_excluded_download). La
+        # biblioteca nunca se filtra (la cura el usuario).
+        if exclude is None:
+            exclude = [False] * len(self._folders)
+        self._exclude = list(exclude) + [False] * max(0, len(self._folders) - len(exclude))
         # Fase 2C: la key viaja solo dentro del snapshot coordinado; el
         # cliente se construye al arrancar con la guarda instalada.
         self._snapshot = snapshot
@@ -600,8 +607,24 @@ class PosterDownloader(QObject):
         movies: list[dict[str, Any]] = []
         series: list[dict[str, Any]] = []
         try:
-            for folder, kind in zip(self._folders, self._kinds):
+            for folder, kind, do_exclude in zip(
+                self._folders, self._kinds, self._exclude
+            ):
                 m, s = self._manager.scan_folder(folder, kind=kind)
+                if do_exclude:
+                    # Descargadas: fuera juegos/samples/trailers antes de
+                    # consultar TMDB (no cuentan ni consumen peticiones).
+                    from core.downloads_service import is_excluded_download
+
+                    roots = [str(folder)]
+                    m = [
+                        item for item in m
+                        if not is_excluded_download(item.get("path") or "", roots)
+                    ]
+                    s = [
+                        item for item in s
+                        if not is_excluded_download(item.get("path") or "", roots)
+                    ]
                 movies.extend(m)
                 series.extend(s)
         except Exception as exc:  # pragma: no cover - defensive
@@ -963,10 +986,12 @@ class PosterDownloaderThread(QThread):
         timeout: float = 15.0,
         kinds: str | list[str | None] | None = None,
         parent=None,
+        exclude: list[bool] | None = None,
     ):
         super().__init__(parent)
         self._downloader = PosterDownloader(
-            manager, folders, snapshot, store, poster_dir, timeout, kinds
+            manager, folders, snapshot, store, poster_dir, timeout, kinds,
+            exclude=exclude,
         )
         self._downloader.progress.connect(self.progress)
         self._downloader.downloaded.connect(self.downloaded)

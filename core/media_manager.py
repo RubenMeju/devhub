@@ -850,10 +850,32 @@ def show_search_title(show: str) -> str:
     return _SHOW_SEARCH_TRIM_RE.sub("", show).strip() or show
 
 
+# Aliases ES <-> EN de una misma serie (clave ya normalizada -> canónica).
+# Sin TMDB no hay forma de saber que "Hijos de la anarquía" y
+# "Sons of Anarchy" son la misma obra: este mapa las fusiona en una
+# única carpeta/grupo en Descargadas y en la biblioteca.
+_SHOW_ALIASES = {
+    "hijosdelaanarquia": "sonsofanarchy",
+}
+
+
+def _canonical_show_key(key: str) -> str:
+    """Map a normalized key to its canonical alias (if any)."""
+    try:
+        return _SHOW_ALIASES.get(str(key or ""), str(key or ""))
+    except Exception:
+        return key
+
+
 def show_key(show: str) -> str:
-    """Normalized grouping key: accent-folded alphanumeric, lowercased."""
+    """Normalized grouping key: accent-folded alphanumeric, lowercased.
+
+    Applies :data:`_SHOW_ALIASES` so Spanish/English titles of the same
+    series share one key (e.g. "Hijos de la anarquía" -> "sonsofanarchy").
+    """
     folded = show.translate(_ACCENT_MAP).lower()
-    return re.sub(r"[^a-z0-9]+", "", folded)
+    key = re.sub(r"[^a-z0-9]+", "", folded)
+    return _canonical_show_key(key)
 
 
 def _clean_show_name(raw: str) -> str:
@@ -1110,8 +1132,11 @@ def _finalize_series_episodes(episodes: list[dict[str, Any]]) -> None:
 def build_series_groups(episodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Group flat episode dicts into one card-item per show.
 
-    Merges article variants ("Big Bang" ~ "The Big Bang") via a merge key
-    and prefix variants ("bigbang" ~ "bigbangtheory").
+    Merges article variants ("Big Bang" ~ "The Big Bang") via a merge key,
+    prefix variants ("bigbang" ~ "bigbangtheory"), known ES<->EN aliases
+    (via :func:`show_key`, e.g. "Hijos de la anarquía" ~ "Sons of Anarchy")
+    and episodes sharing the same TMDB id (post-póster, títulos ya
+    oficiales pero con claves antiguas distintas).
     """
     from collections import Counter
 
@@ -1119,8 +1144,23 @@ def build_series_groups(episodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for ep in episodes:
         if ep.get("kind") != "series":
             continue
-        by_key.setdefault(str(ep.get("show_key") or show_key(str(ep.get("title") or ""))), []).append(ep)
-    # Merge: same article-stripped key, or one key prefixing the other.
+        raw_key = str(ep.get("show_key") or show_key(str(ep.get("title") or "")))
+        by_key.setdefault(_canonical_show_key(raw_key), []).append(ep)
+    # TMDB ids per key (canonically resolved): same tmdb_id => same show
+    # even when the normalized keys differ (ES/EN titles resolved separately).
+    tmdb_by_key: dict[str, set[Any]] = {}
+    for key, eps in by_key.items():
+        ids: set[Any] = set()
+        for e in eps:
+            try:
+                tid = e.get("tmdb_id")
+            except AttributeError:
+                tid = None
+            if tid is not None:
+                ids.add(tid)
+        tmdb_by_key[key] = ids
+    # Merge: same article-stripped key, or one key prefixing the other,
+    # or shared tmdb_id.
     primary: dict[str, str] = {}
 
     def _root(k: str) -> str:
@@ -1131,6 +1171,9 @@ def build_series_groups(episodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return k
 
     def _similar(a: str, b: str) -> bool:
+        a_ids, b_ids = tmdb_by_key.get(a, set()), tmdb_by_key.get(b, set())
+        if a_ids and b_ids and (a_ids & b_ids):
+            return True
         a_merge, b_merge = _merge_show_key(a), _merge_show_key(b)
         if a_merge == b_merge:
             return True
@@ -1173,6 +1216,25 @@ def build_series_groups(episodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 break
         if poster is None:
             poster = downloaded_show_poster(rep_key)
+        if poster is None:
+            # Merged groups (alias/tmdb_id) may keep the poster under any
+            # of the original keys: try them all before giving up.
+            try:
+                member_keys = {
+                    _canonical_show_key(
+                        str(e.get("show_key") or show_key(str(e.get("title") or "")))
+                    )
+                    for e in eps
+                    if isinstance(e, dict)
+                }
+            except Exception:
+                member_keys = set()
+            for alt in sorted(member_keys):
+                if alt == rep_key:
+                    continue
+                poster = downloaded_show_poster(alt)
+                if poster is not None:
+                    break
         if poster is None:
             for e in eps:
                 local = e.get("poster")
@@ -1894,6 +1956,14 @@ class MediaManager:
                         if on_progress is not None and files_seen % 200 == 0:
                             on_progress(files_seen, len(movies), len(series))
                         continue
+                    # Descargas incompletas (eMule/gestores): nunca entran
+                    # en la biblioteca ni en Descargadas.
+                    try:
+                        _low = name.lower()
+                        if _low.endswith((".part", ".tmp", ".!ut", ".bc!")):
+                            continue
+                    except Exception:
+                        pass
 
                     poster = _find_poster(video_path)
                     item_id = _stable_id(video_path)

@@ -5,11 +5,12 @@ Sin Qt ni E/S: opera sobre los dicts que ya produce ``MediaManager``
 ``core/tmdb_novedades.py``. Toda fecha/valoración procede de datos reales;
 nada se inventa.
 
-Inicio sencillo: solo cuatro filas posibles, en este orden:
+Inicio sencillo: solo cinco filas posibles, en este orden:
 1. "Continuar viendo" (progreso parcial real, ``en_progreso`` 0-95 %).
 2. "Novedades · Estrenos de cine" (TMDB, externas a la biblioteca).
-3. "Películas" (todas, por título estable).
-4. "Series" (todas, por título estable).
+3. "Descargadas" (carpetas de descarga elegidas por el usuario).
+4. "Películas" (todas, por título estable).
+5. "Series" (todas, por título estable).
 
 Sin "Vistos recientemente" (ocupaba demasiado), sin filas por género y
 sin filas por década. Filas solo si tienen contenido (``len > 0``).
@@ -204,6 +205,7 @@ def build_rows(
     movies: list[dict[str, Any]] | None,
     shows: list[dict[str, Any]] | None,
     novedades: list[dict[str, Any]] | None = None,
+    downloads: list[dict[str, Any]] | None = None,
     max_continue: int = 10,
     max_novedades: int = 15,
 ) -> list[Row]:
@@ -216,6 +218,8 @@ def build_rows(
       argumento es una lista de registros de historial antiguos
       (dicts sin ``external`` ni ``tmdb_id`` con ``watched_at``) se
       ignora: "Vistos recientemente" ya no existe.
+    - ``downloads``: archivos de las carpetas de descarga del usuario
+      (``media.download_folders``). No compiten por el héroe.
     """
     movies = [m for m in (movies or []) if isinstance(m, dict)]
     shows = [s for s in (shows or []) if isinstance(s, dict)]
@@ -231,13 +235,26 @@ def build_rows(
 
     rows: list[Row] = []
 
-    # 1. Continuar viendo: películas en progreso + series en progreso,
+    # 1. Continuar viendo: biblioteca + Descargadas en progreso,
     #    ordenadas por actividad más reciente (estable por item_id).
+    #    Las Descargadas llevan su ``source`` original para que la ficha
+    #    ofrezca "Enviar a biblioteca" y el clic abra el diálogo correcto.
     continuing: list[tuple[float, str, dict[str, Any]]] = []
     for movie in _movies_in_progress(movies):
         continuing.append((watched_ts(movie.get("watched_at")), item_id_of(movie), movie))
     for show, ts in _shows_in_progress(shows):
         continuing.append((ts, item_id_of(show), show))
+    try:
+        dl_items = [d for d in (downloads or []) if isinstance(d, dict)]
+    except Exception:
+        dl_items = []
+    if dl_items:
+        dl_movies = [d for d in dl_items if not isinstance(d.get("seasons"), dict)]
+        dl_shows = [d for d in dl_items if isinstance(d.get("seasons"), dict)]
+        for movie in _movies_in_progress(dl_movies):
+            continuing.append((watched_ts(movie.get("watched_at")), item_id_of(movie), movie))
+        for show, ts in _shows_in_progress(dl_shows):
+            continuing.append((ts, item_id_of(show), show))
     continuing.sort(key=lambda triple: (-triple[0], triple[1]))
     continue_items = [item for _, _, item in continuing[:max_continue]]
     if continue_items:
@@ -259,7 +276,18 @@ def build_rows(
             )
         )
 
-    # 3-4. Películas y Series (todas, por título estable).
+    # 3. Descargadas (carpetas del usuario, por título estable).
+    fresh_downloads = [d for d in (downloads or []) if isinstance(d, dict)]
+    if fresh_downloads:
+        rows.append(
+            Row(
+                "downloads",
+                "Descargadas",
+                _sorted_by_title(fresh_downloads),
+            )
+        )
+
+    # 4-5. Películas y Series (todas, por título estable).
     if movies:
         rows.append(Row("movies", "Películas", _sorted_by_title(movies)))
     if shows:

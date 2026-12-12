@@ -6,7 +6,8 @@
   encima con fondo transparente. Arriba solo hay una cabecera compacta
   con el título de la estrella + acceso a su ficha (sin banner grande).
   Los rails se reutilizan por ``row_id`` y se reordenan según el orden
-  canónico de las filas: Continuar viendo, Novedades, Películas, Series.
+  canónico de las filas: Continuar viendo, Novedades, Descargadas,
+  Películas, Series.
 - ``OcioStack``: páginas persistentes Inicio | Películas | Series |
   Buscar | Estadísticas. Cambiar de vista no reconstruye nada: conserva modelos, widgets
   y posiciones de scroll.
@@ -478,9 +479,10 @@ class OcioHomeView(QWidget):
             except (RuntimeError, AttributeError):
                 pass
             rail.set_model(list(row.items))
-        # Orden canónico (Continuar viendo, Novedades, Películas, Series):
-        # las rails nuevas nacen al final; recolocar según ``rows`` para
-        # que Novedades no quede abajo cuando llega tarde (worker TMDB).
+        # Orden canónico (Continuar viendo, Novedades, Descargadas,
+        # Películas, Series): las rails nuevas nacen al final; recolocar
+        # según ``rows`` para que Novedades no quede abajo cuando llega
+        # tarde (worker TMDB).
         try:
             for index, row_id in enumerate(wanted):
                 rail = self._rails.get(row_id)

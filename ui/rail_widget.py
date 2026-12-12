@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -535,6 +536,15 @@ class VirtualCardGrid(QWidget):
             self._forward_click,
             self._forward_double_click,
         )
+        # Espaciador superior persistente: la ventana virtual debe pintarse
+        # a su altura real (first_row * row_h). Sin esto las tarjetas de la
+        # ventana se colocaban siempre en las filas 0..k y al hacer scroll
+        # el viewport mostraba zona vacía (imágenes "perdidas").
+        self._top_spacer = QWidget(self.container)
+        self._top_spacer.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+        )
+        self._top_spacer.setVisible(False)
 
         self.scroll.verticalScrollBar().valueChanged.connect(lambda _v: self._schedule())
         self.scroll.horizontalScrollBar().valueChanged.connect(lambda _v: self._schedule())
@@ -624,6 +634,10 @@ class VirtualCardGrid(QWidget):
                 card.setVisible(False)
             except RuntimeError:
                 pass
+        try:
+            self._top_spacer.setVisible(False)
+        except RuntimeError:
+            pass
         self._bound_items = []
         if n == 0:
             return
@@ -654,29 +668,57 @@ class VirtualCardGrid(QWidget):
             # Ni lo visible cabe: tramo inicial anclado al scroll.
             first_row = first_visible
             last_row_excl = first_row + max(1, MAX_POOL // columns)
+        total_rows = max(1, (n + columns - 1) // columns)
+        # Sujeta first_row al total (antes se sujetaba ``start`` y se
+        # rompía el alineamiento a fila: la ventana empezaba a mitad de
+        # fila y títulos e imágenes se desajustaban).
+        first_row = max(0, min(first_row, total_rows - 1))
+        last_row_excl = max(first_row + 1, min(last_row_excl, total_rows))
         start = first_row * columns
         end = min(n, last_row_excl * columns)
-        start = min(start, max(0, n - 1))
-        if end < start:
-            end = start
+        window_items = self._model[start:end]
         # Rejilla completa bajo la ventana para no dejar huecos visuales.
-        self._pool.ensure(end - start)
+        self._pool.ensure(len(window_items))
         cards = self._pool._cards
         # Limpiar la rejilla y recolocar solo la ventana.
         while self.grid.count():
             try:
-                self.grid.takeAt(0)
+                taken = self.grid.takeAt(0)
+                del taken
             except RuntimeError:
                 break
-        for pos, item in enumerate(self._model[start:end]):
-            card = cards[pos] if pos < len(cards) else None
-            if card is None:
+        # Desplazamiento vertical de la ventana: las tarjetas deben ocupar
+        # sus filas absolutas (first_row + ...), no las filas 0..k. El
+        # espaciador superior reserva first_row * row_h (menos el spacing
+        # que el propio layout añade entre su fila y la primera tarjeta).
+        base_row = 0
+        if first_row > 0:
+            top_h = first_row * row_h - self.ROW_SPACING
+            if top_h > 0:
+                try:
+                    self._top_spacer.setFixedHeight(top_h)
+                    self._top_spacer.setVisible(True)
+                    self.grid.addWidget(self._top_spacer, 0, 0, 1, columns)
+                    base_row = 1
+                except RuntimeError:
+                    base_row = 0
+        for pos, item in enumerate(window_items):
+            if pos >= len(cards):
                 break
+            card = cards[pos]
             _bind_card(card, item, self._progress_of)
-            self.grid.addWidget(card, pos // columns, pos % columns)
+            self.grid.addWidget(card, base_row + pos // columns, pos % columns)
             card.setVisible(True)
             self._bound_items.append(item)
-        total_rows = (n + columns - 1) // columns
+        # Las tarjetas del pool que no entraron en la ventana conservaban
+        # su vinculación anterior (petición de imagen viva pintando una
+        # tarjeta oculta). Se liberan como ya hace RailWidget.
+        for card in cards[len(self._bound_items):]:
+            try:
+                card.unbind()
+                card.setVisible(False)
+            except RuntimeError:
+                pass
         self.container.setFixedWidth(max(1, columns * (self._card_width + SPACING)))
         # Altura fija (no mínima): con widgetResizable=False el scroll
         # dimensiona por sizeHint y el mínimo no genera rango de scroll.

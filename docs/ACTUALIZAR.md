@@ -11,41 +11,56 @@
 4. **Recuperación**: si algo falla, desinstala el programa (los datos se
    conservan) y reinstala la versión anterior; tus datos siguen ahí.
 
-## Comprobación automática (solo aviso)
+## Comprobación automática + auto-update 1-clic (Linux)
 
-DevHub puede consultar GitHub Releases (`RubenMeju/devhub`) y avisarte si
-hay una versión nueva. Es **exclusivamente informativo**
-(`core/update_check.py` + `core/update_worker.py` + `ui/update_dialog.py`):
+DevHub consulta GitHub Releases (`RubenMeju/devhub`) y avisa si hay
+versión estable nueva
+(`core/update_check.py` + `core/update_worker.py` + `ui/update_dialog.py` +
+`core/updater.py`):
 
-- No descarga nada.
-- No ejecuta instaladores.
-- No modifica archivos.
 - Solo considera releases **estables** (ignora borradores y preliminares).
 - La comprobación corre en segundo plano sin bloquear el arranque ni la
   bóveda; sin conexión no muestra ningún error al arrancar.
 - Cachea la última comprobación (24 h por defecto) y no repite el aviso
   de una versión ya vista u omitida.
 
+En Linux AppImage el diálogo ofrece **Actualizar ahora**: descarga el
+`.AppImage` a `~/.local/share/devhub/updates/`, verifica su SHA256 contra
+el `SHA256.txt` publicado, sustituye el AppImage en ejecución (guardando
+`.bak` del anterior) y propone reiniciar. Sin SHA256 publicado o sin
+permiso de escritura se aborta y se indica el motivo: nunca se ejecuta
+nada sin hash válido. Solo HTTPS a GitHub; sin firma criptográfica
+todavía (pendiente).
+
+En Windows (y si el AppImage no es escribible) se mantiene el flujo
+manual: abrir la Release en el navegador e instalar a mano.
+
 Cuando hay novedad verás un diálogo con versión instalada y nueva, fecha
 de publicación y resumen de novedades, y acciones:
 
-- **Descargar actualización**: abre en tu navegador la URL oficial del
-  asset correspondiente: `.AppImage` x86_64 en Linux o instalador `.exe`
-  en Windows. Si la Release no publica asset para tu plataforma, abre la
-  página general de la Release. La descarga e instalación son manuales.
+- **Actualizar ahora** (Linux AppImage escribible): 1-clic con
+  progreso + verificación SHA256 + reinicio opcional.
+- **Descargar actualización** (Windows o AppImage no escribible): abre
+  en tu navegador la URL oficial del asset. Si la Release no publica
+  asset para tu plataforma, abre la página general de la Release.
 - **Ver novedades**: abre la página de la Release.
 - **Omitir esta versión**: no volver a avisar de esa versión.
 - **Cerrar**: posponer el aviso (no vuelve a aparecer en la sesión).
 
-Si la Release publica un SHA256, el diálogo lo enlaza: verifica con
-`sha256sum` (Linux) o `Get-FileHash` (Windows) tras descargar, antes de
-usar el binario.
+En flujo manual, si la Release publica un SHA256 verifícalo con
+`sha256sum` (Linux) o `Get-FileHash` (Windows) tras descargar.
 
 Comprobación manual: bandeja → *Buscar actualizaciones…* o
 *Acerca de DevHub* → *Buscar actualizaciones*. El resultado siempre se
 muestra (incluido «ya tienes la última versión» o el motivo del fallo).
 
 ## Actualizar en Linux (AppImage)
+
+Recomendado: **Actualizar ahora** desde el diálogo (no tocas GitHub).
+Hace copia `.bak` del AppImage anterior junto al actual por si quieres
+volver atrás. Tus datos se reutilizan tal cual.
+
+Manual alternativo:
 
 1. Haz copia de `~/.local/share/devhub/` y `~/.config/devhub/`.
 2. Descarga el nuevo AppImage y hazlo ejecutable.

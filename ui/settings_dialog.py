@@ -189,6 +189,43 @@ class SettingsDialog(QDialog):
 
         layout.addLayout(form)
 
+        # Descargas: directorios elegidos por el usuario para la fila
+        # «Descargadas» de Ocio (p. ej. Incoming de eMule, Descargas).
+        downloads_label = QLabel(
+            "Descargas (aparecen en Ocio → Inicio → Descargadas):"
+        )
+        downloads_label.setWordWrap(True)
+        downloads_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
+        layout.addWidget(downloads_label)
+        downloads_row = QHBoxLayout()
+        self.downloads_list = QListWidget()
+        self.downloads_list.setSelectionMode(
+            QAbstractItemView.SelectionMode.SingleSelection
+        )
+        self.downloads_list.setMinimumHeight(70)
+        self.downloads_list.setMaximumHeight(110)
+        downloads_row.addWidget(self.downloads_list, 1)
+        downloads_btns = QVBoxLayout()
+        self.btn_downloads_add = QPushButton("Añadir…")
+        self.btn_downloads_add.setToolTip("Añadir una carpeta de descargas")
+        self.btn_downloads_add.clicked.connect(self._browse_downloads)
+        downloads_btns.addWidget(self.btn_downloads_add)
+        self.btn_downloads_remove = QPushButton("Quitar")
+        self.btn_downloads_remove.setToolTip("Quitar la carpeta seleccionada")
+        self.btn_downloads_remove.clicked.connect(self._remove_downloads_selected)
+        downloads_btns.addWidget(self.btn_downloads_remove)
+        self.btn_downloads_clear = QPushButton("Quitar todas")
+        self.btn_downloads_clear.setToolTip("Vaciar la lista de descargas")
+        self.btn_downloads_clear.clicked.connect(self._clear_downloads)
+        downloads_btns.addWidget(self.btn_downloads_clear)
+        downloads_btns.addStretch(1)
+        downloads_btns_wrap = QWidget()
+        downloads_btns_wrap.setLayout(downloads_btns)
+        downloads_row.addWidget(downloads_btns_wrap)
+        downloads_wrap = QWidget()
+        downloads_wrap.setLayout(downloads_row)
+        layout.addWidget(downloads_wrap)
+
         self.chk_scan_startup = QCheckBox("Escanear al iniciar")
         self.chk_scan_startup.setToolTip("Si está activo, Ocio escanea solo al arrancar")
         self.chk_scan_startup.toggled.connect(self._on_scan_startup_toggled)
@@ -662,6 +699,10 @@ class SettingsDialog(QDialog):
         try:
             self.movies_edit.setText(str(media.get("movies_folder") or ""))
             self.series_edit.setText(str(media.get("series_folder") or ""))
+            try:
+                self._sync_downloads_list(media.get("download_folders", []))
+            except Exception:
+                pass
             self.chk_scan_startup.setChecked(bool(media.get("scan_on_startup", True)))
             try:
                 from core.config import sanitize_autoplay_next
@@ -840,17 +881,103 @@ class SettingsDialog(QDialog):
             self.series_edit.setText(folder)
             self._trigger_scan()
 
+    def _current_downloads(self) -> list[str]:
+        try:
+            widget = getattr(self, "downloads_list", None)
+            if widget is None:
+                return []
+            return [str(widget.item(i).text()) for i in range(widget.count())]
+        except Exception:
+            return []
+
+    def _sync_downloads_list(self, folders: Any) -> None:
+        try:
+            from core.config import sanitize_download_folders
+
+            clean = sanitize_download_folders(folders)
+        except Exception:
+            clean = []
+        widget = getattr(self, "downloads_list", None)
+        if widget is None:
+            return
+        try:
+            widget.blockSignals(True)
+            widget.clear()
+            widget.addItems(clean)
+        except Exception:
+            pass
+        finally:
+            try:
+                widget.blockSignals(False)
+            except Exception:
+                pass
+
+    def _browse_downloads(self) -> None:
+        current = self._current_downloads()
+        start = current[-1] if current else str(Path.home())
+        folder = QFileDialog.getExistingDirectory(
+            self,
+            "Añadir carpeta de descargas",
+            start,
+            QFileDialog.Option.ShowDirsOnly | QFileDialog.Option.DontResolveSymlinks,
+        )
+        if not folder:
+            return
+        if folder in current:
+            return
+        updated = current + [folder]
+        if self._save_media(download_folders=updated):
+            self._sync_downloads_list(updated)
+            self._trigger_scan()
+
+    def _remove_downloads_selected(self) -> None:
+        widget = getattr(self, "downloads_list", None)
+        if widget is None:
+            return
+        try:
+            row = widget.currentRow()
+        except Exception:
+            return
+        if row < 0:
+            return
+        current = self._current_downloads()
+        try:
+            del current[row]
+        except IndexError:
+            return
+        if self._save_media(download_folders=current):
+            self._sync_downloads_list(current)
+            self._trigger_scan()
+        else:
+            self.refresh()
+
+    def _clear_downloads(self) -> None:
+        if not self._current_downloads():
+            return
+        if self._save_media(download_folders=[]):
+            self._sync_downloads_list([])
+            self._trigger_scan()
+        else:
+            self.refresh()
+
     def _save_media(self, **kwargs: Any) -> bool:
         # Endurecimiento: no permitir carpetas dentro de config/datos
         # (evita escaneos de vault.enc/config.json y bucles).
         try:
+            candidates: list[str] = []
             for key in ("movies_folder", "series_folder"):
                 if key in kwargs and kwargs[key] not in (None, ""):
+                    candidates.append(str(kwargs[key]))
+            raw_downloads = kwargs.get("download_folders", None)
+            if isinstance(raw_downloads, (list, tuple)):
+                candidates.extend(str(c) for c in raw_downloads if c not in (None, ""))
+            for cand_text in candidates:
+                if True:
                     from pathlib import Path as _P
 
                     from core.config import get_config_dir, get_data_dir
 
-                    cand = _P(str(kwargs[key])).expanduser()
+                    cand = _P(cand_text).expanduser()
                     try:
                         resolved = cand.resolve()
                     except OSError:

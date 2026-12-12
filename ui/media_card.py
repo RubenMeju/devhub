@@ -55,6 +55,13 @@ class MediaCard(QFrame):
         self._bound_item_id: str | None = None
         self._bind_generation = 0
         self._image_token: str | None = None
+        # Id capturado en el mouseRelease: el timer de distinción
+        # clic/doble-clic dispara ~330 ms después; si la tarjeta se
+        # recicló por scroll entremedias, emitir ``_item_id`` en ese
+        # momento abriría la ficha de OTRA película. Se emite el id
+        # vigente al pulsar (y el reenvío de rail/parrilla descarta el
+        # clic si la tarjeta ya muestra otro elemento).
+        self._pending_click_id = item_id
 
         self.setFixedWidth(self._card_width)
         self.setMinimumHeight(self._card_height + 62)
@@ -71,7 +78,9 @@ class MediaCard(QFrame):
         except Exception:
             interval = 300
         self._click_timer.setInterval(int(interval) + 30 if interval else 300)
-        self._click_timer.timeout.connect(lambda: self.clicked.emit(self._item_id))
+        self._click_timer.timeout.connect(
+            lambda: self.clicked.emit(self._pending_click_id)
+        )
 
         self._build_ui()
         self._load_poster()
@@ -431,6 +440,7 @@ class MediaCard(QFrame):
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802 - Qt API
         if event.button() == Qt.MouseButton.LeftButton:
             if not self._click_timer.isActive():
+                self._pending_click_id = self._item_id
                 self._click_timer.start()
             event.accept()
         else:

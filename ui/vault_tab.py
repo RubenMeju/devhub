@@ -1733,11 +1733,40 @@ class VaultTab(QWidget):
                 return
         except RuntimeError:
             return
+        # No bloquear mientras hay vídeo en pantalla completa: aunque el
+        # usuario lleve inactivo más que el intervalo, está viendo algo y
+        # no quiere que la bóveda le pida contraseña al salir del cine.
+        # Se pospone 60 s (como con modales) y se reevalúa al salir de FS.
+        try:
+            if self._is_fullscreen_video_active():
+                self._autolock_timer.start(60 * 1000)
+                return
+        except RuntimeError:
+            return
         self._autolock_notice = True
         try:
             self.lock_vault()
         except RuntimeError:
             self._autolock_notice = False
+
+    def _is_fullscreen_video_active(self) -> bool:
+        """True si el reproductor está en pantalla completa.
+
+        Best-effort y duck-typed (ventana → ocio_tab → _player_widget →
+        _is_fullscreen): sin ventana o sin reproductor devuelve False y
+        nunca lanza. Se considera activa con FS aunque esté en pausa,
+        porque el usuario sigue en modo cine y el bloqueo encima del
+        vídeo es lo que se quiere evitar.
+        """
+        try:
+            win = self.window()
+            ocio = getattr(win, "ocio_tab", None)
+            player = getattr(ocio, "_player_widget", None)
+            if player is None:
+                return False
+            return bool(getattr(player, "_is_fullscreen", False))
+        except Exception:
+            return False
 
     # ------------------------------------------------------------------
     # Table population

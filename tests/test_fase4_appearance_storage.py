@@ -449,7 +449,8 @@ class DashboardLayoutTests(unittest.TestCase):
             widgets = [
                 layout.itemAt(i).widget() for i in range(layout.count())
             ]
-            if widgets == [tab.cpu_gauge, tab.ram_gauge, tab.gpu_gauge]:
+            if widgets == [tab.cpu_gauge, tab.ram_gauge, tab.gpu_gauge,
+                             tab.disk_gauge]:
                 gauge_row = layout
                 break
         self.assertIsNotNone(gauge_row)

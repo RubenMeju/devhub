@@ -442,6 +442,95 @@ class _NovedadesFetchThread(QThread):
             pass
 
 
+class _CopyDownloadThread(QThread):
+    """Copia un archivo de Descargadas a la biblioteca sin congelar la UI."""
+
+    done = Signal(str)
+    failed = Signal(str)
+
+    def __init__(
+        self,
+        src: str,
+        dest_dir: str,
+        parent: QObject | None = None,
+    ):
+        super().__init__(parent)
+        self._src = src
+        self._dest_dir = dest_dir
+
+    def run(self) -> None:  # noqa: D401 - Qt API (hilo worker)
+        try:
+            from core.downloads_service import DownloadsError, copy_to_library
+
+            final = copy_to_library(self._src, self._dest_dir)
+        except Exception as exc:
+            try:
+                message = str(exc) or "No se pudo copiar el archivo."
+            except Exception:
+                message = "No se pudo copiar el archivo."
+            try:
+                self.failed.emit(message)
+            except RuntimeError:
+                pass
+            return
+        try:
+            self.done.emit(str(final))
+        except RuntimeError:
+            pass
+
+
+class _CopySeriesThread(QThread):
+    """Copia una serie completa a Serie/T1, T2… sin congelar la UI."""
+
+    progress = Signal(int, int, str)
+    done = Signal(object)
+    failed = Signal(str)
+
+    def __init__(
+        self,
+        show_title: str,
+        episodes: list[dict[str, Any]],
+        series_root: str,
+        parent: QObject | None = None,
+    ):
+        super().__init__(parent)
+        self._show_title = show_title
+        self._episodes = [dict(e) for e in (episodes or []) if isinstance(e, dict)]
+        self._series_root = series_root
+
+    def run(self) -> None:  # noqa: D401 - Qt API (hilo worker)
+        try:
+            from core.downloads_service import copy_series_to_library
+
+            def _progress(index: int, total: int, name: str) -> None:
+                try:
+                    self.progress.emit(index, total, name)
+                except RuntimeError:
+                    pass
+
+            payload = copy_series_to_library(
+                self._show_title,
+                self._episodes,
+                self._series_root,
+                on_progress=_progress,
+                is_cancelled=self.isInterruptionRequested,
+            )
+            payload["show_title"] = self._show_title
+            try:
+                self.done.emit(payload)
+            except RuntimeError:
+                pass
+        except Exception as exc:
+            try:
+                message = str(exc) or "No se pudo copiar la serie."
+            except Exception:
+                message = "No se pudo copiar la serie."
+            try:
+                self.failed.emit(message)
+            except RuntimeError:
+                pass
+
+
 class OcioTab(QWidget):
     """Main Ocio tab with Library and History sections.
 
@@ -500,6 +589,13 @@ class OcioTab(QWidget):
         self._pending_partial: str | None = None
         # Raw series episodes (the series grid shows one card per show).
         self._series_episodes: list[dict[str, Any]] = []
+        # Descargadas: archivos de las carpetas de descarga del usuario
+        # (media.download_folders). Mezcla pelis+episodios con source="downloads".
+        self._downloads_items: list[dict[str, Any]] = []
+        # Vista agrupada para el Home/búsqueda (pelis + shows con seasons).
+        self._home_downloads: list[dict[str, Any]] = []
+        self._scan_queue: list[tuple[Path, str]] = []
+        self._scan_downloads_seen = 0
         self._active_series_dialog = None
         self._series_pending_play: dict[str, Any] | None = None
         # Per-load indexes to resolve history posters / next episodes without
@@ -1153,8 +1249,13 @@ class OcioTab(QWidget):
         movies = getattr(self, "_home_movies", None) or []
         shows = getattr(self, "_home_shows", None) or []
         novedades = getattr(self, "_home_novedades", None) or []
+        downloads = (
+            getattr(self, "_home_downloads", None)
+            or getattr(self, "_downloads_items", None)
+            or []
+        )
         matches: list[dict[str, Any]] = []
-        for item in list(movies) + list(shows) + list(novedades):
+        for item in list(movies) + list(shows) + list(novedades) + list(downloads):
             try:
                 if term in str(item.get("title", "")).lower():
                     matches.append(item)
@@ -1229,6 +1330,61 @@ class OcioTab(QWidget):
                 m for m in (getattr(self.movies_grid, "_all_items", None) or [])
                 if isinstance(m, dict) and m.get("kind", "movie") == "movie"
             ]
+            # Progreso fresco del historial sobre los modelos en memoria:
+            # el escáner pinta el progreso de ese momento, pero ver desde
+            # Descargadas o la biblioteca guarda historial después sin
+            # reescanear. Sin este overlay, "Continuar viendo" quedaba
+            # congelado hasta el próximo escaneo.
+            try:
+                records = self._media_manager.get_history(limit=5000)
+                by_path = {
+                    str(r.get("path") or ""): r
+                    for r in (records or [])
+                    if isinstance(r, dict) and r.get("path")
+                }
+                if by_path:
+                    for m in movies:
+                        try:
+                            rec = by_path.get(str(m.get("path") or ""))
+                            if rec:
+                                if rec.get("progress_ms") is not None:
+                                    m["progress_ms"] = rec.get("progress_ms")
+                                if rec.get("duration_ms") is not None:
+                                    m["duration_ms"] = rec.get("duration_ms")
+                                if rec.get("watched_at"):
+                                    m["watched_at"] = rec.get("watched_at")
+                        except Exception:
+                            continue
+                    for ep in (getattr(self, "_series_episodes", None) or []):
+                        try:
+                            if not isinstance(ep, dict):
+                                continue
+                            rec = by_path.get(str(ep.get("path") or ""))
+                            if rec:
+                                if rec.get("progress_ms") is not None:
+                                    ep["progress_ms"] = rec.get("progress_ms")
+                                if rec.get("duration_ms") is not None:
+                                    ep["duration_ms"] = rec.get("duration_ms")
+                                if rec.get("watched_at"):
+                                    ep["watched_at"] = rec.get("watched_at")
+                        except Exception:
+                            continue
+                    for d in (getattr(self, "_downloads_items", None) or []):
+                        try:
+                            if not isinstance(d, dict):
+                                continue
+                            rec = by_path.get(str(d.get("path") or ""))
+                            if rec:
+                                if rec.get("progress_ms") is not None:
+                                    d["progress_ms"] = rec.get("progress_ms")
+                                if rec.get("duration_ms") is not None:
+                                    d["duration_ms"] = rec.get("duration_ms")
+                                if rec.get("watched_at"):
+                                    d["watched_at"] = rec.get("watched_at")
+                        except Exception:
+                            continue
+            except Exception:
+                pass
             shows = build_series_groups(list(getattr(self, "_series_episodes", None) or []))
             for group in shows:
                 try:
@@ -1247,7 +1403,26 @@ class OcioTab(QWidget):
                 self._home_novedades = cached
             self._home_movies = movies
             self._home_shows = shows
-            rows = build_rows(movies, shows, list(self._home_novedades))
+            flat_downloads = [d for d in (getattr(self, "_downloads_items", None) or []) if isinstance(d, dict)]
+            # Descargadas: pelis sueltas + series agrupadas por show
+            # (igual que la rejilla de Series de la biblioteca).
+            dl_movies = [d for d in flat_downloads if d.get("kind", "movie") != "series"]
+            dl_shows = build_series_groups(
+                [d for d in flat_downloads if d.get("kind") == "series"]
+            )
+            downloads: list[dict[str, Any]] = list(dl_movies)
+            for group in dl_shows:
+                try:
+                    if isinstance(group, dict):
+                        group["source"] = "downloads"
+                        count = group.get("episode_count", 0)
+                        seasons = group.get("season_count", 0)
+                        group["subtitle"] = f"📺 {count} episodios · {seasons} temp."
+                        downloads.append(group)
+                except (AttributeError, TypeError):
+                    continue
+            self._home_downloads = downloads
+            rows = build_rows(movies, shows, list(self._home_novedades), downloads)
             # Hero = último estreno de cine TMDB; sin estrenos (offline
             # y sin caché) se recurre al destacado de la biblioteca.
             hero = None
@@ -1409,11 +1584,17 @@ class OcioTab(QWidget):
     # Folder handling
     # ------------------------------------------------------------------
     def _restore_folders(self) -> None:
+        from core.config import sanitize_download_folders
+
         media_config = self.config.get("media", {})
         if not isinstance(media_config, dict):
             media_config = {}
         movies_folder = media_config.get("movies_folder", "")
         series_folder = media_config.get("series_folder", "")
+        try:
+            download_folders = sanitize_download_folders(media_config.get("download_folders", []))
+        except Exception:
+            download_folders = []
 
         if movies_folder:
             self.movies_folder_label.setText(f"Películas: {movies_folder}")
@@ -1430,10 +1611,10 @@ class OcioTab(QWidget):
             banner = getattr(self, "_folders_banner", None)
             btn = getattr(self, "_btn_banner_settings", None)
             if banner is not None:
-                if not movies_folder and not series_folder:
+                if not movies_folder and not series_folder and not download_folders:
                     banner.setText(
                         "Sin carpetas configuradas. Abre Ajustes para elegir "
-                        "dónde están tus películas y series."
+                        "dónde están tus películas, series y descargas."
                     )
                     banner.setVisible(True)
                     if btn is not None:
@@ -1447,7 +1628,7 @@ class OcioTab(QWidget):
 
         # Auto-scan if folders exist (respeta scan_on_startup)
         scan_on_startup = media_config.get("scan_on_startup", True)
-        if (movies_folder or series_folder) and scan_on_startup:
+        if (movies_folder or series_folder or download_folders) and scan_on_startup:
             self._start_scan()
 
     def _select_movies_folder(self) -> None:
@@ -1557,10 +1738,15 @@ class OcioTab(QWidget):
         Retorna True si se inició un worker, False si no (ya en curso o
         sin carpetas). Los llamantes (Ajustes) usan el retorno para no
         dejar «Escaneando…» congelado cuando nada se inició.
+
+        Cadena: películas → series → descargas (una fase por carpeta;
+        las descargas autodetectan peli/episodio con kind=None).
         """
         if self._is_scanning:
             self._set_scan_busy_note()
             return False
+
+        from core.config import sanitize_download_folders
 
         media_config = self.config.get("media", {})
         if not isinstance(media_config, dict):
@@ -1568,8 +1754,14 @@ class OcioTab(QWidget):
 
         movies_folder = media_config.get("movies_folder", "")
         series_folder = media_config.get("series_folder", "")
+        try:
+            download_folders = sanitize_download_folders(
+                media_config.get("download_folders", [])
+            )
+        except Exception:
+            download_folders = []
 
-        if not movies_folder and not series_folder:
+        if not movies_folder and not series_folder and not download_folders:
             self._set_scan_no_folders_note()
             return False
 
@@ -1580,19 +1772,30 @@ class OcioTab(QWidget):
         self.progress_label.setText("")
         self._set_scan_spinning(True, tip="Escaneando bibliotecas…")
 
-        # Determine scan target
-        if movies_folder and not series_folder:
-            self._scan_target = Path(movies_folder)
-            self._scan_mode = "movies"
-        elif series_folder and not movies_folder:
-            self._scan_target = Path(series_folder)
-            self._scan_mode = "series"
-        elif movies_folder and series_folder:
-            self._scan_target = None
+        # Cola de fases: la biblioteca nunca se limpia al iniciar (H6).
+        queue: list[tuple[Path, str]] = []
+        if movies_folder and series_folder:
             self._scan_mode = "both"
             self._movies_folder = Path(movies_folder)
             self._series_folder = Path(series_folder)
+            queue.append((Path(movies_folder), "movies"))
+            queue.append((Path(series_folder), "series"))
+        elif movies_folder:
+            self._scan_target = Path(movies_folder)
+            self._scan_mode = "movies"
+            queue.append((Path(movies_folder), "movies"))
+        elif series_folder:
+            self._scan_target = Path(series_folder)
+            self._scan_mode = "series"
+            queue.append((Path(series_folder), "series"))
         else:
+            self._scan_mode = "downloads"
+        for folder in download_folders:
+            try:
+                queue.append((Path(str(folder)).expanduser(), "downloads"))
+            except Exception:
+                continue
+        if not queue:
             self._is_scanning = False
             self.btn_scan.setEnabled(True)
             self.btn_scan.setText("🔄 Escanear bibliotecas")
@@ -1608,19 +1811,19 @@ class OcioTab(QWidget):
         self._pending_partial = None
         self._scan_movies_seen = 0
         self._scan_series_seen = 0
+        self._scan_downloads_seen = 0
+        self._scan_queue = queue[1:]
         try:
             self._btn_scan_retry.setVisible(False)
         except RuntimeError:
             pass
-        if self._scan_mode == "both":
-            # We'll scan movies first, then series
-            self._scan_one(Path(movies_folder), "movies")
-        else:
-            self._scan_one(self._scan_target, self._scan_mode)
+        first_folder, first_mode = queue[0]
+        self._scan_one(first_folder, first_mode)
         return True
 
     def _scan_one(self, folder: Path, mode: str) -> None:
-        kind = "movie" if mode == "movies" else "series"
+        # Descargas: kind=None (autodetecta peli/episodio por nombre).
+        kind = "movie" if mode == "movies" else ("series" if mode == "series" else None)
         # No sobrescribir un worker en marcha: retirarlo y conservar la
         # referencia hasta finished evita destruir un QThread en run().
         old = getattr(self, "_scan_thread", None)
@@ -1642,6 +1845,8 @@ class OcioTab(QWidget):
         except Exception:
             pass
         self._scan_thread = MediaScanThread(self._media_manager, folder, kind=kind, parent=self)
+        self._scan_current_mode = mode
+        self._scan_current_folder = folder
         self._scan_thread.progress.connect(self._on_scan_progress)
         self._scan_thread.scan_completed.connect(
             lambda e: self._on_scan_completed(e, mode)
@@ -1666,18 +1871,36 @@ class OcioTab(QWidget):
         # ``series_count`` del worker son CAPÍTULOS vistos hasta ahora
         # (el escáner emite un dict por episodio), no series: se rotula
         # como episodios para no confundir. Se suman los acumulados de
-        # la fase anterior en modo "both" (si no, al escanear series
-        # pondría "0 películas").
+        # las fases anteriores. La fase de descargas suma a su propio
+        # contador (no infla películas/episodios de la biblioteca).
+        current_mode = getattr(self, "_scan_current_mode", None)
+        if current_mode == "downloads":
+            try:
+                movies_total = int(getattr(self, "_scan_movies_seen", 0) or 0)
+            except (TypeError, ValueError):
+                movies_total = 0
+            try:
+                episodes_total = int(getattr(self, "_scan_series_seen", 0) or 0)
+            except (TypeError, ValueError):
+                episodes_total = 0
+        else:
+            try:
+                movies_total = int(getattr(self, "_scan_movies_seen", 0) or 0) + int(movies_count or 0)
+            except (TypeError, ValueError):
+                movies_total = int(movies_count or 0)
+            try:
+                episodes_total = int(getattr(self, "_scan_series_seen", 0) or 0) + int(series_count or 0)
+            except (TypeError, ValueError):
+                episodes_total = int(series_count or 0)
         try:
-            movies_total = int(getattr(self, "_scan_movies_seen", 0) or 0) + int(movies_count or 0)
+            downloads_total = int(getattr(self, "_scan_downloads_seen", 0) or 0) + int(movies_count or 0) + int(series_count or 0)
         except (TypeError, ValueError):
-            movies_total = int(movies_count or 0)
-        try:
-            episodes_total = int(getattr(self, "_scan_series_seen", 0) or 0) + int(series_count or 0)
-        except (TypeError, ValueError):
-            episodes_total = int(series_count or 0)
+            downloads_total = int(movies_count or 0) + int(series_count or 0)
         self._set_scan_spinning(True, tip=f"Escaneando… {files_seen} archivos")
-        self.scan_label.setText(f"{movies_total} películas · {episodes_total} episodios")
+        text = f"{movies_total} películas · {episodes_total} episodios"
+        if downloads_total:
+            text += f" · {downloads_total} descargadas"
+        self.scan_label.setText(text)
 
     def _retry_scan(self) -> None:
         """Reintento explícito tras fallo o aviso parcial (Fase 1, F2).
@@ -1701,7 +1924,7 @@ class OcioTab(QWidget):
         try:
             self.scan_label.setText(
                 "Sin carpetas configuradas. Abre Ajustes para elegir "
-                "dónde están tus películas y series."
+                "dónde están tus películas, series y descargas."
             )
         except RuntimeError:
             pass
@@ -1711,7 +1934,7 @@ class OcioTab(QWidget):
             if banner is not None:
                 banner.setText(
                     "Sin carpetas configuradas. Abre Ajustes para elegir "
-                    "dónde están tus películas y series."
+                    "dónde están tus películas, series y descargas."
                 )
                 banner.setVisible(True)
             if btn is not None:
@@ -1805,6 +2028,26 @@ class OcioTab(QWidget):
             partial_note = error[len(PARTIAL_PREFIX):].strip() or "algunas carpetas no se pudieron leer"
             error = None
 
+        # Error en fase de descargas: no aborta la biblioteca; se anota
+        # y se continúa con la siguiente carpeta (o se finaliza).
+        if error and mode == "downloads":
+            note = str(error).strip() or "no se pudo leer una carpeta de descargas"
+            pending = getattr(self, "_pending_partial", None)
+            self._pending_partial = f"{pending}; {note}" if pending else note
+            queue = list(getattr(self, "_scan_queue", None) or [])
+            if queue:
+                next_folder, next_mode = queue[0]
+                self._scan_queue = queue[1:]
+                try:
+                    self.scan_label.setText("Descargas parciales… continuando…")
+                except RuntimeError:
+                    pass
+                self._scan_one(next_folder, next_mode)
+                return
+            # Sin más fases: finaliza con lo acumulado hasta ahora.
+            error = None
+            partial_note = None
+
         # Handle errors
         if error:
             self.progress_bar.setVisible(False)
@@ -1834,21 +2077,21 @@ class OcioTab(QWidget):
 
         movies: list[dict[str, Any]] = results[0] if results else []
         series: list[dict[str, Any]] = results[1] if results else []
-        self._scan_movies_seen = getattr(self, "_scan_movies_seen", 0) + len(movies)
-        self._scan_series_seen = getattr(self, "_scan_series_seen", 0) + len(series)
+        self._scan_movies_seen = getattr(self, "_scan_movies_seen", 0) + (len(movies) if mode in ("movies", "both") else 0)
+        self._scan_series_seen = getattr(self, "_scan_series_seen", 0) + (len(series) if mode in ("series", "both") else 0)
 
         # H6: la vista solo se actualiza con resultados en mano. Éxito
         # completo: reemplazo (lo eliminado desaparece). Parcial: fusión
         # sin duplicados (lo anterior no comprobado se conserva). Las
         # películas y las series nunca se mezclan: cada fase toca su grid.
         movies_partial = partial_note is not None
-        if mode == "movies" or mode == "both":
+        if mode in ("movies", "both"):
             if movies_partial:
                 self.movies_grid.add_items(movies)
             else:
                 self.movies_grid.set_items(movies)
         series_pending = getattr(self, "_pending_partial", None)
-        if mode == "series" or mode == "both":
+        if mode in ("series", "both"):
             if partial_note is None and not series_pending:
                 self._series_episodes = list(series)
             else:
@@ -1856,18 +2099,63 @@ class OcioTab(QWidget):
                     if item not in self._series_episodes:
                         self._series_episodes.append(item)
             self._refresh_series_grid()
+        if mode == "downloads":
+            combined = list(movies) + list(series)
+            # Solo cine/series: fuera vídeos de juegos, samples y trailers.
+            try:
+                from core.downloads_service import is_excluded_download
 
-        # If scanning "both" (movies then series), start series scan after movies
-        if mode == "movies" and hasattr(self, "_series_folder"):
+                roots = [getattr(self, "_scan_current_folder", None) or ""]
+                combined = [
+                    item for item in combined
+                    if not (
+                        isinstance(item, dict)
+                        and is_excluded_download(item.get("path") or "", roots)
+                    )
+                ]
+            except Exception:
+                pass
+            for item in combined:
+                if isinstance(item, dict):
+                    item["source"] = "downloads"
+            self._scan_downloads_seen = getattr(self, "_scan_downloads_seen", 0) + len(combined)
+            if partial_note is None and not series_pending:
+                if not getattr(self, "_scan_downloads_accumulating", False):
+                    # Primera fase de descargas sin aviso: reemplazo.
+                    self._scan_downloads_accumulating = True
+                    self._downloads_items = list(combined)
+                else:
+                    for item in combined:
+                        if item not in self._downloads_items:
+                            self._downloads_items.append(item)
+            else:
+                self._scan_downloads_accumulating = True
+                for item in combined:
+                    if item not in self._downloads_items:
+                        self._downloads_items.append(item)
+
+        # Fases encadenadas (cola): películas → series → descargas.
+        queue = list(getattr(self, "_scan_queue", None) or [])
+        if queue:
             if partial_note:
                 self._pending_partial = partial_note
+            next_folder, next_mode = queue[0]
+            self._scan_queue = queue[1:]
             try:
-                self.scan_label.setText("Películas listas… escaneando series…")
-                self._set_scan_spinning(True, tip="Escaneando series…")
+                if next_mode == "downloads":
+                    self.scan_label.setText("Biblioteca lista… escaneando descargas…")
+                    self._set_scan_spinning(True, tip="Escaneando descargas…")
+                elif mode == "movies":
+                    self.scan_label.setText("Películas listas… escaneando series…")
+                    self._set_scan_spinning(True, tip="Escaneando series…")
             except RuntimeError:
                 pass
-            self._scan_one(self._series_folder, "series")
+            self._scan_one(next_folder, next_mode)
             return
+        try:
+            self._scan_downloads_accumulating = False
+        except Exception:
+            pass
 
         # Scan completed: reset UI state, keep persistent summary (F2).
         # ``total_series`` son SERIES (shows agrupados, p. ej. 13), no
@@ -1883,8 +2171,11 @@ class OcioTab(QWidget):
         total_movies = getattr(self, "_scan_movies_seen", 0)
         total_episodes = len(getattr(self, "_series_episodes", None) or [])
         total_shows = self._shows_count()
+        total_downloads = len(getattr(self, "_downloads_items", None) or [])
         try:
             text = self._scan_summary_text(total_movies, total_shows, is_partial)
+            if total_downloads:
+                text += f" · {total_downloads} descargada{'s' if total_downloads != 1 else ''}"
             if is_partial and combined_note:
                 text += f" ({combined_note})"
             self.scan_label.setText(text)
@@ -2020,6 +2311,15 @@ class OcioTab(QWidget):
             )
             dialog.play_requested.connect(self._on_card_double_clicked)
             dialog.poster_redownload_requested.connect(self._on_redownload_poster)
+            try:
+                dialog.send_to_movies_requested.connect(
+                    lambda it: self._on_send_download(it, "movies")
+                )
+                dialog.send_to_series_requested.connect(
+                    lambda it: self._on_send_download(it, "series")
+                )
+            except (AttributeError, RuntimeError):
+                pass
             self._open_detail_dialogs.append(dialog)
             try:
                 dialog.exec()
@@ -2083,12 +2383,64 @@ class OcioTab(QWidget):
             )
             dialog.play_requested.connect(self._on_series_dialog_play)
             dialog.poster_redownload_requested.connect(self._on_redownload_poster)
+            try:
+                dialog.send_requested.connect(
+                    lambda it: self._on_send_download(it, "series")
+                )
+            except (AttributeError, RuntimeError):
+                pass
+            try:
+                dialog.send_show_requested.connect(self._on_send_show)
+            except (AttributeError, RuntimeError):
+                pass
             self._active_series_dialog = dialog
             self._series_pending_play = None
+            # Modal más grande y centrada sobre la ventana principal
+            # (en lugar de dejar la posición al gestor de ventanas).
+            try:
+                win = self.window()
+            except Exception:
+                win = None
+            if win is not None:
+                try:
+                    avail = win.geometry()
+                    dw = max(960, min(1200, int(avail.width() * 0.82)))
+                    dh = max(680, min(860, int(avail.height() * 0.86)))
+                    dialog.resize(dw, dh)
+                    frame = dialog.frameGeometry()
+                    frame.moveCenter(avail.center())
+                    dialog.move(frame.topLeft())
+                except Exception:
+                    pass
+            # Velo oscuro tras la modal: enfoca la ficha atenuando lo
+            # que queda debajo (ventana principal completa). El diálogo
+            # es una ventana top-level y queda por encima del velo.
+            backdrop = None
+            try:
+                host = win or self
+                backdrop = QWidget(host)
+                backdrop.setObjectName("seriesDialogDim")
+                backdrop.setStyleSheet(
+                    "QWidget#seriesDialogDim { background-color: rgba(0, 0, 0, 185); }"
+                )
+                try:
+                    backdrop.setGeometry(host.rect())
+                except Exception:
+                    pass
+                backdrop.show()
+                backdrop.raise_()
+            except Exception:
+                backdrop = None
             try:
                 dialog.exec()
             finally:
                 self._active_series_dialog = None
+                try:
+                    if backdrop is not None:
+                        backdrop.hide()
+                        backdrop.deleteLater()
+                except Exception:
+                    pass
             pending = getattr(self, "_series_pending_play", None)
             self._series_pending_play = None
             if isinstance(pending, dict) and pending:
@@ -2183,7 +2535,35 @@ class OcioTab(QWidget):
                     QMessageBox.warning(self, "Re-descargar póster", str(result["error"]))
                 return
             if result.get("downloaded"):
-                self._refresh_series_grid()
+                if isinstance(item, dict) and item.get("source") == "downloads":
+                    # Show de Descargadas: el póster compartido vive en
+                    # caché; propagarlo a los episodios planos y regenerar.
+                    try:
+                        from core.media_manager import downloaded_show_poster
+
+                        poster = downloaded_show_poster(str(item.get("show_key") or ""))
+                    except Exception:
+                        poster = None
+                    if poster:
+                        try:
+                            current = list(getattr(self, "_downloads_items", None) or [])
+                        except Exception:
+                            current = []
+                        for ep in current:
+                            try:
+                                if (
+                                    isinstance(ep, dict)
+                                    and ep.get("kind") == "series"
+                                    and str(ep.get("show_key") or "") == str(item.get("show_key") or "")
+                                    and (not ep.get("poster") or not Path(str(ep["poster"])).is_file())
+                                ):
+                                    ep["poster"] = poster
+                            except Exception:
+                                continue
+                        self._downloads_items = current
+                        item["poster"] = poster
+                else:
+                    self._refresh_series_grid()
                 # Fase 1: invalidar la entrada y regenerar el Home.
                 self._invalidate_home_posters([item.get("poster")])
                 self._refresh_home()
@@ -2208,14 +2588,33 @@ class OcioTab(QWidget):
                 QMessageBox.warning(self, "Re-descargar póster", str(result["error"]))
             return
         if result.get("downloaded"):
-            # Refrescar la tarjeta en la cuadrícula correspondiente
-            grid = self.movies_grid if item.get("kind") == "movie" else self.series_grid
-            items = list(grid._all_items)
-            for i, existing in enumerate(items):
-                if existing.get("id") == item.get("id"):
-                    items[i] = item
-                    break
-            grid.set_items(items)
+            if isinstance(item, dict) and item.get("source") == "downloads":
+                # No pertenece a la biblioteca: actualizar solo Descargadas.
+                try:
+                    current = list(getattr(self, "_downloads_items", None) or [])
+                except Exception:
+                    current = []
+                replaced = False
+                for i, existing in enumerate(current):
+                    try:
+                        if isinstance(existing, dict) and existing.get("id") == item.get("id"):
+                            current[i] = item
+                            replaced = True
+                            break
+                    except Exception:
+                        continue
+                if not replaced:
+                    current.append(item)
+                self._downloads_items = current
+            else:
+                # Refrescar la tarjeta en la cuadrícula correspondiente
+                grid = self.movies_grid if item.get("kind") == "movie" else self.series_grid
+                items = list(grid._all_items)
+                for i, existing in enumerate(items):
+                    if existing.get("id") == item.get("id"):
+                        items[i] = item
+                        break
+                grid.set_items(items)
             # Fase 1: invalidar la entrada y regenerar el Home.
             self._invalidate_home_posters([item.get("poster")])
             self._refresh_home()
@@ -2223,6 +2622,339 @@ class OcioTab(QWidget):
 
     def _on_play_requested(self, item: dict[str, Any]) -> None:
         self._play_item(item)
+
+    def _on_send_download(self, item: dict[str, Any], kind: str) -> None:
+        """Copiar un archivo de Descargadas a Películas/Series (hilo + re-escaneo).
+
+        ``kind``: ``"movies"`` o ``"series"``. El original se conserva
+        (copia, no movimiento); ante colisión se renombra ``(1)``.
+        """
+        try:
+            src = str((item or {}).get("path") or "")
+        except Exception:
+            src = ""
+        if not src or not Path(src).is_file():
+            try:
+                QMessageBox.information(
+                    self, "Enviar", "El archivo ya no existe o no es accesible."
+                )
+            except Exception:
+                pass
+            return
+        media_config = self.config.get("media", {})
+        if not isinstance(media_config, dict):
+            media_config = {}
+        dest = str(media_config.get("movies_folder" if kind == "movies" else "series_folder", "") or "")
+        if not dest:
+            try:
+                reply = QMessageBox.question(
+                    self,
+                    "Enviar",
+                    "No hay carpeta de "
+                    f"{'películas' if kind == 'movies' else 'series'} configurada. "
+                    "¿Abrir Ajustes para elegirla?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.Yes,
+                )
+            except Exception:
+                return
+            if reply == QMessageBox.StandardButton.Yes:
+                self._open_settings()
+            return
+        if getattr(self, "_copy_thread", None) is not None:
+            try:
+                if self._copy_thread.isRunning():  # type: ignore[union-attr]
+                    QMessageBox.information(self, "Enviar", "Ya hay una copia en curso…")
+                    return
+            except RuntimeError:
+                pass
+        try:
+            self._set_scan_spinning(True, tip="Copiando archivo…")
+            self.scan_label.setText("Copiando archivo…")
+        except RuntimeError:
+            pass
+        label = "películas" if kind == "movies" else "series"
+        worker = _CopyDownloadThread(src, dest, parent=self)
+        self._copy_thread = worker
+        try:
+            worker.done.connect(
+                lambda final, _label=label: self._on_send_download_done(final, _label)
+            )
+            worker.failed.connect(self._on_send_download_failed)
+            worker.finished.connect(worker.deleteLater)
+        except RuntimeError:
+            return
+        try:
+            worker.start()
+        except RuntimeError:
+            self._copy_thread = None
+            try:
+                self._set_scan_spinning(False)
+            except RuntimeError:
+                pass
+
+    def _on_send_download_done(self, final: str, label: str) -> None:
+        self._copy_thread = None
+        try:
+            self._set_scan_spinning(False)
+        except RuntimeError:
+            pass
+        try:
+            name = Path(final).name
+        except Exception:
+            name = str(final)
+        try:
+            QMessageBox.information(
+                self, "Enviar", f"Copiado a {label}: {name}"
+            )
+        except Exception:
+            pass
+        # Re-escanear la biblioteca para que aparezca en su sitio.
+        try:
+            self._start_scan()
+        except Exception:
+            try:
+                self._refresh_home()
+            except Exception:
+                pass
+
+    def _on_send_download_failed(self, message: str) -> None:
+        self._copy_thread = None
+        try:
+            self._set_scan_spinning(False)
+        except RuntimeError:
+            pass
+        try:
+            QMessageBox.warning(self, "Enviar", str(message))
+        except Exception:
+            pass
+        try:
+            self._refresh_home()
+        except Exception:
+            pass
+
+    def _send_busy(self) -> bool:
+        """True si ya hay una copia en curso (avisa y evita duplicados)."""
+        for attr in ("_copy_thread", "_copy_series_thread"):
+            try:
+                worker = getattr(self, attr, None)
+                if worker is not None and worker.isRunning():
+                    try:
+                        QMessageBox.information(self, "Enviar", "Ya hay una copia en curso…")
+                    except Exception:
+                        pass
+                    return True
+            except RuntimeError:
+                pass
+        return False
+
+    def _on_send_show(self, show: dict[str, Any]) -> None:
+        """Enviar serie completa de Descargadas a la carpeta de series.
+
+        Crea ``<series>/<Serie>/T1, T2…`` y copia cada episodio (hilo).
+        Al terminar re-escanea y pregunta si borrar los originales.
+        """
+        try:
+            show = dict(show or {})
+        except Exception:
+            show = {}
+        try:
+            seasons = show.get("seasons") or {}
+            episodes = [
+                ep for eps in seasons.values()
+                if isinstance(eps, list) for ep in eps
+                if isinstance(ep, dict) and ep.get("path")
+            ]
+        except Exception:
+            episodes = []
+        if not episodes:
+            try:
+                QMessageBox.information(self, "Enviar serie", "No hay episodios para enviar.")
+            except Exception:
+                pass
+            return
+        media_config = self.config.get("media", {})
+        if not isinstance(media_config, dict):
+            media_config = {}
+        dest = str(media_config.get("series_folder") or "")
+        if not dest:
+            try:
+                reply = QMessageBox.question(
+                    self,
+                    "Enviar serie",
+                    "No hay carpeta de series configurada. "
+                    "¿Abrir Ajustes para elegirla?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.Yes,
+                )
+            except Exception:
+                return
+            if reply == QMessageBox.StandardButton.Yes:
+                self._open_settings()
+            return
+        if self._send_busy():
+            return
+        try:
+            self._set_scan_spinning(True, tip="Copiando serie…")
+            self.scan_label.setText("Copiando serie…")
+        except RuntimeError:
+            pass
+        title = str(show.get("title") or "Serie")
+        worker = _CopySeriesThread(title, episodes, dest, parent=self)
+        self._copy_series_thread = worker
+        try:
+            worker.progress.connect(self._on_send_show_progress)
+            worker.done.connect(self._on_send_show_done)
+            worker.failed.connect(self._on_send_show_failed)
+            worker.finished.connect(worker.deleteLater)
+        except RuntimeError:
+            return
+        try:
+            worker.start()
+        except RuntimeError:
+            self._copy_series_thread = None
+            try:
+                self._set_scan_spinning(False)
+            except RuntimeError:
+                pass
+
+    def _on_send_show_progress(self, index: int, total: int, name: str) -> None:
+        try:
+            short = f"{name[:40]}{'…' if len(name) > 40 else ''}"
+            self.scan_label.setText(f"Copiando serie {index}/{total} · {short}")
+        except RuntimeError:
+            pass
+
+    def _on_send_show_failed(self, message: str) -> None:
+        self._copy_series_thread = None
+        try:
+            self._set_scan_spinning(False)
+        except RuntimeError:
+            pass
+        try:
+            QMessageBox.warning(self, "Enviar serie", str(message))
+        except Exception:
+            pass
+        try:
+            self._refresh_home()
+        except Exception:
+            pass
+
+    def _on_send_show_done(self, payload: object) -> None:
+        self._copy_series_thread = None
+        try:
+            self._set_scan_spinning(False)
+        except RuntimeError:
+            pass
+        try:
+            data = dict(payload or {})  # type: ignore[arg-type]
+        except Exception:
+            data = {}
+        copied = [tuple(p) for p in (data.get("copied") or []) if isinstance(p, (list, tuple)) and len(p) == 2]
+        errors = list(data.get("errors") or [])
+        dest_show = str(data.get("dest_show_dir") or "")
+        title = str(data.get("show_title") or "Serie")
+        if data.get("cancelled"):
+            try:
+                QMessageBox.information(self, "Enviar serie", "Copia cancelada.")
+            except Exception:
+                pass
+        # Re-escanear para que la serie aparezca en Series y salga de Descargadas.
+        try:
+            self._start_scan()
+        except Exception:
+            try:
+                self._refresh_home()
+            except Exception:
+                pass
+        if not copied:
+            return
+        self._ask_delete_sources(title, dest_show, copied, errors)
+
+    def _ask_delete_sources(
+        self,
+        title: str,
+        dest_show: str,
+        copied: list[tuple[str, str]],
+        errors: list[str],
+    ) -> None:
+        """Pregunta qué hacer con los originales tras copiar la serie.
+
+        Solo se borra lo ya copiado y solo dentro de las carpetas de
+        descarga configuradas. Por defecto se conserva todo.
+        """
+        try:
+            from core.config import sanitize_download_folders
+
+            media_config = self.config.get("media", {})
+            if not isinstance(media_config, dict):
+                media_config = {}
+            roots = sanitize_download_folders(media_config.get("download_folders", []))
+        except Exception:
+            roots = []
+        detail = f"Serie copiada en:\n{dest_show}\n({len(copied)} episodios"
+        if errors:
+            detail += f", {len(errors)} con errores"
+        detail += ").\n\n¿Qué hacer con los originales de Descargas?"
+        try:
+            box = QMessageBox(self)
+            box.setWindowTitle("Enviar serie")
+            box.setText(detail)
+            box.setIcon(QMessageBox.Icon.Question)
+            btn_keep = box.addButton("Conservar originales", QMessageBox.ButtonRole.AcceptRole)
+            btn_files = box.addButton("Borrar vídeos copiados", QMessageBox.ButtonRole.DestructiveRole)
+            btn_all = box.addButton("Borrar vídeos y carpetas vacías", QMessageBox.ButtonRole.DestructiveRole)
+            box.setDefaultButton(btn_keep)
+            box.exec()
+            clicked = box.clickedButton()
+        except Exception:
+            return
+        if clicked not in (btn_files, btn_all):
+            return
+        try:
+            from core.downloads_service import delete_copied_sources
+
+            report = delete_copied_sources(
+                [src for src, _dst in copied],
+                roots,
+                remove_empty_parents=(clicked == btn_all),
+            )
+        except Exception as exc:
+            try:
+                QMessageBox.warning(self, "Enviar serie", f"No se pudo borrar: {exc}.")
+            except Exception:
+                pass
+            return
+        deleted = list(report.get("deleted") or [])
+        removed = list(report.get("removed_dirs") or [])
+        report_errors = list(report.get("errors") or [])
+        if report_errors and not deleted:
+            try:
+                QMessageBox.warning(
+                    self, "Enviar serie",
+                    "No se pudo borrar:\n" + "\n".join(report_errors[:5]),
+                )
+            except Exception:
+                pass
+            return
+        summary = f"Eliminados {len(deleted)} vídeos"
+        if removed:
+            summary += f" y {len(removed)} carpetas"
+        summary += " de Descargas."
+        if report_errors:
+            summary += "\n\nAvisos:\n" + "\n".join(report_errors[:5])
+        try:
+            QMessageBox.information(self, "Enviar serie", summary)
+        except Exception:
+            pass
+        # Re-escanear para que Descargadas refleje el borrado.
+        try:
+            self._start_scan()
+        except Exception:
+            try:
+                self._refresh_home()
+            except Exception:
+                pass
 
     def _open_media_file(self, path: str) -> bool:
         """Open a media file with the system default app (multiplataforma Qt).
@@ -2857,6 +3589,41 @@ class OcioTab(QWidget):
             path = str(movie.get("path") or "")
             if path and path not in by_path:
                 by_path[path] = movie
+        # Descargadas: rellenan huecos (póster/next) sin desplazar a la
+        # biblioteca: solo entran rutas y (show, temporada, episodio) nuevos.
+        try:
+            known_eps = {
+                (
+                    str(ep.get("show_key") or ""),
+                    ep.get("season"),
+                    ep.get("episode"),
+                )
+                for eps in by_show.values()
+                for ep in eps
+                if isinstance(ep, dict)
+            }
+        except Exception:
+            known_eps = set()
+        for item in getattr(self, "_downloads_items", None) or []:
+            if not isinstance(item, dict):
+                continue
+            path = str(item.get("path") or "")
+            if path and path not in by_path:
+                by_path[path] = item
+            if item.get("kind") == "series":
+                try:
+                    key = (
+                        str(item.get("show_key") or ""),
+                        item.get("season"),
+                        item.get("episode"),
+                    )
+                except Exception:
+                    continue
+                if key not in known_eps:
+                    known_eps.add(key)
+                    show_key = str(item.get("show_key") or "")
+                    if show_key:
+                        by_show.setdefault(show_key, []).append(item)
         self._history_lib_by_path = by_path
         self._history_lib_by_show = by_show
 
@@ -2999,6 +3766,23 @@ class OcioTab(QWidget):
         self.history_list.set_items([self._history_display(record) for record in history])
         # El Home ya no consume el historial (sin "Vistos recientemente"):
         # solo re-renderiza sus filas (biblioteca + Novedades).
+        # Con vídeo abierto se omite ese re-render: es el tramo más caro
+        # (reenumera la biblioteca y toca Novedades) y la página del
+        # reproductor ni lo muestra. Al volver (_hide_player) se recarga
+        # de todos modos porque ya estamos en la biblioteca.
+        try:
+            stack = getattr(self, "view_stack", None)
+            page = getattr(self, "player_page", None)
+            playing_page = (
+                stack is not None
+                and page is not None
+                and stack.currentWidget() is page
+                and getattr(self, "_player_item", None) is not None
+            )
+        except Exception:
+            playing_page = False
+        if playing_page:
+            return
         try:
             self._refresh_home()
         except Exception:
@@ -3046,34 +3830,70 @@ class OcioTab(QWidget):
         movies_folder = media_config.get("movies_folder", "")
         series_folder = media_config.get("series_folder", "")
 
-        if not movies_folder and not series_folder:
+        try:
+            from core.config import sanitize_download_folders
+
+            download_folders = sanitize_download_folders(
+                media_config.get("download_folders", [])
+            )
+        except Exception:
+            download_folders = []
+
+        if not movies_folder and not series_folder and not download_folders:
             return
 
         # Count current items in grids
         movies_count = len(self.movies_grid._all_items)
         series_count = len(self.series_grid._all_items)
+        downloads_count = len(getattr(self, "_downloads_items", None) or [])
 
         dialog = PosterDownloadDialog(
             self,
             movies_count=movies_count,
             series_count=series_count,
+            downloads_count=downloads_count,
         )
         if not dialog.exec():
             return
 
         selections = dialog.selections()
-        if not selections["movies"] and not selections["series"]:
-            QMessageBox.warning(self, "Descarga de portadas", "Selecciona al menos una categoría (Películas o Series).")
+        if not selections["movies"] and not selections["series"] and not selections.get("downloads"):
+            QMessageBox.warning(self, "Descarga de portadas", "Selecciona al menos una categoría (Películas, Series o Descargadas).")
             return
 
         folders = []
         kinds = []
+        exclude: list[bool] = []
         if selections["movies"] and movies_folder:
             folders.append(Path(movies_folder))
             kinds.append("movie")
+            exclude.append(False)
         if selections["series"] and series_folder:
             folders.append(Path(series_folder))
             kinds.append("series")
+            exclude.append(False)
+        # Descargadas: autodetección peli/episodio (kind=None) y filtro
+        # anti-juegos/samples (exclude=True).
+        download_roots: list[str] = []
+        if selections.get("downloads"):
+            for folder in download_folders:
+                try:
+                    path = Path(str(folder)).expanduser()
+                except Exception:
+                    continue
+                folders.append(path)
+                kinds.append(None)
+                exclude.append(True)
+                try:
+                    download_roots.append(os.path.realpath(str(path)))
+                except Exception:
+                    pass
+        self._poster_download_roots = download_roots
+        self._poster_scopes = {
+            "movies": bool(selections["movies"] and movies_folder),
+            "series": bool(selections["series"] and series_folder),
+            "downloads": bool(selections.get("downloads") and download_roots),
+        }
 
         if not folders:
             return
@@ -3108,6 +3928,7 @@ class OcioTab(QWidget):
             poster_dir=poster_dir,
             timeout=15.0,
             kinds=kinds,
+            exclude=exclude,
         )
         registry = getattr(self, "_worker_registry", None)
         if registry is not None:
@@ -3127,6 +3948,26 @@ class OcioTab(QWidget):
         self._poster_thread.progress.connect(self._on_poster_progress)
         self._poster_thread.completed.connect(self._on_poster_completed)
         self._poster_thread.start()
+
+    def _is_poster_download_path(self, path: Any) -> bool:
+        """True si ``path`` está bajo las carpetas de descarga del lote actual."""
+        try:
+            roots = list(getattr(self, "_poster_download_roots", None) or [])
+        except Exception:
+            return False
+        if not roots or not path:
+            return False
+        try:
+            real = os.path.realpath(str(path))
+        except Exception:
+            return False
+        for root in roots:
+            try:
+                if real == root or real.startswith(root + os.sep):
+                    return True
+            except Exception:
+                continue
+        return False
 
     def _on_poster_progress(self, current: int, total: int, title: str) -> None:
         # Progreso en la TopBar junto al conteo, sin barra azul externa.
@@ -3148,7 +3989,14 @@ class OcioTab(QWidget):
                 # Compatibilidad con cachés antiguos sin "episodes".
                 episodes = len(getattr(self, "_series_episodes", None) or [])
             if movies or series:
-                self.scan_label.setText(self._scan_summary_text(movies, series))
+                try:
+                    downloads_total = len(getattr(self, "_downloads_items", None) or [])
+                except Exception:
+                    downloads_total = 0
+                text = self._scan_summary_text(movies, series)
+                if downloads_total:
+                    text += f" · {downloads_total} descargada{'s' if downloads_total != 1 else ''}"
+                self.scan_label.setText(text)
                 self.scan_label.setToolTip(self._series_tooltip(series, episodes))
         except (RuntimeError, TypeError, ValueError):
             pass
@@ -3173,6 +4021,37 @@ class OcioTab(QWidget):
             cancelled = False
             stale = False
 
+        # El lote puede incluir Descargadas: repartir por ruta para no
+        # mezclarlas con la biblioteca.
+        lib_movies: list[dict[str, Any]] = []
+        lib_series: list[dict[str, Any]] = []
+        dl_items: list[dict[str, Any]] = []
+        for item in list(movies):
+            if isinstance(item, dict) and self._is_poster_download_path(item.get("path")):
+                item["source"] = "downloads"
+                dl_items.append(item)
+            else:
+                lib_movies.append(item)
+        for item in list(series):
+            if isinstance(item, dict) and self._is_poster_download_path(item.get("path")):
+                item["source"] = "downloads"
+                dl_items.append(item)
+            else:
+                lib_series.append(item)
+        movies, series = lib_movies, lib_series
+        # El lote tampoco trae junk a Descargadas (juegos/samples/trailers).
+        if dl_items:
+            try:
+                from core.downloads_service import is_excluded_download
+
+                roots = list(getattr(self, "_poster_download_roots", None) or [])
+                dl_items = [
+                    item for item in dl_items
+                    if not is_excluded_download(item.get("path") or "", roots)
+                ]
+            except Exception:
+                pass
+
         if error and not cancelled and not stale:
             QMessageBox.warning(self, "Descarga de portadas", str(error))
             return
@@ -3194,9 +4073,15 @@ class OcioTab(QWidget):
             f"Total de vídeos: {total_items}",
             f"Películas: {movies_count}",
             f"Episodios: {series_count} ({len(shows)} series)",
-            f"Portadas descargadas: {downloaded_count}",
-            f"Ya tenían portada: {already_count}",
         ]
+        if dl_items or (getattr(self, "_poster_scopes", None) or {}).get("downloads"):
+            summary_parts.append(f"Descargadas: {len(dl_items)}")
+        summary_parts.extend(
+            [
+                f"Portadas descargadas: {downloaded_count}",
+                f"Ya tenían portada: {already_count}",
+            ]
+        )
         if errors_count:
             summary_parts.append(f"Errores: {errors_count}")
         if error and (cancelled or stale):
@@ -3209,10 +4094,40 @@ class OcioTab(QWidget):
         except Exception:
             pass
 
-        # Reload items with updated posters (series grouped per show)
-        self.movies_grid.set_items(movies)
-        self._series_episodes = series
-        self._refresh_series_grid()
+        # Reload items with updated posters (series grouped per show).
+        # Solo se reemplaza la categoría incluida en el lote: el resto
+        # se conserva intacto (p. ej. solo Descargadas no vacía Películas).
+        scopes = getattr(self, "_poster_scopes", None) or {}
+        if scopes.get("movies", True):
+            self.movies_grid.set_items(movies)
+        if scopes.get("series", True):
+            self._series_episodes = series
+            self._refresh_series_grid()
+        if dl_items or scopes.get("downloads"):
+            by_id: dict[str, int] = {}
+            try:
+                current = list(getattr(self, "_downloads_items", None) or [])
+            except Exception:
+                current = []
+            for index, existing in enumerate(current):
+                try:
+                    key = str(existing.get("id") or existing.get("path") or "")
+                    if key:
+                        by_id[key] = index
+                except Exception:
+                    continue
+            for item in dl_items:
+                if not isinstance(item, dict):
+                    continue
+                try:
+                    key = str(item.get("id") or item.get("path") or "")
+                except Exception:
+                    key = ""
+                if key and key in by_id:
+                    current[by_id[key]] = item
+                else:
+                    current.append(item)
+            self._downloads_items = current
         try:
             self._load_history()
         except Exception:

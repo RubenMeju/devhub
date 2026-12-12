@@ -94,6 +94,17 @@ def player_button_qss() -> str:
 RESUME_CONFIRM_TOLERANCE_MS = 500
 RESUME_CONFIRM_RATIO = 0.02
 
+# Tiempo máximo esperando al backend para honrar un resume (ms de reloj).
+# Sin esto, un backend lento o un VBR sin duración dejaba el reproductor
+# clavado en «Reanudando…» sin imagen ni forma de salir salvo intervención
+# manual. Al expirar se abandona y se reproduce (el progreso en disco
+# queda intacto).
+RESUME_TIMEOUT_MS = 8000
+
+# Anti-tormenta de seeks por arrastre (ms): cada setPosition reinicia el
+# decodificador; arrastrar emite decenas de señales por segundo.
+MANUAL_SEEK_THROTTLE_MS = 150
+
 
 def format_time_ms(value_ms: int | None) -> str:
     """Formatea milisegundos como ``m:ss`` o ``h:mm:ss`` (``—`` sin datos)."""
@@ -359,6 +370,23 @@ class PlayerWidget(QWidget):
         # ese cero; el flag las ignora para no sobrescribir el progreso real.
         self._stopping = False
         self._last_save_wall_ms: float | None = None
+        # Rendimiento: positionChanged llega a decenas de Hz. El valor
+        # interno (_position_ms) se actualiza siempre, pero el repintado
+        # (slider/labels/overlay) se limita a ~4 Hz para no robar el hilo
+        # UI al decodificador (se notaba como vídeo "ralentizado" en FS
+        # con audio perfecto). Monotonic en ms.
+        self._last_ui_update_ms: float = 0.0
+        self._last_ui_position_ms: int = 0
+        # Caché de existencia del archivo: _emit_save se llama en cada
+        # positionChanged y hacer Path.is_file() (stat) a 30 Hz es
+        # desperdicio. Se revalida como mucho cada 30 s o al cambiar item.
+        self._item_path_cache: str = ""
+        self._item_exists_cache: bool = False
+        self._item_exists_check_ms: float = 0.0
+        # Evita re-ocultar las tarjetas del siguiente capítulo en cada
+        # positionChanged cuando falta mucho para el final (eran
+        # hide_card()/setVisible() repetidos decenas de veces por segundo).
+        self._next_cards_hidden: bool = True
         # Sesiones de visionado (Fase A): SOLO ESCUCHA. El tracker se
         # alimenta al final de los slots ya conectados y se escribe en
         # puntos de cierre; nunca altera guardado, resume ni señales.
@@ -405,16 +433,62 @@ class PlayerWidget(QWidget):
         self._fs_flash_suppress_until = 0.0
         self._fs_connected = False
         self._fs_key_value = -1
+        # Inhibición de bloqueo/suspensión (solo FS + reproduciendo).
+        # Se crea de forma perezosa para no tocar el arranque si el
+        # módulo fallara; todos los usos van con try/except.
+        self._idle_inhibitor = None
         self._hide_timer = QTimer(self)
         self._hide_timer.setSingleShot(True)
         self._hide_timer.setInterval(HIDE_DELAY_MS)
+        try:
+            self._hide_timer.setTimerType(Qt.TimerType.CoarseTimer)
+        except Exception:
+            pass
         self._hide_timer.timeout.connect(self._on_hide_timeout)
         # Sondeo de respaldo (B): periódico, solo muestra.
         # Activo exclusivamente en fullscreen; nunca oculta controles.
+        # CoarseTimer: basta precisión de cientos de ms y despierta menos
+        # al hilo UI mientras se decodifica vídeo.
         self._poll_timer = QTimer(self)
         self._poll_timer.setInterval(POLL_INTERVAL_MS)
+        try:
+            self._poll_timer.setTimerType(Qt.TimerType.CoarseTimer)
+        except Exception:
+            pass
         self._poll_timer.timeout.connect(self._on_fs_poll)
         self._fs_last_cursor_pos = None
+        # Overlay embebido: los mismos botones (mismo tamaño/estilo) pero
+        # como ventana OSD top-level sobre el vídeo, para que el vídeo
+        # aproveche todo el alto. Sin esto, seek+controles en el layout
+        # restaban ~110px al vídeo en ventana normal.
+        self._emb_overlay = None
+        self._emb_win_tracked = None
+        self._emb_follow_timer = QTimer(self)
+        self._emb_follow_timer.setInterval(500)
+        try:
+            self._emb_follow_timer.setTimerType(Qt.TimerType.CoarseTimer)
+        except Exception:
+            pass
+        try:
+            self._emb_follow_timer.timeout.connect(self._on_emb_follow)
+        except Exception:
+            pass
+        # Vía única de seeks manuales (Fase 3): arrastre embebido/FS,
+        # botones ±20 s, teclado en FS y flush al soltar convergen en
+        # request_seek(). Estado anti-tormenta + timeout de resume.
+        self._pending_manual_seek_ms: int | None = None
+        self._last_sent_seek_ms: int | None = None
+        self._resume_timer = QTimer(self)
+        self._resume_timer.setSingleShot(True)
+        self._resume_timer.setInterval(RESUME_TIMEOUT_MS)
+        try:
+            self._resume_timer.setTimerType(Qt.TimerType.CoarseTimer)
+        except Exception:
+            pass
+        try:
+            self._resume_timer.timeout.connect(self._on_resume_timeout)
+        except Exception:
+            pass
         # Sin filtros colgando: al morir el widget se retiran filtros,
         # se paran timers y se destruyen las ventanas fs/OSD.
         try:
@@ -547,7 +621,19 @@ class PlayerWidget(QWidget):
         if HAS_MULTIMEDIA:
             self._video = QVideoWidget()
             self._video.setStyleSheet("background-color: #000000;")
+            try:
+                from PySide6.QtWidgets import QSizePolicy as _SP
+
+                self._video.setSizePolicy(_SP.Policy.Expanding, _SP.Policy.Expanding)
+            except Exception:
+                pass
             video_layout.addWidget(self._video)
+        try:
+            # El contenedor es fondo negro opaco: no necesita repintar
+            # el fondo bajo el vídeo nativo en cada frame (X11).
+            self.video_container.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
+        except Exception:
+            pass
         self.fallback_label = QLabel("")
         self.fallback_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.fallback_label.setWordWrap(True)
@@ -591,11 +677,10 @@ class PlayerWidget(QWidget):
         except Exception:
             pass
         self.seek_slider.sliderMoved.connect(self._on_slider_moved)
+        self.seek_slider.sliderReleased.connect(self._on_slider_released)
         seek_row.addWidget(self.seek_slider, 1)
-        outer.addLayout(seek_row)
 
-        # Tarjeta del siguiente capítulo: fila propia abajo a la derecha,
-        # justo encima de los controles y con la separación del layout.
+        # Tarjeta del siguiente capítulo: fila propia abajo a la derecha.
         # Panel real (nada sobre QVideoWidget: en X11 el vídeo nativo
         # taparía cualquier hija); el hueco izquierdo es el fondo del
         # reproductor, sin bloques extra.
@@ -703,7 +788,29 @@ class PlayerWidget(QWidget):
         self.status_label = QLabel("")
         self.status_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
         controls.addWidget(self.status_label)
-        outer.addLayout(controls)
+        # Controles embebidos como OSD sobre el vídeo: mismos botones,
+        # mismo tamaño y estilo, pero flotando abajo del vídeo en vez de
+        # ocupar filas del layout (así el vídeo crece ~110px). Top-level
+        # porque en X11 el vídeo nativo tapa a cualquier hijo/hermano.
+        try:
+            self._ensure_emb_overlay()
+            emb_layout = self._emb_overlay.layout()
+            if emb_layout is not None:
+                emb_layout.addLayout(seek_row)
+                emb_layout.addLayout(controls)
+            else:
+                outer.addLayout(seek_row)
+                outer.addLayout(controls)
+        except Exception:
+            try:
+                outer.addLayout(seek_row)
+                outer.addLayout(controls)
+            except Exception:
+                pass
+        try:
+            self._sync_emb_overlay()
+        except Exception:
+            pass
 
         self.setStyleSheet(f"background-color: {BG};")
         # Atajo Esc para salir de pantalla completa.
@@ -783,6 +890,50 @@ class PlayerWidget(QWidget):
         # Fase 4: ventanas pequeñas -> tarjeta compacta. Aislado.
         try:
             self._fit_next_card()
+        except Exception:
+            pass
+        # La OSD embebida es top-level: sigue la geometría del vídeo.
+        try:
+            self._sync_emb_overlay()
+        except Exception:
+            pass
+
+    def showEvent(self, event) -> None:  # noqa: N802 (firma Qt)
+        try:
+            super().showEvent(event)
+        except Exception:
+            pass
+        try:
+            self._sync_emb_overlay()
+        except Exception:
+            pass
+
+    def hideEvent(self, event) -> None:  # noqa: N802 (firma Qt)
+        try:
+            super().hideEvent(event)
+        except Exception:
+            pass
+        # Al ocultar la página (volver a biblioteca) la OSD no debe
+        # quedar flotando sobre otras vistas.
+        try:
+            ov = getattr(self, "_emb_overlay", None)
+            if ov is not None:
+                ov.setVisible(False)
+        except Exception:
+            pass
+        try:
+            if getattr(self, "_emb_follow_timer", None) is not None:
+                self._emb_follow_timer.stop()
+        except Exception:
+            pass
+
+    def moveEvent(self, event) -> None:  # noqa: N802 (firma Qt)
+        try:
+            super().moveEvent(event)
+        except Exception:
+            pass
+        try:
+            self._sync_emb_overlay()
         except Exception:
             pass
 
@@ -907,6 +1058,8 @@ class PlayerWidget(QWidget):
         self._resume_target_ms = None
         self._seek_issued = False
         self._media_loaded = False
+        self._pending_manual_seek_ms = None
+        self._stop_resume_timer()
         self.btn_next.setVisible(False)
         self._next_item = dict(next_item) if next_item else None
         self._item = dict(item)
@@ -948,6 +1101,9 @@ class PlayerWidget(QWidget):
         self._duration_ms = 0
         self._position_ms = 0
         self._last_save_wall_ms = None
+        self._last_ui_update_ms = 0.0
+        self._last_ui_position_ms = 0
+        self._next_cards_hidden = True
         self._pending_resume_ms = None
         self._known_duration_ms = None
         # Nuevo contenido: se descarta cualquier caché de pistas; el menú
@@ -982,6 +1138,13 @@ class PlayerWidget(QWidget):
             self.status_label.setText(
                 f"Reanudando desde {format_time_ms(self._position_ms)}…"
             )
+            # Red de seguridad: si el backend nunca informa duración /
+            # medio cargado, no quedarse clavado (ver _on_resume_timeout).
+            try:
+                self._stop_resume_timer()
+                self._resume_timer.start()
+            except Exception:
+                pass
         try:
             new_source = QUrl.fromLocalFile(path)
             try:
@@ -1114,8 +1277,28 @@ class PlayerWidget(QWidget):
         if self._item is None:
             return
         path = str(self._item.get("path") or "")
-        if not path or not Path(path).is_file():
+        if not path:
             return
+        # Caché de existencia: evita un stat() por cada positionChanged
+        # (decenas por segundo). Revalida cada 30 s o al cambiar de archivo.
+        # Los guardados forzados (pausa/seek/fin/error) siempre revalidan:
+        # si el archivo se borró a mitad de reproducción, el forzado debe
+        # dejar de emitir aunque la caché aún diga que existe.
+        try:
+            now_check = time.monotonic() * 1000.0
+            if (
+                force
+                or path != self._item_path_cache
+                or (now_check - float(self._item_exists_check_ms or 0.0)) > 30000
+            ):
+                self._item_path_cache = path
+                self._item_exists_cache = Path(path).is_file()
+                self._item_exists_check_ms = now_check
+            if not self._item_exists_cache:
+                return
+        except Exception:
+            if not Path(path).is_file():
+                return
         now_wall = time.monotonic() * 1000.0
         if not force and not should_throttled_save(now_wall, self._last_save_wall_ms):
             return
@@ -1223,15 +1406,18 @@ class PlayerWidget(QWidget):
         """Solo la tarjeta del modo actual puede estar visible."""
         try:
             active = self._next_active_card()
+            any_visible = False
             for card in self._next_cards():
                 try:
                     if card is active:
                         if card.state() != card.HIDDEN:
                             card.setVisible(True)
+                            any_visible = True
                     else:
                         card.setVisible(False)
                 except Exception:
                     pass
+            self._next_cards_hidden = not any_visible
         except Exception:
             pass
 
@@ -1249,6 +1435,7 @@ class PlayerWidget(QWidget):
                     card.hide_card()
                 except Exception:
                     pass
+            self._next_cards_hidden = True
         except Exception:
             pass
 
@@ -1278,6 +1465,7 @@ class PlayerWidget(QWidget):
                     pass
             self._next_dismissed = False
             self._next_no_rearm = False
+            self._next_cards_hidden = True
         except Exception:
             pass
 
@@ -2271,6 +2459,7 @@ class PlayerWidget(QWidget):
         self._seek_issued = False
         self._pending_resume_ms = None
         self._resume_target_ms = None
+        self._stop_resume_timer()
         self.status_label.setText("")
         if start_playback and self._player is not None:
             self._position_ms = 0
@@ -2291,6 +2480,7 @@ class PlayerWidget(QWidget):
         self._seek_issued = False
         self._pending_resume_ms = None
         self._resume_target_ms = None
+        self._stop_resume_timer()
         self._position_ms = max(0, int(position))
         self.status_label.setText("")
         if not self.seek_slider.isSliderDown() and self._duration_ms > 0:
@@ -2328,6 +2518,8 @@ class PlayerWidget(QWidget):
         self._seek_issued = False
         self._pending_resume_ms = None
         self._resume_target_ms = None
+        self._pending_manual_seek_ms = None
+        self._stop_resume_timer()
         if self._player is not None:
             self._stopping = True
             try:
@@ -2335,6 +2527,11 @@ class PlayerWidget(QWidget):
             except Exception:
                 self._stopping = False
         self.exit_fullscreen()
+        # Parado y fuera de FS: liberar inhibición siempre.
+        try:
+            self._sync_idle_inhibit()
+        except Exception:
+            pass
         payload = {
             "path": str(self._item.get("path") or ""),
             "progress_ms": int(self._position_ms or 0),
@@ -2366,6 +2563,36 @@ class PlayerWidget(QWidget):
         # Nunca dejar ventanas huérfanas ni filtros colgando al cerrar.
         try:
             self._cleanup_fs()
+        except Exception:
+            pass
+        # La OSD embebida también es top-level: ocultarla y pararla.
+        try:
+            ov = getattr(self, "_emb_overlay", None)
+            if ov is not None:
+                try:
+                    ov.setVisible(False)
+                except Exception:
+                    pass
+                try:
+                    ov.deleteLater()
+                except Exception:
+                    pass
+            if getattr(self, "_emb_follow_timer", None) is not None:
+                self._emb_follow_timer.stop()
+        except Exception:
+            pass
+        try:
+            win = getattr(self, "_emb_win_tracked", None)
+            if win is not None:
+                try:
+                    win.removeEventFilter(self)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        # Cierre de app: liberar inhibición aunque algo quedara activo.
+        try:
+            self._sync_idle_inhibit()
         except Exception:
             pass
         try:
@@ -2425,6 +2652,7 @@ class PlayerWidget(QWidget):
             self._seek_issued = False
             self._pending_resume_ms = None
             self._resume_target_ms = None
+            self._stop_resume_timer()
             self.status_label.setText("")
         self._emit_save(force=True)
         self._stopping = True
@@ -2453,6 +2681,11 @@ class PlayerWidget(QWidget):
                     pass
         except Exception:
             pass
+        # Detenido: liberar inhibición de bloqueo/suspensión.
+        try:
+            self._sync_idle_inhibit()
+        except Exception:
+            pass
 
     def seek_by(self, delta_ms: int) -> None:
         """Desplaza la posición en ``delta_ms`` (p. ej. ±``SKIP_MS``).
@@ -2461,12 +2694,12 @@ class PlayerWidget(QWidget):
         un solo ``setPosition()``, sincronización normal/fullscreen y
         guardado forzado. No altera reproducción ni volumen.
 
-        Protecciones: sin player o sin item no hace nada; durante la
+        Protecciones: sin player no hace nada; durante la
         restauración (``_seeking_resume``) o la parada (``_stopping``)
         la pulsación se ignora para no interferir con la confirmación
         del resume ni persistir valores prematuros.
         """
-        if self._player is None or self._item is None:
+        if self._player is None:
             return
         if self._seeking_resume or self._stopping:
             return
@@ -2487,7 +2720,7 @@ class PlayerWidget(QWidget):
                 target = max(0, base + delta)
         except (TypeError, ValueError):
             return
-        self._on_slider_moved(target)
+        self.request_seek(target, origin="button")
 
     def toggle_mute(self) -> None:
         if self._audio is None:
@@ -2509,6 +2742,74 @@ class PlayerWidget(QWidget):
         except Exception:
             pass
 
+    # -- Inhibición de bloqueo/suspensión (solo FS + play) ------------
+    def _idle_inhibitor_get(self):  # type: ignore[no-untyped-def]
+        """Devuelve el inhibidor, creándolo una vez. Nunca lanza."""
+        try:
+            if self._idle_inhibitor is None:
+                from core.idle_inhibit import IdleInhibitor
+
+                self._idle_inhibitor = IdleInhibitor()
+            return self._idle_inhibitor
+        except Exception:
+            return None
+
+    def _sync_idle_inhibit(self) -> None:
+        """Adquiere solo en FS + reproduciendo; si no, libera.
+
+        Se llama al final de ``_enter_fullscreen``, ``exit_fullscreen``,
+        ``_on_state_changed``, fin de medio, error, stop y shutdown.
+        Idempotente y silencioso: si el sistema no ofrece mecanismo,
+        la reproducción sigue igual.
+        """
+        try:
+            playing = False
+            try:
+                if HAS_MULTIMEDIA and self._player is not None:
+                    from PySide6.QtMultimedia import QMediaPlayer as _P
+
+                    playing = (
+                        self._player.playbackState() == _P.PlaybackState.PlayingState
+                    )
+            except Exception:
+                playing = False
+            if bool(getattr(self, "_is_fullscreen", False)) and playing:
+                try:
+                    inh = self._idle_inhibitor_get()
+                    if inh is not None:
+                        inh.acquire()
+                except Exception:
+                    pass
+            else:
+                try:
+                    inh = self._idle_inhibitor_get()
+                    if inh is not None:
+                        inh.release()
+                except Exception:
+                    pass
+            # Mismo criterio (FS + Playing) para aliviar el monitor del
+            # dashboard: la ventana principal relaja la cadencia mientras
+            # hay vídeo y la restaura al salir. Best-effort, nunca lanza.
+            try:
+                self._sync_hd_mode(bool(getattr(self, "_is_fullscreen", False)) and playing)
+            except Exception:
+                pass
+        except Exception:
+            pass
+
+    def _sync_hd_mode(self, active: bool) -> None:
+        """Avisa a la ventana principal (duck-typed) del modo vídeo."""
+        try:
+            win = self.window()
+        except Exception:
+            return
+        try:
+            setter = getattr(win, "set_video_hd_mode", None)
+            if callable(setter):
+                setter(bool(active))
+        except Exception:
+            pass
+
     def toggle_fullscreen(self) -> None:
         """Alterna la ventana dedicada de pantalla completa.
 
@@ -2516,6 +2817,8 @@ class PlayerWidget(QWidget):
         en la ventana original): conmuta el VideoOutput del único
         QMediaPlayer a la ventana dedicada, que lleva su propia barra
         superpuesta. La reproducción no se detiene ni se recrea.
+        En FS + reproduciendo se inhibe el bloqueo/suspensión del
+        equipo (ver ``core/idle_inhibit.py``); al salir se libera.
         """
         try:
             if self._is_fullscreen:
@@ -2587,6 +2890,16 @@ class PlayerWidget(QWidget):
         # Fase 4: trasladar la tarjeta al modo embebido (sin reiniciar).
         try:
             self._relocate_next_card()
+        except Exception:
+            pass
+        # Fuera de FS nunca se inhibe: liberar por si acaso.
+        try:
+            self._sync_idle_inhibit()
+        except Exception:
+            pass
+        # Al salir de FS vuelve la OSD embebida sobre el vídeo.
+        try:
+            self._sync_emb_overlay()
         except Exception:
             pass
 
@@ -2934,6 +3247,16 @@ class PlayerWidget(QWidget):
         except Exception:
             pass
         self._is_fullscreen = False
+        # La ventana FS murió: nada que inhibir.
+        try:
+            self._sync_idle_inhibit()
+        except Exception:
+            pass
+        # Re-mostrar la OSD embebida si el widget sigue visible.
+        try:
+            self._sync_emb_overlay()
+        except Exception:
+            pass
 
     def _on_fs_window_destroyed(self, _obj=None) -> None:
         """La ventana murió fuera de exit_fullscreen: limpiar todo."""
@@ -2995,6 +3318,20 @@ class PlayerWidget(QWidget):
         # Fase 4: trasladar la tarjeta al modo FS (sin reiniciar cuenta).
         try:
             self._relocate_next_card()
+        except Exception:
+            pass
+        # FS + reproduciendo: evitar bloqueo/suspensión del equipo.
+        try:
+            self._sync_idle_inhibit()
+        except Exception:
+            pass
+        # En FS manda la OSD de la ventana dedicada: ocultar la embebida.
+        try:
+            ov = getattr(self, "_emb_overlay", None)
+            if ov is not None:
+                ov.setVisible(False)
+            if getattr(self, "_emb_follow_timer", None) is not None:
+                self._emb_follow_timer.stop()
         except Exception:
             pass
 
@@ -3148,6 +3485,244 @@ class PlayerWidget(QWidget):
         except Exception:
             return None
 
+    # -- overlay embebido (controles sobre el vídeo) -------------------
+    def _ensure_emb_overlay(self) -> bool:
+        """Crea la OSD embebida (una vez). True si lista.
+
+        Ventana hija de tipo Tool: el gestor la mantiene por encima del
+        vídeo nativo (en X11 los hijos pintados por Qt quedarían tapados)
+        y la trata como parte de la app (se minimiza/oculta con ella y no
+        flota sobre otros programas). Sin StaysOnTop ni bypass del WM, a
+        diferencia de la OSD de pantalla completa. Contiene los mismos
+        widgets (seek + botones, sin cambiar tamaños/estilos); solo
+        cambia el padre del layout, no los objetos.
+        """
+        try:
+            if getattr(self, "_emb_overlay", None) is not None:
+                return True
+            from PySide6.QtWidgets import QVBoxLayout as _VL
+
+            from ui.theme import player_slider_qss as _ss
+            from ui.theme import player_volume_slider_qss as _vs
+        except Exception:
+            return False
+        try:
+            ov = QWidget(
+                self,
+                Qt.WindowType.Tool
+                | Qt.WindowType.FramelessWindowHint
+                | Qt.WindowType.WindowDoesNotAcceptFocus,
+            )
+            try:
+                ov.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+            except Exception:
+                pass
+            try:
+                ov.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+            except Exception:
+                pass
+            try:
+                ov.setStyleSheet(
+                    "QWidget#embOverlay {"
+                    " background: qlineargradient(x1:0, y1:0, x2:0, y2:1,"
+                    " stop:0 rgba(0, 0, 0, 0),"
+                    " stop:0.45 rgba(0, 0, 0, 110),"
+                    " stop:1 rgba(0, 0, 0, 190));"
+                    " border: none; border-radius: 0px;"
+                    "}"
+                    "QLabel { color: #dbe2ef; background: transparent; border: none; }"
+                    f"{_ss()}"
+                    f"{_vs()}"
+                )
+            except Exception:
+                pass
+            try:
+                ov.setObjectName("embOverlay")
+            except Exception:
+                pass
+            lay = _VL(ov)
+            try:
+                lay.setContentsMargins(12, 6, 12, 10)
+            except Exception:
+                pass
+            try:
+                lay.setSpacing(2)
+            except Exception:
+                pass
+            try:
+                ov.setVisible(False)
+            except Exception:
+                pass
+            self._emb_overlay = ov
+            return True
+        except Exception:
+            return False
+
+    def _place_emb_overlay(self) -> bool:
+        """Posiciona la OSD al fondo del vídeo. False si no se puede."""
+        try:
+            ov = getattr(self, "_emb_overlay", None)
+            container = getattr(self, "video_container", None)
+            if ov is None or container is None:
+                return False
+            if not bool(container.isVisible()):
+                return False
+            # Coordenadas globales (la OSD es una ventana: su geometría va
+            # en pantalla aunque tenga padre). mapToGlobal funciona en
+            # X11 y Wayland para transitorias del mismo grupo.
+            try:
+                geo = container.geometry()
+            except Exception:
+                return False
+            try:
+                from PySide6.QtCore import QPoint as _QP
+
+                top_left = container.mapToGlobal(_QP(0, 0))
+                base_x, base_y = int(top_left.x()), int(top_left.y())
+            except Exception:
+                try:
+                    base_x, base_y = int(geo.x()), int(geo.y())
+                except Exception:
+                    return False
+            w = max(200, int(geo.width() or 0))
+            try:
+                hint_h = int(ov.sizeHint().height() or 0)
+            except Exception:
+                hint_h = 0
+            h_ov = max(90, min(160, hint_h or 110))
+            h = max(120, int(geo.height() or 0))
+            x = int(base_x)
+            y = int(base_y + max(0, h - h_ov))
+            try:
+                ov.setGeometry(x, y, w, h_ov)
+            except Exception:
+                return False
+            try:
+                ov.raise_()
+            except Exception:
+                pass
+            return True
+        except Exception:
+            return False
+
+    def _sync_emb_overlay(self) -> None:
+        """Muestra/oculta y coloca la OSD embebida. Nunca lanza."""
+        try:
+            ov = getattr(self, "_emb_overlay", None)
+            if ov is None:
+                return
+            show = False
+            try:
+                show = bool(self.isVisible()) and not bool(
+                    getattr(self, "_is_fullscreen", False)
+                )
+                if show:
+                    try:
+                        show = bool(
+                            getattr(self, "video_container", None) is not None
+                            and self.video_container.isVisible()
+                        )
+                    except Exception:
+                        show = True
+                # Con un diálogo modal abierto la OSD no debe taparlo.
+                if show:
+                    try:
+                        from PySide6.QtWidgets import QApplication as _QA
+
+                        if _QA.activeModalWidget() is not None:
+                            show = False
+                    except Exception:
+                        pass
+                # Minimizada: no mostrar (la OSD es hija y se oculta con
+                # el padre de todos modos; esto evita parpadeos).
+                if show:
+                    try:
+                        win = self.window()
+                    except Exception:
+                        win = None
+                    if win is not None and win is not self:
+                        try:
+                            if bool(win.isMinimized()):
+                                show = False
+                        except Exception:
+                            pass
+            except Exception:
+                show = False
+            if not show:
+                try:
+                    ov.setVisible(False)
+                except Exception:
+                    pass
+                try:
+                    if getattr(self, "_emb_follow_timer", None) is not None:
+                        self._emb_follow_timer.stop()
+                except Exception:
+                    pass
+                return
+            try:
+                self._track_emb_window()
+            except Exception:
+                pass
+            try:
+                self._place_emb_overlay()
+            except Exception:
+                pass
+            try:
+                if not bool(ov.isVisible()):
+                    ov.setVisible(True)
+            except Exception:
+                pass
+            # Re-colocar tras mostrar: el sizeHint ya es real.
+            try:
+                self._place_emb_overlay()
+            except Exception:
+                pass
+            try:
+                if getattr(self, "_emb_follow_timer", None) is not None:
+                    if not self._emb_follow_timer.isActive():
+                        self._emb_follow_timer.start()
+            except Exception:
+                pass
+        except Exception:
+            pass
+
+    def _track_emb_window(self) -> None:
+        """Sigue la ventana principal para recolocar al mover/redimensionar."""
+        try:
+            win = self.window()
+        except Exception:
+            return
+        try:
+            prev = getattr(self, "_emb_win_tracked", None)
+        except Exception:
+            prev = None
+        if win is prev:
+            return
+        try:
+            if prev is not None:
+                prev.removeEventFilter(self)
+        except Exception:
+            pass
+        try:
+            self._emb_win_tracked = win
+        except Exception:
+            pass
+        try:
+            if win is not None and win is not self:
+                win.installEventFilter(self)
+        except Exception:
+            pass
+
+    def _on_emb_follow(self) -> None:
+        """Sondeo ligero: la OSD sigue al vídeo y no flota sola."""
+        try:
+            if bool(getattr(self, "_is_fullscreen", False)):
+                return
+            # Re-sincroniza (coloca + oculta ante modal/minimizar/foco).
+            self._sync_emb_overlay()
+        except Exception:
+            pass
+
     def _place_embedded_flash(self, flash) -> bool:
         """Posiciona el flash sobre el centro del vídeo embebido."""
         try:
@@ -3258,9 +3833,31 @@ class PlayerWidget(QWidget):
         Inmune a la entrega de eventos (hijo interno nativo de Qt6):
         compara la posición global con la última conocida. Con el cursor
         quieto no hace NADA: nunca oculta ni reinicia la ocultación.
+        Además actúa como vigilante de la inhibición: si seguimos en
+        FS + reproduciendo pero el inhibidor murió (p. ej. proceso
+        systemd-inhibit caído o cookie D-Bus perdida), lo readquiere
+        sin molestar. Best-effort, nunca lanza.
         """
         if not self._is_fullscreen or self._fs_window is None:
             return
+        try:
+            playing = False
+            if HAS_MULTIMEDIA and self._player is not None:
+                from PySide6.QtMultimedia import QMediaPlayer as _P
+
+                playing = (
+                    self._player.playbackState() == _P.PlaybackState.PlayingState
+                )
+            if playing:
+                inh = getattr(self, "_idle_inhibitor", None)
+                if inh is not None:
+                    try:
+                        if not bool(inh.is_active):
+                            self._sync_idle_inhibit()
+                    except Exception:
+                        pass
+        except Exception:
+            pass
         try:
             from PySide6.QtGui import QCursor
 
@@ -3276,6 +3873,19 @@ class PlayerWidget(QWidget):
             return
         if moved:
             self._fs_last_cursor_pos = pos
+            # El cursor puede moverse en otro monitor (multi-pantalla):
+            # solo cuenta si está sobre la ventana de vídeo. Si la
+            # geometría aún no es válida (offscreen/tests), no filtrar.
+            try:
+                geo = self._fs_window.geometry()
+                if (
+                    geo.isValid()
+                    and not geo.isEmpty()
+                    and not geo.contains(pos)
+                ):
+                    return
+            except Exception:
+                pass
             self._on_fs_activity()
 
     def eventFilter(self, watched, event) -> bool:  # noqa: N802 (firma Qt)
@@ -3409,6 +4019,27 @@ class PlayerWidget(QWidget):
                         self._place_embedded_flash(_flash)
                 except Exception:
                     pass
+                # La OSD embebida también es top-level: sigue al vídeo
+                # y a la ventana principal (mover la ventana cambia el
+                # mapToGlobal sin emitir Resize/Move en los hijos).
+                try:
+                    _container = getattr(self, "video_container", None)
+                    _tracked = getattr(self, "_emb_win_tracked", None)
+                    if watched in (_container, getattr(self, "_video", None), _tracked):
+                        self._sync_emb_overlay()
+                except Exception:
+                    pass
+            if event is not None and event.type() in (
+                QEvent.Type.WindowStateChange,
+                QEvent.Type.Hide,
+            ):
+                # Minimizar/ocultar la ventana: re-sincronizar la OSD.
+                try:
+                    _tracked = getattr(self, "_emb_win_tracked", None)
+                    if watched is _tracked:
+                        self._sync_emb_overlay()
+                except Exception:
+                    pass
             if (
                 not bool(getattr(self, "_is_fullscreen", False))
                 and event is not None
@@ -3453,7 +4084,16 @@ class PlayerWidget(QWidget):
 
     # -- slots del overlay (reutilizan la lógica existente) ------------
     def _on_fs_seek(self, value: int) -> None:
-        self._on_slider_moved(value)
+        # El overlay emite seek_requested tanto al arrastrar (slider
+        # pisado) como al soltar. Solo el soltado fuerza el envío final.
+        try:
+            down = bool(self._fs_overlay.seek_slider.isSliderDown())
+        except Exception:
+            down = True
+        try:
+            self.request_seek(value, origin="fs_slider" if down else "release")
+        except Exception:
+            pass
         self._on_fs_activity()
 
     def _on_fs_skip(self, delta: int) -> None:
@@ -3487,21 +4127,15 @@ class PlayerWidget(QWidget):
             elif action == "exit":
                 self.exit_fullscreen()
             elif action == "seek_delta":
-                delta = self._fs_key_value
-                if self._player is not None and delta:
+                # Misma vía y guards que los botones ±20 s: se ignora
+                # durante resume/parada en vez de forzar un setPosition.
+                try:
+                    delta = int(self._fs_key_value)
+                except (TypeError, ValueError):
+                    delta = 0
+                if delta:
                     try:
-                        target = int(self._position_ms) + int(delta)
-                        if self._duration_ms > 0:
-                            target = max(0, min(int(self._duration_ms), target))
-                        else:
-                            target = max(0, target)
-                        self._player.setPosition(target)
-                        self._emit_save(force=True)
-                        # Fase 4: seek atrás de teclado cancela la cuenta.
-                        try:
-                            self._note_manual_seek(target)
-                        except Exception:
-                            pass
+                        self.seek_by(delta)
                     except Exception:
                         pass
             elif action == "vol_delta":
@@ -3599,22 +4233,86 @@ class PlayerWidget(QWidget):
             pass
         self.next_requested.emit(nxt)
 
-    def _on_slider_moved(self, value: int) -> None:
+    def request_seek(self, target_ms: int, *, origin: str = "slider") -> bool:
+        """Vía única de seeks manuales. Nunca lanza; devuelve si se envió.
+
+        Orígenes:
+        - ``"slider"`` / ``"fs_slider"``: arrastre (agarre de la barra).
+          Abandona un resume en curso (manda el usuario) y limita los
+          ``setPosition`` reales a 1 cada ``MANUAL_SEEK_THROTTLE_MS``; el
+          resto solo actualiza la UI y queda pendiente para el soltado.
+        - ``"release"``: soltado de la barra. Envía siempre el pendiente.
+        - ``"button"`` / ``"keyboard"``: saltos discretos (±20 s, teclas).
+          Se ignoran durante resume/parada (no interferir con la
+          confirmación del resume ni persistir transitorios).
+
+        Siempre: clamp a ``[0, duration]``, UI optimista en ambas vistas,
+        guardado forzado y aviso a la tarjeta del siguiente.
+        """
         if self._player is None:
-            return
-        # Seek manual del usuario durante una restauración: manda el
-        # usuario; se abandona la maquinaria de resume y se persiste su
-        # decisión como hasta ahora.
-        if self._seeking_resume:
-            self._seeking_resume = False
-            self._seek_issued = False
-            self._pending_resume_ms = None
-            self._resume_target_ms = None
-            self.status_label.setText("")
+            return False
         try:
-            self._player.setPosition(int(value))
-            self._position_ms = max(0, int(value))
-            self.time_current.setText(format_time_ms(self._position_ms))
+            target = max(0, int(target_ms))
+        except (TypeError, ValueError):
+            return False
+        if origin in ("slider", "fs_slider", "release"):
+            # El usuario toma el control durante una restauración.
+            if self._seeking_resume:
+                try:
+                    self._abandon_resume(start_playback=False)
+                except Exception:
+                    self._seeking_resume = False
+                    self._seek_issued = False
+                    self._pending_resume_ms = None
+                    self._resume_target_ms = None
+                    try:
+                        self.status_label.setText("")
+                    except Exception:
+                        pass
+        else:
+            # Saltos discretos: basta el backend; el guardado y la tarjeta
+            # ya toleran item ausente (no-op). Solo resume/parada vetan.
+            if self._seeking_resume or self._stopping:
+                return False
+        try:
+            if self._duration_ms > 0:
+                target = max(0, min(int(self._duration_ms), target))
+        except (TypeError, ValueError):
+            pass
+        if origin in ("slider", "fs_slider"):
+            # Anti-tormenta: el soltado ("release") siempre envía.
+            try:
+                now_seek = time.monotonic() * 1000.0
+                last_seek = float(getattr(self, "_last_manual_seek_ms", 0.0) or 0.0)
+            except Exception:
+                now_seek, last_seek = 0.0, 0.0
+            if now_seek - last_seek < MANUAL_SEEK_THROTTLE_MS:
+                self._pending_manual_seek_ms = target
+                try:
+                    self._position_ms = target
+                    self.time_current.setText(format_time_ms(self._position_ms))
+                except Exception:
+                    pass
+                return True
+            try:
+                self._last_manual_seek_ms = now_seek
+            except Exception:
+                pass
+        sent = False
+        try:
+            self._player.setPosition(target)
+            sent = True
+        except Exception:
+            sent = False
+        if sent:
+            self._last_sent_seek_ms = target
+            if self._pending_manual_seek_ms == target:
+                self._pending_manual_seek_ms = None
+            self._position_ms = target
+            try:
+                self.time_current.setText(format_time_ms(self._position_ms))
+            except Exception:
+                pass
             if self._fs_overlay is not None and self._is_fullscreen:
                 try:
                     self._fs_overlay.set_position(
@@ -3623,13 +4321,60 @@ class PlayerWidget(QWidget):
                 except Exception:
                     pass
             self._emit_save(force=True)
-            # Fase 4: seek atrás durante la cuenta la cancela (aislado).
+            # Seek atrás durante la cuenta la cancela (aislado).
             try:
-                self._note_manual_seek(int(value))
+                self._note_manual_seek(target)
             except Exception:
                 pass
+            return True
+        # Backend rechazó el seek: la UI ya muestra el destino; el
+        # siguiente positionChanged la realinea. Se guarda igualmente.
+        try:
+            self._emit_save(force=True)
         except Exception:
             pass
+        return False
+
+    def _on_slider_released(self) -> None:
+        """Soltado de la barra: envía el seek pendiente si lo hay."""
+        try:
+            pending = getattr(self, "_pending_manual_seek_ms", None)
+            if pending is None:
+                return
+            if pending == getattr(self, "_last_sent_seek_ms", None):
+                self._pending_manual_seek_ms = None
+                return
+            self.request_seek(int(pending), origin="release")
+        except Exception:
+            pass
+
+    def _stop_resume_timer(self) -> None:
+        try:
+            timer = getattr(self, "_resume_timer", None)
+            if timer is not None:
+                timer.stop()
+        except Exception:
+            pass
+
+    def _on_resume_timeout(self) -> None:
+        """El backend no honró el resume a tiempo: reproducir sin clavar.
+
+        No destruye el progreso en disco (abandon nunca guarda); informa
+        en la barra de estado en vez de dejar «Reanudando…» eternamente.
+        """
+        try:
+            if not bool(getattr(self, "_seeking_resume", False)):
+                return
+            try:
+                self.status_label.setText("Reanudación lenta: empezando desde el inicio…")
+            except Exception:
+                pass
+            self._abandon_resume(start_playback=True)
+        except Exception:
+            pass
+
+    def _on_slider_moved(self, value: int) -> None:
+        self.request_seek(value, origin="slider")
 
     def _on_volume_changed(self, value: int) -> None:
         if self._audio is None:
@@ -3687,16 +4432,45 @@ class PlayerWidget(QWidget):
             self._position_ms = max(0, int(position))
         except (TypeError, ValueError):
             return
-        if not self.seek_slider.isSliderDown():
-            self.seek_slider.setValue(self._position_ms)
-        self.time_current.setText(format_time_ms(self._position_ms))
-        if self._fs_overlay is not None and self._is_fullscreen:
-            try:
-                self._fs_overlay.set_position(
-                    self._position_ms, int(self._duration_ms or 0)
-                )
-            except Exception:
-                pass
+        # Throttle de UI (~4 Hz): el backend emite positionChanged a
+        # alta frecuencia y cada setValue/setText fuerza layout+repaint
+        # en el hilo UI, compitiendo con el decodificador FFmpeg por
+        # software. En pantalla completa se percibía como vídeo
+        # "ralentizado" con audio perfecto. El estado interno y el
+        # guardado siguen actualizándose; solo se limita el repintado.
+        try:
+            now_ui = time.monotonic() * 1000.0
+            last_ui = float(getattr(self, "_last_ui_update_ms", 0.0) or 0.0)
+        except Exception:
+            now_ui, last_ui = 0.0, 0.0
+        # Refrescar si pasaron 250 ms o hubo salto grande (>= 2 s, seek).
+        try:
+            jump = abs(int(self._position_ms) - int(getattr(self, "_last_ui_position_ms", -10**12)))
+        except Exception:
+            jump = 10**12
+        if now_ui - last_ui >= 250 or jump >= 2000 or last_ui == 0.0:
+            self._last_ui_update_ms = now_ui
+            self._last_ui_position_ms = int(self._position_ms)
+            if not self.seek_slider.isSliderDown():
+                # Bloquear señales: ClickSeekSlider reemite sliderMoved
+                # desde setValue y no queremos seeks fantasma.
+                _blocked = self.seek_slider.blockSignals(True)
+                try:
+                    if self.seek_slider.value() != self._position_ms:
+                        self.seek_slider.setValue(self._position_ms)
+                finally:
+                    try:
+                        self.seek_slider.blockSignals(_blocked)
+                    except Exception:
+                        pass
+            self.time_current.setText(format_time_ms(self._position_ms))
+            if self._fs_overlay is not None and self._is_fullscreen:
+                try:
+                    self._fs_overlay.set_position(
+                        self._position_ms, int(self._duration_ms or 0)
+                    )
+                except Exception:
+                    pass
         self._emit_save(force=False)
         # Fase A: alimentar el tracker AL FINAL del slot (solo escucha).
         try:
@@ -3704,8 +4478,15 @@ class PlayerWidget(QWidget):
         except Exception:
             pass
         # Fase 4: decidir tarjeta AL FINAL del slot (solo escucha).
+        # Optimización: lejos del final (>35 s) y sin fin, basta con
+        # asegurar oculto UNA vez; evaluar a 30 Hz solo generaba
+        # hide_card()/setVisible() repetidos en el hilo UI.
         try:
-            self._update_next_state()
+            _dur = int(self._duration_ms or 0)
+            _pos = int(self._position_ms or 0)
+            _near_end = bool(self._ended) or (_dur > 0 and (_dur - _pos) <= (self.NEXT_SUGGEST_MS + 5000))
+            if _near_end or not bool(getattr(self, "_next_cards_hidden", True)):
+                self._update_next_state()
         except Exception:
             pass
 
@@ -3808,6 +4589,11 @@ class PlayerWidget(QWidget):
                 self._flush_session_pause()
         except Exception:
             pass
+        # Solo FS + Playing inhibe bloqueo/suspensión (pausa/stop liberan).
+        try:
+            self._sync_idle_inhibit()
+        except Exception:
+            pass
 
     def _on_media_status(self, status: object) -> None:
         try:
@@ -3818,6 +4604,12 @@ class PlayerWidget(QWidget):
                 # resume pendiente, este es el momento fiable (más que
                 # durationChanged solo) para enviar el setPosition una vez.
                 self._media_loaded = True
+                # Salir de un posible aviso de buffering previo.
+                try:
+                    if str(self.status_label.text() or "") in ("Cargando…", "Buffer insuficiente…"):
+                        self.status_label.setText("")
+                except Exception:
+                    pass
                 # Pistas reales disponibles a partir de aquí (Fase 3).
                 try:
                     self._refresh_track_combos()
@@ -3868,6 +4660,28 @@ class PlayerWidget(QWidget):
                     self._update_next_state()
                 except Exception:
                     pass
+                # Fin de medio: ya no hay imagen en movimiento → liberar
+                # la inhibición aunque se siga en FS con la tarjeta.
+                try:
+                    self._sync_idle_inhibit()
+                except Exception:
+                    pass
+                return
+            if status in (_P.MediaStatus.BufferingMedia, _P.MediaStatus.StalledMedia):
+                # Antes se ignoraba: el vídeo parecía "ralentizado" o
+                # congelado sin explicación (típico en archivos pesados,
+                # USB/HDD lentos o red). Avisar sin tocar guardado/sesión.
+                try:
+                    if not bool(self._seeking_resume):
+                        self.status_label.setText(
+                            "Cargando…" if status == _P.MediaStatus.BufferingMedia
+                            else "Buffer insuficiente…"
+                        )
+                except Exception:
+                    pass
+                return
+            if status == _P.MediaStatus.LoadingMedia:
+                return
         except Exception:
             pass
 
@@ -3882,6 +4696,12 @@ class PlayerWidget(QWidget):
         # fullscreen no tiene etiqueta de estado).
         try:
             self.exit_fullscreen()
+        except Exception:
+            pass
+        # Error: nada en movimiento → liberar inhibición (exit ya lo hace,
+        # esto cubre el caso sin FS).
+        try:
+            self._sync_idle_inhibit()
         except Exception:
             pass
         self.status_label.setText(f"Error: {message}")

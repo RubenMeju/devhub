@@ -162,6 +162,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "media": {
         "movies_folder": "",
         "series_folder": "",
+        # Carpetas de descargas (eMule/Descargas/…): el usuario elige qué
+        # directorios aparecen en la fila «Descargadas» de Ocio. Vacío = oculto.
+        "download_folders": [],
         "scan_on_startup": True,
         "history_limit": 200,
         # Autoplay del siguiente episodio (Fase 4): activado por defecto;
@@ -813,6 +816,7 @@ _KEEP: Any = object()
 def update_media_preferences(
     movies_folder: Any = _KEEP,
     series_folder: Any = _KEEP,
+    download_folders: Any = _KEEP,
     scan_on_startup: Any = _KEEP,
     history_limit: Any = _KEEP,
     download_posters: Any = _KEEP,
@@ -834,6 +838,8 @@ def update_media_preferences(
             if not isinstance(series_folder, str):
                 raise ConfigWriteError("Carpeta de series no válida.")
             media["series_folder"] = series_folder
+        if download_folders is not _KEEP:
+            media["download_folders"] = sanitize_download_folders(download_folders)
         if scan_on_startup is not _KEEP:
             if not isinstance(scan_on_startup, bool):
                 raise ConfigWriteError("Opción scan_on_startup no válida.")
@@ -888,6 +894,41 @@ def sanitize_audio_output(raw: Any) -> str:
     except Exception:
         pass
     return AUDIO_OUTPUT_DEFAULT
+
+
+def sanitize_download_folders(raw: Any) -> list[str]:
+    """Sanea ``media.download_folders`` (fila Descargadas de Ocio).
+
+    Acepta lista/tupla de rutas; descarta no-str y vacíos, expande ``~``,
+    elimina duplicados conservando el orden. Nunca lanza: ante tipo
+    inválido retorna ``[]``; un elemento inválido se omite.
+    """
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        raw = [raw]
+    if not isinstance(raw, (list, tuple)):
+        return []
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for entry in raw:
+        try:
+            if not isinstance(entry, str):
+                continue
+            text = entry.strip()
+            if not text:
+                continue
+            try:
+                text = os.path.expanduser(text)
+            except Exception:
+                pass
+            if text in seen:
+                continue
+            seen.add(text)
+            cleaned.append(text)
+        except Exception:
+            continue
+    return cleaned
 
 
 def sanitize_vault_backup_settings(raw: Any) -> tuple[bool, int]:

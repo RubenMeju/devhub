@@ -62,6 +62,7 @@ class _EpisodeCard(QFrame):
     """Fila de episodio estilo Netflix: número + info + progreso + play."""
 
     play_clicked = Signal(dict)
+    send_clicked = Signal(dict)
 
     def __init__(
         self,
@@ -187,6 +188,16 @@ class _EpisodeCard(QFrame):
         layout.addWidget(btn)
         self._play_btn = btn
 
+        # Descargadas: enviar el episodio a la carpeta de series.
+        self._send_btn = QPushButton("➡")
+        self._send_btn.setToolTip("Enviar este episodio a la carpeta de series")
+        self._send_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._send_btn.setFixedHeight(34)
+        self._send_btn.clicked.connect(lambda _checked=False, e=dict(ep): self.send_clicked.emit(e))
+        is_download = isinstance(ep, dict) and ep.get("source") == "downloads"
+        self._send_btn.setVisible(bool(is_download))
+        layout.addWidget(self._send_btn)
+
     def episode(self) -> dict[str, Any]:
         return dict(self._ep)
 
@@ -200,6 +211,8 @@ class SeriesDetailDialog(QDialog):
 
     play_requested = Signal(dict)  # emits the episode dict
     poster_redownload_requested = Signal(dict)  # emits the show dict
+    send_requested = Signal(dict)  # Descargadas: emits the episode dict
+    send_show_requested = Signal(dict)  # Descargadas: emits the show dict
 
     def __init__(
         self,
@@ -400,6 +413,16 @@ class SeriesDetailDialog(QDialog):
         self.btn_poster.clicked.connect(self._on_redownload)
         btn_row.addWidget(self.btn_poster)
 
+        self.btn_send_show = QPushButton("➡ Enviar serie a Series")
+        self.btn_send_show.setToolTip(
+            "Copiar todos los episodios a la carpeta de series (Serie/T1, T2…)"
+        )
+        self.btn_send_show.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_send_show.clicked.connect(self._on_send_show)
+        is_download = isinstance(self._show, dict) and self._show.get("source") == "downloads"
+        self.btn_send_show.setVisible(bool(is_download))
+        btn_row.addWidget(self.btn_send_show)
+
         btn_row.addStretch(1)
         right_layout.addLayout(btn_row)
 
@@ -545,6 +568,7 @@ class SeriesDetailDialog(QDialog):
                     parent=self.episodes_container,
                 )
                 card.play_clicked.connect(self._play_episode)
+                card.send_clicked.connect(self.send_requested.emit)
                 self.episodes_layout.addWidget(card)
                 self._episode_rows.append(card)
             except RuntimeError:
@@ -624,6 +648,9 @@ class SeriesDetailDialog(QDialog):
 
     def _play_episode(self, ep: dict[str, Any]) -> None:
         self.play_requested.emit(ep)
+
+    def _on_send_show(self) -> None:
+        self.send_show_requested.emit(dict(self._show))
 
     def refresh_watched(self, watched_paths: set[str]) -> None:
         """Refresh ✓ marks after playback (called by the parent tab)."""

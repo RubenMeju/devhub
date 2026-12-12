@@ -167,6 +167,8 @@ class MediaDetailDialog(QDialog):
     play_requested = Signal(dict)  # emits the original item dict
     poster_redownload_requested = Signal(dict)  # emits the item to re-download poster
     trailer_requested = Signal(str)  # emits the trailer YouTube URL
+    send_to_movies_requested = Signal(dict)  # Descargadas -> copiar a Películas
+    send_to_series_requested = Signal(dict)  # Descargadas -> copiar a Series
 
     def __init__(
         self,
@@ -357,6 +359,23 @@ class MediaDetailDialog(QDialog):
         self.btn_redownload_poster.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_redownload_poster.clicked.connect(self._on_redownload)
         btn_row.addWidget(self.btn_redownload_poster)
+
+        # Descargadas: copiar al directorio de películas o de series.
+        self.btn_send_movies = QPushButton("➡ Enviar a Películas")
+        self.btn_send_movies.setToolTip("Copiar este archivo a la carpeta de películas")
+        self.btn_send_movies.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_send_movies.clicked.connect(self._on_send_movies)
+        btn_row.addWidget(self.btn_send_movies)
+
+        self.btn_send_series = QPushButton("➡ Enviar a Series")
+        self.btn_send_series.setToolTip("Copiar este archivo a la carpeta de series")
+        self.btn_send_series.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_send_series.clicked.connect(self._on_send_series)
+        btn_row.addWidget(self.btn_send_series)
+
+        is_download = isinstance(self._item, dict) and self._item.get("source") == "downloads"
+        self.btn_send_movies.setVisible(bool(is_download))
+        self.btn_send_series.setVisible(bool(is_download))
 
         btn_row.addStretch(1)
         right_layout.addLayout(btn_row)
@@ -644,6 +663,14 @@ class MediaDetailDialog(QDialog):
     def _on_redownload(self) -> None:
         # Signal to parent to trigger poster re-download for this single item
         self.poster_redownload_requested.emit(self._item)
+        self.accept()
+
+    def _on_send_movies(self) -> None:
+        self.send_to_movies_requested.emit(self._item)
+        self.accept()
+
+    def _on_send_series(self) -> None:
+        self.send_to_series_requested.emit(self._item)
         self.accept()
 
 

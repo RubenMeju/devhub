@@ -185,6 +185,11 @@ class MainWindow(QMainWindow):
         self.monitor_thread = MonitorThread(interval_ms=interval, parent=self)
         self.dashboard_tab.set_monitor_thread(self.monitor_thread)
         self.monitor_thread.start()
+        # Modo vídeo (FS + reproduciendo): el reproductor avisa vía
+        # set_video_hd_mode() y aquí se relaja la cadencia del monitor
+        # (p. ej. 1500 → 5000 ms) para no robar el hilo UI al
+        # decodificador; al salir se restaura el intervalo configurado.
+        self._video_hd_mode = False
         # Fase C: sonda TCP opt-in (se crea en _refresh_network).
         self.latency_probe = None
 
@@ -478,6 +483,39 @@ class MainWindow(QMainWindow):
     def _on_drives_failed(self, message: str) -> None:
         try:
             self.dashboard_tab.set_drives_error(str(message))
+        except Exception:
+            pass
+
+    def set_video_hd_mode(self, active: bool) -> None:
+        """Relaja/restaura el monitor durante vídeo en pantalla completa.
+
+        Lo llama el reproductor (vía ventana, duck-typed) cuando entra o
+        sale de FS + Playing. Con vídeo activo el muestreo pasa a 5000 ms
+        para no competir con el decodificador en el hilo UI; al salir se
+        restaura el intervalo configurado. Idempotente. Nunca lanza.
+        """
+        try:
+            active = bool(active)
+            if bool(getattr(self, "_video_hd_mode", False)) == active:
+                return
+            self._video_hd_mode = active
+            thread = getattr(self, "monitor_thread", None)
+            if thread is None:
+                return
+            if active:
+                try:
+                    thread.set_interval_ms(5000)
+                except Exception:
+                    pass
+                return
+            try:
+                base = self._as_int(self.config.get("monitor_interval_ms"), 1500)
+            except Exception:
+                base = 1500
+            try:
+                thread.set_interval_ms(base)
+            except Exception:
+                pass
         except Exception:
             pass
 

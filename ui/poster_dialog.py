@@ -28,6 +28,7 @@ class PosterDownloadDialog(QDialog):
         parent: QWidget | None = None,
         movies_count: int = 0,
         series_count: int = 0,
+        downloads_count: int = 0,
     ):
         super().__init__(parent)
         self.setWindowTitle("Descargar portadas")
@@ -36,6 +37,7 @@ class PosterDownloadDialog(QDialog):
         self.only_missing = True
         self.want_movies = movies_count > 0
         self.want_series = series_count > 0
+        self.want_downloads = downloads_count > 0
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 20, 20, 16)
@@ -60,6 +62,10 @@ class PosterDownloadDialog(QDialog):
         self.chk_series.setChecked(self.want_series)
         self.chk_series.stateChanged.connect(self._toggle_series)
         cat_layout.addWidget(self.chk_series)
+        self.chk_downloads = QCheckBox(f"Descargadas ({downloads_count})")
+        self.chk_downloads.setChecked(self.want_downloads)
+        self.chk_downloads.stateChanged.connect(self._toggle_downloads)
+        cat_layout.addWidget(self.chk_downloads)
         cat_layout.addStretch(1)
         layout.addWidget(categories_box)
 
@@ -82,11 +88,11 @@ class PosterDownloadDialog(QDialog):
         layout.addWidget(mode_box)
 
         # Info
-        total = movies_count + series_count
+        total = movies_count + series_count + downloads_count
         self.info_label = QLabel()
         self.info_label.setWordWrap(True)
         self.info_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
-        self.info_label.setText(self._info_text(movies_count, series_count))
+        self.info_label.setText(self._info_text(movies_count, series_count, downloads_count))
         layout.addWidget(self.info_label)
 
         # Botones
@@ -98,8 +104,9 @@ class PosterDownloadDialog(QDialog):
         buttons.button(QDialogButtonBox.StandardButton.Ok).setDefault(True)
         layout.addWidget(buttons)
 
-        self.chk_movies.stateChanged.connect(lambda *_: self._update_info(movies_count, series_count))
-        self.chk_series.stateChanged.connect(lambda *_: self._update_info(movies_count, series_count))
+        self.chk_movies.stateChanged.connect(lambda *_: self._update_info(movies_count, series_count, downloads_count))
+        self.chk_series.stateChanged.connect(lambda *_: self._update_info(movies_count, series_count, downloads_count))
+        self.chk_downloads.stateChanged.connect(lambda *_: self._update_info(movies_count, series_count, downloads_count))
 
     def _toggle_movies(self, state: int) -> None:
         self.want_movies = bool(state)
@@ -107,25 +114,31 @@ class PosterDownloadDialog(QDialog):
     def _toggle_series(self, state: int) -> None:
         self.want_series = bool(state)
 
+    def _toggle_downloads(self, state: int) -> None:
+        self.want_downloads = bool(state)
+
     def _set_only_missing(self, checked: bool) -> None:
         self.only_missing = checked
 
-    def _info_text(self, movies_count: int, series_count: int) -> str:
+    def _info_text(self, movies_count: int, series_count: int, downloads_count: int = 0) -> str:
         total = 0
         if self.want_movies:
             total += movies_count
         if self.want_series:
             total += series_count
+        if getattr(self, "want_downloads", False):
+            total += downloads_count
         modo = "que faltan" if self.only_missing else "todas (re-descarga)"
         return f"Se procesarán hasta {total} elemento{'s' if total != 1 else ''} ({modo})."
 
-    def _update_info(self, movies_count: int, series_count: int) -> None:
-        self.info_label.setText(self._info_text(movies_count, series_count))
+    def _update_info(self, movies_count: int, series_count: int, downloads_count: int = 0) -> None:
+        self.info_label.setText(self._info_text(movies_count, series_count, downloads_count))
 
     def selections(self) -> dict[str, Any]:
         return {
             "movies": self.want_movies,
             "series": self.want_series,
+            "downloads": getattr(self, "want_downloads", False),
             "only_missing": self.only_missing,
         }
 
