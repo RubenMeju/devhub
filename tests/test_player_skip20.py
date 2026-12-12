@@ -42,6 +42,21 @@ def _app() -> QApplication:
     return app
 
 
+def _playback_states():  # type: ignore[no-untyped-def]
+    """(Playing, Paused) sin exigir que QtMultimedia importe.
+
+    En el runner CI el import de QtMultimedia falla (sin backend del
+    sistema) y el reproductor trabaja con dobles; los estados solo
+    viajan opacos por _FakePlayer, así que valen dos centinelas.
+    """
+    try:
+        from PySide6.QtMultimedia import QMediaPlayer as _P
+
+        return _P.PlaybackState.PlayingState, _P.PlaybackState.PausedState
+    except ImportError:
+        return 1, 2
+
+
 class _FakePlayer:
     """Sustituto mínimo de QMediaPlayer: registra seeks sin reproducir."""
 
@@ -112,12 +127,10 @@ class _Base(unittest.TestCase):
         self.addCleanup(lambda: Path(name).unlink(missing_ok=True))
 
     def _widget(self, pos: int = 0, dur: int = 0, playing: bool = True) -> PlayerWidget:
-        from PySide6.QtMultimedia import QMediaPlayer as _P
+        _playing, _paused = _playback_states()
 
         w = PlayerWidget()
-        state = (
-            _P.PlaybackState.PlayingState if playing else _P.PlaybackState.PausedState
-        )
+        state = _playing if playing else _paused
         w._player = _FakePlayer(state)
         w._audio = _FakeAudio()
         w._item = {"path": self._fake_file, "title": "X", "kind": "movie"}
@@ -175,20 +188,20 @@ class SkipMathTests(_Base):
 
 class SkipSideEffectsTests(_Base):
     def test_keeps_playing_state(self) -> None:
-        from PySide6.QtMultimedia import QMediaPlayer as _P
+        _playing, _ = _playback_states()
 
         w = self._widget(pos=60000, dur=300000, playing=True)
         w.seek_by(SKIP_MS)
-        self.assertEqual(w._player.playbackState(), _P.PlaybackState.PlayingState)
+        self.assertEqual(w._player.playbackState(), _playing)
         self.assertEqual(w._player.play_calls, 0)
         self.assertEqual(w._player.pause_calls, 0)
 
     def test_keeps_paused_state(self) -> None:
-        from PySide6.QtMultimedia import QMediaPlayer as _P
+        _, _paused = _playback_states()
 
         w = self._widget(pos=60000, dur=300000, playing=False)
         w.seek_by(-SKIP_MS)
-        self.assertEqual(w._player.playbackState(), _P.PlaybackState.PausedState)
+        self.assertEqual(w._player.playbackState(), _paused)
         self.assertEqual(w._player.play_calls, 0)
         self.assertEqual(w._player.pause_calls, 0)
 

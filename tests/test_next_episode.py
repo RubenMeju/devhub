@@ -92,10 +92,10 @@ class SuggestionTests(unittest.TestCase):
             _teardown(widget)
 
     def test_unknown_duration_only_at_end(self) -> None:
-        from PySide6.QtMultimedia import QMediaPlayer as _P
-
         if not pw.has_multimedia():
             self.skipTest("Qt Multimedia unavailable")
+        from PySide6.QtMultimedia import QMediaPlayer as _P
+
         widget = _series_widget()
         widget.show()
         try:
@@ -119,8 +119,9 @@ class SuggestionTests(unittest.TestCase):
             widget._item = {"path": "/tmp/m.mp4", "title": "Peli", "kind": "movie"}
             widget._next_item = {"path": "/tmp/n.mp4", "title": "X", "kind": "movie"}
             widget._on_next_dismissed()  # flags coherentes aunque no elegible
-            from PySide6.QtMultimedia import QMediaPlayer as _P
             if pw.has_multimedia():
+                from PySide6.QtMultimedia import QMediaPlayer as _P
+
                 widget._on_media_status(_P.MediaStatus.EndOfMedia)
             self.assertEqual(widget._next_card.state(), "hidden")
         finally:

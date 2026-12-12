@@ -22,6 +22,7 @@ if str(PROJECT_ROOT) not in sys.path:
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from core import watch_sessions as ws  # noqa: E402
+from ui import player_widget as pw  # noqa: E402
 from ui.player_widget import PlayerWidget  # noqa: E402
 
 
@@ -187,7 +188,38 @@ class PlayerHookTests(unittest.TestCase):
         w._session_file = self.jsonl
         return w
 
+    @staticmethod
+    def _teardown(w) -> None:  # type: ignore[no-untyped-def]
+        """Destrucción determinista (ver test_player_seek_unified)."""
+        if w is None:
+            return
+        try:
+            w.shutdown()
+        except Exception:
+            pass
+        for _name in ("_poll_timer", "_resume_timer", "_hide_timer"):
+            try:
+                _timer = getattr(w, _name, None)
+                if _timer is not None:
+                    _timer.stop()
+            except Exception:
+                pass
+        try:
+            w.hide()
+        except Exception:
+            pass
+        try:
+            w.deleteLater()
+        except Exception:
+            return
+        try:
+            _app().processEvents()
+        except Exception:
+            pass
+
     def test_save_progress_payload_unchanged(self) -> None:
+        if not pw.has_multimedia():
+            self.skipTest("Qt Multimedia unavailable")
         w = self._widget()
         try:
             payloads: list[dict] = []
@@ -205,10 +237,7 @@ class PlayerHookTests(unittest.TestCase):
             self.assertEqual(first["progress_ms"], 0)
             self.assertIsNone(first["duration_ms"])
         finally:
-            try:
-                w.shutdown()
-            except Exception:
-                pass
+            self._teardown(w)
 
     def test_session_written_and_idempotent(self) -> None:
         w = self._widget()
@@ -230,10 +259,7 @@ class PlayerHookTests(unittest.TestCase):
             self.assertEqual(rec["path"], str(self.clip))
             self.assertEqual(rec["v"], 1)
         finally:
-            try:
-                w.shutdown()
-            except Exception:
-                pass
+            self._teardown(w)
 
     def test_short_session_not_written(self) -> None:
         w = self._widget()
@@ -245,10 +271,7 @@ class PlayerHookTests(unittest.TestCase):
             w._close_session()
             self.assertFalse(self.jsonl.exists())
         finally:
-            try:
-                w.shutdown()
-            except Exception:
-                pass
+            self._teardown(w)
 
     def test_item_change_closes_previous(self) -> None:
         w = self._widget()
@@ -269,12 +292,11 @@ class PlayerHookTests(unittest.TestCase):
             self.assertIsNotNone(w._session_tracker)
             self.assertEqual((w._session_meta or {}).get("title"), "B")
         finally:
-            try:
-                w.shutdown()
-            except Exception:
-                pass
+            self._teardown(w)
 
     def test_write_failure_never_breaks_playback(self) -> None:
+        if not pw.has_multimedia():
+            self.skipTest("Qt Multimedia unavailable")
         w = self._widget()
         w._session_file = self.tmp  # directorio: append fallará
         try:
@@ -291,10 +313,7 @@ class PlayerHookTests(unittest.TestCase):
             w._on_back()  # no debe lanzar
             self.assertGreaterEqual(len(payloads), 1)
         finally:
-            try:
-                w.shutdown()
-            except Exception:
-                pass
+            self._teardown(w)
 
 
 if __name__ == "__main__":

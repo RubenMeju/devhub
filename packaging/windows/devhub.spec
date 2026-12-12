@@ -145,8 +145,45 @@ task_exe = EXE(
     icon=ICON,
 )
 
-coll = COLLECT(
-    main_exe,
+# Los excludes de Analysis retiran los bindings Python, pero los hooks de
+# PySide6 de PyInstaller siguen recogiendo las DLLs Qt (Qt6Pdf.dll,
+# Qt6VirtualKeyboard.dll, ...) en el bundle. Se filtran aquí con la MISMA
+# lista que valida el CI (release.yml: QtCharts/Graphs/DataVisualization/
+# VirtualKeyboard/HttpServer/NetworkAuth/WebEngine/Pdf + variantes Qt6).
+# Sin esto el paso "Validar binario" falla y no hay artefacto Windows
+# (y sin artefacto Windows no hay Release, tampoco el AppImage).
+_FORBIDDEN_DLL_STEMS = (
+    "QtCharts", "Qt6Charts",
+    "QtGraphs", "Qt6Graphs",
+    "QtDataVisualization", "Qt6DataVisualization",
+    "QtVirtualKeyboard", "Qt6VirtualKeyboard",
+    "QtHttpServer", "Qt6HttpServer",
+    "QtNetworkAuth", "Qt6NetworkAuth",
+    "QtWebEngine", "Qt6WebEngine",
+    "QtPdf", "Qt6Pdf",
+)
+# Higiene extra (insensible a caso): plugin de teclado virtual y plugin
+# de imagen PDF, huérfanos una vez retiradas sus DLLs (Qt los omitiría
+# con un aviso; se retiran para un bundle sin dependencias rotas).
+_EXTRA_FORBIDDEN_SUBSTRINGS = ("virtualkeyboard", "webengine", "qtpdf", "qpdf")
+
+
+def _without_forbidden_binaries(toc):
+    kept = []
+    for dest, src, kind in toc:
+        name = Path(dest).name
+        if any(name.startswith(stem) for stem in _FORBIDDEN_DLL_STEMS):
+            continue
+        lowered = name.lower()
+        if any(sub in lowered for sub in _EXTRA_FORBIDDEN_SUBSTRINGS):
+            continue
+        kept.append((dest, src, kind))
+    return kept
+
+
+main_analysis.binaries = _without_forbidden_binaries(main_analysis.binaries)
+
+coll = COLLECT(    main_exe,
     main_analysis.binaries,
     main_analysis.zipfiles,
     main_analysis.datas,

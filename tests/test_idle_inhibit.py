@@ -133,46 +133,104 @@ class PlayerWiringTests(unittest.TestCase):
             pass
         return w
 
-    def test_sync_acquires_only_fs_plus_playing(self) -> None:
-        w = self._widget()
-        inh = mock.Mock()
-        inh.acquire.return_value = True
-        w._idle_inhibitor = inh
-        w._player = mock.Mock()
-        from PySide6.QtMultimedia import QMediaPlayer as _P
+    @staticmethod
+    def _teardown(w) -> None:  # type: ignore[no-untyped-def]
+        """Destrucción determinista (ver test_player_seek_unified)."""
+        if w is None:
+            return
+        try:
+            from PySide6.QtWidgets import QApplication
 
-        # Sin FS: debe liberar, no adquirir.
-        w._is_fullscreen = False
-        w._player.playbackState.return_value = _P.PlaybackState.PlayingState
-        w._sync_idle_inhibit()
-        inh.acquire.assert_not_called()
-        inh.release.assert_called()
-        inh.reset_mock()
-        # FS + pausa: liberar.
-        w._is_fullscreen = True
-        w._player.playbackState.return_value = _P.PlaybackState.PausedState
-        w._sync_idle_inhibit()
-        inh.acquire.assert_not_called()
-        inh.release.assert_called()
-        inh.reset_mock()
-        # FS + play: adquirir.
-        w._player.playbackState.return_value = _P.PlaybackState.PlayingState
-        w._sync_idle_inhibit()
-        inh.acquire.assert_called_once_with()
+            app = QApplication.instance()
+        except Exception:
+            app = None
         try:
             w.shutdown()
         except Exception:
             pass
+        for _name in ("_poll_timer", "_resume_timer", "_hide_timer"):
+            try:
+                _timer = getattr(w, _name, None)
+                if _timer is not None:
+                    _timer.stop()
+            except Exception:
+                pass
+        try:
+            if not isinstance(getattr(w, "_player", None), mock.Mock):
+                try:
+                    w._player.stop()
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        try:
+            w._player = None
+        except Exception:
+            pass
+        try:
+            w.hide()
+        except Exception:
+            pass
+        try:
+            w.deleteLater()
+        except Exception:
+            return
+        if app is not None:
+            try:
+                app.processEvents()
+            except Exception:
+                pass
+
+    @staticmethod
+    def _playback_states():  # type: ignore[no-untyped-def]
+        """(Playing, Paused) o (None, None) sin QtMultimedia (runner CI)."""
+        try:
+            from PySide6.QtMultimedia import QMediaPlayer as _P
+
+            return _P.PlaybackState.PlayingState, _P.PlaybackState.PausedState
+        except ImportError:
+            return None, None
+
+    def test_sync_acquires_only_fs_plus_playing(self) -> None:
+        w = self._widget()
+        try:
+            inh = mock.Mock()
+            inh.acquire.return_value = True
+            w._idle_inhibitor = inh
+            w._player = mock.Mock()
+            _playing, _paused = self._playback_states()
+
+            # Sin FS: debe liberar, no adquirir.
+            w._is_fullscreen = False
+            w._player.playbackState.return_value = _playing
+            w._sync_idle_inhibit()
+            inh.acquire.assert_not_called()
+            inh.release.assert_called()
+            inh.reset_mock()
+            # FS + pausa: liberar.
+            w._is_fullscreen = True
+            w._player.playbackState.return_value = _paused
+            w._sync_idle_inhibit()
+            inh.acquire.assert_not_called()
+            inh.release.assert_called()
+            inh.reset_mock()
+            if _playing is None:
+                self.skipTest("Sin QtMultimedia no se puede simular Playing")
+            # FS + play: adquirir.
+            w._player.playbackState.return_value = _playing
+            w._sync_idle_inhibit()
+            inh.acquire.assert_called_once_with()
+        finally:
+            self._teardown(w)
 
     def test_sync_never_raises_without_player(self) -> None:
         w = self._widget()
-        w._player = None
-        w._is_fullscreen = True
-        w._sync_idle_inhibit()  # no debe lanzar
         try:
-            w.shutdown()
-        except Exception:
-            pass
+            w._player = None
+            w._is_fullscreen = True
+            w._sync_idle_inhibit()  # no debe lanzar
+        finally:
+            self._teardown(w)
 
 
 if __name__ == "__main__":

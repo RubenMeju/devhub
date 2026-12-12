@@ -48,6 +48,81 @@ def _make_widget() -> PlayerWidget:
     return w
 
 
+def _teardown_widget(w: PlayerWidget | None) -> None:
+    """Cierre determinista: nunca dejar widgets/timers colgando.
+
+    Un PlayerWidget abandonado (solo ``shutdown()``) se destruye en un
+    GC arbitrario, a veces mientras otro test bombea eventos: filtros y
+    ``deleteLater`` pendientes hacia un C++ a medio destruir = segfault
+    (ver ``_cleanup_fs``). Mismo patrón que ``test_player_widget.py``.
+    """
+    if w is None:
+        return
+    app = _app()
+    try:
+        w.shutdown()
+    except Exception:
+        pass
+    for _name in ("_poll_timer", "_resume_timer", "_hide_timer", "_emb_follow_timer"):
+        try:
+            _timer = getattr(w, _name, None)
+            if _timer is not None:
+                _timer.stop()
+        except Exception:
+            pass
+    try:
+        from unittest.mock import Mock as _Mock
+
+        if isinstance(getattr(w, "_player", None), _Mock):
+            w._player = None
+        else:
+            try:
+                if getattr(w, "_player", None) is not None:
+                    w._player.stop()
+            except Exception:
+                pass
+            try:
+                if getattr(w, "_player", None) is not None:
+                    from PySide6.QtCore import QUrl
+
+                    w._player.setSource(QUrl())
+            except Exception:
+                pass
+    except Exception:
+        pass
+    try:
+        w.hide()
+    except Exception:
+        pass
+    try:
+        w.deleteLater()
+    except Exception:
+        return
+    try:
+        import shiboken6
+    except Exception:
+        shiboken6 = None  # type: ignore[assignment]
+    try:
+        from PySide6.QtCore import QCoreApplication, QEvent
+
+        for _ in range(200):
+            try:
+                if shiboken6 is not None and not shiboken6.isValid(w):
+                    break
+            except Exception:
+                break
+            try:
+                QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            except Exception:
+                pass
+            try:
+                app.processEvents()
+            except Exception:
+                break
+    except Exception:
+        pass
+
+
 def _fake_item(widget: PlayerWidget, path: str = "/tmp/x.mp4") -> None:
     widget._item = {"path": path, "title": "X", "kind": "movie"}
     widget._duration_ms = 120000
@@ -69,7 +144,7 @@ class SeekUnifiedTests(unittest.TestCase):
             w._player.setPosition.assert_called_once_with(30000)
             self.assertEqual(w._position_ms, 30000)
         finally:
-            w.shutdown()
+            _teardown_widget(w)
 
     def test_release_without_pending_is_noop(self) -> None:
         w = _make_widget()
@@ -80,7 +155,7 @@ class SeekUnifiedTests(unittest.TestCase):
             w._on_slider_released()
             w._player.setPosition.assert_not_called()
         finally:
-            w.shutdown()
+            _teardown_widget(w)
 
     def test_button_seek_ignored_during_resume(self) -> None:
         w = _make_widget()
@@ -93,7 +168,7 @@ class SeekUnifiedTests(unittest.TestCase):
             w._player.setPosition.assert_not_called()
             self.assertTrue(w._seeking_resume)
         finally:
-            w.shutdown()
+            _teardown_widget(w)
 
     def test_slider_seek_abandons_resume(self) -> None:
         w = _make_widget()
@@ -108,7 +183,7 @@ class SeekUnifiedTests(unittest.TestCase):
             self.assertFalse(w._seeking_resume)
             w._player.setPosition.assert_called_once_with(40000)
         finally:
-            w.shutdown()
+            _teardown_widget(w)
 
     def test_keyboard_seek_delegates_with_guards(self) -> None:
         if not pw.has_multimedia():
@@ -128,7 +203,7 @@ class SeekUnifiedTests(unittest.TestCase):
             w._player.setPosition.assert_not_called()
             self.assertTrue(w._seeking_resume)
         finally:
-            w.shutdown()
+            _teardown_widget(w)
 
 
 class ResumeTimeoutTests(unittest.TestCase):
@@ -144,7 +219,7 @@ class ResumeTimeoutTests(unittest.TestCase):
             self.assertFalse(w._seeking_resume)
             w._player.play.assert_called_once_with()
         finally:
-            w.shutdown()
+            _teardown_widget(w)
 
     def test_timeout_noop_when_not_restoring(self) -> None:
         w = _make_widget()
@@ -154,7 +229,7 @@ class ResumeTimeoutTests(unittest.TestCase):
             w._on_resume_timeout()
             w._player.play.assert_not_called()
         finally:
-            w.shutdown()
+            _teardown_widget(w)
 
 
 class PollGeometryTests(unittest.TestCase):
@@ -180,7 +255,7 @@ class PollGeometryTests(unittest.TestCase):
                 w._on_fs_poll()
             self.assertTrue(w._fs_overlay.isVisible())
         finally:
-            w.shutdown()
+            _teardown_widget(w)
 
 
 class MonitorHdModeTests(unittest.TestCase):
@@ -248,22 +323,54 @@ class HistoryRefreshSkipTests(unittest.TestCase):
         tab.view_stack = stack
         return tab
 
+    def _teardown_tab(self, tab) -> None:  # type: ignore[no-untyped-def]
+        """Destruye el stack/páginas reales; la tab es __new__ sin C++
+        válido (ver test_player_widget): basta romper referencias."""
+        try:
+            stack = getattr(tab, "view_stack", None)
+            if stack is not None:
+                try:
+                    stack.hide()
+                except Exception:
+                    pass
+                try:
+                    stack.deleteLater()
+                except Exception:
+                    pass
+                try:
+                    _app().processEvents()
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        for _attr in ("view_stack", "library_page", "player_page", "history_list"):
+            try:
+                setattr(tab, _attr, None)
+            except Exception:
+                pass
+
     def test_skips_home_refresh_while_playing(self) -> None:
         tab = self._make_tab()
-        tab._refresh_home = mock.Mock()
-        tab.view_stack.setCurrentWidget(tab.player_page)
-        tab._player_item = {"path": "/tmp/x.mp4"}
-        tab._load_history()
-        tab.history_list.set_items.assert_called_once()
-        tab._refresh_home.assert_not_called()
+        try:
+            tab._refresh_home = mock.Mock()
+            tab.view_stack.setCurrentWidget(tab.player_page)
+            tab._player_item = {"path": "/tmp/x.mp4"}
+            tab._load_history()
+            tab.history_list.set_items.assert_called_once()
+            tab._refresh_home.assert_not_called()
+        finally:
+            self._teardown_tab(tab)
 
     def test_refreshes_home_when_back_in_library(self) -> None:
         tab = self._make_tab()
-        tab._refresh_home = mock.Mock()
-        tab.view_stack.setCurrentWidget(tab.library_page)
-        tab._player_item = None
-        tab._load_history()
-        tab._refresh_home.assert_called_once()
+        try:
+            tab._refresh_home = mock.Mock()
+            tab.view_stack.setCurrentWidget(tab.library_page)
+            tab._player_item = None
+            tab._load_history()
+            tab._refresh_home.assert_called_once()
+        finally:
+            self._teardown_tab(tab)
 
 
 if __name__ == "__main__":

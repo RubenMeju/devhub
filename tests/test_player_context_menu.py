@@ -105,6 +105,8 @@ class TrackMenuStructureTests(unittest.TestCase):
             _teardown(w)
 
     def test_real_tracks_and_active_marks(self) -> None:
+        if not pw.HAS_MULTIMEDIA:
+            self.skipTest("Qt Multimedia unavailable")
         audio = [
             SimpleNamespace(label="Español (AC3)"),
             SimpleNamespace(label="English"),
@@ -141,6 +143,8 @@ class TrackMenuStructureTests(unittest.TestCase):
             _teardown(w)
 
     def test_select_audio_calls_real_setter(self) -> None:
+        if not pw.HAS_MULTIMEDIA:
+            self.skipTest("Qt Multimedia unavailable")
         player = _mock_player(
             [SimpleNamespace(label="A1"), SimpleNamespace(label="A2")],
             [],
@@ -164,6 +168,8 @@ class TrackMenuStructureTests(unittest.TestCase):
             _teardown(w)
 
     def test_select_subtitle_and_off(self) -> None:
+        if not pw.HAS_MULTIMEDIA:
+            self.skipTest("Qt Multimedia unavailable")
         player = _mock_player(
             [], [SimpleNamespace(label="S1")], active_subs=None
         )
@@ -218,6 +224,8 @@ class TrackMenuStructureTests(unittest.TestCase):
             _teardown(w)
 
     def test_missing_metadata_uses_neutral_index(self) -> None:
+        if not pw.HAS_MULTIMEDIA:
+            self.skipTest("Qt Multimedia unavailable")
         player = _mock_player(
             [object()], [object()], active_audio=0, active_subs=None
         )
@@ -248,6 +256,8 @@ class TrackMenuStructureTests(unittest.TestCase):
             _teardown(w)
 
     def test_single_track_no_misleading_options(self) -> None:
+        if not pw.HAS_MULTIMEDIA:
+            self.skipTest("Qt Multimedia unavailable")
         player = _mock_player(
             [SimpleNamespace(label="Única")], [], active_audio=0
         )
@@ -352,6 +362,8 @@ class TrackMenuWiringTests(unittest.TestCase):
             _teardown(w)
 
     def test_menu_does_not_alter_progress_or_playback(self) -> None:
+        if not pw.HAS_MULTIMEDIA:
+            self.skipTest("Qt Multimedia unavailable")
         player = _mock_player(
             [SimpleNamespace(label="A1"), SimpleNamespace(label="A2")],
             [SimpleNamespace(label="S1")],
@@ -381,6 +393,8 @@ class TrackMenuWiringTests(unittest.TestCase):
             _teardown(w)
 
     def test_tracks_changed_refreshes_cache_without_saving(self) -> None:
+        if not pw.HAS_MULTIMEDIA:
+            self.skipTest("Qt Multimedia unavailable")
         player = _mock_player([SimpleNamespace(label="A1")], [])
         w = _make_widget(player)
         try:
