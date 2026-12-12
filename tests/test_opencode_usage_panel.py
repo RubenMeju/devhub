@@ -261,7 +261,8 @@ class UsagePanelTests(unittest.TestCase):
                 self.tab, "_fetch_usage") as fetch_mock:
             self.tab._maybe_fetch_usage()
             fetch_mock.assert_not_called()
-        self.tab._usage_last_attempt = 0.0
+        self.tab._usage_last_attempt = time.monotonic() - (
+            opencode_tab.USAGE_AUTO_SYNC_SECONDS + 1.0)
         with mock.patch.object(
                 self.tab, "_fetch_usage") as fetch_mock:
             self.tab._maybe_fetch_usage()
@@ -314,7 +315,8 @@ class UsagePanelTests(unittest.TestCase):
     # ------------------------------------------------------------------
     def test_worker_completes_and_keeps_ui_alive(self) -> None:
         self.tab._opencode_seen = True
-        self.tab._usage_last_attempt = 0.0
+        self.tab._usage_last_attempt = time.monotonic() - (
+            opencode_tab.USAGE_AUTO_SYNC_SECONDS + 1.0)
         with mock.patch.object(usage, "load_go_key",
                                return_value=FAKE_TOKEN):
             with mock.patch.object(usage, "fetch_usage",
@@ -368,7 +370,8 @@ class UsagePanelTests(unittest.TestCase):
         from PySide6.QtGui import QShowEvent
 
         self.tab._opencode_seen = False
-        self.tab._usage_last_attempt = 0.0
+        self.tab._usage_last_attempt = time.monotonic() - (
+            opencode_tab.USAGE_AUTO_SYNC_SECONDS + 1.0)
         with mock.patch.object(usage, "load_go_key",
                                return_value=FAKE_TOKEN):
             with mock.patch.object(usage, "fetch_usage",

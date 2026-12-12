@@ -285,7 +285,10 @@ class OpencodeTabTests(unittest.TestCase):
         self.assertFalse(self.tab._opencode_seen)
 
     def test_show_triggers_sync_once_visible(self) -> None:
-        self.tab._opencode_last_sync_attempt = 0.0
+        # Expirado de verdad: 0.0 como "hace mucho" solo vale si el
+        # reloj monotónico de la máquina supera el intervalo, falso en
+        # runners recién arrancados (veto determinista en CI).
+        self.tab._opencode_last_sync_attempt = time.monotonic() - 1000.0
         with mock.patch("core.opencode_source.collect",
                         return_value=([], {"available": False,
                                            "reason": "not_installed",
