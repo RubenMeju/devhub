@@ -293,8 +293,17 @@ class OpencodeTabTests(unittest.TestCase):
                                            "warning": None,
                                            "version": None,
                                            "db_path": None})) as collect_mock:
-            self.tab.show()
+            # Transición oculta→visible garantizada: en runners cargados
+            # el showEvent puede llegar tarde (un solo processEvents no
+            # basta) o no haber transición si la ventana ya estaba visible.
+            self.tab.hide()
             self._app.processEvents()
+            self.tab.show()
+            deadline = time.monotonic() + 5.0
+            while collect_mock.call_count == 0 \
+                    and time.monotonic() < deadline:
+                self._app.processEvents()
+                time.sleep(0.01)
             collect_mock.assert_called_once()
         self.assertTrue(self.tab._opencode_seen)
 

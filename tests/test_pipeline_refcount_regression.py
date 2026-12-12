@@ -328,6 +328,16 @@ class RefcountCase(unittest.TestCase):
                   "seasons": {1: []}} for i in range(12)]
         rows = build_rows(movies, shows, [])
         decodes_antes = self.service.stats()["decodes"]
+        # Calentamiento de vistas (fuera de la ventana medida): la
+        # primera población crea las MediaCards y sus SignalInstance
+        # retienen True de forma permanente y legítima. Sin este ciclo
+        # previo, ese coste único de setup contaminaría el delta y el
+        # test dependería del orden de ejecución global.
+        stack.home.set_rows(rows)
+        for view in ("movies", "series", "search", "home"):
+            getattr(stack, "show_" + view)()
+            self._pump(3)
+        self._pump()
         before = _true_refcount()
         for _ in range(6):
             stack.home.set_rows(rows)
