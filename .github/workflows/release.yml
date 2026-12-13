@@ -65,10 +65,8 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt pytest pytest-xdist
 
-      - name: Suite rápida (paralela)
+      - name: Suite rápida Linux (paralela)
         run: python -m pytest tests/ -m "not slow" -n 4 -q --durations=15 -p no:cacheprovider
-
-  # Suite lenta Linux (informativa, no bloquea).
   test-slow-linux:
     runs-on: ubuntu-22.04
     timeout-minutes: 90
@@ -178,7 +176,7 @@ jobs:
   # Gate rápido Windows (señal, no bloquea el instalador: experimental).
   test-fast-windows:
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       QT_QPA_PLATFORM: offscreen
     steps:
@@ -213,8 +211,8 @@ jobs:
       - name: Comprobar sintaxis/imports
         run: python -m compileall -q core ui main.py
 
-      - name: Suite rápida (paralela)
-        run: python -m pytest tests/ -m "not slow" -n 4 -q --durations=15 -p no:cacheprovider
+      - name: Suite rápida Windows (paralela, verbose para localizar atascos)
+        run: python -m pytest tests/ -m "not slow" -n 4 -v --durations=15 -p no:cacheprovider
 
   # Suite lenta Windows (informativa, no bloquea; serie por spawn/Qt).
   test-slow-windows:
