@@ -26,19 +26,17 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
+_TESTS_DIR = Path(__file__).resolve().parent
+if str(_TESTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_TESTS_DIR))
 
 from PySide6.QtCore import QPoint, Qt  # noqa: E402
-from PySide6.QtWidgets import QApplication, QMenu  # noqa: E402
+from PySide6.QtWidgets import QMenu  # noqa: E402
 
+from helpers import qapp as _app  # noqa: E402
+from helpers import teardown_player_widget as _teardown  # noqa: E402
 from ui import player_widget as pw  # noqa: E402
 from ui.player_widget import PlayerWidget  # noqa: E402
-
-
-def _app() -> QApplication:
-    app = QApplication.instance()
-    if app is None:
-        app = QApplication([])
-    return app
 
 
 def _make_widget(player_mock=None) -> PlayerWidget:
@@ -47,18 +45,6 @@ def _make_widget(player_mock=None) -> PlayerWidget:
     if player_mock is not None:
         widget._player = player_mock
     return widget
-
-
-def _teardown(widget: PlayerWidget) -> None:
-    try:
-        widget.shutdown()
-    except Exception:
-        pass
-    try:
-        widget.deleteLater()
-    except Exception:
-        pass
-    _app().processEvents()
 
 
 def _mock_player(audio=(), subs=(), active_audio=None, active_subs=None):

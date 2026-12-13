@@ -18,109 +18,26 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
+_TESTS_DIR = Path(__file__).resolve().parent
+if str(_TESTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_TESTS_DIR))
 
-from PySide6.QtWidgets import QApplication, QWidget  # noqa: E402
+from PySide6.QtWidgets import QWidget  # noqa: E402
 
+from helpers import (  # noqa: E402
+    qapp as _app,
+    stop_timers,
+    teardown_player_widget as _teardown_widget,
+)
 from ui import player_widget as pw  # noqa: E402
 from ui.player_widget import PlayerWidget  # noqa: E402
-
-
-def _app() -> QApplication:
-    app = QApplication.instance()
-    if app is None:
-        app = QApplication([])
-    return app
 
 
 def _make_widget() -> PlayerWidget:
     _app()
     w = PlayerWidget()
-    try:
-        if getattr(w, "_poll_timer", None) is not None:
-            w._poll_timer.stop()
-    except Exception:
-        pass
-    try:
-        if getattr(w, "_resume_timer", None) is not None:
-            w._resume_timer.stop()
-    except Exception:
-        pass
+    stop_timers(w, ("_poll_timer", "_resume_timer"))
     return w
-
-
-def _teardown_widget(w: PlayerWidget | None) -> None:
-    """Cierre determinista: nunca dejar widgets/timers colgando.
-
-    Un PlayerWidget abandonado (solo ``shutdown()``) se destruye en un
-    GC arbitrario, a veces mientras otro test bombea eventos: filtros y
-    ``deleteLater`` pendientes hacia un C++ a medio destruir = segfault
-    (ver ``_cleanup_fs``). Mismo patrón que ``test_player_widget.py``.
-    """
-    if w is None:
-        return
-    app = _app()
-    try:
-        w.shutdown()
-    except Exception:
-        pass
-    for _name in ("_poll_timer", "_resume_timer", "_hide_timer", "_emb_follow_timer"):
-        try:
-            _timer = getattr(w, _name, None)
-            if _timer is not None:
-                _timer.stop()
-        except Exception:
-            pass
-    try:
-        from unittest.mock import Mock as _Mock
-
-        if isinstance(getattr(w, "_player", None), _Mock):
-            w._player = None
-        else:
-            try:
-                if getattr(w, "_player", None) is not None:
-                    w._player.stop()
-            except Exception:
-                pass
-            try:
-                if getattr(w, "_player", None) is not None:
-                    from PySide6.QtCore import QUrl
-
-                    w._player.setSource(QUrl())
-            except Exception:
-                pass
-    except Exception:
-        pass
-    try:
-        w.hide()
-    except Exception:
-        pass
-    try:
-        w.deleteLater()
-    except Exception:
-        return
-    try:
-        import shiboken6
-    except Exception:
-        shiboken6 = None  # type: ignore[assignment]
-    try:
-        from PySide6.QtCore import QCoreApplication, QEvent
-
-        for _ in range(200):
-            try:
-                if shiboken6 is not None and not shiboken6.isValid(w):
-                    break
-            except Exception:
-                break
-            try:
-                QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-            except Exception:
-                pass
-            try:
-                app.processEvents()
-            except Exception:
-                break
-    except Exception:
-        pass
 
 
 def _fake_item(widget: PlayerWidget, path: str = "/tmp/x.mp4") -> None:

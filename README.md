@@ -265,7 +265,7 @@ devhub/
 │                        # VALIDACION-WINDOWS / DEPENDENCY-MANIFEST
 ├── assets/              # iconos propios (devhub.svg, devhub-*.png 16–256, devhub.ico)
 ├── licenses/            # textos LGPL-3.0-only y GPL-3.0-only
-├── tests/               # ~80 ficheros test_*.py (unittest; pytest opcional)
+├── tests/               # ~95 ficheros test_*.py + helpers.py (unittest; pytest recomendado)
 ├── requirements.txt pyproject.toml
 ├── THIRD-PARTY-NOTICES.md
 └── LICENSE
@@ -275,11 +275,13 @@ devhub/
 ---
  
 ## 🧪 Tests
- 
+
 ```bash
 source venv/bin/activate
-python -m pytest -q
-# o
+pip install pytest pytest-xdist  # solo desarrollo, no entra en el paquete
+python -m pytest tests/ -m "not slow" -q   # gate rápido (CI bloqueante)
+python -m pytest tests/ -m "slow" -q       # integración pesada (informativa)
+# o la suite completa con unittest:
 python -m unittest discover -s tests -v
 ```
  

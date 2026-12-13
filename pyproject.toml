@@ -28,3 +28,12 @@ include = ["core*", "ui*"]
 
 [tool.setuptools.dynamic]
 version = {attr = "core.version.__version__"}
+
+[tool.pytest.ini_options]
+# Suite rápida/bloqueante:  pytest tests -m "not slow"
+# Suite lenta/informativa:  pytest tests -m "slow"
+# unittest sigue funcionando (ignora este bloque y conftest.py).
+testpaths = ["tests"]
+markers = [
+    "slow: integración pesada (spawn multiproceso, backend multimedia real, generación ffmpeg, validación de packaging). Excluida del gate rápido.",
+]

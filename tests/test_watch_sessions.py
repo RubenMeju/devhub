@@ -18,19 +18,14 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
-
-from PySide6.QtWidgets import QApplication  # noqa: E402
+_TESTS_DIR = Path(__file__).resolve().parent
+if str(_TESTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_TESTS_DIR))
 
 from core import watch_sessions as ws  # noqa: E402
+from helpers import qapp as _app  # noqa: E402
 from ui import player_widget as pw  # noqa: E402
 from ui.player_widget import PlayerWidget  # noqa: E402
-
-
-def _app() -> QApplication:
-    app = QApplication.instance()
-    if app is None:
-        app = QApplication([])
-    return app
 
 
 class TrackerTests(unittest.TestCase):
@@ -190,32 +185,9 @@ class PlayerHookTests(unittest.TestCase):
 
     @staticmethod
     def _teardown(w) -> None:  # type: ignore[no-untyped-def]
-        """Destrucción determinista (ver test_player_seek_unified)."""
-        if w is None:
-            return
-        try:
-            w.shutdown()
-        except Exception:
-            pass
-        for _name in ("_poll_timer", "_resume_timer", "_hide_timer"):
-            try:
-                _timer = getattr(w, _name, None)
-                if _timer is not None:
-                    _timer.stop()
-            except Exception:
-                pass
-        try:
-            w.hide()
-        except Exception:
-            pass
-        try:
-            w.deleteLater()
-        except Exception:
-            return
-        try:
-            _app().processEvents()
-        except Exception:
-            pass
+        from helpers import teardown_player_widget
+
+        teardown_player_widget(w)
 
     def test_save_progress_payload_unchanged(self) -> None:
         if not pw.has_multimedia():

@@ -18,6 +18,9 @@ os.environ["DEVHUB_NO_IDLE_INHIBIT"] = ""
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
+_TESTS_DIR = Path(__file__).resolve().parent
+if str(_TESTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_TESTS_DIR))
 
 from core.idle_inhibit import IdleInhibitor  # noqa: E402
 
@@ -120,66 +123,19 @@ class InhibitorUnitTests(unittest.TestCase):
 
 class PlayerWiringTests(unittest.TestCase):
     def _widget(self):
-        from PySide6.QtWidgets import QApplication
-
-        app = QApplication.instance() or QApplication([])
+        from helpers import qapp, stop_timers
         from ui.player_widget import PlayerWidget
 
+        qapp()
         w = PlayerWidget()
-        try:
-            if getattr(w, "_poll_timer", None) is not None:
-                w._poll_timer.stop()
-        except Exception:
-            pass
+        stop_timers(w, ("_poll_timer",))
         return w
 
     @staticmethod
     def _teardown(w) -> None:  # type: ignore[no-untyped-def]
-        """Destrucción determinista (ver test_player_seek_unified)."""
-        if w is None:
-            return
-        try:
-            from PySide6.QtWidgets import QApplication
+        from helpers import teardown_player_widget
 
-            app = QApplication.instance()
-        except Exception:
-            app = None
-        try:
-            w.shutdown()
-        except Exception:
-            pass
-        for _name in ("_poll_timer", "_resume_timer", "_hide_timer"):
-            try:
-                _timer = getattr(w, _name, None)
-                if _timer is not None:
-                    _timer.stop()
-            except Exception:
-                pass
-        try:
-            if not isinstance(getattr(w, "_player", None), mock.Mock):
-                try:
-                    w._player.stop()
-                except Exception:
-                    pass
-        except Exception:
-            pass
-        try:
-            w._player = None
-        except Exception:
-            pass
-        try:
-            w.hide()
-        except Exception:
-            pass
-        try:
-            w.deleteLater()
-        except Exception:
-            return
-        if app is not None:
-            try:
-                app.processEvents()
-            except Exception:
-                pass
+        teardown_player_widget(w)
 
     @staticmethod
     def _playback_states():  # type: ignore[no-untyped-def]
