@@ -539,6 +539,9 @@ class MonitorThread(QThread):
         self._collector = collector or MetricsCollector()
         self._running = True
         self._wake = threading.Event()
+        # Modo cine (FS + Playing/Paused): el hilo duerme sin recolectar
+        # ni emitir; ver set_paused(). False por defecto.
+        self._paused = False
 
     @property
     def collector(self) -> MetricsCollector:
@@ -547,6 +550,14 @@ class MonitorThread(QThread):
     def run(self) -> None:  # noqa: D401 - QThread entry point
         self._collector.warmup()
         while self._running:
+            if self._paused:
+                # Modo cine: dormir sin recolectar ni emitir (nada de
+                # trabajo de fondo compite con el decodificador ni
+                # despierta al hilo UI). Sondeo barato cada 250 ms para
+                # honrar stop()/set_paused(False) sin esperas largas.
+                if self._wake.wait(0.25):
+                    self._wake.clear()
+                continue
             self._collect_once()
             if not self._running:
                 break
@@ -572,16 +583,36 @@ class MonitorThread(QThread):
     def set_interval_ms(self, interval_ms: int) -> None:
         """Cambia la cadencia de muestreo en caliente (hilo seguro).
 
-        Se usa para aliviar el hilo UI durante la reproducción en
-        pantalla completa (p. ej. 1500 → 5000 ms): el worker sigue
-        vivo pero emite (y el dashboard repinta) con menos frecuencia.
         No despierta al hilo a propósito: el nuevo intervalo aplica
-        desde el siguiente ciclo. Nunca lanza.
+        desde el siguiente ciclo. Nunca lanza. (En modo cine se usa
+        `set_paused` en lugar de relajar la cadencia: ver más abajo.)
         """
         try:
             self._interval_s = min(30.0, max(0.25, float(interval_ms) / 1000.0))
         except Exception:
             pass
+
+    def set_paused(self, paused: bool) -> None:
+        """Suspende/reanuda la recolección (modo cine, hilo seguro).
+
+        Pausado el hilo no recolecta, no emite `metrics_ready` y por
+        tanto el dashboard no repinta: cero trabajo de fondo mientras
+        hay vídeo a pantalla completa. Al reanudar despierta al hilo
+        para que emita en el siguiente ciclo de inmediato. Nunca lanza.
+        """
+        try:
+            self._paused = bool(paused)
+            if not self._paused:
+                self._wake.set()
+        except Exception:
+            pass
+
+    @property
+    def is_paused(self) -> bool:
+        try:
+            return bool(self._paused)
+        except Exception:
+            return False
 
     def stop(self) -> None:
         """Stop the thread cooperatively and wait for it to finish."""

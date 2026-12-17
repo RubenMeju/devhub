@@ -121,7 +121,7 @@ def _placeholder_pixmap(title: str, kind: str) -> QPixmap:
     painter.drawText(
         pixmap.rect().adjusted(0, 0, 0, -8),
         Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignHCenter,
-        "🎬" if kind == "movie" else "📺",
+        "🎬" if kind == "movie" else ("🎵" if kind == "music" else "📺"),
     )
     painter.end()
     return pixmap
@@ -245,7 +245,9 @@ class HistoryCard(QFrame):
         chips = QHBoxLayout()
         chips.setContentsMargins(0, 0, 0, 0)
         chips.setSpacing(6)
-        kind_text = "🎬 Película" if kind == "movie" else "📺 Serie"
+        kind_text = (
+            "🎬 Película" if kind == "movie" else ("🎵 Música" if kind == "music" else "📺 Serie")
+        )
         chips.addWidget(_pill(kind_text, SURFACE_ALT, TEXT))
         progress = display.get("progress") or {}
         if progress.get("label"):

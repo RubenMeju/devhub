@@ -1,7 +1,6 @@
 <div align="center">
-<!-- Logo: assets/devhub.svg (también hay PNGs 16–256 e ICO en assets/) -->
-<!-- <img src="assets/devhub.svg" alt="DevHub" width="120" /> -->
- 
+<img src="assets/devhub.svg" alt="DevHub" width="110" />
+
 # 🧰 DevHub
  
 **Tu centro de mando personal para el escritorio**
@@ -22,8 +21,7 @@ Monitor del sistema · Gestor de tareas · Bóveda cifrada · Centro multimedia
 [**Contribuir**](#-cómo-contribuir)
  
 <br>
-<!-- 📸 Añade aquí una captura o GIF de la app: -->
-<!-- <img src="docs/screenshots/dashboard.png" alt="Dashboard de DevHub" width="85%" /> -->
+<img src="docs/screenshots/dashboard.png" alt="Dashboard de DevHub: medidores de CPU, RAM, GPU y disco, top de procesos, Docker, unidades, red y meteorología" width="85%" />
  
 </div>
 ---
@@ -43,33 +41,50 @@ Lo comparto públicamente por si le resulta útil a alguien más. Eres libre de 
 <table>
 <tr>
 <td width="50%" valign="top">
+<img src="docs/screenshots/dashboard.png" alt="Dashboard de DevHub en vivo" width="100%" />
+
 ### 📊 Dashboard
-Métricas en vivo de **CPU / RAM / GPU**, top de procesos, contenedores **Docker** (si está disponible, con iniciar/parar/reiniciar y logs), estado de **discos**, estado de **red** (velocidades locales + latencia TCP opt-in) y **meteorología** (Open-Meteo, solo lectura).
+- Métricas en vivo de **CPU / RAM / GPU / disco** y top de procesos.
+- Contenedores **Docker**: iniciar, parar, reiniciar y ver logs.
+- **Discos**, **red** local (latencia TCP opt-in) y **meteorología** Open-Meteo.
 
 </td>
 <td width="50%" valign="top">
+<img src="docs/screenshots/actividad.png" alt="Actividad de OpenCode: consumo de suscripción y sesiones" width="100%" />
+
 ### ✅ Actividad
-Experiencia **OpenCode**: sesiones, tareas `todo` por sesión y uso de suscripción Go.
-🔒 Solo metadatos y agregados; **nunca** prompts, transcripciones, argumentos ni diffs.
-La CLI `bin/devhub-task` sigue disponible para tareas manuales.
- 
+- Sesiones **OpenCode** y tareas `todo` por sesión.
+- Consumo de suscripción **Go** (mensual, semanal y ventana de 5 horas).
+- 🔒 Solo metadatos y agregados: **nunca** prompts, transcripciones, argumentos ni diffs.
+- CLI `bin/devhub-task` para tareas manuales.
+
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top">
+<img src="docs/screenshots/boveda.png" alt="Bóveda bloqueada de DevHub" width="100%" />
+
 ### 🔐 Bóveda
-Gestor local de contraseñas cifrado con **Fernet** (PBKDF2-HMAC-SHA256, 390 000 iteraciones).
-La contraseña maestra **nunca se guarda en disco** y `vault.enc` se escribe de forma atómica y con permisos privados.
- 
+- Gestor local de contraseñas cifrado con **Fernet** (PBKDF2-HMAC-SHA256, 390 000 iteraciones).
+- La contraseña maestra **nunca se guarda en disco**.
+- `vault.enc` se escribe de forma atómica y con permisos privados.
+
 </td>
 <td width="50%" valign="top">
+<img src="docs/screenshots/ocio.png" alt="Ocio: biblioteca local con película destacada y fila de películas" width="100%" />
+
 ### 🎬 Ocio
-Biblioteca visual de películas y series locales: escaneo en segundo plano, pósters, búsqueda, continuar viendo / historial / **Novedades** (estrenos TMDB), **reproductor integrado** (QtMultimedia + backend FFmpeg incluido en el bundle Qt) con **tarjeta del siguiente capítulo y autoplay** (cuenta atrás de 8 s cancelable, desactivable en Ajustes → Multimedia), **Estadísticas** locales de visionado (horas, rachas, semana) y descarga opcional de pósters desde **TMDB**.
+- Biblioteca visual de películas, series y música: escaneo en segundo plano, pósters y búsqueda.
+- Continuar viendo, historial y **Novedades** (estrenos TMDB); pósters TMDB opcionales.
+- **Reproductor integrado** (QtMultimedia + FFmpeg) con tarjeta del siguiente capítulo y autoplay cancelable (8 s, desactivable en Ajustes → Reproducción).
+- **Estadísticas** locales de visionado (horas, rachas, semana).
 
 </td>
 </tr>
 </table>
-🪟 Además: ventana sin bordes con title-bar propia, **tema oscuro** y **bandeja del sistema**.
+🪟 Además: ventana sin bordes con title-bar propia, **tema oscuro**, **bandeja del sistema** y atajos de teclado (F1).
+
+<sub>Capturas con datos de demostración en un perfil temporal (sin datos personales), generadas con <code>scripts/capture_screenshots.py</code>.</sub>
  
 ---
  
@@ -214,15 +229,18 @@ Los pósters se descargan de [TMDB](https://www.themoviedb.org/) **solo si tú l
  
 ## 🔄 Actualización y desinstalación
  
-- 🔔 **Comprobación de versiones (solo aviso):** DevHub puede consultar el último Release estable en GitHub (`core/update_check.py` + `core/update_worker.py`) y mostrarte un diálogo con la novedad, fecha y notas, con botones para descargar manualmente (AppImage en Linux, instalador `.exe` en Windows) o ver la Release. **No descarga, ejecuta ni instala nada por sí mismo.** Incluye caché, omisión de versiones y comprobación manual (bandeja → *Buscar actualizaciones…*, o desde *Acerca de*). Ver [`docs/ACTUALIZAR.md`](docs/ACTUALIZAR.md).
-- 🚫 **No existe actualizador automático.** Una "actualización con un clic" sería trabajo futuro, con verificación de firma y hash, aún no implementado.
+- 🔔 **Comprobación de versiones:** DevHub puede consultar el último Release estable en GitHub (`core/update_check.py` + `core/update_worker.py`) y mostrarte un diálogo con la novedad, fecha y notas. Incluye caché, omisión de versiones y comprobación manual (bandeja → *Buscar actualizaciones…*, o desde *Acerca de*). Ver [`docs/ACTUALIZAR.md`](docs/ACTUALIZAR.md).
+- 🐧 **Actualización en un clic (solo Linux/AppImage):** el botón *Actualizar ahora* descarga la nueva versión, verifica su **SHA256** contra el publicado en la Release, sustituye el AppImage (conserva una copia `.bak` del anterior) y ofrece reiniciar. Sin SHA256 publicado o sin permiso de escritura no instala nada.
+- 🪟 **En Windows el flujo sigue siendo manual:** descarga el instalador `DevHub-Setup-<versión>.exe` desde la Release y ejecútalo.
 - 🗑️ **Desinstalación:** conserva tus datos por defecto en ambos sistemas. Bórralos a mano solo si quieres eliminarlos definitivamente. Ver [`docs/DESINSTALAR.md`](docs/DESINSTALAR.md).
+
+---
 
 ## 🔒 Privacidad de red y estadísticas
 
 - Las **Estadísticas** se calculan solo con datos locales (`watch_sessions.jsonl` + `media_history.json`); nada sale de tu máquina.
 - Las **velocidades de red** se miden con contadores locales (`psutil`); no generan tráfico.
-- La **latencia** está **desactivada por defecto** (opt-in en Ajustes → Red): solo cuando la activas, DevHub abre una conexión TCP vacía (sin enviar datos) al host y puerto que indiques, cada ~5 s. Sin host configurado no hay ninguna conexión.
+- La **latencia** está **desactivada por defecto** (opt-in en Ajustes → Panel → Red y latencia): solo cuando la activas, DevHub abre una conexión TCP vacía (sin enviar datos) al host y puerto que indiques, cada ~5 s. Sin host configurado no hay ninguna conexión.
 - El resto del tráfico existente no cambia: solo TMDB (pósters, si lo activas), Open-Meteo (si lo activas) y la comprobación de versiones de GitHub (solo aviso).
 ---
  
@@ -249,7 +267,7 @@ devhub/
 │   ├── notifications.py
 │   ├── platform_utils.py # rutas/terminal/shell por SO
 │   ├── autostart.py singleinstance.py filelock.py
- │   ├── migration.py update_check.py update_worker.py updater.py version.py  # versión actual: 0.2.0
+│   ├── migration.py update_check.py update_worker.py updater.py version.py  # versión actual: 0.2.0
 │   ├── history_progress.py
 ├── ui/                  # MainWindow + 4 pestañas: Dashboard (dashboard_tab + drives_widget + weather_widget),
 │                        # Actividad (opencode_tab), Bóveda (vault_tab + vault_dialogs), Ocio
@@ -263,6 +281,7 @@ devhub/
 │   └── windows/         # devhub.spec (PyInstaller), installer.iss (Inno Setup)
 ├── docs/                # INSTALAR / ACTUALIZAR / DESINSTALAR / BUILDING /
 │                        # VALIDACION-WINDOWS / DEPENDENCY-MANIFEST
+├── scripts/             # capture_screenshots.py (solo desarrollo: regenera docs/screenshots/)
 ├── assets/              # iconos propios (devhub.svg, devhub-*.png 16–256, devhub.ico)
 ├── licenses/            # textos LGPL-3.0-only y GPL-3.0-only
 ├── tests/               # ~95 ficheros test_*.py + helpers.py (unittest; pytest recomendado)
@@ -304,6 +323,8 @@ Sin `venv` activo también puedes validar la sintaxis con `python3 -m py_compile
  
 Distribuido bajo licencia **MIT**. Ver [`LICENSE`](LICENSE).
 Copyright © 2026 [RubenMeju](https://github.com/RubenMeju).
+
+Ver también el [registro de cambios](CHANGELOG.md) y la [política de seguridad](SECURITY.md).
  
 <details>
 <summary><b>Licencias de dependencias</b></summary>

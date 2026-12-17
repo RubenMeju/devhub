@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ui.theme import BORDER, SURFACE, SURFACE_HOVER, TEXT
+from ui.theme import ACCENT, BORDER, SURFACE, SURFACE_HOVER, TEXT
 
 
 class GaugeCircle(QWidget):
@@ -130,7 +130,11 @@ class TitleBar(QWidget):
         layout.addStretch(1)
 
         self.btn_settings = self._make_button("\u2699", "settings")
-        self.btn_settings.setToolTip("Ajustes")
+        self.btn_settings.setToolTip("Ajustes globales (Ctrl+,)")
+        self.btn_settings.setAccessibleName("Abrir Ajustes globales")
+        self.btn_settings.setAccessibleDescription(
+            "Abre la configuración global de DevHub desde cualquier sección"
+        )
         self.btn_settings.clicked.connect(self.settings_requested.emit)
 
         self.btn_min = self._make_button("\u2013", "min")
@@ -156,6 +160,8 @@ class TitleBar(QWidget):
         button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         if kind == "close":
             hover = "background-color: #e81123; color: #ffffff;"
+        elif kind == "settings":
+            hover = f"background-color: {SURFACE_HOVER}; color: {ACCENT};"
         else:
             hover = f"background-color: {SURFACE_HOVER}; color: #ffffff;"
         button.setStyleSheet(

@@ -318,7 +318,15 @@ class SettingsWeatherTabTest(unittest.TestCase):
         labels = [
             dlg.tabs.tabText(i) for i in range(dlg.tabs.count())
         ]
-        self.assertIn("Meteorología", labels)
+        self.assertIn("Panel", labels)
+        titles = [
+            g.title() for g in dlg.findChildren(
+                __import__(
+                    "PySide6.QtWidgets", fromlist=["QGroupBox"]
+                ).QGroupBox
+            )
+        ]
+        self.assertIn("Meteorología", titles)
 
     def test_enable_toggle_persists(self):
         import json
@@ -328,7 +336,7 @@ class SettingsWeatherTabTest(unittest.TestCase):
         dlg = self._dialog()
         tab_index = [
             dlg.tabs.tabText(i) for i in range(dlg.tabs.count())
-        ].index("Meteorología")
+        ].index("Panel")
         dlg.tabs.setCurrentIndex(tab_index)
         # Sin ubicación, activar se sanea a desactivado (sin consultas).
         dlg.chk_weather.setChecked(True)

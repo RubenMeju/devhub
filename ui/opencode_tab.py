@@ -23,7 +23,7 @@ contents or other sessions' data are read or shown.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from PySide6.QtCore import Qt, QThread, Signal
@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
     QFrame,
+    QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
@@ -299,6 +300,7 @@ class OpencodeTab(QWidget):
         self._usage_worker: UsageWorker | None = None
         self._usage_last_attempt = 0.0
         self._usage_gen = 0
+        self._usage_narrow = False
         self._retired_usage_workers: list[UsageWorker] = []
         # Retired workers: dropping the last Python reference destroys
         # the C++ QThread immediately (shiboken ownership), even mid
@@ -332,6 +334,7 @@ class OpencodeTab(QWidget):
             else Qt.Orientation.Horizontal
         if self.splitter.orientation() != orientation:
             self.splitter.setOrientation(orientation)
+        self._reflow_usage_secondary(self.width() < 760)
 
     def cleanup(self) -> None:
         # Barrera de apagado: primero se descartan los workers activos a
@@ -518,84 +521,122 @@ class OpencodeTab(QWidget):
     def _build_usage_section(self) -> QWidget:
         """Panel de consumo de suscripción (tres ventanas Go).
 
-        Reuses :class:`ui.tasks_components.UsageMeter` (monthly as hero,
-        weekly and 5-hour rolling as secondary) so the segmented bars and
-        QSS stay in a single place. Meters are stacked in a single column
-        (monthly, weekly, 5-hour rolling), each spanning the available
-        panel width. The footer shows the plan, the last successful
-        update instant and a manual refresh button.
+        Monthly is a full-width hero card with a circular gauge; weekly
+        and 5-hour rolling are compact secondary cards side by side
+        (stacked on narrow widths). Reuses
+        :class:`ui.tasks_components.UsageMeter` for all three windows and
+        keeps the legend swatches and footer labels intact.
         """
         from core.opencode_usage import WINDOW_KEYS, WINDOW_LABELS
 
-        group = QGroupBox("Consumo de suscripción OpenCode")
-        layout = QVBoxLayout(group)
-        layout.setContentsMargins(12, 10, 12, 10)
-        layout.setSpacing(8)
-
-        meters_column = QVBoxLayout()
-        meters_column.setContentsMargins(0, 0, 0, 0)
-        meters_column.setSpacing(8)
-        self._usage_meters: dict[str, UsageMeter] = {}
-        for key in WINDOW_KEYS:
-            meter = UsageMeter(WINDOW_LABELS[key], hero=(key == "monthly"))
-            meter.setSizePolicy(
-                QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-            meters_column.addWidget(meter)
-            self._usage_meters[key] = meter
-        layout.addLayout(meters_column)
-
-        legend = QHBoxLayout()
-        legend.setContentsMargins(0, 0, 0, 0)
-        legend.setSpacing(6)
-        consumed_swatch = QFrame()
-        consumed_swatch.setObjectName("usageSwatchConsumed")
-        consumed_swatch.setFixedSize(12, 12)
-        legend.addWidget(consumed_swatch)
-        consumed_label = QLabel("Consumido")
-        consumed_label.setObjectName("usageLegend")
-        legend.addWidget(consumed_label)
-        legend.addSpacing(12)
-        available_swatch = QFrame()
-        available_swatch.setObjectName("usageSwatchAvailable")
-        available_swatch.setFixedSize(12, 12)
-        legend.addWidget(available_swatch)
-        available_label = QLabel("Disponible")
-        available_label.setObjectName("usageLegend")
-        legend.addWidget(available_label)
-        legend.addStretch(1)
-        layout.addLayout(legend)
-
-        # Fase 3: claridad del alcance. Los medidores muestran solo lo
-        # que informa OpenCode; una ventana sin datos queda en
-        # «No disponible» (nunca estimada ni inventada).
-        scope_note = QLabel(
+        scope_text = (
             "Solo porcentajes y vencimientos reportados por OpenCode; "
             "sin datos por sesión ni estimaciones. "
             "«No disponible» = esa ventana no informó datos."
         )
-        scope_note.setWordWrap(True)
-        scope_note.setObjectName("muted")
-        scope_note.setAccessibleName("Alcance de los datos de consumo")
-        layout.addWidget(scope_note)
 
-        footer = QHBoxLayout()
-        footer.setSpacing(8)
+        group = QGroupBox("Consumo de suscripción OpenCode")
+        group.setObjectName("usagePanel")
+        layout = QVBoxLayout(group)
+        layout.setContentsMargins(16, 14, 16, 16)
+        layout.setSpacing(12)
+
+        header = QHBoxLayout()
+        header.setContentsMargins(0, 0, 0, 0)
+        header.setSpacing(8)
         self.usage_plan_label = QLabel("")
-        self.usage_plan_label.setObjectName("muted")
-        footer.addWidget(self.usage_plan_label)
+        self.usage_plan_label.setObjectName("usagePlanPill")
+        self.usage_plan_label.setVisible(False)
+        header.addWidget(self.usage_plan_label)
+        header.addStretch(1)
+
+        consumed_swatch = QFrame()
+        consumed_swatch.setObjectName("usageSwatchConsumed")
+        consumed_swatch.setFixedSize(12, 12)
+        header.addWidget(consumed_swatch)
+        consumed_label = QLabel("Consumido")
+        consumed_label.setObjectName("usageLegend")
+        header.addWidget(consumed_label)
+        header.addSpacing(10)
+        available_swatch = QFrame()
+        available_swatch.setObjectName("usageSwatchAvailable")
+        available_swatch.setFixedSize(12, 12)
+        header.addWidget(available_swatch)
+        available_label = QLabel("Disponible")
+        available_label.setObjectName("usageLegend")
+        header.addWidget(available_label)
+        header.addSpacing(8)
+
+        self.usage_info_button = QPushButton("i")
+        self.usage_info_button.setObjectName("usageInfoButton")
+        self.usage_info_button.setFixedSize(24, 24)
+        self.usage_info_button.setToolTip(scope_text)
+        self.usage_info_button.setAccessibleName(
+            "Alcance de los datos de consumo")
+        self.usage_info_button.setAccessibleDescription(scope_text)
+        header.addWidget(self.usage_info_button)
+
+        self.usage_refresh_button = QPushButton("Actualizar consumo")
+        self.usage_refresh_button.setObjectName("usageRefreshButton")
+        self.usage_refresh_button.clicked.connect(self._fetch_usage)
+        header.addWidget(self.usage_refresh_button)
+        layout.addLayout(header)
+
         self.usage_updated_label = QLabel("Sin datos de consumo.")
         self.usage_updated_label.setObjectName("muted")
         self.usage_updated_label.setWordWrap(True)
-        footer.addWidget(self.usage_updated_label, 1)
-        footer.addStretch(1)
-        self.usage_refresh_button = QPushButton("Actualizar consumo")
-        self.usage_refresh_button.clicked.connect(self._fetch_usage)
-        footer.addWidget(self.usage_refresh_button)
-        layout.addLayout(footer)
+        layout.addWidget(self.usage_updated_label)
+
+        self._usage_meters: dict[str, UsageMeter] = {}
+        for key in WINDOW_KEYS:
+            meter = UsageMeter(
+                WINDOW_LABELS[key], hero=(key == "monthly"))
+            meter.setSizePolicy(
+                QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            self._usage_meters[key] = meter
+
+        hero = self._usage_meters.get("monthly")
+        if hero is not None:
+            layout.addWidget(hero)
+
+        self._usage_secondary_grid = QGridLayout()
+        self._usage_secondary_grid.setContentsMargins(0, 0, 0, 0)
+        self._usage_secondary_grid.setHorizontalSpacing(10)
+        self._usage_secondary_grid.setVerticalSpacing(10)
+        weekly = self._usage_meters.get("weekly")
+        rolling = self._usage_meters.get("rolling")
+        if weekly is not None:
+            self._usage_secondary_grid.addWidget(weekly, 0, 0)
+        if rolling is not None:
+            self._usage_secondary_grid.addWidget(rolling, 0, 1)
+        self._usage_secondary_grid.setColumnStretch(0, 1)
+        self._usage_secondary_grid.setColumnStretch(1, 1)
+        layout.addLayout(self._usage_secondary_grid)
 
         self.usage_group = group
         self._render_usage()
         return group
+
+    def _reflow_usage_secondary(self, narrow: bool) -> None:
+        grid = getattr(self, "_usage_secondary_grid", None)
+        if grid is None or narrow == self._usage_narrow:
+            return
+        weekly = self._usage_meters.get("weekly")
+        rolling = self._usage_meters.get("rolling")
+        if weekly is None or rolling is None:
+            return
+        self._usage_narrow = narrow
+        grid.removeWidget(weekly)
+        grid.removeWidget(rolling)
+        grid.addWidget(weekly, 0, 0)
+        if narrow:
+            grid.addWidget(rolling, 1, 0)
+            grid.setColumnStretch(0, 1)
+            grid.setColumnStretch(1, 0)
+        else:
+            grid.addWidget(rolling, 0, 1)
+            grid.setColumnStretch(0, 1)
+            grid.setColumnStretch(1, 1)
 
     def _usage_worker_alive(self) -> bool:
         worker = self._usage_worker
@@ -737,8 +778,7 @@ class OpencodeTab(QWidget):
             resets_at = window.get("resets_at")
             moment = parse_timestamp(resets_at) \
                 if isinstance(resets_at, str) else None
-            reset_text = moment.astimezone().strftime("%d/%m/%Y %H:%M") \
-                if moment is not None else ""
+            reset_text = self._format_reset_text(moment)
             status = window.get("status")
             meter.set_values(
                 used, remaining, reset_text,
@@ -747,6 +787,7 @@ class OpencodeTab(QWidget):
         if isinstance(snapshot, dict):
             plan = snapshot.get("plan") or "OpenCode Go"
             self.usage_plan_label.setText(f"Plan: {plan}")
+            self.usage_plan_label.setVisible(True)
             fetched = parse_timestamp(snapshot.get("fetched_at")) \
                 if isinstance(snapshot.get("fetched_at"), str) else None
             if fetched is None:
@@ -757,6 +798,7 @@ class OpencodeTab(QWidget):
                     f"Última actualización correcta: {stamp}")
         else:
             self.usage_plan_label.setText("")
+            self.usage_plan_label.setVisible(False)
 
         try:
             self.usage_refresh_button.setEnabled(not self._usage_loading)
@@ -782,6 +824,30 @@ class OpencodeTab(QWidget):
                     f"({self._usage_error_text(error)})")
             except RuntimeError:
                 pass
+
+    @staticmethod
+    def _format_reset_text(moment: datetime | None) -> str:
+        """Exact local reset stamp plus a human countdown when future."""
+        if moment is None:
+            return ""
+        stamp = moment.astimezone().strftime("%d/%m/%Y %H:%M")
+        try:
+            remaining = moment - datetime.now(timezone.utc)
+        except TypeError:
+            return stamp
+        seconds = int(remaining.total_seconds())
+        if seconds <= 0:
+            return stamp
+        days, rem = divmod(seconds, 86400)
+        hours, rem = divmod(rem, 3600)
+        minutes = rem // 60
+        if days >= 1:
+            delta = f"{days} d {hours} h"
+        elif hours >= 1:
+            delta = f"{hours} h {minutes} min"
+        else:
+            delta = f"{max(1, minutes)} min"
+        return f"{stamp} · en {delta}"
 
     @staticmethod
     def _usage_error_text(error: tuple[str, str]) -> str:

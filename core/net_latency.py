@@ -42,6 +42,30 @@ class LatencyProbe(QThread):
         except (TypeError, ValueError):
             self._timeout = PROBE_TIMEOUT_S
         self._stop_event = threading.Event()
+        # Modo cine: sondeo suspendido sin destruir el hilo (se reanuda
+        # al salir de pantalla completa). False por defecto.
+        self._paused = False
+
+    def pause(self) -> None:
+        """Suspende el sondeo (modo cine) sin parar el hilo. Nunca lanza."""
+        try:
+            self._paused = True
+        except Exception:
+            pass
+
+    def resume(self) -> None:
+        """Reanuda el sondeo tras una pausa. Nunca lanza."""
+        try:
+            self._paused = False
+        except Exception:
+            pass
+
+    @property
+    def is_paused(self) -> bool:
+        try:
+            return bool(self._paused)
+        except Exception:
+            return False
 
     def stop(self) -> None:
         """Pide parada y espera como máximo ~3 s. Nunca lanza."""
@@ -64,6 +88,12 @@ class LatencyProbe(QThread):
                 pass
             return
         while not self._stop_event.is_set():
+            if self._paused:
+                # Modo cine: no sondear ni emitir hasta reanudar
+                # (sondeo barato de la bandera cada 250 ms).
+                if self._stop_event.wait(0.25):
+                    break
+                continue
             try:
                 ms, _error = probe_tcp(self._host, self._port, self._timeout)
             except Exception:

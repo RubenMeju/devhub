@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-label="audio-output">
-  <path d="M11 5 6.5 9H3v6h3.5L11 19V5Z"/>
-  <path d="M14 12h7"/>
-  <path d="M18 9l3 3-3 3"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-label="audio output">
+  <path d="M4 15v-2a8 8 0 0 1 16 0v2"/>
+  <path d="M3 13.5A1.5 1.5 0 0 1 4.5 12H6a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4.5A1.5 1.5 0 0 1 3 17.5v-4Z"/>
+  <path d="M21 13.5A1.5 1.5 0 0 0 19.5 12H18a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1h1.5a1.5 1.5 0 0 0 1.5-1.5v-4Z"/>
 </svg>

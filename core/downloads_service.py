@@ -14,11 +14,16 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import tempfile
 from pathlib import Path
 
 
 class DownloadsError(Exception):
     """Error público de copiado (mensaje apto para mostrar al usuario)."""
+
+
+class CopyCancelled(DownloadsError):
+    """Copia interrumpida por cancelación cooperativa."""
 
 
 # Sufijos de descargas incompletas (eMule, gestores): nunca se ofrecen ni copian.
@@ -326,6 +331,80 @@ def plan_series_copy(
     return safe_show, planned
 
 
+def _is_cancelled(is_cancelled: Any) -> bool:
+    try:
+        return bool(callable(is_cancelled) and is_cancelled())
+    except Exception:
+        return False
+
+
+def _copy_file_cancellable(
+    source: Path,
+    dest: Path,
+    *,
+    is_cancelled: Any = None,
+    on_progress: Any = None,
+    chunk_size: int = 1024 * 1024,
+) -> Path:
+    """Copia por bloques a un temporal y publica con ``os.replace``.
+
+    Ante cancelación o error elimina el temporal: nunca deja un destino
+    parcial ni sobrescribe uno existente.
+    """
+    if _is_cancelled(is_cancelled):
+        raise CopyCancelled("Copia cancelada.")
+    temp_name: str | None = None
+    try:
+        fd, temp_name = tempfile.mkstemp(
+            prefix=f".{dest.name}.",
+            suffix=".part",
+            dir=str(dest.parent),
+        )
+        try:
+            total = source.stat().st_size
+        except OSError:
+            total = 0
+        done = 0
+        with os.fdopen(fd, "wb") as out_f, open(source, "rb") as in_f:
+            while True:
+                if _is_cancelled(is_cancelled):
+                    raise CopyCancelled("Copia cancelada.")
+                chunk = in_f.read(max(1, int(chunk_size)))
+                if not chunk:
+                    break
+                out_f.write(chunk)
+                done += len(chunk)
+                if callable(on_progress):
+                    try:
+                        on_progress(done, total)
+                    except Exception:
+                        pass
+            out_f.flush()
+            try:
+                os.fsync(out_f.fileno())
+            except OSError:
+                pass
+        if _is_cancelled(is_cancelled):
+            raise CopyCancelled("Copia cancelada.")
+        try:
+            shutil.copystat(str(source), temp_name)
+        except OSError:
+            pass
+        if _is_cancelled(is_cancelled):
+            raise CopyCancelled("Copia cancelada.")
+        if dest.exists():
+            raise OSError("El destino ya existe.")
+        os.replace(temp_name, dest)
+        temp_name = None
+        return dest
+    finally:
+        if temp_name:
+            try:
+                os.unlink(temp_name)
+            except OSError:
+                pass
+
+
 def copy_series_to_library(
     show_title: str,
     episodes: list[dict],
@@ -360,12 +439,9 @@ def copy_series_to_library(
     cancelled = False
     total = len(planned)
     for index, (src, relative) in enumerate(planned, start=1):
-        try:
-            if callable(is_cancelled) and bool(is_cancelled()):
-                cancelled = True
-                break
-        except Exception:
-            pass
+        if _is_cancelled(is_cancelled):
+            cancelled = True
+            break
         try:
             if callable(on_progress):
                 on_progress(index, total, Path(src).name)
@@ -387,7 +463,14 @@ def copy_series_to_library(
                 continue
             dest = resolve_unique_dest(dest_dir, source.name)
             try:
-                shutil.copy2(str(source), str(dest))
+                _copy_file_cancellable(
+                    source,
+                    dest,
+                    is_cancelled=is_cancelled,
+                )
+            except CopyCancelled:
+                cancelled = True
+                break
             except OSError as exc:
                 errors.append(f"{source.name}: {exc.strerror or exc}.")
                 continue
@@ -400,7 +483,7 @@ def copy_series_to_library(
             errors.append(str(exc))
         except Exception as exc:
             errors.append(f"{src}: {exc}.")
-    if not copied:
+    if not copied and not cancelled:
         raise DownloadsError(
             "No se pudo copiar ningún episodio."
             + (f" {errors[0]}" if errors else "")
@@ -493,11 +576,18 @@ def delete_copied_sources(
     return {"deleted": deleted, "removed_dirs": removed_dirs, "errors": errors}
 
 
-def copy_to_library(src: str | Path, dest_dir: str | Path) -> Path:
+def copy_to_library(
+    src: str | Path,
+    dest_dir: str | Path,
+    *,
+    is_cancelled: Any = None,
+    on_progress: Any = None,
+) -> Path:
     """Copia ``src`` dentro de ``dest_dir``. Retorna la ruta final.
 
     Lanza :class:`DownloadsError` con mensaje público ante cualquier
     problema (origen ausente, destino inválido, mismo archivo, E/S).
+    ``is_cancelled`` permite interrumpir la copia sin dejar parciales.
     """
     try:
         source = Path(str(src)).expanduser()
@@ -535,7 +625,14 @@ def copy_to_library(src: str | Path, dest_dir: str | Path) -> Path:
         pass
     dest = resolve_unique_dest(target_dir, source.name)
     try:
-        shutil.copy2(str(source), str(dest))
+        _copy_file_cancellable(
+            source,
+            dest,
+            is_cancelled=is_cancelled,
+            on_progress=on_progress,
+        )
+    except CopyCancelled:
+        raise
     except OSError as exc:
         raise DownloadsError(f"No se pudo copiar el archivo: {exc.strerror or exc}.")
     # copy2 puede crear el destino y fallar en metadatos en FS raros;

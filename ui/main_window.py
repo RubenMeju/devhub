@@ -185,10 +185,10 @@ class MainWindow(QMainWindow):
         self.monitor_thread = MonitorThread(interval_ms=interval, parent=self)
         self.dashboard_tab.set_monitor_thread(self.monitor_thread)
         self.monitor_thread.start()
-        # Modo vídeo (FS + reproduciendo): el reproductor avisa vía
-        # set_video_hd_mode() y aquí se relaja la cadencia del monitor
-        # (p. ej. 1500 → 5000 ms) para no robar el hilo UI al
-        # decodificador; al salir se restaura el intervalo configurado.
+        # Modo cine (FS + reproduciendo): el reproductor avisa vía
+        # set_video_hd_mode() y aquí se PAUSA el monitor (y la sonda
+        # de latencia) para no robar el hilo UI/CPU al decodificador;
+        # al salir se reanuda todo.
         self._video_hd_mode = False
         # Fase C: sonda TCP opt-in (se crea en _refresh_network).
         self.latency_probe = None
@@ -487,12 +487,20 @@ class MainWindow(QMainWindow):
             pass
 
     def set_video_hd_mode(self, active: bool) -> None:
-        """Relaja/restaura el monitor durante vídeo en pantalla completa.
+        """Suspende/reanuda el trabajo de fondo durante el modo cine.
 
-        Lo llama el reproductor (vía ventana, duck-typed) cuando entra o
-        sale de FS + Playing. Con vídeo activo el muestreo pasa a 5000 ms
-        para no competir con el decodificador en el hilo UI; al salir se
-        restaura el intervalo configurado. Idempotente. Nunca lanza.
+        Lo llama el reproductor (vía ventana, duck-typed) en FS +
+        Playing/Paused. Con vídeo activo el monitor se **pausa** (no
+        recolecta, no emite, el dashboard no repinta) y la sonda de
+        latencia se suspende: nada ajeno a la reproducción compite
+        con el decodificador ni despierta al hilo UI. Al salir se
+        reanuda todo. Idempotente. Nunca lanza.
+
+        El nombre se conserva por compatibilidad con el reproductor y
+        con los tests; el intervalo del monitor ya no se toca aquí
+        (los cambios de Ajustes en caliente siguen aplicando vía
+        `set_interval_ms` en `_realign_config_refs`, que respeta este
+        modo).
         """
         try:
             active = bool(active)
@@ -500,22 +508,31 @@ class MainWindow(QMainWindow):
                 return
             self._video_hd_mode = active
             thread = getattr(self, "monitor_thread", None)
-            if thread is None:
-                return
-            if active:
+            if thread is not None:
                 try:
-                    thread.set_interval_ms(5000)
+                    thread.set_paused(active)
+                except Exception:
+                    # Hilos antiguos sin set_paused (tests/stubs):
+                    # degradar a la vieja relajación de cadencia.
+                    try:
+                        if active:
+                            thread.set_interval_ms(5000)
+                        else:
+                            base = self._as_int(
+                                self.config.get("monitor_interval_ms"), 1500
+                            )
+                            thread.set_interval_ms(base)
+                    except Exception:
+                        pass
+            probe = getattr(self, "latency_probe", None)
+            if probe is not None:
+                try:
+                    if active:
+                        probe.pause()
+                    else:
+                        probe.resume()
                 except Exception:
                     pass
-                return
-            try:
-                base = self._as_int(self.config.get("monitor_interval_ms"), 1500)
-            except Exception:
-                base = 1500
-            try:
-                thread.set_interval_ms(base)
-            except Exception:
-                pass
         except Exception:
             pass
 
@@ -753,11 +770,16 @@ class MainWindow(QMainWindow):
             f"Actividad ({unread})" if unread > 0 else "Actividad",
         )
 
-    def open_settings(self, show_maintenance: bool = False) -> None:
-        """Abre el diálogo global de Ajustes (Multimedia + General).
+    def open_settings(
+        self,
+        show_maintenance: bool = False,
+        initial_tab: str | None = None,
+    ) -> None:
+        """Abre el diálogo global de Ajustes desde cualquier sección.
 
-        ``show_maintenance=True`` abre directamente la pestaña
-        de Mantenimiento.
+        ``initial_tab`` permite abrir directamente una pestaña por nombre
+        (p. ej. "Biblioteca", "Bóveda", "Mantenimiento"). Se conserva
+        ``show_maintenance=True`` por compatibilidad.
         """
         try:
             from ui.settings_dialog import SettingsDialog
@@ -770,9 +792,10 @@ class MainWindow(QMainWindow):
                 ocio_tab=getattr(self, "ocio_tab", None),
                 on_config_fresh=self._on_ocio_config_fresh,
             )
-            if show_maintenance:
+            target = initial_tab or ("Mantenimiento" if show_maintenance else None)
+            if target:
                 try:
-                    dlg.show_maintenance()
+                    dlg.show_tab(target)
                 except Exception:
                     pass
             dlg.exec()
@@ -885,6 +908,20 @@ class MainWindow(QMainWindow):
         # La sonda de latencia es opt-in: arranca/para según Ajustes.
         try:
             self._refresh_network()
+        except Exception:
+            pass
+        # Intervalo del monitor: en vivo salvo en modo cine (allí el
+        # hilo está pausado; el intervalo nuevo aplica al reanudar).
+        try:
+            thread = getattr(self, "monitor_thread", None)
+            if thread is not None and not bool(
+                getattr(self, "_video_hd_mode", False)
+            ):
+                interval = self._as_int(
+                    fresh.get("monitor_interval_ms"), 1500
+                )
+                if interval > 0:
+                    thread.set_interval_ms(interval)
         except Exception:
             pass
 

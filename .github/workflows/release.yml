@@ -154,6 +154,10 @@ jobs:
           test -e squashfs-root/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/imageformats/libqsvg.so
           test -e squashfs-root/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/platforms/libqxcb.so
           test -e squashfs-root/usr/src/devhub/assets/icons/player/play.svg
+          test -e squashfs-root/.DirIcon
+          test -e squashfs-root/devhub.png
+          test -e squashfs-root/usr/share/icons/hicolor/scalable/apps/devhub.svg
+          test -e squashfs-root/usr/share/icons/hicolor/256x256/apps/devhub.png
           test -e squashfs-root/usr/src/devhub/LICENSE
           test -e squashfs-root/usr/src/devhub/THIRD-PARTY-NOTICES.md
           if command -v desktop-file-validate >/dev/null 2>&1; then

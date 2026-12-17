@@ -443,29 +443,124 @@ QLabel#usageCardTitle {{
     font-size: 12px;
     font-weight: 600;
 }}
-QLabel#usageName {{
+QGroupBox#usagePanel {{
+    background-color: {SURFACE};
+    border: 1px solid {BORDER};
+    border-radius: 12px;
+    margin-top: 10px;
+    padding: 14px 16px 16px 16px;
+}}
+QGroupBox#usagePanel::title {{
+    subcontrol-origin: margin;
+    left: 14px;
+    padding: 0 6px;
     color: {TEXT};
+    font-size: 14px;
+    font-weight: 700;
+}}
+QFrame#usageMeter {{
+    background: transparent;
+    border: none;
+}}
+QFrame#usageMeter[variant="hero"] {{
+    background-color: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 #19150E, stop:0.55 #111113, stop:1 #0C0C0E);
+    border: 1px solid #3A2E1A;
+    border-radius: 14px;
+}}
+QFrame#usageMeter[variant="secondary"] {{
+    background-color: {SURFACE_ALT};
+    border: 1px solid {BORDER};
+    border-radius: 10px;
+}}
+QLabel#usageName {{
+    color: {TEXT_MUTED};
     font-size: 12px;
     font-weight: 600;
 }}
 QLabel#usageNameHero {{
     color: {TEXT};
-    font-size: 13px;
+    font-size: 14px;
     font-weight: 700;
+}}
+QLabel#usageHeroPercent {{
+    color: {TEXT};
+    font-size: 30px;
+    font-weight: 800;
+}}
+QLabel#usageRingCaption {{
+    color: {TEXT_MUTED};
+    font-size: 11px;
+    font-weight: 600;
+}}
+QLabel#usageHeroDetail {{
+    color: #D6D6DE;
+    font-size: 12px;
+    font-weight: 600;
 }}
 QLabel#usageValue {{
     color: {TEXT};
-    font-size: 13px;
-    font-weight: 700;
+    font-size: 22px;
+    font-weight: 800;
+}}
+QLabel#usageDetail {{
+    color: {TEXT_MUTED};
+    font-size: 11px;
 }}
 QLabel#usageValueHero {{
     color: {TEXT};
-    font-size: 16px;
-    font-weight: 700;
+    font-size: 18px;
+    font-weight: 800;
 }}
 QLabel#usageReset {{
     color: {TEXT_MUTED};
     font-size: 11px;
+}}
+QLabel#usageResetHero {{
+    color: #D6D6DE;
+    font-size: 12px;
+    font-weight: 600;
+}}
+QLabel#usagePlanPill {{
+    background-color: {SURFACE_ALT};
+    border: 1px solid {BORDER_LIGHT};
+    border-radius: 9px;
+    padding: 3px 10px;
+    color: {TEXT};
+    font-size: 11px;
+    font-weight: 700;
+}}
+QPushButton#usageRefreshButton {{
+    background-color: {SURFACE_ALT};
+    color: {TEXT};
+    border: 1px solid {BORDER_LIGHT};
+    border-radius: 7px;
+    padding: 6px 12px;
+    font-size: 12px;
+    font-weight: 600;
+}}
+QPushButton#usageRefreshButton:hover {{
+    background-color: {SURFACE_HOVER};
+    border-color: #3A3A40;
+}}
+QPushButton#usageRefreshButton:disabled {{
+    background-color: {SURFACE};
+    color: {TEXT_FAINT};
+    border-color: {BORDER};
+}}
+QPushButton#usageInfoButton {{
+    background: transparent;
+    color: {TEXT_MUTED};
+    border: 1px solid {BORDER_LIGHT};
+    border-radius: 11px;
+    padding: 0;
+    font-size: 12px;
+    font-weight: 700;
+}}
+QPushButton#usageInfoButton:hover {{
+    color: {TEXT};
+    background-color: {SURFACE_HOVER};
+    border-color: #3A3A40;
 }}
 QProgressBar#usageMeter {{
     background-color: {SURFACE_ALT};
@@ -793,8 +888,17 @@ def placeholder_font(point_size: int, bold: bool = False) -> QFont:
 
 
 # Tokens del reproductor (Fase 0 rediseño player). Aditivos: no alteran
-# la base. Un único color de acento (ACCENT); todo lo demás en
-# blanco/gris translúcido. Sin verde/ámbar/rojo/morado/azul/cian.
+# la base. Un único color de acento (ACCENT) para play/seek; todo lo
+# demás en blanco/gris translúcido. Sin ámbar/rojo/morado/azul/cian.
+# Excepción deliberada: PLAYER_NEXT (esmeralda, extremo del gradiente
+# del icono de la app) solo tiñe el botón «siguiente episodio» para
+# distinguirlo del resto de controles fantasma.
+PLAYER_NEXT = "#34d399"
+PLAYER_NEXT_HOVER = "#4ade80"
+PLAYER_NEXT_BG = "rgba(52, 211, 153, 32)"
+PLAYER_NEXT_BG_HOVER = "rgba(52, 211, 153, 52)"
+PLAYER_NEXT_BORDER = "rgba(52, 211, 153, 120)"
+PLAYER_NEXT_BORDER_HOVER = "rgba(74, 222, 128, 180)"
 PLAYER_OSD_TOP = "rgba(0, 0, 0, 0)"
 PLAYER_OSD_MID = "rgba(0, 0, 0, 110)"
 PLAYER_OSD_BOTTOM = "rgba(0, 0, 0, 190)"
@@ -823,6 +927,8 @@ PLAYER_SEEK_HANDLE = 14
 PLAYER_SEEK_HANDLE_HOVER = 16
 PLAYER_VOL_H = 4
 PLAYER_VOL_HANDLE = 12
+PLAYER_VOL_MIN_W = 90
+PLAYER_VOL_MAX_W = 140
 
 
 def player_icon_button_qss(*, size_px: int = 52, radius_px: int = 9) -> str:
@@ -839,6 +945,30 @@ def player_icon_button_qss(*, size_px: int = 52, radius_px: int = 9) -> str:
         f" border-color: {PLAYER_GHOST_BORDER_HOVER}; }}"
         "QPushButton:pressed {"
         f" background: {PLAYER_GHOST_BG_PRESSED}; }}"
+        "QPushButton:disabled {"
+        f" color: {PLAYER_ICON_DISABLED}; background: transparent;"
+        f" border-color: {PLAYER_GHOST_BORDER}; }}"
+    )
+
+
+def player_next_button_qss(*, size_px: int = 52, radius_px: int = 26) -> str:
+    """Botón «siguiente episodio»: fantasma esmeralda (PLAYER_NEXT).
+
+    El color del texto/QSS solo cubre el fallback textual: el glifo SVG
+    se tiñe en esmeralda vía ``set_button_icon(color=PLAYER_NEXT)``.
+    """
+    return (
+        "QPushButton {"
+        f" color: {PLAYER_NEXT}; background: {PLAYER_NEXT_BG};"
+        f" border: 1px solid {PLAYER_NEXT_BORDER}; border-radius: {radius_px}px;"
+        f" min-width: {size_px}px; max-width: {size_px}px;"
+        f" min-height: {size_px}px; max-height: {size_px}px;"
+        " padding: 0px; }"
+        "QPushButton:hover {"
+        f" background: {PLAYER_NEXT_BG_HOVER};"
+        f" border-color: {PLAYER_NEXT_BORDER_HOVER}; }}"
+        "QPushButton:pressed {"
+        f" background: {PLAYER_NEXT_BG_HOVER}; }}"
         "QPushButton:disabled {"
         f" color: {PLAYER_ICON_DISABLED}; background: transparent;"
         f" border-color: {PLAYER_GHOST_BORDER}; }}"
@@ -985,6 +1115,7 @@ def player_volume_slider_qss(
 
 # Tokens del Home de Ocio. Aditivos: no alteran la base.
 OCIO_BG = "#000000"
+OCIO_SECTION_BG = "#111111"
 HERO_HEIGHT = 260
 HERO_GRADIENT_TOP = "rgba(10, 12, 20, 0)"
 HERO_GRADIENT_BOTTOM = "rgba(10, 12, 20, 235)"
@@ -1003,8 +1134,28 @@ QFrame#ocioTopBar {{
     border: 1px solid {BORDER};
     border-radius: 10px;
 }}
+QFrame#ocioStatusBar {{
+    background-color: {OCIO_BG};
+    border: none;
+}}
+QFrame#topBarSeparator {{
+    background-color: {BORDER};
+    border: none;
+    max-width: 1px;
+    min-width: 1px;
+}}
+QWidget#ocioHomeView {{
+    background-color: {OCIO_BG};
+}}
+QScrollArea#ocioHomeScroll {{
+    background-color: {OCIO_BG};
+    border: none;
+}}
 QWidget#ocioHomeContainer {{
-    background: transparent;
+    background-color: {OCIO_BG};
+}}
+QWidget#ocioRowsContainer {{
+    background-color: {OCIO_BG};
 }}
 QWidget#ocioGridPage {{
     background-color: {OCIO_BG};
@@ -1022,22 +1173,59 @@ QPushButton#topBarButton:hover {{
     color: {TEXT};
     background-color: {SURFACE_HOVER};
 }}
+QPushButton#topBarButton:focus {{
+    color: {TEXT};
+    border: 1px solid {ACCENT};
+}}
 QPushButton#topBarButton[active="true"] {{
     color: {TEXT};
     background-color: {SURFACE_ALT};
     border-bottom: 2px solid {ACCENT};
+}}
+QFrame#ocioFeaturedCard {{
+    background-color: {SURFACE};
+    border: 1px solid {BORDER};
+    border-radius: 14px;
 }}
 QFrame#heroBanner {{
     background-color: {SURFACE};
     border: 1px solid {BORDER};
     border-radius: 14px;
 }}
-QFrame#railWidget {{
-    background-color: transparent;
+QFrame#ocioCategoryBar {{
+    background-color: {OCIO_BG};
     border: none;
 }}
+QPushButton#ocioCategoryChip {{
+    background-color: transparent;
+    border: 1px solid {BORDER};
+    border-radius: 14px;
+    color: {TEXT_MUTED};
+    font-size: 12px;
+    font-weight: 600;
+    padding: 5px 12px;
+}}
+QPushButton#ocioCategoryChip:hover {{
+    color: {TEXT};
+    background-color: {SURFACE_HOVER};
+    border-color: {ACCENT};
+}}
+QPushButton#ocioCategoryChip:focus {{
+    color: {TEXT};
+    border: 1px solid {ACCENT};
+}}
+QPushButton#ocioCategoryChip[active="true"] {{
+    color: {TEXT};
+    background-color: {SURFACE_ALT};
+    border-color: {ACCENT};
+}}
+QFrame#railWidget {{
+    background-color: {OCIO_SECTION_BG};
+    border: 1px solid {BORDER_LIGHT};
+    border-radius: 14px;
+}}
 QScrollArea#railScroll {{
-    background: transparent;
+    background-color: transparent;
     border: none;
 }}
 QLabel#railTitle {{
@@ -1054,16 +1242,31 @@ QLabel#railBadge {{
     padding: 2px 8px;
 }}
 QPushButton#railArrow {{
-    background-color: {SURFACE_ALT};
-    border: 1px solid {BORDER};
-    border-radius: {RAIL_ARROW_SIZE // 2}px;
+    background-color: {SURFACE_HOVER};
+    border: 1px solid {ACCENT};
+    border-radius: 8px;
     color: {TEXT};
-    font-size: 15px;
+    font-size: 12px;
     font-weight: 700;
+    padding: 4px 10px;
 }}
 QPushButton#railArrow:hover {{
-    background-color: {SURFACE_HOVER};
-    border-color: {ACCENT};
+    background-color: {ACCENT};
+    border-color: {ACCENT_HOVER};
+    color: #08111c;
+}}
+QPushButton#railArrow:pressed {{
+    background-color: {ACCENT_HOVER};
+    border-color: {ACCENT_HOVER};
+    color: #08111c;
+}}
+QPushButton#railArrow:focus {{
+    border: 2px solid {ACCENT};
+}}
+QPushButton#railArrow:disabled {{
+    background-color: {SURFACE_ALT};
+    border: 1px solid {BORDER_LIGHT};
+    color: {TEXT_FAINT};
 }}
 """
 

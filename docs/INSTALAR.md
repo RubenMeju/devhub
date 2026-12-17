@@ -58,6 +58,31 @@ necesitas instalar nada más. Probado en 0.1.0:
 Si un formato no abre, DevHub lo indica y conserva la opción de abrirlo
 con tu reproductor externo habitual (vía `xdg-open`).
 
+## LED del ratón en pantalla completa (Ocio, Logitech G203, opcional)
+
+Al ver una película o serie de Ocio en pantalla completa
+(reproduciendo o en pausa), DevHub apaga el LED del ratón y lo
+restaura al salir. Solo actúa dentro del reproductor de Ocio; fuera
+de pantalla completa no toca nada. **No tienes que instalar ni
+configurar nada**: la app habla directamente con el ratón y el
+instalador/AppImage ya trae todo lo necesario. Sin el hardware, la
+app funciona igual sin mostrar ningún error.
+
+- **Linux Mint:** la primera vez que pongas una película en
+  pantalla completa, la app instala sola su regla de acceso al
+  ratón (te pedirá tu contraseña una vez, diálogo del sistema).
+  A partir de ahí todo es automático, incluso tras reiniciar. Si
+  tienes `ratbagctl` instalado, DevHub lo usa para restaurar tu
+  color exacto; si no, restaura el ciclo de fábrica.
+- **Windows 10/11:** no hay que hacer nada (el instalador no pide
+  permisos de administrador por esto). Si tienes OpenRGB instalado,
+  DevHub lo usa como respaldo con los perfiles `devhub-off` /
+  `devhub-on`.
+- **Desactivar:** variable de entorno `DEVHUB_NO_MOUSE_LED=1`.
+- **Límites:** solo Logitech G203 (Prodigy/Lightsync). G Hub y
+  DevHub no deben pelearse por el ratón: si usas G Hub, cierra
+  DevHub o viceversa mientras ves la película.
+
 ## Windows 10/11 — instalador (experimental)
 
 > **Aviso:** el instalador se publica como experimental. No ha sido

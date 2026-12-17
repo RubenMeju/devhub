@@ -50,8 +50,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--expire-ms",
         type=int,
-        default=8000,
-        help="Duración de la notificación en milisegundos (por defecto 8000).",
+        default=None,
+        help=(
+            "Duración de la notificación en milisegundos "
+            "(por defecto, la configurada en Ajustes)."
+        ),
     )
     parser.add_argument(
         "--no-notify",

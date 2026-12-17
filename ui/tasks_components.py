@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Sequence
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -352,13 +352,78 @@ class _SegmentedBar(QWidget):
         painter.end()
 
 
+class _RingGauge(QWidget):
+    """Circular two-segment gauge for the monthly hero window.
+
+    Mirrors :class:`_SegmentedBar`: orange consumed arc, green available
+    arc over a neutral track. ``remaining=None`` draws only the consumed
+    arc over the track, never inventing availability.
+    """
+
+    USED_COLOR = QColor(USAGE_USED_COLOR)
+    AVAILABLE_COLOR = QColor(USAGE_AVAILABLE_COLOR)
+    TRACK_COLOR = QColor(USAGE_TRACK_COLOR)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("usageRing")
+        self.setFixedSize(116, 116)
+        self._used = 0
+        self._remaining: int | None = 0
+        self._has_data = False
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents,
+                         True)
+
+    def set_segments(self, used: int, remaining: int | None,
+                     has_data: bool = True) -> None:
+        self._used = max(0, min(100, int(used)))
+        if remaining is None or isinstance(remaining, bool):
+            self._remaining = None
+        else:
+            try:
+                self._remaining = max(0, min(100, int(remaining)))
+            except (TypeError, ValueError):
+                self._remaining = None
+        self._has_data = bool(has_data)
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802 - Qt API
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        thickness = 10.0
+        rect = QRectF(self.rect()).adjusted(
+            thickness / 2.0 + 1, thickness / 2.0 + 1,
+            -thickness / 2.0 - 1, -thickness / 2.0 - 1)
+
+        track_pen = QPen(self.TRACK_COLOR, thickness,
+                         Qt.PenStyle.SolidLine,
+                         Qt.PenCapStyle.FlatCap)
+        painter.setPen(track_pen)
+        painter.drawEllipse(rect)
+
+        if self._has_data:
+            used_span = int(-360 * 16 * (self._used / 100.0))
+            if self._used > 0:
+                painter.setPen(QPen(self.USED_COLOR, thickness,
+                                    Qt.PenStyle.SolidLine,
+                                    Qt.PenCapStyle.FlatCap))
+                painter.drawArc(rect, 90 * 16, used_span)
+            if self._remaining is not None and self._remaining > 0:
+                remaining_span = int(-360 * 16 * (self._remaining / 100.0))
+                painter.setPen(QPen(self.AVAILABLE_COLOR, thickness,
+                                    Qt.PenStyle.SolidLine,
+                                    Qt.PenCapStyle.FlatCap))
+                painter.drawArc(rect, 90 * 16 + used_span, remaining_span)
+        painter.end()
+
+
 class UsageMeter(QFrame):
     """One subscription window: name, percentages, segmented bar, reset.
 
-    ``hero=True`` gives the monthly window more prominence (name and
-    value share one row, taller bar, larger value). Secondary meters use
-    a compact vertical arrangement (name above value) so they always fit
-    in narrow columns without clipping any text.
+    ``hero=True`` renders the monthly hero card: a circular gauge with a
+    large consumed percentage, plus the detailed status and reset at its
+    side. Secondary meters are compact cards with a slim bar so weekly
+    and 5-hour windows stay clearly subordinate to the monthly contract.
 
     Colour contract: orange (``WARNING``) is always the consumed share,
     green (``SUCCESS``) always the available share. Thresholds are no
@@ -374,42 +439,90 @@ class UsageMeter(QFrame):
     ):
         super().__init__(parent)
         self.setObjectName("usageMeter")
-        self._hero = hero
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(5 if hero else 4)
+        self._hero = bool(hero)
+        self.setProperty("variant", "hero" if hero else "secondary")
 
         self.name_label = QLabel(name)
-        self.name_label.setObjectName(
-            "usageNameHero" if hero else "usageName"
-        )
         self.value_label = QLabel("—")
-        self.value_label.setObjectName(
-            "usageValueHero" if hero else "usageValue"
-        )
-        if hero:
+        self.bar = _SegmentedBar(hero=self._hero)
+        self.bar.setRange(0, 100)
+        self.bar.set_segments(0, None, has_data=False)
+        self.bar.setProperty("hero", self._hero)
+        self.bar.setProperty("level", "ok")
+        self.reset_label = QLabel("—")
+        self._ring: _RingGauge | None = None
+        self._percent_caption: QLabel | None = None
+
+        if self._hero:
+            layout = QHBoxLayout(self)
+            layout.setContentsMargins(18, 16, 18, 16)
+            layout.setSpacing(18)
+            self._ring = _RingGauge()
+            ring_layout = QVBoxLayout(self._ring)
+            ring_layout.setContentsMargins(0, 0, 0, 0)
+            ring_layout.setSpacing(0)
+            self.percent_label = QLabel("—")
+            self.percent_label.setObjectName("usageHeroPercent")
+            self.percent_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self._percent_caption = QLabel("consumido")
+            self._percent_caption.setObjectName("usageRingCaption")
+            self._percent_caption.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            ring_layout.addStretch(1)
+            ring_layout.addWidget(self.percent_label)
+            ring_layout.addWidget(self._percent_caption)
+            ring_layout.addStretch(1)
+            layout.addWidget(self._ring, 0, Qt.AlignmentFlag.AlignVCenter)
+
+            info = QVBoxLayout()
+            info.setContentsMargins(0, 0, 0, 0)
+            info.setSpacing(6)
+            self.name_label.setObjectName("usageNameHero")
+            self.value_label.setObjectName("usageHeroDetail")
+            self.reset_label.setObjectName("usageResetHero")
+            info.addWidget(self.name_label)
+            info.addWidget(self.value_label)
+            info.addSpacing(2)
+            info.addWidget(self.bar)
+            info.addSpacing(2)
+            info.addWidget(self.reset_label)
+            info.addStretch(1)
+            layout.addLayout(info, 1)
+        else:
+            layout = QVBoxLayout(self)
+            layout.setContentsMargins(14, 12, 14, 12)
+            layout.setSpacing(5)
             top = QHBoxLayout()
             top.setContentsMargins(0, 0, 0, 0)
             top.setSpacing(8)
+            self.name_label.setObjectName("usageName")
+            self.percent_label = QLabel("—")
+            self.percent_label.setObjectName("usageValue")
+            self.percent_label.setAlignment(
+                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             top.addWidget(self.name_label)
             top.addStretch(1)
-            top.addWidget(self.value_label)
+            top.addWidget(self.percent_label)
             layout.addLayout(top)
-        else:
-            layout.addWidget(self.name_label)
+            self.value_label.setObjectName("usageDetail")
             layout.addWidget(self.value_label)
+            layout.addSpacing(2)
+            layout.addWidget(self.bar)
+            layout.addSpacing(2)
+            self.reset_label.setObjectName("usageReset")
+            layout.addWidget(self.reset_label)
 
-        self.bar = _SegmentedBar(hero=hero)
-        self.bar.setRange(0, 100)
+    def _set_unavailable(self, reset_text: str) -> None:
         self.bar.set_segments(0, None, has_data=False)
-        self.bar.setProperty("hero", hero)
-        self.bar.setProperty("level", "ok")
-        layout.addWidget(self.bar)
-
-        self.reset_label = QLabel("—")
-        self.reset_label.setObjectName("usageReset")
-        layout.addWidget(self.reset_label)
+        if self._ring is not None:
+            self._ring.set_segments(0, None, has_data=False)
+        self.percent_label.setText("—")
+        if self._percent_caption is not None:
+            self._percent_caption.setText("sin datos")
+        self.value_label.setText("No disponible")
+        self.reset_label.setText(
+            f"Reinicio: {reset_text or 'no disponible'}")
+        self._set_level("ok")
+        self.bar.setToolTip("Consumo no disponible")
 
     def set_values(
         self,
@@ -419,22 +532,12 @@ class UsageMeter(QFrame):
         status: str = "ok",
     ) -> None:
         if used is None or isinstance(used, bool):
-            self.bar.set_segments(0, None, has_data=False)
-            self.value_label.setText("No disponible")
-            self.reset_label.setText(
-                f"Reinicio: {reset_text or 'no disponible'}")
-            self._set_level("ok")
-            self.bar.setToolTip("Consumo no disponible")
+            self._set_unavailable(reset_text)
             return
         try:
             used_int = int(used)
         except (TypeError, ValueError):
-            self.bar.set_segments(0, None, has_data=False)
-            self.value_label.setText("No disponible")
-            self.reset_label.setText(
-                f"Reinicio: {reset_text or 'no disponible'}")
-            self._set_level("ok")
-            self.bar.setToolTip("Consumo no disponible")
+            self._set_unavailable(reset_text)
             return
         used_int = max(0, min(100, used_int))
         if remaining is None or isinstance(remaining, bool):
@@ -445,6 +548,11 @@ class UsageMeter(QFrame):
             except (TypeError, ValueError):
                 remaining_int = None
         self.bar.set_segments(used_int, remaining_int, has_data=True)
+        if self._ring is not None:
+            self._ring.set_segments(used_int, remaining_int, has_data=True)
+        self.percent_label.setText(f"{used_int}%")
+        if self._percent_caption is not None:
+            self._percent_caption.setText("consumido")
         if remaining_int is None:
             self.value_label.setText(f"{used_int}% consumido")
             self.bar.setToolTip(f"{used_int}% consumido")

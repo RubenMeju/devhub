@@ -3,6 +3,46 @@
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/).
 La versión actual vive en `core/version.py`.
 
+## [No publicado]
+
+- **Reproductor (modo cine):** en pantalla completa reproduciendo o en
+  pausa, el monitor del Panel se pausa por completo (sin recolectar,
+  emitir ni repintar) y la sonda de latencia se suspende; al salir se
+  reanuda todo. Los watchdogs de inhibición de bloqueo y del LED del
+  ratón reintentan con backoff de 30 s tras un fallo (antes cada
+  200 ms: spawns/scanos hidraw bloqueantes en el hilo GUI tumbaban
+  frames — vídeo a tirones con audio perfecto), el escaneo HID del
+  G203 se cachea hasta salir de FS, y el guardado periódico de
+  progreso ya no reconstruye el historial mientras se reproduce.
+  Corrección sobre el hallazgo: `TasksWatcher` no se instancia en la
+  app (código muerto) y la pestaña Actividad no tiene timer periódico.
+- **Ajustes globales:** el botón ⚙ de la barra de título está siempre
+  disponible en todas las secciones (además de `Ctrl+,` y la bandeja) y
+  se eliminó el botón duplicado dentro de Ocio. El diálogo se reorganiza
+  en 8 pestañas: Biblioteca · Reproducción · General · Apariencia ·
+  Bóveda · Panel (Meteorología + Red) · Mantenimiento · Actualizaciones.
+- **Nuevas opciones:** salida de audio del reproductor y descarga de
+  portadas; duración de notificaciones y respeto de su interruptor;
+  copias automáticas de la bóveda (activar y nº de copias); comprobación
+  automática de actualizaciones (intervalo, comprobar ahora, olvidar
+  versión omitida); opciones avanzadas de intervalos y límite de tareas.
+- **Ocio:** el reproductor apaga el LED del Logitech G203 en
+  pantalla completa (reproduciendo o en pausa) y lo restaura al
+  salir, cerrar o fallar la reproducción. Cero dependencias para el
+  usuario: HID directo con la stdlib (Linux vía `hidraw`, Windows
+  10/11 vía SetupAPI/ctypes, sin drivers ni servicios). En Linux la
+  propia app instala su regla udev (pkexec, una sola vez; viaja en
+  el AppImage en `assets/udev/`); `ratbagctl`/OpenRGB solo se usan
+  como respaldo silencioso si ya están instalados. Kill-switch
+  `DEVHUB_NO_MOUSE_LED=1`.
+- **Icono y barra del reproductor:** icono de la app nuevo (terminal
+  reinventado, SVG de trazos sin texto; PNGs 16–256 e ICO regenerados,
+  `.DirIcon` PNG en el AppImage, `setWindowIcon` y bandeja
+  multipixmap). La barra de controles es ahora una sola
+  (`ControlOverlay` reutilizada en ventana normal y fullscreen):
+  volumen con mínimo garantizado de 90px, botón «siguiente episodio»
+  en esmeralda y salida de audio con icono de auriculares.
+
 ## [0.2.0] — auto-update 1-clic (Linux)
 
 - **Linux AppImage:** botón *Actualizar ahora* en el diálogo de versión:

@@ -1,13 +1,15 @@
 """Diálogo global de Ajustes de DevHub.
 
-Punto único para la configuración que antes vivía dispersa en la cabecera
-de Ocio (carpetas, escanear, portadas) y en la bandeja (autostart,
-minimizar). Extensible: cada sección es un tab; para añadir opciones
-futuras basta con agregar un nuevo tab o una fila al tab correspondiente.
+Accesible desde cualquier sección por el botón ⚙ de la barra de título,
+``Ctrl+,`` o la bandeja. Punto único para la configuración que antes
+vivía dispersa en la cabecera de Ocio y en la bandeja. Extensible: cada
+área temática es una pestaña (Biblioteca, Reproducción, General,
+Apariencia, Bóveda, Panel, Mantenimiento, Actualizaciones).
 
 No contiene lógica de negocio: delega en OcioTab para escanear/descargar
-y en ``core.config`` / ``core.autostart`` para persistir. Nunca lee la
-clave TMDB (fuente única: TmdbKeyStore en Bóveda/Ocio).
+y en ``core.config`` / ``core.autostart`` / ``core.notifications`` para
+persistir. Nunca lee la clave TMDB (fuente única: TmdbKeyStore en
+Bóveda/Ocio).
 """
 
 from __future__ import annotations
@@ -26,6 +28,8 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QFileDialog,
     QFormLayout,
+    QFrame,
+    QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -33,6 +37,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QTabWidget,
     QTableWidget,
@@ -87,11 +92,33 @@ class _PlaceSearchThread(QThread):
 
 
 class SettingsDialog(QDialog):
-    """Ajustes globales con tabs Multimedia / General / Apariencia /
-    Mantenimiento."""
+    """Ajustes globales organizados por pestañas temáticas.
+
+    Pestañas: Biblioteca · Reproducción · General · Apariencia · Bóveda ·
+    Panel (Meteorología + Red) · Mantenimiento · Actualizaciones.
+    """
 
     _THEME_LABELS = (("Oscuro", "dark"), ("Oscuro de alto contraste", "dark-high-contrast"))
     _DENSITY_LABELS = (("Cómoda", "comfortable"), ("Compacta", "compact"))
+
+    #: Alias históricos aceptados por ``show_tab``.
+    _TAB_ALIASES = {
+        "multimedia": "Biblioteca",
+        "biblioteca": "Biblioteca",
+        "reproducción": "Reproducción",
+        "reproduccion": "Reproducción",
+        "general": "General",
+        "apariencia": "Apariencia",
+        "bóveda": "Bóveda",
+        "boveda": "Bóveda",
+        "meteorología": "Panel",
+        "meteorologia": "Panel",
+        "red": "Panel",
+        "panel": "Panel",
+        "mantenimiento": "Mantenimiento",
+        "actualizaciones": "Actualizaciones",
+        "updates": "Actualizaciones",
+    }
 
     def __init__(
         self,
@@ -104,8 +131,8 @@ class SettingsDialog(QDialog):
     ):
         super().__init__(parent)
         self.setWindowTitle("Ajustes")
-        self.setMinimumWidth(560)
-        self.setMinimumHeight(460)
+        self.setMinimumWidth(620)
+        self.setMinimumHeight(540)
         self._ocio = ocio_tab
         self._on_config_fresh = on_config_fresh
         self._config: dict[str, Any] = config if isinstance(config, dict) else {}
@@ -123,17 +150,21 @@ class SettingsDialog(QDialog):
         layout.addWidget(self.tabs, 1)
 
         self._build_media_tab()
+        self._build_playback_tab()
         self._build_general_tab()
         self._build_appearance_tab()
-        self._build_weather_tab()
-        self._build_network_tab()
+        self._build_vault_tab()
+        self._build_panel_tab()
         self._build_maintenance_tab()
-        self.tabs.addTab(self._media_tab, "Multimedia")
+        self._build_updates_tab()
+        self.tabs.addTab(self._media_tab, "Biblioteca")
+        self.tabs.addTab(self._playback_tab, "Reproducción")
         self.tabs.addTab(self._general_tab, "General")
         self.tabs.addTab(self._appearance_tab, "Apariencia")
-        self.tabs.addTab(self._weather_tab, "Meteorología")
-        self.tabs.addTab(self._network_tab, "Red")
+        self.tabs.addTab(self._vault_tab, "Bóveda")
+        self.tabs.addTab(self._panel_tab, "Panel")
         self.tabs.addTab(self._maintenance_tab, "Mantenimiento")
+        self.tabs.addTab(self._updates_tab, "Actualizaciones")
 
         self._refresh_from_config(self._config)
 
@@ -143,20 +174,71 @@ class SettingsDialog(QDialog):
         layout.addWidget(buttons)
 
     # ------------------------------------------------------------------
+    # Utilidades de construcción
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _scrollable_content(tab: QWidget) -> QVBoxLayout:
+        """Devuelve un layout con scroll para pestañas con mucho contenido."""
+        outer = QVBoxLayout(tab)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        inner = QWidget()
+        layout = QVBoxLayout(inner)
+        layout.setContentsMargins(4, 4, 4, 4)
+        layout.setSpacing(10)
+        scroll.setWidget(inner)
+        outer.addWidget(scroll)
+        return layout
+
+    @staticmethod
+    def _make_info_label(text: str) -> QLabel:
+        info = QLabel(text)
+        info.setWordWrap(True)
+        info.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
+        return info
+
+    @staticmethod
+    def _make_status_label() -> QLabel:
+        label = QLabel("")
+        label.setWordWrap(True)
+        label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
+        return label
+
+    def show_tab(self, name: str) -> bool:
+        """Selecciona una pestaña por nombre (alias incluidos)."""
+        try:
+            key = str(name or "").strip()
+            target = self._TAB_ALIASES.get(key.lower(), key)
+            for index in range(self.tabs.count()):
+                if self.tabs.tabText(index) == target:
+                    self.tabs.setCurrentIndex(index)
+                    if target == "Mantenimiento":
+                        try:
+                            self._refresh_storage()
+                        except Exception:
+                            pass
+                    return True
+        except Exception:
+            pass
+        return False
+
+    # ------------------------------------------------------------------
     # Tab Multimedia
     # ------------------------------------------------------------------
     def _build_media_tab(self) -> None:
         self._media_tab = QWidget()
-        layout = QVBoxLayout(self._media_tab)
+        layout = self._scrollable_content(self._media_tab)
         layout.setSpacing(10)
 
-        info = QLabel(
-            "Carpetas de la biblioteca y acciones de mantenimiento. "
-            "Una vez configurado no hace falta tocarlo a diario."
+        layout.addWidget(
+            self._make_info_label(
+                "Carpetas de la biblioteca y acciones de escaneo/portadas. "
+                "Las preferencias de reproducción viven en su propia pestaña."
+            )
         )
-        info.setWordWrap(True)
-        info.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
-        layout.addWidget(info)
 
         form = QFormLayout()
         form.setSpacing(8)
@@ -186,6 +268,19 @@ class SettingsDialog(QDialog):
         series_wrap = QWidget()
         series_wrap.setLayout(series_row)
         form.addRow("Series:", series_wrap)
+
+        # Música
+        music_row = QHBoxLayout()
+        self.music_edit = QLineEdit()
+        self.music_edit.setPlaceholderText("Sin carpeta seleccionada")
+        self.music_edit.setReadOnly(True)
+        music_row.addWidget(self.music_edit, 1)
+        self.btn_browse_music = QPushButton("Examinar…")
+        self.btn_browse_music.clicked.connect(self._browse_music)
+        music_row.addWidget(self.btn_browse_music)
+        music_wrap = QWidget()
+        music_wrap.setLayout(music_row)
+        form.addRow("Música:", music_wrap)
 
         layout.addLayout(form)
 
@@ -231,28 +326,14 @@ class SettingsDialog(QDialog):
         self.chk_scan_startup.toggled.connect(self._on_scan_startup_toggled)
         layout.addWidget(self.chk_scan_startup)
 
-        self.chk_autoplay_next = QCheckBox(
-            "Reproducir automáticamente el siguiente episodio"
+        self.chk_download_posters = QCheckBox("Descargar portadas desde TMDB")
+        self.chk_download_posters.setToolTip(
+            "Al escanear, busca en TMDB las portadas que falten"
         )
-        self.chk_autoplay_next.setToolTip(
-            "Al terminar un capítulo de una serie, cuenta atrás de 8 s "
-            "y reproduce el siguiente. Se puede cancelar."
+        self.chk_download_posters.toggled.connect(
+            self._on_download_posters_toggled
         )
-        self.chk_autoplay_next.toggled.connect(self._on_autoplay_next_toggled)
-        layout.addWidget(self.chk_autoplay_next)
-
-        hist_row = QHBoxLayout()
-        hist_row.addWidget(QLabel("Límite de historial:"))
-        self.spin_history = QSpinBox()
-        self.spin_history.setMinimum(10)
-        self.spin_history.setMaximum(5000)
-        self.spin_history.setSingleStep(10)
-        self.spin_history.valueChanged.connect(self._on_history_limit_changed)
-        hist_row.addWidget(self.spin_history)
-        hist_row.addStretch(1)
-        hist_wrap = QWidget()
-        hist_wrap.setLayout(hist_row)
-        layout.addWidget(hist_wrap)
+        layout.addWidget(self.chk_download_posters)
 
         # Acciones (antes en la cabecera de Ocio)
         actions = QHBoxLayout()
@@ -271,10 +352,86 @@ class SettingsDialog(QDialog):
         actions_wrap.setLayout(actions)
         layout.addWidget(actions_wrap)
 
-        self.media_status = QLabel("")
-        self.media_status.setWordWrap(True)
-        self.media_status.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
+        self.media_status = self._make_status_label()
         layout.addWidget(self.media_status)
+        layout.addStretch(1)
+
+    # ------------------------------------------------------------------
+    # Tab Reproducción (autoplay, historial y salida de audio)
+    # ------------------------------------------------------------------
+    def _build_playback_tab(self) -> None:
+        self._playback_tab = QWidget()
+        layout = self._scrollable_content(self._playback_tab)
+        layout.setSpacing(10)
+
+        layout.addWidget(
+            self._make_info_label(
+                "Preferencias del reproductor integrado de Ocio. "
+                "Los cambios se aplican y guardan al momento."
+            )
+        )
+
+        self.chk_autoplay_next = QCheckBox(
+            "Reproducir automáticamente el siguiente episodio"
+        )
+        self.chk_autoplay_next.setToolTip(
+            "Al terminar un capítulo de una serie, cuenta atrás de 8 s "
+            "y reproduce el siguiente. Se puede cancelar."
+        )
+        self.chk_autoplay_next.toggled.connect(self._on_autoplay_next_toggled)
+        layout.addWidget(self.chk_autoplay_next)
+
+        hist_row = QHBoxLayout()
+        hist_row.addWidget(QLabel("Límite de historial:"))
+        self.spin_history = QSpinBox()
+        self.spin_history.setMinimum(10)
+        self.spin_history.setMaximum(5000)
+        self.spin_history.setSingleStep(10)
+        self.spin_history.setToolTip(
+            "Número máximo de entradas del historial de visionado"
+        )
+        self.spin_history.valueChanged.connect(self._on_history_limit_changed)
+        hist_row.addWidget(self.spin_history)
+        hist_row.addStretch(1)
+        hist_wrap = QWidget()
+        hist_wrap.setLayout(hist_row)
+        layout.addWidget(hist_wrap)
+
+        audio_row = QHBoxLayout()
+        audio_row.setSpacing(8)
+        audio_row.addWidget(QLabel("Salida de audio:"))
+        self.combo_audio_output = QComboBox()
+        self.combo_audio_output.setAccessibleName("Salida de audio del reproductor")
+        self.combo_audio_output.setToolTip(
+            "Salida predeterminada del sistema o un dispositivo concreto"
+        )
+        try:
+            self.combo_audio_output.currentIndexChanged.connect(
+                self._on_audio_output_changed
+            )
+        except Exception:
+            pass
+        audio_row.addWidget(self.combo_audio_output, 1)
+        self.btn_audio_refresh = QPushButton("Actualizar")
+        self.btn_audio_refresh.setToolTip(
+            "Vuelve a detectar los dispositivos de audio conectados"
+        )
+        self.btn_audio_refresh.clicked.connect(self._refresh_audio_outputs)
+        audio_row.addWidget(self.btn_audio_refresh)
+        audio_wrap = QWidget()
+        audio_wrap.setLayout(audio_row)
+        layout.addWidget(audio_wrap)
+
+        layout.addWidget(
+            self._make_info_label(
+                "La salida de audio también puede cambiarse desde el menú "
+                "de controles del reproductor. «Sistema» sigue la salida "
+                "predeterminada del equipo."
+            )
+        )
+
+        self.playback_status = self._make_status_label()
+        layout.addWidget(self.playback_status)
         layout.addStretch(1)
 
     # ------------------------------------------------------------------
@@ -282,13 +439,14 @@ class SettingsDialog(QDialog):
     # ------------------------------------------------------------------
     def _build_general_tab(self) -> None:
         self._general_tab = QWidget()
-        layout = QVBoxLayout(self._general_tab)
+        layout = self._scrollable_content(self._general_tab)
         layout.setSpacing(10)
 
-        info = QLabel("Comportamiento general de la aplicación.")
-        info.setWordWrap(True)
-        info.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
-        layout.addWidget(info)
+        layout.addWidget(
+            self._make_info_label(
+                "Comportamiento general de la aplicación y opciones avanzadas."
+            )
+        )
 
         self.chk_close_to_tray = QCheckBox("Minimizar a la bandeja al cerrar")
         self.chk_close_to_tray.setToolTip("Cerrar la ventana deja DevHub en segundo plano")
@@ -305,30 +463,25 @@ class SettingsDialog(QDialog):
         self.chk_notifications.toggled.connect(self._on_notifications_toggled)
         layout.addWidget(self.chk_notifications)
 
-        # Fase 1 (F3): bloqueo automático por inactividad (off por defecto).
-        self.chk_autolock = QCheckBox("Bloquear la bóveda automáticamente")
-        self.chk_autolock.setToolTip(
-            "Bloquea la bóveda tras un periodo sin actividad en ella"
+        notif_row = QHBoxLayout()
+        notif_row.setSpacing(8)
+        notif_row.addWidget(QLabel("Duración del aviso:"))
+        self.spin_notif_expire = QSpinBox()
+        self.spin_notif_expire.setMinimum(1)
+        self.spin_notif_expire.setMaximum(60)
+        self.spin_notif_expire.setSuffix(" s")
+        self.spin_notif_expire.setToolTip("De 1 a 60 segundos")
+        self.spin_notif_expire.setAccessibleName(
+            "Duración de las notificaciones en segundos"
         )
-        self.chk_autolock.toggled.connect(self._on_autolock_toggled)
-        layout.addWidget(self.chk_autolock)
-
-        autolock_row = QHBoxLayout()
-        autolock_row.setSpacing(8)
-        self.autolock_label = QLabel("Inactividad para bloquear:")
-        autolock_row.addWidget(self.autolock_label)
-        self.spin_autolock = QSpinBox()
-        self.spin_autolock.setMinimum(1)
-        self.spin_autolock.setMaximum(120)
-        self.spin_autolock.setSingleStep(1)
-        self.spin_autolock.setSuffix(" min")
-        self.spin_autolock.setToolTip("De 1 a 120 minutos sin actividad")
-        self.spin_autolock.valueChanged.connect(self._on_autolock_minutes_changed)
-        autolock_row.addWidget(self.spin_autolock)
-        autolock_row.addStretch(1)
-        autolock_wrap = QWidget()
-        autolock_wrap.setLayout(autolock_row)
-        layout.addWidget(autolock_wrap)
+        self.spin_notif_expire.valueChanged.connect(
+            self._on_notif_expire_changed
+        )
+        notif_row.addWidget(self.spin_notif_expire)
+        notif_row.addStretch(1)
+        notif_wrap = QWidget()
+        notif_wrap.setLayout(notif_row)
+        layout.addWidget(notif_wrap)
 
         # Fase 2: ayuda de atajos (solo lectura, sin estado).
         self.btn_shortcuts = QPushButton("⌨ Ver atajos de teclado (F1)")
@@ -337,10 +490,59 @@ class SettingsDialog(QDialog):
         self.btn_shortcuts.clicked.connect(self._show_shortcuts_help)
         layout.addWidget(self.btn_shortcuts)
 
-        # Hueco reservado para futuras opciones (actualizaciones, etc.)
-        self.general_status = QLabel("")
-        self.general_status.setWordWrap(True)
-        self.general_status.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
+        # Opciones avanzadas: intervalos y límites internos.
+        advanced = QGroupBox("Avanzado")
+        adv_layout = QVBoxLayout(advanced)
+        adv_layout.setSpacing(8)
+        adv_layout.addWidget(
+            self._make_info_label(
+                "Ajustes internos de muestreo y retención. El intervalo del "
+                "monitor se aplica en caliente; el resto al reiniciar."
+            )
+        )
+        adv_form = QFormLayout()
+        adv_form.setSpacing(8)
+
+        self.spin_monitor_interval = QSpinBox()
+        self.spin_monitor_interval.setMinimum(250)
+        self.spin_monitor_interval.setMaximum(10000)
+        self.spin_monitor_interval.setSingleStep(250)
+        self.spin_monitor_interval.setSuffix(" ms")
+        self.spin_monitor_interval.setToolTip(
+            "Intervalo de actualización del monitor (250-10000 ms)"
+        )
+        self.spin_monitor_interval.valueChanged.connect(
+            self._on_advanced_changed
+        )
+        adv_form.addRow("Monitor:", self.spin_monitor_interval)
+
+        self.spin_task_poll = QSpinBox()
+        self.spin_task_poll.setMinimum(250)
+        self.spin_task_poll.setMaximum(10000)
+        self.spin_task_poll.setSingleStep(250)
+        self.spin_task_poll.setSuffix(" ms")
+        self.spin_task_poll.setToolTip(
+            "Intervalo de sondeo de tareas (250-10000 ms). Requiere reinicio"
+        )
+        self.spin_task_poll.valueChanged.connect(self._on_advanced_changed)
+        adv_form.addRow("Sondeo de tareas:", self.spin_task_poll)
+
+        self.spin_task_history_limit = QSpinBox()
+        self.spin_task_history_limit.setMinimum(50)
+        self.spin_task_history_limit.setMaximum(5000)
+        self.spin_task_history_limit.setSingleStep(50)
+        self.spin_task_history_limit.setToolTip(
+            "Máximo de tareas conservadas en el historial (50-5000)"
+        )
+        self.spin_task_history_limit.valueChanged.connect(
+            self._on_advanced_changed
+        )
+        adv_form.addRow("Límite de tareas:", self.spin_task_history_limit)
+
+        adv_layout.addLayout(adv_form)
+        layout.addWidget(advanced)
+
+        self.general_status = self._make_status_label()
         layout.addWidget(self.general_status)
         layout.addStretch(1)
 
@@ -388,21 +590,116 @@ class SettingsDialog(QDialog):
         layout.addStretch(1)
 
     # ------------------------------------------------------------------
-    # Tab Meteorología (Open-Meteo, sin API key ni bóveda)
+    # Tab Bóveda (autobloqueo + copias automáticas)
     # ------------------------------------------------------------------
-    def _build_weather_tab(self) -> None:
-        self._weather_tab = QWidget()
-        layout = QVBoxLayout(self._weather_tab)
+    def _build_vault_tab(self) -> None:
+        self._vault_tab = QWidget()
+        layout = self._scrollable_content(self._vault_tab)
         layout.setSpacing(10)
 
-        info = QLabel(
-            "Tarjeta meteorológica del Dashboard con datos de Open-Meteo "
-            "(sin API key). Solo se envían latitud y longitud al consultar "
-            "el pronóstico. Sin geolocalización automática."
+        layout.addWidget(
+            self._make_info_label(
+                "Seguridad y copias de la bóveda. La clave TMDB no se lee "
+                "ni se guarda desde aquí."
+            )
         )
-        info.setWordWrap(True)
-        info.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
-        layout.addWidget(info)
+
+        # Fase 1 (F3): bloqueo automático por inactividad (off por defecto).
+        self.chk_autolock = QCheckBox("Bloquear la bóveda automáticamente")
+        self.chk_autolock.setToolTip(
+            "Bloquea la bóveda tras un periodo sin actividad en ella"
+        )
+        self.chk_autolock.toggled.connect(self._on_autolock_toggled)
+        layout.addWidget(self.chk_autolock)
+
+        autolock_row = QHBoxLayout()
+        autolock_row.setSpacing(8)
+        self.autolock_label = QLabel("Inactividad para bloquear:")
+        autolock_row.addWidget(self.autolock_label)
+        self.spin_autolock = QSpinBox()
+        self.spin_autolock.setMinimum(1)
+        self.spin_autolock.setMaximum(120)
+        self.spin_autolock.setSingleStep(1)
+        self.spin_autolock.setSuffix(" min")
+        self.spin_autolock.setToolTip("De 1 a 120 minutos sin actividad")
+        self.spin_autolock.valueChanged.connect(self._on_autolock_minutes_changed)
+        autolock_row.addWidget(self.spin_autolock)
+        autolock_row.addStretch(1)
+        autolock_wrap = QWidget()
+        autolock_wrap.setLayout(autolock_row)
+        layout.addWidget(autolock_wrap)
+
+        backups = QGroupBox("Copias automáticas de la bóveda")
+        backup_layout = QVBoxLayout(backups)
+        backup_layout.setSpacing(8)
+        backup_layout.addWidget(
+            self._make_info_label(
+                "Se crean copias locales al modificar la bóveda. Se conservan "
+                "las últimas copias indicadas (1-20) en la carpeta de datos."
+            )
+        )
+        self.chk_backup = QCheckBox("Activar copias automáticas")
+        self.chk_backup.setToolTip(
+            "Crea una copia de seguridad tras guardar cambios en la bóveda"
+        )
+        self.chk_backup.toggled.connect(self._on_backup_enabled_toggled)
+        backup_layout.addWidget(self.chk_backup)
+
+        backup_row = QHBoxLayout()
+        backup_row.setSpacing(8)
+        backup_row.addWidget(QLabel("Copias a conservar:"))
+        self.spin_backup_count = QSpinBox()
+        self.spin_backup_count.setMinimum(1)
+        self.spin_backup_count.setMaximum(20)
+        self.spin_backup_count.setSingleStep(1)
+        self.spin_backup_count.setToolTip("De 1 a 20 copias")
+        self.spin_backup_count.valueChanged.connect(
+            self._on_backup_count_changed
+        )
+        backup_row.addWidget(self.spin_backup_count)
+        backup_row.addStretch(1)
+        backup_wrap = QWidget()
+        backup_wrap.setLayout(backup_row)
+        backup_layout.addWidget(backup_wrap)
+
+        self.btn_verify_backups = QPushButton("Verificar copias")
+        self.btn_verify_backups.setToolTip(
+            "Comprueba la integridad de las copias de la bóveda"
+        )
+        self.btn_verify_backups.clicked.connect(self._verify_backups)
+        backup_layout.addWidget(self.btn_verify_backups)
+
+        self.vault_status = self._make_status_label()
+        backup_layout.addWidget(self.vault_status)
+        layout.addWidget(backups)
+        layout.addStretch(1)
+
+    # ------------------------------------------------------------------
+    # Tab Panel (Meteorología + Red, dos secciones)
+    # ------------------------------------------------------------------
+    def _build_panel_tab(self) -> None:
+        self._panel_tab = QWidget()
+        layout = self._scrollable_content(self._panel_tab)
+        layout.setSpacing(12)
+        layout.addWidget(self._build_weather_tab())
+        layout.addWidget(self._build_network_tab())
+        layout.addStretch(1)
+
+    # ------------------------------------------------------------------
+    # Sección Meteorología (Open-Meteo, sin API key ni bóveda)
+    # ------------------------------------------------------------------
+    def _build_weather_tab(self) -> QWidget:
+        box = QGroupBox("Meteorología")
+        layout = QVBoxLayout(box)
+        layout.setSpacing(10)
+
+        layout.addWidget(
+            self._make_info_label(
+                "Tarjeta meteorológica del Dashboard con datos de Open-Meteo "
+                "(sin API key). Solo se envían latitud y longitud al consultar "
+                "el pronóstico. Sin geolocalización automática."
+            )
+        )
 
         self.chk_weather = QCheckBox("Mostrar tarjeta meteorológica en el Dashboard")
         self.chk_weather.setToolTip("Si está inactiva no se consulta nada")
@@ -428,7 +725,9 @@ class SettingsDialog(QDialog):
         self.weather_results = QListWidget()
         self.weather_results.setAccessibleName("Localidades encontradas")
         self.weather_results.itemDoubleClicked.connect(self._on_weather_pick)
-        layout.addWidget(self.weather_results, 1)
+        self.weather_results.setMinimumHeight(90)
+        self.weather_results.setMaximumHeight(150)
+        layout.addWidget(self.weather_results)
 
         pick_row = QHBoxLayout()
         pick_row.setSpacing(8)
@@ -503,29 +802,27 @@ class SettingsDialog(QDialog):
         interval_wrap.setLayout(interval_row)
         layout.addWidget(interval_wrap)
 
-        self.weather_status = QLabel("")
-        self.weather_status.setWordWrap(True)
-        self.weather_status.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
+        self.weather_status = self._make_status_label()
         layout.addWidget(self.weather_status)
 
         self._weather_results_data: list[dict] = []
         self._weather_search_thread: _PlaceSearchThread | None = None
+        return box
 
     # ------------------------------------------------------------------
-    # Tab Red (Fase C: velocidades locales + latencia TCP opt-in)
+    # Sección Red (Fase C: velocidades locales + latencia TCP opt-in)
     # ------------------------------------------------------------------
-    def _build_network_tab(self) -> None:
-        self._network_tab = QWidget()
-        layout = QVBoxLayout(self._network_tab)
+    def _build_network_tab(self) -> QWidget:
+        box = QGroupBox("Red y latencia")
+        layout = QVBoxLayout(box)
         layout.setSpacing(10)
 
-        info = QLabel(
-            "Las velocidades de subida/bajada se calculan en este equipo "
-            "y siempre están visibles en el Dashboard."
+        layout.addWidget(
+            self._make_info_label(
+                "Las velocidades de subida/bajada se calculan en este equipo "
+                "y siempre están visibles en el Dashboard."
+            )
         )
-        info.setWordWrap(True)
-        info.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
-        layout.addWidget(info)
 
         self.chk_ping = QCheckBox("Medir latencia en el Dashboard")
         self.chk_ping.setToolTip("Opt-in: desactivado no abre ninguna conexión")
@@ -533,15 +830,14 @@ class SettingsDialog(QDialog):
         self.chk_ping.toggled.connect(self._on_ping_enabled_toggled)
         layout.addWidget(self.chk_ping)
 
-        explain = QLabel(
-            "Cuando está activada, DevHub abre una conexión TCP vacía "
-            "(sin enviar datos) al host y puerto indicados, cada ~5 s, "
-            "solo para medir el tiempo de respuesta. Desactivada por "
-            "defecto: cero conexiones."
+        layout.addWidget(
+            self._make_info_label(
+                "Cuando está activada, DevHub abre una conexión TCP vacía "
+                "(sin enviar datos) al host y puerto indicados, cada ~5 s, "
+                "solo para medir el tiempo de respuesta. Desactivada por "
+                "defecto: cero conexiones."
+            )
         )
-        explain.setWordWrap(True)
-        explain.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
-        layout.addWidget(explain)
 
         form = QFormLayout()
         form.setSpacing(8)
@@ -569,11 +865,9 @@ class SettingsDialog(QDialog):
         form.addRow("Puerto:", port_wrap)
         layout.addLayout(form)
 
-        self.network_status = QLabel("")
-        self.network_status.setWordWrap(True)
-        self.network_status.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
+        self.network_status = self._make_status_label()
         layout.addWidget(self.network_status)
-        layout.addStretch(1)
+        return box
 
     # ------------------------------------------------------------------
     # Tab Mantenimiento (Fase 4: informar + limpiar solo regenerable)
@@ -640,12 +934,6 @@ class SettingsDialog(QDialog):
         self.btn_open_folder.setToolTip("Abre la carpeta de datos en el explorador")
         self.btn_open_folder.clicked.connect(self._open_data_folder)
         buttons_row.addWidget(self.btn_open_folder)
-        self.btn_verify_backups = QPushButton("Verificar copias")
-        self.btn_verify_backups.setToolTip(
-            "Comprueba la integridad de las copias de la bóveda"
-        )
-        self.btn_verify_backups.clicked.connect(self._verify_backups)
-        buttons_row.addWidget(self.btn_verify_backups)
         buttons_row.addStretch(1)
         layout.addLayout(buttons_row)
 
@@ -665,6 +953,81 @@ class SettingsDialog(QDialog):
         clean_row.addWidget(self.btn_clean_orphans)
         clean_row.addStretch(1)
         layout.addLayout(clean_row)
+
+    # ------------------------------------------------------------------
+    # Tab Actualizaciones
+    # ------------------------------------------------------------------
+    def _build_updates_tab(self) -> None:
+        self._updates_tab = QWidget()
+        layout = self._scrollable_content(self._updates_tab)
+        layout.setSpacing(10)
+
+        layout.addWidget(
+            self._make_info_label(
+                "Comprobación de actualizaciones (solo informativa: nunca "
+                "descarga ni instala nada por su cuenta)."
+            )
+        )
+
+        self.chk_auto_update_check = QCheckBox(
+            "Comprobar actualizaciones automáticamente"
+        )
+        self.chk_auto_update_check.setToolTip(
+            "Consulta al arrancar si hay una versión nueva según el intervalo"
+        )
+        self.chk_auto_update_check.toggled.connect(
+            self._on_auto_update_check_toggled
+        )
+        layout.addWidget(self.chk_auto_update_check)
+
+        interval_row = QHBoxLayout()
+        interval_row.setSpacing(8)
+        interval_row.addWidget(QLabel("Comprobar cada:"))
+        self.spin_update_interval = QSpinBox()
+        self.spin_update_interval.setMinimum(1)
+        self.spin_update_interval.setMaximum(168)
+        self.spin_update_interval.setSuffix(" h")
+        self.spin_update_interval.setToolTip(
+            "De 1 a 168 horas (24 h por defecto)"
+        )
+        self.spin_update_interval.valueChanged.connect(
+            self._on_update_interval_changed
+        )
+        interval_row.addWidget(self.spin_update_interval)
+        interval_row.addStretch(1)
+        interval_wrap = QWidget()
+        interval_wrap.setLayout(interval_row)
+        layout.addWidget(interval_wrap)
+
+        actions_row = QHBoxLayout()
+        actions_row.setSpacing(8)
+        self.btn_check_updates_now = QPushButton("Comprobar ahora")
+        self.btn_check_updates_now.setToolTip(
+            "Lanza una comprobación manual de actualizaciones"
+        )
+        self.btn_check_updates_now.clicked.connect(self._on_check_updates_now)
+        actions_row.addWidget(self.btn_check_updates_now)
+        self.btn_clear_skipped_update = QPushButton(
+            "Olvidar versión omitida"
+        )
+        self.btn_clear_skipped_update.setToolTip(
+            "Vuelve a avisar de la versión que marcaste como omitida"
+        )
+        self.btn_clear_skipped_update.clicked.connect(
+            self._on_clear_skipped_update
+        )
+        actions_row.addWidget(self.btn_clear_skipped_update)
+        actions_row.addStretch(1)
+        actions_wrap = QWidget()
+        actions_wrap.setLayout(actions_row)
+        layout.addWidget(actions_wrap)
+
+        self.updates_status = self._make_status_label()
+        layout.addWidget(self.updates_status)
+
+        self.update_skipped_label = self._make_info_label("")
+        layout.addWidget(self.update_skipped_label)
+        layout.addStretch(1)
 
     def show_maintenance(self) -> None:
         """Selecciona la pestaña de Mantenimiento (best-effort)."""
@@ -700,10 +1063,24 @@ class SettingsDialog(QDialog):
             self.movies_edit.setText(str(media.get("movies_folder") or ""))
             self.series_edit.setText(str(media.get("series_folder") or ""))
             try:
+                self.music_edit.setText(str(media.get("music_folder") or ""))
+            except Exception:
+                pass
+            try:
                 self._sync_downloads_list(media.get("download_folders", []))
             except Exception:
                 pass
             self.chk_scan_startup.setChecked(bool(media.get("scan_on_startup", True)))
+            self.chk_download_posters.setChecked(
+                bool(media.get("download_posters", True))
+            )
+            try:
+                from core.config import sanitize_audio_output
+
+                audio_pref = sanitize_audio_output(media.get("audio_output"))
+            except Exception:
+                audio_pref = "default"
+            self._populate_audio_outputs(audio_pref)
             try:
                 from core.config import sanitize_autoplay_next
 
@@ -730,6 +1107,21 @@ class SettingsDialog(QDialog):
             except (TypeError, ValueError):
                 self.spin_autolock.setValue(10)
             self.spin_autolock.setEnabled(bool(auto_enabled))
+            # Copias automáticas de la bóveda.
+            try:
+                from core.config import sanitize_vault_backup_settings
+
+                backup_enabled, backup_count = sanitize_vault_backup_settings(
+                    cfg.get("vault_backup")
+                )
+            except Exception:
+                backup_enabled, backup_count = True, 5
+            self.chk_backup.setChecked(bool(backup_enabled))
+            try:
+                self.spin_backup_count.setValue(int(backup_count))
+            except (TypeError, ValueError):
+                self.spin_backup_count.setValue(5)
+            self.spin_backup_count.setEnabled(bool(backup_enabled))
             self.chk_close_to_tray.setChecked(bool(cfg.get("close_to_tray", True)))
             # Fase 4: apariencia saneada (tema oscuro / densidad).
             try:
@@ -745,6 +1137,79 @@ class SettingsDialog(QDialog):
             if isinstance(notif, dict):
                 enabled = bool(notif.get("enabled", True))
             self.chk_notifications.setChecked(enabled)
+            try:
+                from core.config import sanitize_notifications_settings
+
+                _notif_on, notif_expire_ms = sanitize_notifications_settings(notif)
+            except Exception:
+                notif_expire_ms = 8000
+            try:
+                self.spin_notif_expire.setValue(
+                    max(1, min(60, int(round(notif_expire_ms / 1000.0))))
+                )
+            except (TypeError, ValueError):
+                self.spin_notif_expire.setValue(8)
+            self.spin_notif_expire.setEnabled(enabled)
+            # Avanzado: intervalos y límites internos.
+            try:
+                from core.config import (
+                    MONITOR_INTERVAL_MAX_MS,
+                    MONITOR_INTERVAL_MIN_MS,
+                    TASK_HISTORY_LIMIT_MAX,
+                    TASK_HISTORY_LIMIT_MIN,
+                    TASK_POLL_INTERVAL_MAX_MS,
+                    TASK_POLL_INTERVAL_MIN_MS,
+                )
+
+                monitor_ms = int(cfg.get("monitor_interval_ms", 1500))
+                poll_ms = int(cfg.get("task_poll_interval_ms", 1000))
+                task_limit = int(cfg.get("task_history_limit", 500))
+                monitor_ms = max(
+                    MONITOR_INTERVAL_MIN_MS, min(MONITOR_INTERVAL_MAX_MS, monitor_ms)
+                )
+                poll_ms = max(
+                    TASK_POLL_INTERVAL_MIN_MS,
+                    min(TASK_POLL_INTERVAL_MAX_MS, poll_ms),
+                )
+                task_limit = max(
+                    TASK_HISTORY_LIMIT_MIN,
+                    min(TASK_HISTORY_LIMIT_MAX, task_limit),
+                )
+            except (TypeError, ValueError):
+                monitor_ms, poll_ms, task_limit = 1500, 1000, 500
+            except Exception:
+                monitor_ms, poll_ms, task_limit = 1500, 1000, 500
+            self.spin_monitor_interval.setValue(monitor_ms)
+            self.spin_task_poll.setValue(poll_ms)
+            self.spin_task_history_limit.setValue(task_limit)
+            # Actualizaciones automáticas.
+            try:
+                from core.config import sanitize_update_check_settings
+
+                auto_update, update_hours = sanitize_update_check_settings(
+                    cfg.get("update_check")
+                )
+            except Exception:
+                auto_update, update_hours = True, 24
+            self.chk_auto_update_check.setChecked(bool(auto_update))
+            try:
+                self.spin_update_interval.setValue(int(update_hours))
+            except (TypeError, ValueError):
+                self.spin_update_interval.setValue(24)
+            self.spin_update_interval.setEnabled(bool(auto_update))
+            skipped = ""
+            update_section = cfg.get("update_check")
+            if isinstance(update_section, dict):
+                skipped = str(update_section.get("skipped_version") or "")
+            try:
+                if skipped:
+                    self.update_skipped_label.setText(
+                        f"Versión omitida: {skipped}"
+                    )
+                else:
+                    self.update_skipped_label.setText("Sin versión omitida.")
+            except Exception:
+                pass
             try:
                 from core import autostart as _autostart
 
@@ -810,13 +1275,21 @@ class SettingsDialog(QDialog):
     def _block_signals(self, block: bool) -> None:
         for w in (
             getattr(self, "chk_scan_startup", None),
+            getattr(self, "chk_download_posters", None),
             getattr(self, "chk_autoplay_next", None),
             getattr(self, "spin_history", None),
+            getattr(self, "combo_audio_output", None),
             getattr(self, "chk_close_to_tray", None),
             getattr(self, "chk_autostart", None),
             getattr(self, "chk_notifications", None),
+            getattr(self, "spin_notif_expire", None),
+            getattr(self, "spin_monitor_interval", None),
+            getattr(self, "spin_task_poll", None),
+            getattr(self, "spin_task_history_limit", None),
             getattr(self, "chk_autolock", None),
             getattr(self, "spin_autolock", None),
+            getattr(self, "chk_backup", None),
+            getattr(self, "spin_backup_count", None),
             getattr(self, "theme_combo", None),
             getattr(self, "density_combo", None),
             getattr(self, "chk_weather", None),
@@ -828,6 +1301,8 @@ class SettingsDialog(QDialog):
             getattr(self, "chk_ping", None),
             getattr(self, "ping_host_edit", None),
             getattr(self, "spin_ping_port", None),
+            getattr(self, "chk_auto_update_check", None),
+            getattr(self, "spin_update_interval", None),
         ):
             try:
                 if w is not None:
@@ -879,6 +1354,20 @@ class SettingsDialog(QDialog):
             return
         if self._save_media(series_folder=folder):
             self.series_edit.setText(folder)
+            self._trigger_scan()
+
+    def _browse_music(self) -> None:
+        start = self.music_edit.text().strip() or str(Path.home())
+        folder = QFileDialog.getExistingDirectory(
+            self,
+            "Seleccionar carpeta de música",
+            start,
+            QFileDialog.Option.ShowDirsOnly | QFileDialog.Option.DontResolveSymlinks,
+        )
+        if not folder:
+            return
+        if self._save_media(music_folder=folder):
+            self.music_edit.setText(folder)
             self._trigger_scan()
 
     def _current_downloads(self) -> list[str]:
@@ -965,7 +1454,7 @@ class SettingsDialog(QDialog):
         # (evita escaneos de vault.enc/config.json y bucles).
         try:
             candidates: list[str] = []
-            for key in ("movies_folder", "series_folder"):
+            for key in ("movies_folder", "series_folder", "music_folder"):
                 if key in kwargs and kwargs[key] not in (None, ""):
                     candidates.append(str(kwargs[key]))
             raw_downloads = kwargs.get("download_folders", None)
@@ -1031,19 +1520,41 @@ class SettingsDialog(QDialog):
             )
             return False
         self._emit_fresh(fresh)
-        # Refrescar Ocio (etiquetas internas + estado TMDB intacto)
+        # Refrescar Ocio solo cuando el cambio afecta a la biblioteca
+        # (evita lanzar escaneos al cambiar autoplay/audio/portadas).
         if self._ocio is not None:
             try:
                 if "history_limit" in kwargs:
                     self._ocio._load_history()
-                else:
+                elif any(
+                    key in kwargs
+                    for key in (
+                        "movies_folder",
+                        "series_folder",
+                        "music_folder",
+                        "download_folders",
+                        "scan_on_startup",
+                    )
+                ):
                     self._ocio._restore_folders()
             except Exception:
                 pass
+            # Salida de audio: aplicarla en caliente al reproductor.
+            if "audio_output" in kwargs:
+                try:
+                    player = getattr(self._ocio, "_player_widget", None)
+                    if player is not None:
+                        player.set_audio_output(kwargs["audio_output"])
+                except Exception:
+                    pass
         return True
 
     def _on_scan_startup_toggled(self, checked: bool) -> None:
         if not self._save_media(scan_on_startup=bool(checked)):
+            self.refresh()
+
+    def _on_download_posters_toggled(self, checked: bool) -> None:
+        if not self._save_media(download_posters=bool(checked)):
             self.refresh()
 
     def _on_autoplay_next_toggled(self, checked: bool) -> None:
@@ -1054,6 +1565,85 @@ class SettingsDialog(QDialog):
         # valueChanged dispara mucho; persistencia directa (barata, con lock).
         if not self._save_media(history_limit=int(value)):
             self.refresh()
+
+    # ------------------------------------------------------------------
+    # Salida de audio (Reproducción)
+    # ------------------------------------------------------------------
+    def _populate_audio_outputs(self, preferred: str | None = None) -> None:
+        """Rellena el combo con «Sistema» + dispositivos disponibles."""
+        combo = getattr(self, "combo_audio_output", None)
+        if combo is None:
+            return
+        try:
+            from core.config import sanitize_audio_output
+
+            wanted = sanitize_audio_output(preferred)
+        except Exception:
+            wanted = str(preferred or "default")
+        entries: list[tuple[str, str]] = [("Sistema (predeterminado)", "default")]
+        seen = {"default"}
+        try:
+            from PySide6.QtMultimedia import QMediaDevices
+            from ui.player_widget import audio_device_id_str, audio_device_label
+
+            for dev in QMediaDevices.audioOutputs() or []:
+                try:
+                    if dev.isNull():
+                        continue
+                except Exception:
+                    continue
+                dev_id = audio_device_id_str(dev)
+                if not dev_id or dev_id in seen:
+                    continue
+                seen.add(dev_id)
+                entries.append((audio_device_label(dev) or dev_id, dev_id))
+        except Exception:
+            pass
+        if wanted not in seen:
+            entries.append((f"{wanted} (no disponible)", wanted))
+        try:
+            combo.blockSignals(True)
+            combo.clear()
+            for label, value in entries:
+                combo.addItem(label, value)
+            self._select_combo_value(combo, wanted)
+        except Exception:
+            pass
+        finally:
+            try:
+                combo.blockSignals(False)
+            except Exception:
+                pass
+
+    def _refresh_audio_outputs(self) -> None:
+        """Reenumera dispositivos conservando la elección actual."""
+        current = "default"
+        try:
+            current = self._combo_value(
+                getattr(self, "combo_audio_output", None), "default"
+            )
+        except Exception:
+            pass
+        self._populate_audio_outputs(current)
+        try:
+            self.playback_status.setText(
+                "Dispositivos de audio actualizados."
+            )
+        except Exception:
+            pass
+
+    def _on_audio_output_changed(self, *_args: object) -> None:
+        pref = self._combo_value(
+            getattr(self, "combo_audio_output", None), "default"
+        )
+        if not self._save_media(audio_output=pref):
+            self.refresh()
+            return
+        try:
+            label = self.combo_audio_output.currentText() or pref
+            self.playback_status.setText(f"Salida de audio: {label}.")
+        except Exception:
+            pass
 
     def _trigger_scan(self) -> None:
         if self._ocio is None:
@@ -1667,6 +2257,16 @@ class SettingsDialog(QDialog):
             except Exception:
                 pass
 
+    def _set_backup_status(self, text: str) -> None:
+        """Muestra el resultado en Bóveda y en Mantenimiento (compat)."""
+        for attr in ("vault_status", "maintenance_status"):
+            label = getattr(self, attr, None)
+            if label is not None:
+                try:
+                    label.setText(text)
+                except Exception:
+                    pass
+
     def _verify_backups(self) -> None:
         """Verifica las copias de la bóveda y muestra el resultado."""
         vault_path = self._vault_path_resolved()
@@ -1678,31 +2278,21 @@ class SettingsDialog(QDialog):
             backup_dir = backup_dir_for_vault(vault_path)
             infos = list_backups(backup_dir, verify=True)
         except Exception:
-            try:
-                self.maintenance_status.setText(
-                    "No se pudieron verificar las copias."
-                )
-            except Exception:
-                pass
+            self._set_backup_status("No se pudieron verificar las copias.")
             return
         ok = sum(1 for i in infos if getattr(i, "status", "") == "ok")
         bad = len(infos) - ok
-        try:
-            if not infos:
-                self.maintenance_status.setText(
-                    "Sin copias de la bóveda para verificar."
-                )
-            elif bad:
-                self.maintenance_status.setText(
-                    f"Copias: {ok} verificadas, {bad} con error "
-                    f"de {len(infos)}. Revisa la tarjeta de copias en Bóveda."
-                )
-            else:
-                self.maintenance_status.setText(
-                    f"Copias verificadas: {ok} de {len(infos)} correctas."
-                )
-        except Exception:
-            pass
+        if not infos:
+            self._set_backup_status("Sin copias de la bóveda para verificar.")
+        elif bad:
+            self._set_backup_status(
+                f"Copias: {ok} verificadas, {bad} con error "
+                f"de {len(infos)}. Revisa la tarjeta de copias en Bóveda."
+            )
+        else:
+            self._set_backup_status(
+                f"Copias verificadas: {ok} de {len(infos)} correctas."
+            )
 
     def _clean_cache(self) -> None:
         """Limpia la caché TMDB con listado previo y confirmación."""
@@ -1932,16 +2522,33 @@ class SettingsDialog(QDialog):
         except Exception:
             pass
 
-    def _on_notifications_toggled(self, checked: bool) -> None:
+    def _save_notifications(
+        self,
+        enabled: bool | None = None,
+        expire_ms: int | None = None,
+    ) -> bool:
+        """Persiste la sección ``notifications`` (enabled + expire_ms)."""
         try:
-            from core.config import update_config
+            from core.config import (
+                NOTIF_MAX_EXPIRE_MS,
+                NOTIF_MIN_EXPIRE_MS,
+                update_config,
+            )
 
             def _mut(c: dict[str, Any]) -> None:
                 notif = c.get("notifications")
                 if not isinstance(notif, dict):
                     notif = {}
                     c["notifications"] = notif
-                notif["enabled"] = bool(checked)
+                if enabled is not None:
+                    notif["enabled"] = bool(enabled)
+                if expire_ms is not None:
+                    value = int(expire_ms)
+                    if not (NOTIF_MIN_EXPIRE_MS <= value <= NOTIF_MAX_EXPIRE_MS):
+                        from core.config import ConfigWriteError as _CWE
+
+                        raise _CWE("Duración de notificación fuera de rango.")
+                    notif["expire_ms"] = value
 
             fresh, _res = update_config(_mut)
         except Exception:
@@ -1952,8 +2559,187 @@ class SettingsDialog(QDialog):
                 "No se pudo guardar la preferencia. "
                 "Se mantiene el último valor guardado.",
             )
+            return False
+        self._emit_fresh(fresh)
+        return True
+
+    def _on_notifications_toggled(self, checked: bool) -> None:
+        try:
+            self.spin_notif_expire.setEnabled(bool(checked))
+        except Exception:
+            pass
+        if not self._save_notifications(enabled=bool(checked)):
+            self.refresh()
+
+    def _on_notif_expire_changed(self, value: int) -> None:
+        if not self._save_notifications(expire_ms=int(value) * 1000):
+            self.refresh()
+
+    # ------------------------------------------------------------------
+    # Opciones avanzadas (intervalos y límites internos)
+    # ------------------------------------------------------------------
+    def _on_advanced_changed(self, *_args: object) -> None:
+        try:
+            from core.config import (
+                MONITOR_INTERVAL_MAX_MS,
+                MONITOR_INTERVAL_MIN_MS,
+                TASK_HISTORY_LIMIT_MAX,
+                TASK_HISTORY_LIMIT_MIN,
+                TASK_POLL_INTERVAL_MAX_MS,
+                TASK_POLL_INTERVAL_MIN_MS,
+                update_config,
+            )
+
+            monitor_ms = max(
+                MONITOR_INTERVAL_MIN_MS,
+                min(
+                    MONITOR_INTERVAL_MAX_MS,
+                    int(self.spin_monitor_interval.value()),
+                ),
+            )
+            poll_ms = max(
+                TASK_POLL_INTERVAL_MIN_MS,
+                min(
+                    TASK_POLL_INTERVAL_MAX_MS,
+                    int(self.spin_task_poll.value()),
+                ),
+            )
+            history_limit = max(
+                TASK_HISTORY_LIMIT_MIN,
+                min(
+                    TASK_HISTORY_LIMIT_MAX,
+                    int(self.spin_task_history_limit.value()),
+                ),
+            )
+
+            def _mut(c: dict[str, Any]) -> None:
+                c["monitor_interval_ms"] = monitor_ms
+                c["task_poll_interval_ms"] = poll_ms
+                c["task_history_limit"] = history_limit
+
+            fresh, _res = update_config(_mut)
+        except Exception:
+            self.refresh()
+            QMessageBox.warning(
+                self,
+                "Ajustes",
+                "No se pudieron guardar las opciones avanzadas. "
+                "Se mantiene el último valor guardado.",
+            )
             return
         self._emit_fresh(fresh)
+        try:
+            self.general_status.setText(
+                "Opciones avanzadas guardadas. El monitor se aplica en "
+                "caliente; el sondeo de tareas al reiniciar."
+            )
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------------
+    # Actualizaciones
+    # ------------------------------------------------------------------
+    def _save_update_check(
+        self,
+        auto_enabled: bool | None = None,
+        interval_hours: int | None = None,
+        clear_skipped: bool = False,
+    ) -> bool:
+        try:
+            from core.config import (
+                UPDATE_CHECK_MAX_INTERVAL_HOURS,
+                UPDATE_CHECK_MIN_INTERVAL_HOURS,
+                update_config,
+            )
+
+            def _mut(c: dict[str, Any]) -> None:
+                section = c.get("update_check")
+                if not isinstance(section, dict):
+                    section = {}
+                    c["update_check"] = section
+                if auto_enabled is not None:
+                    section["auto_check_enabled"] = bool(auto_enabled)
+                if interval_hours is not None:
+                    value = int(interval_hours)
+                    if not (
+                        UPDATE_CHECK_MIN_INTERVAL_HOURS
+                        <= value
+                        <= UPDATE_CHECK_MAX_INTERVAL_HOURS
+                    ):
+                        from core.config import ConfigWriteError as _CWE
+
+                        raise _CWE("Intervalo de actualizaciones fuera de rango.")
+                    section["check_interval_hours"] = value
+                if clear_skipped:
+                    section["skipped_version"] = ""
+
+            fresh, _res = update_config(_mut)
+        except Exception:
+            self.refresh()
+            QMessageBox.warning(
+                self,
+                "Ajustes",
+                "No se pudo guardar la preferencia de actualizaciones. "
+                "Se mantiene el último valor guardado.",
+            )
+            return False
+        self._emit_fresh(fresh)
+        return True
+
+    def _on_auto_update_check_toggled(self, checked: bool) -> None:
+        try:
+            self.spin_update_interval.setEnabled(bool(checked))
+        except Exception:
+            pass
+        if self._save_update_check(auto_enabled=bool(checked)):
+            try:
+                self.updates_status.setText(
+                    "Comprobación automática activada."
+                    if checked
+                    else "Comprobación automática desactivada."
+                )
+            except Exception:
+                pass
+        else:
+            self.refresh()
+
+    def _on_update_interval_changed(self, value: int) -> None:
+        if self._save_update_check(interval_hours=int(value)):
+            try:
+                self.updates_status.setText(
+                    f"Intervalo de comprobación: cada {int(value)} h."
+                )
+            except Exception:
+                pass
+        else:
+            self.refresh()
+
+    def _on_clear_skipped_update(self) -> None:
+        if not self._save_update_check(clear_skipped=True):
+            self.refresh()
+            return
+        try:
+            self.update_skipped_label.setText("Sin versión omitida.")
+            self.updates_status.setText("Versión omitida olvidada.")
+        except Exception:
+            pass
+
+    def _on_check_updates_now(self) -> None:
+        parent = self.parent()
+        fn = getattr(parent, "check_updates_manual", None)
+        if callable(fn):
+            try:
+                fn()
+                self.updates_status.setText("Comprobación manual lanzada…")
+                return
+            except Exception:
+                pass
+        try:
+            self.updates_status.setText(
+                "No se pudo lanzar la comprobación manual ahora."
+            )
+        except Exception:
+            pass
 
     # ------------------------------------------------------------------
     # Bloqueo automático (Fase 1, F3)
@@ -2028,6 +2814,78 @@ class SettingsDialog(QDialog):
     def _on_autolock_minutes_changed(self, value: int) -> None:
         # valueChanged dispara mucho; persistencia directa (barata, con lock).
         if not self._save_autolock(minutes=int(value)):
+            self.refresh()
+
+    # ------------------------------------------------------------------
+    # Copias automáticas de la bóveda
+    # ------------------------------------------------------------------
+    def _save_backup(
+        self,
+        enabled: bool | None = None,
+        count: int | None = None,
+    ) -> bool:
+        """Persiste la sección ``vault_backup`` (enabled + count)."""
+        try:
+            from core.config import (
+                BACKUP_MAX_COUNT,
+                BACKUP_MIN_COUNT,
+                update_config,
+            )
+
+            def _mut(c: dict[str, Any]) -> None:
+                section = c.get("vault_backup")
+                if not isinstance(section, dict):
+                    section = {}
+                    c["vault_backup"] = section
+                if enabled is not None:
+                    section["enabled"] = bool(enabled)
+                if count is not None:
+                    value = int(count)
+                    if not (BACKUP_MIN_COUNT <= value <= BACKUP_MAX_COUNT):
+                        from core.config import ConfigWriteError as _CWE
+
+                        raise _CWE("Número de copias fuera de rango (1-20).")
+                    section["count"] = value
+
+            fresh, _res = update_config(_mut)
+        except Exception:
+            self.refresh()
+            QMessageBox.warning(
+                self,
+                "Ajustes",
+                "No se pudo guardar la preferencia de copias. "
+                "Se mantiene el último valor guardado.",
+            )
+            return False
+        self._emit_fresh(fresh)
+        return True
+
+    def _on_backup_enabled_toggled(self, checked: bool) -> None:
+        try:
+            self.spin_backup_count.setEnabled(bool(checked))
+        except Exception:
+            pass
+        if self._save_backup(enabled=bool(checked)):
+            try:
+                self.vault_status.setText(
+                    "Copias automáticas activadas."
+                    if checked
+                    else "Copias automáticas desactivadas."
+                )
+            except Exception:
+                pass
+        else:
+            self.refresh()
+
+    def _on_backup_count_changed(self, value: int) -> None:
+        if self._save_backup(count=int(value)):
+            try:
+                self.vault_status.setText(
+                    f"Se conservarán {int(value)} copia(s) de la bóveda."
+                )
+            except Exception:
+                pass
+        else:
             self.refresh()
 
 

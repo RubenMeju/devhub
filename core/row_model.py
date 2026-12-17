@@ -391,3 +391,32 @@ def select_hero(
 
     best = min(imaged, key=lambda c: (c.title_key, c.item_id))
     return best.item
+
+
+def pick_hero(
+    movies: list[dict[str, Any]] | None,
+    shows: list[dict[str, Any]] | None,
+    novedades: list[dict[str, Any]] | None,
+) -> dict[str, Any] | None:
+    """Héroe de Inicio (Fase 2): biblioteca local primero.
+
+    1. ``select_hero(movies, shows)`` (en progreso → reciente → mejor
+       valorada → alfabético, siempre con imagen local aprovechable).
+    2. Solo sin héroe local: la novedad TMDB más reciente
+       (``release_date`` desc, desempate ``id`` desc).
+    3. Sin nada: None (la UI muestra el estado alternativo diseñado).
+    """
+    hero = select_hero(movies, shows)
+    if hero is not None:
+        return hero
+    try:
+        fresh = [n for n in (novedades or []) if isinstance(n, dict)]
+        if not fresh:
+            return None
+        fresh.sort(
+            key=lambda n: (str(n.get("release_date") or ""), str(n.get("id") or "")),
+            reverse=True,
+        )
+        return fresh[0]
+    except (AttributeError, TypeError):
+        return None

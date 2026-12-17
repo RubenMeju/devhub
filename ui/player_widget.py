@@ -105,6 +105,23 @@ RESUME_TIMEOUT_MS = 8000
 # decodificador; arrastrar emite decenas de señales por segundo.
 MANUAL_SEEK_THROTTLE_MS = 150
 
+# Gracia antes de soltar la inhibición de bloqueo/suspensión (ms).
+# Cubre transiciones sin imagen en movimiento pero con intención de
+# seguir viendo: fin de episodio + cuenta atrás de autoplay (8 s),
+# cambio de fuente, stop manual seguido de replay. Sin esta gracia,
+# un hueco de milisegundos con la sesión ya idle dispara el
+# salvapantallas/petición de contraseña en plena reproducción.
+INHIBIT_RELEASE_GRACE_MS = 30000
+
+# Backoff de los watchdogs de FS (inhibidor de bloqueo y LED del ratón):
+# si un mecanismo no está disponible (sin systemd-inhibit funcional,
+# sin G203, sin regla udev…), reintentarlo en cada poll de 200 ms
+# bloqueaba el hilo GUI con spawns (`dbus-send`, `ratbagctl`, escaneos
+# de hidraw) y el vídeo tropezaba en fullscreen con el audio perfecto.
+# Tras un fallo se espera este tiempo antes del siguiente intento; el
+# poll de cursor (200 ms) sigue intacto porque es barato.
+FS_WATCHDOG_RETRY_MS = 30000
+
 
 def format_time_ms(value_ms: int | None) -> str:
     """Formatea milisegundos como ``m:ss`` o ``h:mm:ss`` (``—`` sin datos)."""
@@ -167,12 +184,32 @@ def is_supported_video_path(path: str) -> bool:
         return Path(path).suffix.lower() in {".mp4", ".mkv", ".avi", ".webm"}
 
 
+def is_supported_audio_path(path: str) -> bool:
+    """Indica si ``path`` es un audio reproducible por extensión."""
+    try:
+        from core.music_manager import AUDIO_EXTENSIONS
+
+        return Path(path).suffix.lower() in AUDIO_EXTENSIONS
+    except Exception:
+        return Path(path).suffix.lower() in {
+            ".mp3", ".flac", ".ogg", ".m4a", ".wav", ".opus",
+        }
+
+
+def is_supported_media_path(path: str) -> bool:
+    """Vídeo o audio reproducible (para drops y validación)."""
+    try:
+        return bool(is_supported_video_path(path) or is_supported_audio_path(path))
+    except Exception:
+        return False
+
+
 def extract_dropped_video_path(mime_data) -> str | None:
-    """Extrae la primera ruta de vídeo válida de un ``QMimeData`` de drop.
+    """Extrae la primera ruta de vídeo/audio válida de un ``QMimeData``.
 
     Acepta ``file://`` URLs (arrastrar desde el explorador). Devuelve la
-    ruta local del primer archivo de vídeo existente, o ``None`` si no hay
-    ninguno. Nunca lanza.
+    ruta local del primer archivo multimedia existente, o ``None`` si no
+    hay ninguno. Nunca lanza. Se conserva el nombre por compatibilidad.
     """
     try:
         if mime_data is None or not mime_data.hasUrls():
@@ -190,11 +227,16 @@ def extract_dropped_video_path(mime_data) -> str | None:
                 continue
             if not candidate.is_file():
                 continue
-            if is_supported_video_path(str(candidate)):
+            if is_supported_media_path(str(candidate)):
                 return str(candidate)
     except Exception:
         return None
     return None
+
+
+def extract_dropped_media_path(mime_data) -> str | None:
+    """Alias de :func:`extract_dropped_video_path` (vídeo o audio)."""
+    return extract_dropped_video_path(mime_data)
 
 
 def build_dropped_item(path: str) -> dict[str, Any]:
@@ -203,6 +245,28 @@ def build_dropped_item(path: str) -> dict[str, Any]:
         name = Path(path).name
     except Exception:
         name = str(path)
+    # Audio: kind="music" con artista/título separados.
+    try:
+        if is_supported_audio_path(path):
+            from core.music_manager import parse_music_filename
+
+            try:
+                artist, title, year = parse_music_filename(path)
+            except Exception:
+                artist, title, year = "", Path(name).stem, None
+            item: dict[str, Any] = {
+                "path": str(path),
+                "title": str(title or Path(name).stem),
+                "kind": "music",
+            }
+            if artist:
+                item["artist"] = str(artist)
+                item["subtitle"] = str(artist)
+            if year is not None:
+                item["year"] = year
+            return item
+    except Exception:
+        pass
     title = name
     year = None
     try:
@@ -433,10 +497,33 @@ class PlayerWidget(QWidget):
         self._fs_flash_suppress_until = 0.0
         self._fs_connected = False
         self._fs_key_value = -1
-        # Inhibición de bloqueo/suspensión (solo FS + reproduciendo).
+        # Inhibición de bloqueo/suspensión (FS + Playing/Paused).
         # Se crea de forma perezosa para no tocar el arranque si el
         # módulo fallara; todos los usos van con try/except.
         self._idle_inhibitor = None
+        # LED del ratón G203 (FS + Playing/Paused): mismo ciclo de
+        # vida que la inhibición (ver core/mouse_led.py). Perezoso,
+        # idempotente y silencioso; sin hardware soportado es no-op.
+        self._mouse_led = None
+        # Backoff de watchdogs (ver FS_WATCHDOG_RETRY_MS): instante
+        # monotonic en ms hasta el que NO se reintenta cada mecanismo
+        # tras un fallo. 0 = reintentar en el próximo sync/poll.
+        self._inhibit_retry_at_ms: float = 0.0
+        self._led_retry_at_ms: float = 0.0
+        # Gracia anti-bloqueo: al dejar de cumplirse la condición (fin
+        # de episodio, stop, cambio de fuente, salida de FS) la
+        # inhibición NO se suelta al instante, sino pasados
+        # INHIBIT_RELEASE_GRACE_MS. Si la sesión ya superó el
+        # idle-delay, un hueco de milisegundos bastaría para que el
+        # salvapantallas pidiera contraseña en plena reproducción.
+        self._inhibit_grace_timer = QTimer(self)
+        self._inhibit_grace_timer.setSingleShot(True)
+        self._inhibit_grace_timer.setInterval(INHIBIT_RELEASE_GRACE_MS)
+        try:
+            self._inhibit_grace_timer.setTimerType(Qt.TimerType.CoarseTimer)
+        except Exception:
+            pass
+        self._inhibit_grace_timer.timeout.connect(self._release_idle_inhibit_now)
         self._hide_timer = QTimer(self)
         self._hide_timer.setSingleShot(True)
         self._hide_timer.setInterval(HIDE_DELAY_MS)
@@ -462,6 +549,7 @@ class PlayerWidget(QWidget):
         # aproveche todo el alto. Sin esto, seek+controles en el layout
         # restaban ~110px al vídeo en ventana normal.
         self._emb_overlay = None
+        self._emb_bar = None
         self._emb_win_tracked = None
         self._emb_follow_timer = QTimer(self)
         self._emb_follow_timer.setInterval(500)
@@ -560,14 +648,15 @@ class PlayerWidget(QWidget):
         except Exception:
             pass
 
-    def _show_track_menu_from_button(self) -> None:
+    def _show_track_menu_from_button(self, button=None) -> None:
         """Abre el menú de pistas ya existente anclado al botón (sin lógica nueva)."""
         try:
             menu = self._build_track_menu()
         except Exception:
             return
         try:
-            pos = self.btn_tracks.mapToGlobal(self.btn_tracks.rect().bottomLeft())
+            anchor = button if button is not None else self.btn_tracks
+            pos = anchor.mapToGlobal(anchor.rect().bottomLeft())
             menu.exec(pos)
         except Exception:
             try:
@@ -662,23 +751,9 @@ class PlayerWidget(QWidget):
         self.btn_next.clicked.connect(self._on_next_clicked)
         outer.addWidget(self.btn_next)
 
-        # Progreso a ancho completo (los tiempos viven junto a controles).
-        from ui.seek_slider import ClickSeekSlider
-
-        seek_row = QHBoxLayout()
-        seek_row.setSpacing(0)
-        self.seek_slider = ClickSeekSlider(Qt.Orientation.Horizontal)
-        self.seek_slider.setRange(0, 0)
-        self.seek_slider.setSingleStep(1000)
-        self.seek_slider.setPageStep(10000)
-        self.seek_slider.setToolTip("Clic para saltar a esa posición")
-        try:
-            self.seek_slider.setStyleSheet(player_slider_qss())
-        except Exception:
-            pass
-        self.seek_slider.sliderMoved.connect(self._on_slider_moved)
-        self.seek_slider.sliderReleased.connect(self._on_slider_released)
-        seek_row.addWidget(self.seek_slider, 1)
+        # La fila de progreso (seek + tiempos) la construye la barra
+        # compartida ControlOverlay (ver bloque de controles abajo):
+        # una sola construcción para ventana normal y fullscreen.
 
         # Tarjeta del siguiente capítulo: fila propia abajo a la derecha.
         # Panel real (nada sobre QVideoWidget: en X11 el vídeo nativo
@@ -707,106 +782,50 @@ class PlayerWidget(QWidget):
             except Exception:
                 pass
 
-        # Barra inferior única: tiempos junto a los controles.
-        controls = QHBoxLayout()
-        controls.setSpacing(12)
-        self.btn_play = self._icon_btn(
-            "play",
-            "Reproducir (Espacio)",
-            size_px=64,
-            icon_px=28,
-            fallback_text="Reproducir",
-            accent=True,
-        )
-        self.btn_play.clicked.connect(self.toggle_play)
-        controls.addWidget(self.btn_play)
-        self.btn_back20 = self._icon_btn(
-            "skip_back_20", "Retroceder 20 segundos (←)", fallback_text="-20 s"
-        )
-        self.btn_back20.clicked.connect(lambda: self.seek_by(-SKIP_MS))
-        controls.addWidget(self.btn_back20)
-        self.btn_fwd20 = self._icon_btn(
-            "skip_fwd_20", "Adelantar 20 segundos (→)", fallback_text="+20 s"
-        )
-        self.btn_fwd20.clicked.connect(lambda: self.seek_by(SKIP_MS))
-        controls.addWidget(self.btn_fwd20)
-        self.btn_next_inline = self._icon_btn(
-            "next", "Reproducir el siguiente episodio", fallback_text="Siguiente"
-        )
-        self.btn_next_inline.setVisible(False)
-        self.btn_next_inline.clicked.connect(self._on_next_clicked)
-        controls.addWidget(self.btn_next_inline)
-        self.btn_mute = self._icon_btn(
-            "volume", "Silenciar (M)", fallback_text="Sonido"
-        )
-        self.btn_mute.clicked.connect(self.toggle_mute)
-        controls.addWidget(self.btn_mute)
-        self.volume_slider = QSlider(Qt.Orientation.Horizontal)
-        self.volume_slider.setRange(0, 100)
-        self.volume_slider.setValue(70)
-        self.volume_slider.setMaximumWidth(140)
-        self.volume_slider.setToolTip("Volumen (↑/↓)")
-        try:
-            self.volume_slider.setStyleSheet(player_volume_slider_qss())
-        except Exception:
-            pass
-        self.volume_slider.valueChanged.connect(self._on_volume_changed)
-        controls.addWidget(self.volume_slider)
-        self.btn_output = self._icon_btn(
-            "audio_output", "Salida de audio", fallback_text="Salida"
-        )
-        self.btn_output.clicked.connect(self._show_output_menu_from_button)
-        controls.addWidget(self.btn_output)
-        self.time_current = QLabel("0:00")
-        self.time_current.setStyleSheet(f"color: {TEXT}; font-size: 13px; font-weight: 600;")
-        controls.addWidget(self.time_current)
-        _sep = QLabel("/")
-        _sep.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 13px;")
-        controls.addWidget(_sep)
-        self.time_total = QLabel("—")
-        self.time_total.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 13px;")
-        controls.addWidget(self.time_total)
-        controls.addStretch(1)
-        self.btn_tracks = self._icon_btn(
-            "subtitles", "Pistas de audio y subtítulos", fallback_text="Pistas"
-        )
-        self.btn_tracks.clicked.connect(self._show_track_menu_from_button)
-        controls.addWidget(self.btn_tracks)
-        self.btn_folder = self._icon_btn(
-            "folder",
-            "Abrir la carpeta del archivo en el explorador",
-            fallback_text="Carpeta",
-        )
-        self.btn_folder.setEnabled(False)
-        self.btn_folder.clicked.connect(self._open_item_folder)
-        controls.addWidget(self.btn_folder)
-        self.btn_fullscreen = self._icon_btn(
-            "fullscreen", "Pantalla completa (Esc para salir)", fallback_text="Completa"
-        )
-        self.btn_fullscreen.clicked.connect(self.toggle_fullscreen)
-        controls.addWidget(self.btn_fullscreen)
-        self.status_label = QLabel("")
-        self.status_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
-        controls.addWidget(self.status_label)
-        # Controles embebidos como OSD sobre el vídeo: mismos botones,
-        # mismo tamaño y estilo, pero flotando abajo del vídeo en vez de
-        # ocupar filas del layout (así el vídeo crece ~110px). Top-level
-        # porque en X11 el vídeo nativo tapa a cualquier hijo/hermano.
+        # Barra inferior ÚNICA compartida con fullscreen: se crea más
+        # abajo, dentro de la OSD embebida (ControlOverlay embebido).
+        # (Salida de audio, tiempos, pistas, carpeta y fullscreen viven
+        # en la barra compartida; ver instanciación justo debajo.)
+        # Controles embebidos como OSD sobre el vídeo: la MISMA barra
+        # que en fullscreen (ControlOverlay en modo embebido), flotando
+        # abajo del vídeo en vez de ocupar filas del layout (así el
+        # vídeo crece ~110px). Top-level porque en X11 el vídeo nativo
+        # tapa a cualquier hijo/hermano.
         try:
             self._ensure_emb_overlay()
-            emb_layout = self._emb_overlay.layout()
-            if emb_layout is not None:
-                emb_layout.addLayout(seek_row)
-                emb_layout.addLayout(controls)
-            else:
-                outer.addLayout(seek_row)
-                outer.addLayout(controls)
+            from ui.player_overlay import ControlOverlay as _ControlOverlay
+
+            _emb_bar = _ControlOverlay(
+                self._emb_overlay, top_level=False, embedded=True
+            )
+            _emb_layout = self._emb_overlay.layout()
+            if _emb_layout is not None:
+                _emb_layout.addWidget(_emb_bar)
+            self._emb_bar = _emb_bar
+            # Alias históricos: el resto del widget (y los tests) siguen
+            # usando self.btn_play / self.volume_slider / etc. como si
+            # la barra fuera propia; todo apunta a la barra compartida.
+            self.seek_slider = _emb_bar.seek_slider
+            self.volume_slider = _emb_bar.volume_slider
+            self.btn_play = _emb_bar.btn_play
+            self.btn_back20 = _emb_bar.btn_back20
+            self.btn_fwd20 = _emb_bar.btn_fwd20
+            self.btn_next_inline = _emb_bar.btn_next
+            self.btn_mute = _emb_bar.btn_mute
+            self.btn_output = _emb_bar.btn_output
+            self.btn_tracks = _emb_bar.btn_tracks
+            self.btn_folder = _emb_bar.btn_folder
+            self.btn_folder.setEnabled(False)
+            self.btn_fullscreen = _emb_bar.btn_fullscreen
+            self.time_current = _emb_bar.time_current
+            self.time_total = _emb_bar.time_total
+            self.time_remaining = _emb_bar.time_remaining
+            self.status_label = _emb_bar.status_label
+            self._connect_controls_bar(_emb_bar, embedded=True)
         except Exception:
-            try:
-                outer.addLayout(seek_row)
-                outer.addLayout(controls)
-            except Exception:
-                pass
+            # Sin barra embebida la ventana queda con vídeo + tarjeta;
+            # PlayerWidget sigue siendo usable (sin controles OSD).
+            self._emb_bar = None
         try:
             self._sync_emb_overlay()
         except Exception:
@@ -1080,14 +1099,23 @@ class PlayerWidget(QWidget):
         subtitle = str(item.get("episode_label") or item.get("subtitle") or "").strip()
         # Título en dos niveles: serie en pequeño, episodio en grande.
         # Misma fuente de datos que antes (title + episode_label/subtitle).
+        # Música: artista en pequeño, canción en grande.
         try:
-            is_series = str(item.get("kind") or "") == "series" and bool(subtitle)
+            kind = str(item.get("kind") or "")
+            is_series = kind == "series" and bool(subtitle)
+            is_music = kind == "music" and bool(subtitle)
         except Exception:
             is_series = False
+            is_music = False
         try:
-            self.title_series.setText(title if is_series else "")
-            self.title_series.setVisible(bool(is_series))
-            self.title_label.setText(subtitle if is_series else (title or "Sin título"))
+            if is_music:
+                self.title_series.setText(subtitle)
+                self.title_series.setVisible(True)
+                self.title_label.setText(title or "Sin título")
+            else:
+                self.title_series.setText(title if is_series else "")
+                self.title_series.setVisible(bool(is_series))
+                self.title_label.setText(subtitle if is_series else (title or "Sin título"))
         except Exception:
             self.title_label.setText(f"{title} · {subtitle}" if subtitle else title)
         self._sync_fs_title()
@@ -2215,14 +2243,15 @@ class PlayerWidget(QWidget):
             pass
         return menu
 
-    def _show_output_menu_from_button(self) -> None:
-        """Abre el menú de salida anclado al botón dedicado."""
+    def _show_output_menu_from_button(self, button=None) -> None:
+        """Abre el menú de salida anclado al botón dedicado (de la barra emisora)."""
         try:
             menu = self._build_output_menu()
         except Exception:
             return
         try:
-            pos = self.btn_output.mapToGlobal(self.btn_output.rect().bottomLeft())
+            anchor = button if button is not None else self.btn_output
+            pos = anchor.mapToGlobal(anchor.rect().bottomLeft())
             menu.exec(pos)
         except Exception:
             try:
@@ -2527,9 +2556,14 @@ class PlayerWidget(QWidget):
             except Exception:
                 self._stopping = False
         self.exit_fullscreen()
-        # Parado y fuera de FS: liberar inhibición siempre.
+        # Parado y fuera de FS: la inhibición cae tras la gracia (cubre
+        # un replay inmediato sin huecos que despierten al salvapantallas).
         try:
             self._sync_idle_inhibit()
+        except Exception:
+            pass
+        try:
+            self._sync_mouse_led()
         except Exception:
             pass
         payload = {
@@ -2590,9 +2624,15 @@ class PlayerWidget(QWidget):
                     pass
         except Exception:
             pass
-        # Cierre de app: liberar inhibición aunque algo quedara activo.
+        # Cierre de app: liberar inhibición al instante (sin gracia:
+        # el proceso muere y no debe quedar el equipo sin bloqueo).
         try:
-            self._sync_idle_inhibit()
+            self._sync_idle_inhibit(immediate=True)
+        except Exception:
+            pass
+        # Cierre de app: restaurar el LED al instante (ver core/mouse_led.py).
+        try:
+            self._sync_mouse_led()
         except Exception:
             pass
         try:
@@ -2681,9 +2721,13 @@ class PlayerWidget(QWidget):
                     pass
         except Exception:
             pass
-        # Detenido: liberar inhibición de bloqueo/suspensión.
+        # Detenido: la inhibición cae tras la gracia (replay sin huecos).
         try:
             self._sync_idle_inhibit()
+        except Exception:
+            pass
+        try:
+            self._sync_mouse_led()
         except Exception:
             pass
 
@@ -2754,44 +2798,102 @@ class PlayerWidget(QWidget):
         except Exception:
             return None
 
-    def _sync_idle_inhibit(self) -> None:
-        """Adquiere solo en FS + reproduciendo; si no, libera.
+    def _release_idle_inhibit_now(self) -> None:
+        """Suelta la inhibición al instante (fin de la gracia o apagado)."""
+        try:
+            timer = getattr(self, "_inhibit_grace_timer", None)
+            if timer is not None:
+                try:
+                    timer.stop()
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        try:
+            inh = self._idle_inhibitor_get()
+            if inh is not None:
+                inh.release()
+        except Exception:
+            pass
 
-        Se llama al final de ``_enter_fullscreen``, ``exit_fullscreen``,
-        ``_on_state_changed``, fin de medio, error, stop y shutdown.
-        Idempotente y silencioso: si el sistema no ofrece mecanismo,
-        la reproducción sigue igual.
+    def _sync_idle_inhibit(self, immediate: bool = False) -> None:
+        """Mantiene la inhibición en FS + Playing/Paused; si no, gracia.
+
+        Sin condición de hold no se libera al instante (salvo
+        ``immediate=True`` en apagado): se inicia/rearma la gracia de
+        :data:`INHIBIT_RELEASE_GRACE_MS` y solo al expirar se suelta.
+        Un re-hold (p. ej. autoplay del siguiente episodio) cancela la
+        gracia pendiente sin huecos. Idempotente y silencioso.
         """
         try:
-            playing = False
+            state_playing = False
+            state_paused = False
             try:
                 if HAS_MULTIMEDIA and self._player is not None:
                     from PySide6.QtMultimedia import QMediaPlayer as _P
 
-                    playing = (
-                        self._player.playbackState() == _P.PlaybackState.PlayingState
-                    )
+                    _state = self._player.playbackState()
+                    state_playing = _state == _P.PlaybackState.PlayingState
+                    state_paused = _state == _P.PlaybackState.PausedState
             except Exception:
-                playing = False
-            if bool(getattr(self, "_is_fullscreen", False)) and playing:
+                state_playing = False
+                state_paused = False
+            hold = bool(getattr(self, "_is_fullscreen", False)) and (
+                state_playing or state_paused
+            )
+            if hold:
+                try:
+                    timer = getattr(self, "_inhibit_grace_timer", None)
+                    if timer is not None:
+                        timer.stop()
+                except Exception:
+                    pass
                 try:
                     inh = self._idle_inhibitor_get()
                     if inh is not None:
-                        inh.acquire()
+                        # Backoff: tras un fallo no reintentar en cada
+                        # poll de 200 ms (spawns dbus-send bloqueantes
+                        # en el hilo GUI). Al adquirir, rearme limpio.
+                        _now_ms = time.monotonic() * 1000.0
+                        _retry_at = float(
+                            getattr(self, "_inhibit_retry_at_ms", 0.0) or 0.0
+                        )
+                        if _now_ms < _retry_at and not bool(inh.is_active):
+                            pass  # aún en backoff: no tocar el inhibidor
+                        elif bool(inh.acquire()):
+                            self._inhibit_retry_at_ms = 0.0
+                        else:
+                            self._inhibit_retry_at_ms = (
+                                _now_ms + FS_WATCHDOG_RETRY_MS
+                            )
+                except Exception:
+                    pass
+            elif immediate:
+                # Sin hold: el próximo FS reintenta de inmediato.
+                self._inhibit_retry_at_ms = 0.0
+                try:
+                    self._release_idle_inhibit_now()
                 except Exception:
                     pass
             else:
+                # Sin hold: el próximo FS reintenta de inmediato.
+                self._inhibit_retry_at_ms = 0.0
                 try:
-                    inh = self._idle_inhibitor_get()
-                    if inh is not None:
-                        inh.release()
+                    timer = getattr(self, "_inhibit_grace_timer", None)
+                    if timer is not None:
+                        timer.start()
                 except Exception:
-                    pass
-            # Mismo criterio (FS + Playing) para aliviar el monitor del
-            # dashboard: la ventana principal relaja la cadencia mientras
-            # hay vídeo y la restaura al salir. Best-effort, nunca lanza.
+                    try:
+                        inh = self._idle_inhibitor_get()
+                        if inh is not None:
+                            inh.release()
+                    except Exception:
+                        pass
+            # Criterio para aliviar el monitor del dashboard: FS + vídeo
+            # en marcha o en pausa (no solo Playing, para no subir/bajar
+            # la cadencia en cada pausa).
             try:
-                self._sync_hd_mode(bool(getattr(self, "_is_fullscreen", False)) and playing)
+                self._sync_hd_mode(bool(getattr(self, "_is_fullscreen", False)) and (state_playing or state_paused))
             except Exception:
                 pass
         except Exception:
@@ -2810,6 +2912,80 @@ class PlayerWidget(QWidget):
         except Exception:
             pass
 
+    def _mouse_led_get(self):  # type: ignore[no-untyped-def]
+        """Devuelve el governor del LED, creándolo una vez. Nunca lanza."""
+        try:
+            if self._mouse_led is None:
+                from core.mouse_led import MouseLedGovernor
+
+                self._mouse_led = MouseLedGovernor()
+            return self._mouse_led
+        except Exception:
+            return None
+
+    def _sync_mouse_led(self) -> None:
+        """Apaga el LED en FS + Playing/Paused; si no, lo restaura.
+
+        Sin gracia a diferencia de ``_sync_idle_inhibit``: al salir de
+        FS el LED debe volver al instante a su estado anterior.
+        Idempotente y silencioso; sin G203/ratbagctl/OpenRGB es no-op.
+        """
+        try:
+            state_playing = False
+            state_paused = False
+            try:
+                if HAS_MULTIMEDIA and self._player is not None:
+                    from PySide6.QtMultimedia import QMediaPlayer as _P
+
+                    _state = self._player.playbackState()
+                    state_playing = _state == _P.PlaybackState.PlayingState
+                    state_paused = _state == _P.PlaybackState.PausedState
+            except Exception:
+                state_playing = False
+                state_paused = False
+            hold = bool(getattr(self, "_is_fullscreen", False)) and (
+                state_playing or state_paused
+            )
+            try:
+                gov = self._mouse_led_get()
+                if gov is None:
+                    return
+                if hold:
+                    # Backoff: sin G203 usable no reintentar en cada
+                    # poll de 200 ms (escaneos hidraw / spawns ratbagctl
+                    # en el hilo GUI tumbaban frames). Ver el inhibidor.
+                    _now_ms = time.monotonic() * 1000.0
+                    _retry_at = float(
+                        getattr(self, "_led_retry_at_ms", 0.0) or 0.0
+                    )
+                    if _now_ms < _retry_at and not bool(gov.is_active):
+                        return
+                try:
+                    from core.mouse_led import dlog as _led_log
+
+                    _led_log(
+                        f"sync: fs={bool(getattr(self, '_is_fullscreen', False))} "
+                        f"playing={state_playing} paused={state_paused} "
+                        f"hold={hold} activo={bool(gov.is_active)}"
+                    )
+                except Exception:
+                    pass
+                if hold:
+                    if bool(gov.acquire()):
+                        self._led_retry_at_ms = 0.0
+                    else:
+                        self._led_retry_at_ms = (
+                            time.monotonic() * 1000.0 + FS_WATCHDOG_RETRY_MS
+                        )
+                else:
+                    # Sin hold: el próximo FS reintenta de inmediato.
+                    self._led_retry_at_ms = 0.0
+                    gov.release()
+            except Exception:
+                pass
+        except Exception:
+            pass
+
     def toggle_fullscreen(self) -> None:
         """Alterna la ventana dedicada de pantalla completa.
 
@@ -2817,7 +2993,7 @@ class PlayerWidget(QWidget):
         en la ventana original): conmuta el VideoOutput del único
         QMediaPlayer a la ventana dedicada, que lleva su propia barra
         superpuesta. La reproducción no se detiene ni se recrea.
-        En FS + reproduciendo se inhibe el bloqueo/suspensión del
+        En FS + Playing/Paused se inhibe el bloqueo/suspensión del
         equipo (ver ``core/idle_inhibit.py``); al salir se libera.
         """
         try:
@@ -2895,6 +3071,11 @@ class PlayerWidget(QWidget):
         # Fuera de FS nunca se inhibe: liberar por si acaso.
         try:
             self._sync_idle_inhibit()
+        except Exception:
+            pass
+        # Fuera de FS el LED vuelve a su estado anterior.
+        try:
+            self._sync_mouse_led()
         except Exception:
             pass
         # Al salir de FS vuelve la OSD embebida sobre el vídeo.
@@ -2984,24 +3165,8 @@ class PlayerWidget(QWidget):
         except Exception:
             return False
         try:
-            overlay.play_toggled.connect(self.toggle_play)
-            overlay.seek_requested.connect(self._on_fs_seek)
-            overlay.skip_requested.connect(self._on_fs_skip)
-            overlay.volume_changed.connect(self._on_fs_volume)
-            overlay.mute_toggled.connect(self.toggle_mute)
-            try:
-                overlay.output_requested.connect(self._show_output_menu_fs)
-            except Exception:
-                pass
-            overlay.exit_requested.connect(self.exit_fullscreen)
-            try:
-                overlay.next_requested.connect(self._on_next_clicked)
-            except Exception:
-                pass
-            try:
-                overlay.folder_requested.connect(self._open_item_folder)
-            except Exception:
-                pass
+            # Misma conexión que la barra embebida (salvo salir de FS).
+            self._connect_controls_bar(overlay, embedded=False)
             try:
                 card.play_requested.connect(self._on_next_clicked)
                 card.cancel_requested.connect(self._on_next_cancel)
@@ -3252,6 +3417,11 @@ class PlayerWidget(QWidget):
             self._sync_idle_inhibit()
         except Exception:
             pass
+        # La ventana FS murió: restaurar el LED.
+        try:
+            self._sync_mouse_led()
+        except Exception:
+            pass
         # Re-mostrar la OSD embebida si el widget sigue visible.
         try:
             self._sync_emb_overlay()
@@ -3323,6 +3493,11 @@ class PlayerWidget(QWidget):
         # FS + reproduciendo: evitar bloqueo/suspensión del equipo.
         try:
             self._sync_idle_inhibit()
+        except Exception:
+            pass
+        # FS + reproduciendo: apagar el LED del ratón (restaura al salir).
+        try:
+            self._sync_mouse_led()
         except Exception:
             pass
         # En FS manda la OSD de la ventana dedicada: ocultar la embebida.
@@ -3653,9 +3828,27 @@ class PlayerWidget(QWidget):
                     ov.setVisible(False)
                 except Exception:
                     pass
+                # Si la página está visible y no estamos en fullscreen, el
+                # ocultamiento es transitorio (diálogo modal como la ficha
+                # de película, o ventana minimizada): mantener el sondeo
+                # activo para re-mostrar la OSD en cuanto se libere.
+                # Sin esto, reproducir una película desde su ficha modal
+                # dejaba los controles ocultos para siempre (el showEvent
+                # ocurre con el modal aún abierto y nada re-sincronizaba
+                # al cerrarse; las series no fallaban porque reproducen
+                # tras cerrar su diálogo). Solo se para el timer al ocultar
+                # la página o entrar en fullscreen.
                 try:
-                    if getattr(self, "_emb_follow_timer", None) is not None:
-                        self._emb_follow_timer.stop()
+                    timer = getattr(self, "_emb_follow_timer", None)
+                    if timer is not None:
+                        page_visible = bool(self.isVisible()) and not bool(
+                            getattr(self, "_is_fullscreen", False)
+                        )
+                        if page_visible:
+                            if not timer.isActive():
+                                timer.start()
+                        else:
+                            timer.stop()
                 except Exception:
                     pass
                 return
@@ -3833,10 +4026,13 @@ class PlayerWidget(QWidget):
         Inmune a la entrega de eventos (hijo interno nativo de Qt6):
         compara la posición global con la última conocida. Con el cursor
         quieto no hace NADA: nunca oculta ni reinicia la ocultación.
-        Además actúa como vigilante de la inhibición: si seguimos en
-        FS + reproduciendo pero el inhibidor murió (p. ej. proceso
-        systemd-inhibit caído o cookie D-Bus perdida), lo readquiere
-        sin molestar. Best-effort, nunca lanza.
+        Además actúa como vigilante de la inhibición/LED: si seguimos
+        en FS + reproduciendo pero alguno murió (p. ej. proceso
+        systemd-inhibit caído o cookie D-Bus perdida), lo readquiere —
+        con backoff de :data:`FS_WATCHDOG_RETRY_MS` tras cada fallo
+        (ver `_sync_idle_inhibit`/`_sync_mouse_led`), para que un
+        mecanismo no disponible no dispare spawns en cada poll.
+        Best-effort, nunca lanza.
         """
         if not self._is_fullscreen or self._fs_window is None:
             return
@@ -3856,6 +4052,14 @@ class PlayerWidget(QWidget):
                             self._sync_idle_inhibit()
                     except Exception:
                         pass
+                # Vigilante del LED: si seguimos en FS + playing pero el
+                # governor perdió el estado, readquirir sin molestar.
+                try:
+                    led = getattr(self, "_mouse_led", None)
+                    if led is not None and not bool(led.is_active):
+                        self._sync_mouse_led()
+                except Exception:
+                    pass
         except Exception:
             pass
         try:
@@ -4082,25 +4286,70 @@ class PlayerWidget(QWidget):
         except Exception:
             return False
 
-    # -- slots del overlay (reutilizan la lógica existente) ------------
-    def _on_fs_seek(self, value: int) -> None:
-        # El overlay emite seek_requested tanto al arrastrar (slider
-        # pisado) como al soltar. Solo el soltado fuerza el envío final.
+    # -- slots de la barra compartida (embebida y FS) ------------------
+    def _connect_controls_bar(self, bar, *, embedded: bool) -> None:
+        """Conecta las señales de una barra (ControlOverlay) una vez.
+
+        Embebida: fullscreen_requested entra en pantalla completa.
+        FS: exit_requested sale (semántica histórica del overlay).
+        """
         try:
-            down = bool(self._fs_overlay.seek_slider.isSliderDown())
-        except Exception:
-            down = True
-        try:
-            self.request_seek(value, origin="fs_slider" if down else "release")
+            bar.play_toggled.connect(self.toggle_play)
+            bar.seek_requested.connect(
+                lambda v, _bar=bar: self._on_bar_seek(v, _bar)
+            )
+            bar.skip_requested.connect(
+                lambda d, _bar=bar: self._on_bar_skip(d, _bar)
+            )
+            bar.volume_changed.connect(
+                lambda v, _bar=bar: self._on_bar_volume(v, _bar)
+            )
+            bar.mute_toggled.connect(self.toggle_mute)
+            bar.next_requested.connect(self._on_next_clicked)
+            bar.folder_requested.connect(self._open_item_folder)
+            bar.output_requested.connect(
+                lambda _bar=bar: self._show_output_menu_from_button(
+                    _bar.btn_output
+                )
+            )
+            bar.tracks_requested.connect(
+                lambda _bar=bar: self._show_track_menu_from_button(
+                    _bar.btn_tracks
+                )
+            )
+            if embedded:
+                bar.fullscreen_requested.connect(self.toggle_fullscreen)
+            else:
+                bar.exit_requested.connect(self.exit_fullscreen)
         except Exception:
             pass
-        self._on_fs_activity()
 
-    def _on_fs_skip(self, delta: int) -> None:
+    def _on_bar_seek(self, value: int, bar=None) -> None:
+        # La barra emite seek_requested tanto al arrastrar (slider
+        # pisado) como al soltar. Solo el soltado fuerza el envío final.
+        try:
+            slider = getattr(bar, "seek_slider", None)
+            down = bool(slider.isSliderDown()) if slider is not None else True
+        except Exception:
+            down = True
+        is_fs_bar = bool(bar is not None and not getattr(bar, "_embedded", True))
+        try:
+            if down:
+                origin = "fs_slider" if is_fs_bar else "slider"
+            else:
+                origin = "release"
+            self.request_seek(value, origin=origin)
+        except Exception:
+            pass
+        if is_fs_bar:
+            self._on_fs_activity()
+
+    def _on_bar_skip(self, delta: int, bar=None) -> None:
         self.seek_by(delta)
-        self._on_fs_activity()
+        if bar is not None and not getattr(bar, "_embedded", True):
+            self._on_fs_activity()
 
-    def _on_fs_volume(self, value: int) -> None:
+    def _on_bar_volume(self, value: int, bar=None) -> None:
         try:
             blocked = self.volume_slider.blockSignals(True)
             try:
@@ -4110,7 +4359,18 @@ class PlayerWidget(QWidget):
         except Exception:
             pass
         self._on_volume_changed(value)
-        self._on_fs_activity()
+        if bar is not None and not getattr(bar, "_embedded", True):
+            self._on_fs_activity()
+
+    # Compat: nombres históricos de los slots FS.
+    def _on_fs_seek(self, value: int) -> None:
+        self._on_bar_seek(value, getattr(self, "_fs_overlay", None))
+
+    def _on_fs_skip(self, delta: int) -> None:
+        self._on_bar_skip(delta, getattr(self, "_fs_overlay", None))
+
+    def _on_fs_volume(self, value: int) -> None:
+        self._on_bar_volume(value, getattr(self, "_fs_overlay", None))
 
     def _on_fs_key_value(self, value: int) -> None:
         try:
@@ -4396,6 +4656,15 @@ class PlayerWidget(QWidget):
         except Exception:
             pass
 
+    def _sync_emb_remaining(self, position_ms: int, duration_ms: int) -> None:
+        """Tiempo restante en la barra embebida (la FS ya lo lleva)."""
+        try:
+            bar = getattr(self, "_emb_bar", None)
+            if bar is not None:
+                bar._update_remaining(int(position_ms or 0), int(duration_ms or 0))
+        except Exception:
+            pass
+
     def _on_position_changed(self, position: int) -> None:
         # H2: durante la parada propia se ignora todo (el cero reseteado
         # por stop() no debe tocar ni la posición ni el historial).
@@ -4417,6 +4686,7 @@ class PlayerWidget(QWidget):
             # cerca de la posición recuperada) sin guardar nada; el save
             # inicial de open_item ya persiste el resume.
             self.time_current.setText(format_time_ms(target))
+            self._sync_emb_remaining(target, int(self._duration_ms or 0))
             if not self.seek_slider.isSliderDown() and self._duration_ms > 0:
                 try:
                     self.seek_slider.setValue(min(target, int(self._duration_ms)))
@@ -4464,6 +4734,9 @@ class PlayerWidget(QWidget):
                     except Exception:
                         pass
             self.time_current.setText(format_time_ms(self._position_ms))
+            self._sync_emb_remaining(
+                int(self._position_ms), int(self._duration_ms or 0)
+            )
             if self._fs_overlay is not None and self._is_fullscreen:
                 try:
                     self._fs_overlay.set_position(
@@ -4504,6 +4777,9 @@ class PlayerWidget(QWidget):
         else:
             self.seek_slider.setRange(0, 0)
             self.time_total.setText("—")
+        self._sync_emb_remaining(
+            int(getattr(self, "_position_ms", 0) or 0), int(self._duration_ms or 0)
+        )
         if self._fs_overlay is not None and self._is_fullscreen:
             try:
                 self._fs_overlay.set_duration(self._duration_ms)
@@ -4589,9 +4865,15 @@ class PlayerWidget(QWidget):
                 self._flush_session_pause()
         except Exception:
             pass
-        # Solo FS + Playing inhibe bloqueo/suspensión (pausa/stop liberan).
+        # FS + Playing/Paused mantiene la inhibición; el resto de
+        # estados cae con gracia (ver _sync_idle_inhibit).
         try:
             self._sync_idle_inhibit()
+        except Exception:
+            pass
+        # Mismo criterio para el LED (restauración inmediata al salir).
+        try:
+            self._sync_mouse_led()
         except Exception:
             pass
 
@@ -4666,6 +4948,11 @@ class PlayerWidget(QWidget):
                     self._sync_idle_inhibit()
                 except Exception:
                     pass
+                # Fin de medio: restaurar el LED aunque se siga en FS.
+                try:
+                    self._sync_mouse_led()
+                except Exception:
+                    pass
                 return
             if status in (_P.MediaStatus.BufferingMedia, _P.MediaStatus.StalledMedia):
                 # Antes se ignoraba: el vídeo parecía "ralentizado" o
@@ -4702,6 +4989,11 @@ class PlayerWidget(QWidget):
         # esto cubre el caso sin FS).
         try:
             self._sync_idle_inhibit()
+        except Exception:
+            pass
+        # Error: restaurar el LED (exit ya lo hace, esto cubre sin FS).
+        try:
+            self._sync_mouse_led()
         except Exception:
             pass
         self.status_label.setText(f"Error: {message}")

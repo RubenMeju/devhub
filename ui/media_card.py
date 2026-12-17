@@ -12,6 +12,30 @@ from ui.theme import ACCENT, BG, SURFACE, SURFACE_ALT, SURFACE_HOVER, TEXT, TEXT
 from ui.theme import placeholder_font, placeholder_gradient
 
 
+def _kind_fallback_text(kind: str) -> str:
+    if kind == "movie":
+        return "🎬 Película"
+    if kind == "music":
+        return "🎵 Música"
+    if kind == "musicartist":
+        return "🎤 Cantante"
+    if kind == "musicdir":
+        return "📁 Carpeta"
+    return "📺 Serie"
+
+
+def _kind_glyph(kind: str) -> str:
+    if kind == "movie":
+        return "🎬"
+    if kind == "music":
+        return "🎵"
+    if kind == "musicartist":
+        return "🎤"
+    if kind == "musicdir":
+        return "📁"
+    return "📺"
+
+
 class MediaCard(QFrame):
     """A poster card with title and kind badge. Emits ``clicked(id)`` on single click
     and ``double_clicked(id)`` on double click."""
@@ -67,6 +91,12 @@ class MediaCard(QFrame):
         self.setMinimumHeight(self._card_height + 62)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setObjectName("mediaCard")
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        try:
+            self.setAccessibleName(f"{title}")
+            self.setToolTip(title)
+        except (RuntimeError, AttributeError):
+            pass
 
         # Retrasar el "clicked" para no dispararlo también en un doble-clic
         # (Qt envía release + doubleClick + release). Si llega el doble-clic
@@ -108,33 +138,79 @@ class MediaCard(QFrame):
         self.title_label.setStyleSheet(
             f"color: {TEXT}; font-size: 12px; font-weight: 600; background: transparent;"
         )
+        try:
+            # Máximo 2 líneas: el footer es fijo y los títulos largos
+            # empujaban/desbordaban el resto.
+            self.title_label.setMaximumHeight(
+                int(self.title_label.fontMetrics().lineSpacing() * 2.4)
+            )
+            self.title_label.setToolTip(self._title)
+        except (RuntimeError, AttributeError):
+            pass
         footer_layout.addWidget(self.title_label)
 
         if self._subtitle:
             kind_text = self._subtitle
         else:
-            kind_text = "🎬 Película" if self._kind == "movie" else "📺 Serie"
+            kind_text = _kind_fallback_text(self._kind)
         self.kind_label = QLabel(kind_text)
+        self.kind_label.setWordWrap(False)
         self.kind_label.setStyleSheet(
             f"color: {TEXT_MUTED}; font-size: 11px; background: transparent;"
         )
+        try:
+            self.kind_label.setToolTip(kind_text)
+        except (RuntimeError, AttributeError):
+            pass
         footer_layout.addWidget(self.kind_label)
+        self._refresh_subtitle_elide()
 
+        from PySide6.QtWidgets import QHBoxLayout as _QHBoxLayout
         from PySide6.QtWidgets import QProgressBar
 
+        self._progress_row = QWidget()
+        self._progress_row.setStyleSheet("background: transparent;")
+        _progress_layout = _QHBoxLayout(self._progress_row)
+        _progress_layout.setContentsMargins(0, 0, 0, 0)
+        _progress_layout.setSpacing(6)
         self._progress_bar = QProgressBar()
         self._progress_bar.setFixedHeight(4)
         self._progress_bar.setTextVisible(False)
         self._progress_bar.setMinimum(0)
         self._progress_bar.setMaximum(100)
-        self._progress_bar.setVisible(False)
+        self._progress_bar.setSizePolicy(
+            self._progress_bar.sizePolicy().Policy.Expanding,
+            self._progress_bar.sizePolicy().Policy.Fixed,
+        )
         self._progress_bar.setStyleSheet(
             "QProgressBar { background-color: transparent; border: none; }"
             f"QProgressBar::chunk {{ background-color: {ACCENT}; border-radius: 2px; }}"
         )
-        footer_layout.addWidget(self._progress_bar)
+        _progress_layout.addWidget(self._progress_bar, 1)
+        self._progress_pct = QLabel("")
+        self._progress_pct.setStyleSheet(
+            f"color: {TEXT_MUTED}; font-size: 11px; background: transparent;"
+        )
+        _progress_layout.addWidget(self._progress_pct)
+        self._progress_row.setVisible(False)
+        footer_layout.addWidget(self._progress_row)
 
         layout.addWidget(footer)
+
+        # Overlay de reproducción (Fase 2): "▶" centrado sobre el póster,
+        # solo en hover/foco. No intercepta clics (los recibe la tarjeta).
+        self.play_overlay = QLabel("▶", self.poster_label)
+        self.play_overlay.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.play_overlay.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.play_overlay.setStyleSheet(
+            "color: white; font-size: 40px; font-weight: 800;"
+            "background-color: rgba(0, 0, 0, 110); border-radius: 28px;"
+        )
+        self.play_overlay.setFixedSize(56, 56)
+        self.play_overlay.move(
+            (self._card_width - 56) // 2, (self._card_height - 56) // 2
+        )
+        self.play_overlay.setVisible(False)
 
         self._apply_frame_style()
 
@@ -165,6 +241,12 @@ class MediaCard(QFrame):
                     QFrame#mediaCard:hover QWidget#mediaCardFooter {{
                         background-color: rgba(0, 0, 0, 210);
                     }}
+                    QFrame#mediaCard:focus {{
+                        border: none;
+                    }}
+                    QFrame#mediaCard:focus QWidget#mediaCardFooter {{
+                        background-color: rgba(0, 0, 0, 210);
+                    }}
                     QWidget#mediaCardFooter {{
                         background-color: rgba(0, 0, 0, 170);
                         border-bottom-left-radius: {self.CARD_RADIUS - 1}px;
@@ -184,6 +266,10 @@ class MediaCard(QFrame):
                     QFrame#mediaCard:hover {{
                         background-color: {SURFACE_HOVER};
                         border-color: {ACCENT};
+                    }}
+                    QFrame#mediaCard:focus {{
+                        background-color: {SURFACE_HOVER};
+                        border: 2px solid {ACCENT};
                     }}
                     QWidget#mediaCardFooter {{
                         background-color: transparent;
@@ -213,9 +299,35 @@ class MediaCard(QFrame):
         limpia de inmediato para no mostrar la carátula equivocada
         mientras llega la nueva imagen asíncrona.
         """
+        new_path = poster_path if poster_path else None
+        # Mismo elemento + mismo póster: no revincular. Evita cancelar
+        # una carga en vuelo (o re-encolar otra) cuando la parrilla
+        # re-evalúa la ventana sin que haya cambiado (scroll por píxel).
+        # Si el token anterior murió sin callback (petición descartada
+        # en un scroll rápido), hay que re-solicitar: si no, la tarjeta
+        # se quedaría con el placeholder para siempre.
+        if (
+            item_id == self._bound_item_id
+            and new_path == self._poster_path
+        ):
+            self._item_id = item_id
+            token = self._image_token
+            if token is None:
+                return
+            alive = False
+            try:
+                service = self._image_service
+                has = getattr(service, "has_token", None)
+                alive = bool(callable(has) and has(token))
+            except (RuntimeError, AttributeError, TypeError, ValueError):
+                alive = False
+            if alive:
+                return
+            self._image_token = None
+            self._image_box = None
         old_path = self._poster_path
         # Asignación incondicional: None limpia, no conserva.
-        self._poster_path = poster_path if poster_path else None
+        self._poster_path = new_path
         self._cancel_image_request()
         self._bind_generation += 1
         self._bound_item_id = item_id
@@ -307,7 +419,13 @@ class MediaCard(QFrame):
                 return
             if generation != self._bind_generation:
                 return
-            if pixmap is None or pixmap.isNull():
+            # Guarda de tipo: solo QPixmap con isNull() vale. Sin esto,
+            # una entrega con forma inesperada (p. ej. la entrada dict
+            # de la LRU) lanzaba AttributeError, el servicio la contaba
+            # como dropped_stale y la tarjeta quedaba en placeholder
+            # para siempre sin dejar rastro.
+            is_null = getattr(pixmap, "isNull", None)
+            if pixmap is None or not callable(is_null) or pixmap.isNull():
                 return
             self._poster_pixmap = pixmap
             self._update_poster_label()
@@ -332,24 +450,46 @@ class MediaCard(QFrame):
             self._kind = str(kind)
             self._subtitle = subtitle
             self.title_label.setText(self._title)
-            if subtitle:
-                self.kind_label.setText(subtitle)
-            else:
-                self.kind_label.setText("🎬 Película" if kind == "movie" else "📺 Serie")
+            try:
+                self.title_label.setToolTip(self._title)
+                self.setToolTip(self._title)
+                self.setAccessibleName(
+                    f"{self._title}, {subtitle or _kind_fallback_text(kind)}"
+                )
+            except (RuntimeError, AttributeError):
+                pass
+            self._refresh_subtitle_elide()
         except RuntimeError:
             pass
 
-    def set_progress(self, percent: int | None) -> None:
-        """Muestra u oculta la barra fina de progreso (None = ocultar)."""
+    def _refresh_subtitle_elide(self) -> None:
+        """Recorta el subtítulo al ancho real con '…' (sin wrap vertical)."""
         try:
+            text = self._subtitle or _kind_fallback_text(self._kind)
+            self.kind_label.setToolTip(text)
+            metrics = self.kind_label.fontMetrics()
+            available = max(40, self._card_width - 20)
+            self.kind_label.setText(metrics.elidedText(
+                text, Qt.TextElideMode.ElideRight, available
+            ))
+        except (RuntimeError, AttributeError):
+            pass
+
+    def set_progress(self, percent: int | None) -> None:
+        """Muestra u oculta barra + % de progreso (None = ocultar)."""
+        try:
+            row = getattr(self, "_progress_row", None)
             bar = getattr(self, "_progress_bar", None)
-            if bar is None:
+            pct = getattr(self, "_progress_pct", None)
+            if row is None or bar is None or pct is None:
                 return
             if percent is None:
-                bar.setVisible(False)
+                row.setVisible(False)
                 return
-            bar.setVisible(True)
-            bar.setValue(max(0, min(100, int(percent))))
+            value = max(0, min(100, int(percent)))
+            bar.setValue(value)
+            pct.setText(f"{value}%")
+            row.setVisible(True)
         except RuntimeError:
             pass
 
@@ -375,19 +515,19 @@ class MediaCard(QFrame):
         painter = QPainter(pixmap)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
-        rect = QRectF(0, 0, self.POSTER_WIDTH, self.POSTER_HEIGHT)
+        rect = QRectF(0, 0, self._card_width, self._card_height)
         # Un solo fillRect con degradado cacheado: cientos de drawLine por
         # tarjeta abortan el wheel PySide6 cp310 (none_dealloc).
-        painter.fillRect(rect, placeholder_gradient(self.POSTER_HEIGHT, 38))
+        painter.fillRect(rect, placeholder_gradient(self._card_height, 38))
 
         painter.setFont(placeholder_font(14, True))
 
-        text_rect = QRectF(20, 20, self.POSTER_WIDTH - 40, self.POSTER_HEIGHT - 40)
+        text_rect = QRectF(20, 20, self._card_width - 40, self._card_height - 40)
         painter.setPen(QColor(TEXT))
         painter.drawText(text_rect, Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, self._title)
 
         painter.setFont(placeholder_font(24))
-        kind_text = "🎬" if self._kind == "movie" else "📺"
+        kind_text = _kind_glyph(self._kind)
         painter.drawText(text_rect, Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignHCenter, kind_text)
 
         painter.end()
@@ -427,6 +567,76 @@ class MediaCard(QFrame):
         painter.end()
 
         return result
+
+    def enterEvent(self, event) -> None:  # noqa: N802 - Qt API
+        try:
+            overlay = getattr(self, "play_overlay", None)
+            if overlay is not None:
+                overlay.setVisible(True)
+        except RuntimeError:
+            pass
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802 - Qt API
+        try:
+            overlay = getattr(self, "play_overlay", None)
+            if overlay is not None and not self.hasFocus():
+                overlay.setVisible(False)
+        except RuntimeError:
+            pass
+        super().leaveEvent(event)
+
+    def focusInEvent(self, event) -> None:  # noqa: N802 - Qt API
+        try:
+            overlay = getattr(self, "play_overlay", None)
+            if overlay is not None:
+                overlay.setVisible(True)
+        except RuntimeError:
+            pass
+        super().focusInEvent(event)
+        try:
+            self.update()
+        except RuntimeError:
+            pass
+
+    def focusOutEvent(self, event) -> None:  # noqa: N802 - Qt API
+        try:
+            from PySide6.QtWidgets import QApplication as _QApp
+
+            overlay = getattr(self, "play_overlay", None)
+            if overlay is not None:
+                try:
+                    hovered = self.underMouse()
+                except (RuntimeError, AttributeError):
+                    hovered = False
+                if not hovered:
+                    overlay.setVisible(False)
+        except RuntimeError:
+            pass
+        super().focusOutEvent(event)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt API
+        try:
+            key = event.key()
+            if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+                # Enter/Espacio = abrir ficha (equivale a clic); con Ctrl,
+                # reproducción directa (equivale a doble clic).
+                if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+                    self.double_clicked.emit(self._item_id)
+                else:
+                    self.clicked.emit(self._item_id)
+                event.accept()
+                return
+        except (RuntimeError, AttributeError):
+            pass
+        super().keyPressEvent(event)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().resizeEvent(event)
+        try:
+            self._refresh_subtitle_elide()
+        except (RuntimeError, AttributeError):
+            pass
 
     def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802 - Qt API
         if event.button() == Qt.MouseButton.LeftButton:

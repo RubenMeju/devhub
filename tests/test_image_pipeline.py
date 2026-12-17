@@ -220,6 +220,52 @@ class InvalidateTests(PipelineCase):
         self.assertEqual(self.service.stats()["cache_hits"], 1)
 
 
+class CacheHitRegressionTests(PipelineCase):
+    """Regresión: el cache-hit entregaba la entrada LRU (dict) en vez del
+    QPixmap, así que el slot fallaba (AttributeError silenciado) y la
+    tarjeta se quedaba en placeholder para siempre. En la UI se veía
+    como "las carátulas desaparecen al hacer scroll": el primer pintado
+    (miss) iba bien y todo rebind posterior (hit) fallaba."""
+
+    def test_cache_hit_delivers_usable_pixmap(self) -> None:
+        path = self._img("hit.jpg", 11)
+        first: list = []
+        self.service.request(path, 200, 300, item_id="a", callback=lambda p, k: first.append(p))
+        self.assertTrue(self._wait(lambda: len(first) == 1))
+        self.assertFalse(first[0].isNull())
+        second: list = []
+        token = self.service.request(path, 200, 300, item_id="b", callback=lambda p, k: second.append(p))
+        self.assertTrue(token)
+        for _ in range(50):
+            self._app.processEvents()
+        self.assertEqual(len(second), 1)
+        # Antes del fix esto era un dict {"pixmap":..., "cost":...}.
+        self.assertFalse(isinstance(second[0], dict))
+        self.assertFalse(second[0].isNull())
+        self.assertEqual(second[0].width(), 200)
+        self.assertEqual(self.service.stats()["dropped_stale"], 0)
+
+    def test_card_rebind_same_poster_keeps_image(self) -> None:
+        from ui.media_card import MediaCard
+
+        path = self._img("card.jpg", 12)
+        card = MediaCard(item_id="", title="T", kind="movie", poster_path=None,
+                         image_service=self.service)
+        self.addCleanup(card.deleteLater)
+        card.set_content("Peli", "movie", "x")
+        card.bind("m1", path)
+        self.assertTrue(self._wait(lambda: card._image_token is not None and not card._poster_pixmap.isNull()))
+        # Rebind del mismo elemento (ventanas solapadas al hacer scroll):
+        # debe seguir mostrando imagen real, sin placeholders eternos.
+        card.bind("m1", path)
+        for _ in range(50):
+            self._app.processEvents()
+        delivered = card._poster_pixmap
+        self.assertIsNotNone(delivered)
+        self.assertFalse(delivered.isNull())
+        self.assertEqual(self.service.stats()["dropped_stale"], 0)
+
+
 class LifecycleTests(PipelineCase):
     def test_begin_drain_empty_true(self) -> None:
         self.assertTrue(self.service.is_empty)

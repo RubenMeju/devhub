@@ -156,19 +156,24 @@ class PlayerWiringTests(unittest.TestCase):
             w._player = mock.Mock()
             _playing, _paused = self._playback_states()
 
-            # Sin FS: debe liberar, no adquirir.
+            # Sin FS: no adquirir; la suelta queda en gracia (no inmediata).
             w._is_fullscreen = False
             w._player.playbackState.return_value = _playing
             w._sync_idle_inhibit()
             inh.acquire.assert_not_called()
-            inh.release.assert_called()
+            inh.release.assert_not_called()
+            self.assertTrue(w._inhibit_grace_timer.isActive())
+            w._inhibit_grace_timer.stop()
             inh.reset_mock()
-            # FS + pausa: liberar.
+            if _paused is None:
+                self.skipTest("Sin QtMultimedia no se puede simular Paused")
+            # FS + pausa: MANTENER (adquirir), no liberar.
             w._is_fullscreen = True
             w._player.playbackState.return_value = _paused
             w._sync_idle_inhibit()
-            inh.acquire.assert_not_called()
-            inh.release.assert_called()
+            inh.acquire.assert_called_once_with()
+            inh.release.assert_not_called()
+            self.assertFalse(w._inhibit_grace_timer.isActive())
             inh.reset_mock()
             if _playing is None:
                 self.skipTest("Sin QtMultimedia no se puede simular Playing")
@@ -179,12 +184,123 @@ class PlayerWiringTests(unittest.TestCase):
         finally:
             self._teardown(w)
 
+    def test_stopped_in_fs_releases_only_after_grace(self) -> None:
+        w = self._widget()
+        try:
+            inh = mock.Mock()
+            w._idle_inhibitor = inh
+            w._player = mock.Mock()
+            _playing, _paused = self._playback_states()
+            stopped = None
+            try:
+                from PySide6.QtMultimedia import QMediaPlayer as _P
+
+                stopped = _P.PlaybackState.StoppedState
+            except ImportError:
+                self.skipTest("Sin QtMultimedia no se puede simular Stopped")
+            # FS + stop: ni adquiere ni suelta al instante; arma la gracia.
+            w._is_fullscreen = True
+            w._player.playbackState.return_value = stopped
+            w._sync_idle_inhibit()
+            inh.acquire.assert_not_called()
+            inh.release.assert_not_called()
+            self.assertTrue(w._inhibit_grace_timer.isActive())
+            # Al expirar la gracia sin re-hold: suelta inmediata.
+            w._inhibit_grace_timer.timeout.emit()
+            inh.release.assert_called_once_with()
+            self.assertFalse(w._inhibit_grace_timer.isActive())
+        finally:
+            self._teardown(w)
+
+    def test_rehold_cancels_pending_grace(self) -> None:
+        w = self._widget()
+        try:
+            inh = mock.Mock()
+            w._idle_inhibitor = inh
+            w._player = mock.Mock()
+            try:
+                from PySide6.QtMultimedia import QMediaPlayer as _P
+
+                stopped = _P.PlaybackState.StoppedState
+                playing = _P.PlaybackState.PlayingState
+            except ImportError:
+                self.skipTest("Sin QtMultimedia")
+            # Fin de episodio en FS (autoplay en 8 s): gracia armada.
+            w._is_fullscreen = True
+            w._player.playbackState.return_value = stopped
+            w._sync_idle_inhibit()
+            self.assertTrue(w._inhibit_grace_timer.isActive())
+            # Siguiente episodio arranca antes de expirar: cancela gracia.
+            w._player.playbackState.return_value = playing
+            w._sync_idle_inhibit()
+            inh.acquire.assert_called()
+            self.assertFalse(w._inhibit_grace_timer.isActive())
+            inh.release.assert_not_called()
+        finally:
+            self._teardown(w)
+
+    def test_shutdown_releases_immediately(self) -> None:
+        w = self._widget()
+        try:
+            inh = mock.Mock()
+            w._idle_inhibitor = inh
+            # Simular gracia pendiente y forzar apagado.
+            w._inhibit_grace_timer.start()
+            self.assertTrue(w._inhibit_grace_timer.isActive())
+            w._item = {"path": "/tmp/x.mp4"}
+            w._position_ms = 0
+            w._duration_ms = 0
+            with mock.patch.object(w, "stop_and_save", return_value=None), mock.patch.object(
+                w, "_close_session", return_value=None
+            ), mock.patch.object(w, "_cancel_next_timers", return_value=None), mock.patch.object(
+                w, "_cleanup_fs", return_value=None
+            ):
+                w.shutdown()
+            inh.release.assert_called()
+            self.assertFalse(w._inhibit_grace_timer.isActive())
+        finally:
+            self._teardown(w)
+
     def test_sync_never_raises_without_player(self) -> None:
         w = self._widget()
         try:
             w._player = None
             w._is_fullscreen = True
             w._sync_idle_inhibit()  # no debe lanzar
+        finally:
+            self._teardown(w)
+
+    def test_failed_acquire_backs_off(self) -> None:
+        """Si ningún mecanismo adquiere, el poll de 200 ms NO reintenta
+        en cada tick (spawns bloqueantes); reintenta tras la ventana
+        de backoff y al salir de FS se limpia."""
+        w = self._widget()
+        try:
+            _playing, _paused = self._playback_states()
+            if _playing is None:
+                self.skipTest("Sin QtMultimedia no se puede simular Playing")
+            inh = mock.Mock()
+            inh.acquire.return_value = False
+            inh.is_active = False
+            w._idle_inhibitor = inh
+            w._player = mock.Mock()
+            w._player.playbackState.return_value = _playing
+            w._is_fullscreen = True
+            w._sync_idle_inhibit()
+            inh.acquire.assert_called_once_with()
+            self.assertGreater(w._inhibit_retry_at_ms, 0.0)
+            # Segundo sync inmediato (poll): sin reintento.
+            w._sync_idle_inhibit()
+            inh.acquire.assert_called_once_with()
+            # Ventana agotada: reintenta.
+            w._inhibit_retry_at_ms = 0.0
+            w._sync_idle_inhibit()
+            self.assertEqual(inh.acquire.call_count, 2)
+            # Salir de FS limpia el backoff para el próximo ciclo.
+            w._is_fullscreen = False
+            w._sync_idle_inhibit()
+            self.assertEqual(w._inhibit_retry_at_ms, 0.0)
+            self.assertTrue(w._inhibit_grace_timer.isActive())
         finally:
             self._teardown(w)
 

@@ -1,0 +1,7 @@
+# DevHub: permite a la sesion del usuario hablar con el control LED del
+# Logitech G203 (Prodigy c084 / Lightsync c092 y c09d) sin ser root.
+# La instala la propia aplicacion (pkexec) la primera vez que hace falta;
+# este fichero viaja dentro del AppImage (assets/udev/).
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="c084", TAG+="uaccess", GROUP="plugdev", MODE="0660"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="c092", TAG+="uaccess", GROUP="plugdev", MODE="0660"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="c09d", TAG+="uaccess", GROUP="plugdev", MODE="0660"

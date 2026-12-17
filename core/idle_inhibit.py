@@ -1,9 +1,10 @@
 """Inhibición del bloqueo/suspensión durante la reproducción.
 
-Solo se usa en pantalla completa mientras hay imagen en movimiento
-(``PlayerWidget`` la adquiere en FS + Playing y la libera en pausa,
-parada, fin, error o salida de FS). Best-effort: si el sistema no
-ofrece ningún mecanismo, no hace nada y nunca lanza.
+Solo se usa en pantalla completa con vídeo presente (``PlayerWidget``
+la mantiene en FS + Playing/Paused y la suelta con una gracia de
+segundos al parar, terminar, fallar o salir de FS, y al instante al
+apagar la app). Best-effort: si el sistema no ofrece ningún
+mecanismo, no hace nada y nunca lanza.
 
 Linux (se adquieren TODOS los disponibles, no solo el primero):
   1. ``systemd-inhibit --what=idle:sleep --mode=block sleep infinity``

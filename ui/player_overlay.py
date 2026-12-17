@@ -22,13 +22,18 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QSizePolicy,
     QSlider,
     QVBoxLayout,
     QWidget,
 )
 
 from ui.theme import (
+    PLAYER_NEXT,
+    PLAYER_VOL_MAX_W,
+    PLAYER_VOL_MIN_W,
     player_icon_button_qss,
+    player_next_button_qss,
     player_play_button_qss,
     player_slider_qss,
     player_volume_slider_qss,
@@ -389,11 +394,16 @@ def _volume_slider_style() -> str:
 
 
 class ControlOverlay(QWidget):
-    """Barra inferior semitransparente con los controles de reproducción.
+    """Barra de controles ÚNICA (fullscreen y ventana normal embebida).
 
     Emite señales; es ``PlayerWidget`` quien las conecta a sus slots
     existentes (``toggle_play``, seek, volumen, mute, salida). Así no se
-    duplica lógica de reproducción.
+    duplica lógica de reproducción ni de layout: el modo embebido
+    (``embedded=True``, hija de la OSD de la ventana normal) y la OSD
+    top-level de fullscreen comparten esta misma construcción; solo
+    cambian el botón de la esquina (fullscreen ↔ salir), la etiqueta
+    de estado (solo embebida) y el fondo (degradado propio en FS,
+    transparente sobre el degradado del contenedor embebido).
     """
 
     play_toggled = Signal()
@@ -402,11 +412,21 @@ class ControlOverlay(QWidget):
     volume_changed = Signal(int)
     mute_toggled = Signal()
     output_requested = Signal()
+    tracks_requested = Signal()
+    fullscreen_requested = Signal()
     exit_requested = Signal()
     next_requested = Signal()
     folder_requested = Signal()
 
-    def __init__(self, parent: QWidget | None = None, top_level: bool = False):
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        top_level: bool = False,
+        *,
+        embedded: bool = False,
+    ):
+        # top_level (OSD de fullscreen) nunca es embebida.
+        self._embedded = bool(embedded) and not bool(top_level)
         if top_level:
             super().__init__(None, OSD_WINDOW_FLAGS)
             # No activar al mostrar: el foco de teclado se queda en
@@ -418,6 +438,11 @@ class ControlOverlay(QWidget):
         self._build_ui()
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
 
+    @property
+    def is_embedded(self) -> bool:
+        """True si la barra vive en la ventana normal (no en fullscreen)."""
+        return bool(getattr(self, "_embedded", False))
+
     def _icon_btn(
         self,
         icon_name: str,
@@ -426,20 +451,39 @@ class ControlOverlay(QWidget):
         size_px: int = 52,
         icon_px: int = 26,
         accent: bool = False,
+        next_accent: bool = False,
+        icon_color: str | None = None,
         fallback_text: str = "",
     ) -> QPushButton:
-        """Botón solo-icono OSD con fallback a texto simple (sin emojis)."""
+        """Botón solo-icono OSD con fallback a texto simple (sin emojis).
+
+        ``next_accent``: variante esmeralda (PLAYER_NEXT) reservada al
+        botón de siguiente episodio; el glifo se tiñe con
+        ``icon_color`` porque el QSS no colorea el pixmap SVG.
+        """
         from ui.icons import set_button_icon
 
         btn = _mk_button("", tooltip)
         btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         if accent:
             btn.setStyleSheet(_play_circle_style(False, size_px))
+        elif next_accent:
+            btn.setStyleSheet(
+                player_next_button_qss(
+                    size_px=size_px, radius_px=max(9, size_px // 2)
+                )
+            )
         else:
             btn.setStyleSheet(_ghost_style_fs())
         btn.setFixedSize(size_px, size_px)
         try:
-            if not set_button_icon(btn, icon_name, size_px=icon_px):
+            tinted = set_button_icon(
+                btn,
+                icon_name,
+                color=icon_color or "#ffffff",
+                size_px=icon_px,
+            )
+            if not tinted:
                 btn.setText(fallback_text or icon_name)
         except Exception:
             btn.setText(fallback_text or icon_name)
@@ -449,12 +493,19 @@ class ControlOverlay(QWidget):
     def _build_ui(self) -> None:
         # Opción B (Netflix/YouTube): degradado inferior a ancho completo,
         # seek fino arriba + fila de botones abajo. Sin pastilla flotante.
-        self.setStyleSheet(
-            "ControlOverlay {"
-            " background: qlineargradient(x1:0, y1:0, x2:0, y2:1,"
+        # En embebido el degradado lo pinta el contenedor OSD y esta barra
+        # va transparente encima (mismo aspecto, sin doble fondo).
+        _bg = (
+            "background: transparent;"
+            if self._embedded
+            else " background: qlineargradient(x1:0, y1:0, x2:0, y2:1,"
             " stop:0 rgba(0, 0, 0, 0),"
             " stop:0.45 rgba(0, 0, 0, 110),"
             " stop:1 rgba(0, 0, 0, 190));"
+        )
+        self.setStyleSheet(
+            "ControlOverlay {"
+            f" {_bg}"
             " border: none; border-radius: 0px;"
             "}"
             "QLabel { color: #dbe2ef; font-size: 12px; font-weight: 600;"
@@ -464,7 +515,10 @@ class ControlOverlay(QWidget):
             f"{_volume_slider_style()}"
         )
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(24, 6, 24, 10)
+        if self._embedded:
+            outer.setContentsMargins(0, 2, 0, 2)
+        else:
+            outer.setContentsMargins(24, 6, 24, 10)
         outer.setSpacing(2)
 
         # Fila superior: seek a ancho completo + tiempos.
@@ -524,7 +578,11 @@ class ControlOverlay(QWidget):
         btn_row.addWidget(self.btn_fwd20)
 
         self.btn_next = self._icon_btn(
-            "next", "Reproducir el siguiente episodio", fallback_text="Siguiente"
+            "next",
+            "Reproducir el siguiente episodio",
+            next_accent=True,
+            icon_color=PLAYER_NEXT,
+            fallback_text="Siguiente",
         )
         self.btn_next.setVisible(False)
         self.btn_next.clicked.connect(self.next_requested.emit)
@@ -541,7 +599,13 @@ class ControlOverlay(QWidget):
         self.volume_slider = QSlider(Qt.Orientation.Horizontal)
         self.volume_slider.setRange(0, 100)
         self.volume_slider.setValue(70)
-        self.volume_slider.setFixedWidth(90)
+        # Ancho mínimo garantizado (90px, el de fullscreen) aunque la
+        # ventana normal sea estrecha; crece hasta 140px si hay hueco.
+        self.volume_slider.setMinimumWidth(PLAYER_VOL_MIN_W)
+        self.volume_slider.setMaximumWidth(PLAYER_VOL_MAX_W)
+        self.volume_slider.setSizePolicy(
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
+        )
         self.volume_slider.setToolTip("Volumen (↑/↓)")
         self.volume_slider.setStyleSheet(_volume_slider_style())
         self.volume_slider.valueChanged.connect(self.volume_changed.emit)
@@ -558,6 +622,12 @@ class ControlOverlay(QWidget):
 
         btn_row.addStretch(1)
 
+        self.btn_tracks = self._icon_btn(
+            "subtitles", "Pistas de audio y subtítulos", fallback_text="Pistas"
+        )
+        self.btn_tracks.clicked.connect(self.tracks_requested.emit)
+        btn_row.addWidget(self.btn_tracks)
+
         self.btn_folder = self._icon_btn(
             "folder",
             "Abrir la carpeta del archivo en el explorador",
@@ -566,13 +636,39 @@ class ControlOverlay(QWidget):
         self.btn_folder.clicked.connect(self.folder_requested.emit)
         btn_row.addWidget(self.btn_folder)
 
-        self.btn_exit = self._icon_btn(
-            "fullscreen_exit",
-            "Salir de pantalla completa (Esc)",
-            fallback_text="Salir",
+        # Botón de esquina según modo. En FS conserva la semántica y el
+        # nombre históricos (btn_exit → exit_requested); en embebido
+        # entra en fullscreen (btn_fullscreen → fullscreen_requested).
+        # Ambos atributos apuntan al mismo botón por compatibilidad.
+        if self._embedded:
+            _toggle = self._icon_btn(
+                "fullscreen",
+                "Pantalla completa (Esc para salir)",
+                fallback_text="Completa",
+            )
+            _toggle.clicked.connect(self.fullscreen_requested.emit)
+        else:
+            _toggle = self._icon_btn(
+                "fullscreen_exit",
+                "Salir de pantalla completa (Esc)",
+                fallback_text="Salir",
+            )
+            _toggle.clicked.connect(self.exit_requested.emit)
+        self.btn_exit = _toggle
+        self.btn_fullscreen = _toggle
+        btn_row.addWidget(_toggle)
+
+        # Estado textual: solo embebido (en FS los mensajes van en la
+        # OSD de título); el atributo existe siempre por compatibilidad.
+        self.status_label = QLabel("")
+        self.status_label.setStyleSheet(
+            "color: #9aa5b8; font-size: 12px; background: transparent;"
+            " border: none;"
         )
-        self.btn_exit.clicked.connect(self.exit_requested.emit)
-        btn_row.addWidget(self.btn_exit)
+        if self._embedded:
+            btn_row.addWidget(self.status_label)
+        else:
+            self.status_label.setVisible(False)
         outer.addLayout(btn_row)
 
         for w in (self.seek_slider, self.volume_slider):
@@ -686,6 +782,13 @@ class ControlOverlay(QWidget):
             self.btn_play.setToolTip("Reproducir (Espacio o clic en el vídeo)")
         try:
             self.btn_play.setStyleSheet(_play_circle_style(bool(playing), 64))
+        except Exception:
+            pass
+
+    def set_status(self, text: str) -> None:
+        """Etiqueta de estado (visible solo en embebido)."""
+        try:
+            self.status_label.setText(str(text or ""))
         except Exception:
             pass
 

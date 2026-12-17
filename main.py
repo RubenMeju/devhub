@@ -54,6 +54,12 @@ def main() -> int:
         set_windows_app_id("devhub.devhub")
     else:
         app.setDesktopFileName("devhub")
+    try:
+        from ui.tray import find_app_icon
+
+        app.setWindowIcon(find_app_icon())
+    except Exception as exc:  # pragma: no cover - icono cosmético
+        _log.warning("window icon fallback: %r", exc)
     app.setQuitOnLastWindowClosed(False)
 
     try:

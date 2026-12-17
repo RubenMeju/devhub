@@ -236,7 +236,8 @@ class StatsUiTests(unittest.TestCase):
         from ui.ocio_home import OcioStack
 
         stack = OcioStack(image_service=None)
-        self.assertEqual(stack.count(), 5)
+        # 7 secciones base + páginas de Novedades y Descargadas.
+        self.assertEqual(stack.count(), 9)
         stack.show_stats()
         self.assertEqual(stack.currentIndex(), OcioStack.STATS)
         page = stack.stats_page
@@ -247,6 +248,9 @@ class StatsUiTests(unittest.TestCase):
         self.assertEqual(stack.currentIndex(), OcioStack.HOME)
         stack.show_movies()
         stack.show_series()
+        stack.show_music()
+        stack.show_history()
+        self.assertEqual(stack.currentIndex(), OcioStack.HISTORY)
         stack.show_search()
 
     def test_stats_view_renders_data(self) -> None:

@@ -250,7 +250,14 @@ class ImagePipelineService(QObject):
         if cached is not None:
             self._cache.move_to_end(key)
             self._stats["cache_hits"] += 1
-            self._deliver(token, cached, key)
+            # La LRU guarda {"pixmap": QPixmap, "cost": int}: entregar el
+            # pixmap, no la entrada. Pasar el dict rompía el slot
+            # (AttributeError silenciado -> dropped_stale) y dejaba la
+            # tarjeta en placeholder para siempre: era el "desaparecen
+            # las carátulas al hacer scroll" (todo rebind tras el primer
+            # pintado es cache-hit).
+            pixmap = cached.get("pixmap", cached) if isinstance(cached, dict) else cached
+            self._deliver(token, pixmap, key)
             return token
 
         existing_id, existing = self._find_req_by_key(key)
@@ -346,6 +353,21 @@ class ImagePipelineService(QObject):
             seen.add(rid)
             self._receiver_destroyed(rid)
         self._check_drained()
+
+    def has_token(self, token: str | None) -> bool:
+        """True si el token sigue suscrito (solo hilo GUI).
+
+        Las tarjetas lo usan para detectar suscripciones huérfanas: un
+        token que ya no está aquí nunca recibirá callback (se descartó
+        con su petición). Sin esta comprobación la tarjeta se queda con
+        el placeholder para siempre tras un scroll rápido.
+        """
+        if not token:
+            return False
+        try:
+            return token in self._subscriptions
+        except (RuntimeError, AttributeError, TypeError):
+            return False
 
     def invalidate(self, path: str) -> None:
         """Invalida una ruta exacta normalizada (sin prefijos ambiguos).
@@ -667,6 +689,24 @@ class ImagePipelineService(QObject):
             if not tokens:
                 with self._lock:
                     self._dead_reqs.add(req_id)
+                # La tarea encolada pero aún sin arrancar solo quemaría
+                # un hilo del pool decodificando una imagen que nadie
+                # espera (scroll rápido = cientos de estas). Se retira
+                # de la cola y se liquidan sus contadores aquí mismo,
+                # porque al no ejecutarse jamás emitirá task_finished.
+                task = self._tasks.get(req_id)
+                if task is not None:
+                    try:
+                        taken = self._pool.tryTake(task)
+                    except (RuntimeError, TypeError, AttributeError):
+                        taken = False
+                    if taken:
+                        self._tasks.pop(req_id, None)
+                        self._reqs.pop(req_id, None)
+                        with self._lock:
+                            self._dead_reqs.discard(req_id)
+                        self._inflight = max(0, self._inflight - 1)
+                        self._pending_results = max(0, self._pending_results - 1)
 
     def _find_req_by_key(self, key: str) -> tuple[str | None, dict[str, Any] | None]:
         for req_id, req in self._reqs.items():

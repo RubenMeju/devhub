@@ -492,6 +492,8 @@ class StatsLoader(QThread):
             from core import stats as _stats
             from core import watch_sessions as _ws
 
+            if self.isInterruptionRequested():
+                return
             sessions = _ws.read_sessions(self._sessions_path)
             history: list[dict[str, Any]] = []
             manager = self._media_manager
@@ -500,8 +502,10 @@ class StatsLoader(QThread):
                     history = list(manager.get_history(limit=100000) or [])
                 except Exception:
                     history = []
+            if self.isInterruptionRequested():
+                return
             result = _stats.compute_stats(sessions, history)
-            if token != self._token:
+            if token != self._token or self.isInterruptionRequested():
                 return
             self.stats_ready.emit(dict(result))
         except Exception as exc:

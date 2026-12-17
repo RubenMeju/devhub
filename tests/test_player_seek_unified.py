@@ -188,6 +188,34 @@ class MonitorHdModeTests(unittest.TestCase):
         self.assertAlmostEqual(t._interval_s, 30.0)
 
     def test_main_window_hd_mode_switches_interval(self) -> None:
+        """Modo cine: PAUSA el monitor (ya no relaja la cadencia a 5 s)
+        y suspende la sonda de latencia; al salir reanuda todo."""
+        from ui.main_window import MainWindow
+
+        thread = mock.Mock()
+        probe = mock.Mock()
+        stub = SimpleNamespace(
+            _video_hd_mode=False,
+            monitor_thread=thread,
+            latency_probe=probe,
+            config={"monitor_interval_ms": 1500},
+            _as_int=MainWindow._as_int,
+        )
+        MainWindow.set_video_hd_mode(stub, True)
+        thread.set_paused.assert_called_once_with(True)
+        thread.set_interval_ms.assert_not_called()
+        probe.pause.assert_called_once_with()
+        # Idempotente: segunda llamada no toca nada.
+        thread.reset_mock()
+        probe.reset_mock()
+        MainWindow.set_video_hd_mode(stub, True)
+        thread.set_paused.assert_not_called()
+        probe.pause.assert_not_called()
+        MainWindow.set_video_hd_mode(stub, False)
+        thread.set_paused.assert_called_once_with(False)
+        probe.resume.assert_called_once_with()
+
+    def test_main_window_hd_mode_tolerates_no_probe(self) -> None:
         from ui.main_window import MainWindow
 
         thread = mock.Mock()
@@ -197,14 +225,103 @@ class MonitorHdModeTests(unittest.TestCase):
             config={"monitor_interval_ms": 1500},
             _as_int=MainWindow._as_int,
         )
-        MainWindow.set_video_hd_mode(stub, True)
-        thread.set_interval_ms.assert_called_once_with(5000)
-        # Idempotente: segunda llamada no toca el hilo.
-        thread.reset_mock()
-        MainWindow.set_video_hd_mode(stub, True)
-        thread.set_interval_ms.assert_not_called()
+        MainWindow.set_video_hd_mode(stub, True)  # sin latency_probe: no lanza
+        thread.set_paused.assert_called_once_with(True)
         MainWindow.set_video_hd_mode(stub, False)
-        thread.set_interval_ms.assert_called_once_with(1500)
+        thread.set_paused.assert_called_with(False)
+
+    def test_monitor_thread_pauses_collection(self) -> None:
+        """Pausado, el hilo no recolecta (ni emite); al reanudar sigue."""
+        import threading
+        import time as _time
+
+        from core.monitor import MonitorThread
+
+        calls = {"n": 0}
+        lock = threading.Lock()
+
+        class _FakeCollector:
+            def warmup(self) -> None:
+                pass
+
+            def collect(self) -> dict:
+                with lock:
+                    calls["n"] += 1
+                return {"timestamp": 0}
+
+        def _count() -> int:
+            with lock:
+                return int(calls["n"])
+
+        def _wait_for(predicate, timeout_s: float = 4.0) -> bool:
+            deadline = _time.monotonic() + timeout_s
+            while _time.monotonic() < deadline:
+                if predicate():
+                    return True
+                _time.sleep(0.02)
+            return predicate()
+
+        t = MonitorThread(interval_ms=250, collector=_FakeCollector())
+        t.start()
+        try:
+            self.assertTrue(_wait_for(lambda: _count() >= 2))
+            t.set_paused(True)
+            self.assertTrue(t.is_paused)
+            _time.sleep(0.15)  # deja terminar un ciclo en curso
+            frozen = _count()
+            _time.sleep(0.9)
+            self.assertEqual(_count(), frozen)
+            t.set_paused(False)
+            self.assertFalse(t.is_paused)
+            self.assertTrue(_wait_for(lambda: _count() > frozen))
+        finally:
+            t.stop()
+        self.assertFalse(t.isRunning())
+
+    def test_latency_probe_pauses_probing(self) -> None:
+        """Pausada, la sonda no sondea ni emite; al reanudar sigue."""
+        import threading
+        import time as _time
+
+        calls = {"n": 0}
+        lock = threading.Lock()
+
+        def _fake_probe(host, port, timeout):  # noqa: ANN001 - firma real
+            with lock:
+                calls["n"] += 1
+            return 1.0, None
+
+        def _count() -> int:
+            with lock:
+                return int(calls["n"])
+
+        def _wait_for(predicate, timeout_s: float = 4.0) -> bool:
+            deadline = _time.monotonic() + timeout_s
+            while _time.monotonic() < deadline:
+                if predicate():
+                    return True
+                _time.sleep(0.02)
+            return predicate()
+
+        from core.net_latency import LatencyProbe
+
+        with mock.patch("core.netstats.probe_tcp", _fake_probe):
+            probe = LatencyProbe("example.invalid", 443, parent=None)
+            probe.start()
+            try:
+                self.assertTrue(_wait_for(lambda: _count() >= 1))
+                probe.pause()
+                self.assertTrue(probe.is_paused)
+                _time.sleep(0.15)
+                frozen = _count()
+                _time.sleep(1.3)  # > intervalo mínimo (1 s)
+                self.assertEqual(_count(), frozen)
+                probe.resume()
+                self.assertFalse(probe.is_paused)
+                self.assertTrue(_wait_for(lambda: _count() > frozen))
+            finally:
+                probe.stop()
+            self.assertFalse(probe.isRunning())
 
 
 class HistoryRefreshSkipTests(unittest.TestCase):
@@ -286,6 +403,50 @@ class HistoryRefreshSkipTests(unittest.TestCase):
             tab._player_item = None
             tab._load_history()
             tab._refresh_home.assert_called_once()
+        finally:
+            self._teardown_tab(tab)
+
+    def test_player_save_skips_history_rebuild_while_playing(self) -> None:
+        """El guardado periódico persiste pero NO reconstruye el
+        historial en el hilo GUI mientras se reproduce (modo cine)."""
+        tab = self._make_tab()
+        try:
+            tab._load_history = mock.Mock()
+            tab.view_stack.setCurrentWidget(tab.player_page)
+            tab._player_item = {"path": "/tmp/x.mp4"}
+            tab._on_player_save(
+                {
+                    "path": "/tmp/x.mp4",
+                    "title": "X",
+                    "kind": "movie",
+                    "progress_ms": 1000,
+                    "duration_ms": 120000,
+                }
+            )
+            tab._load_history.assert_not_called()
+            # Y el progreso sí quedó persistido (el guardado no se salta).
+            self.assertEqual(
+                tab._media_manager._history_records()[0]["progress_ms"], 1000
+            )
+        finally:
+            self._teardown_tab(tab)
+
+    def test_player_save_rebuilds_history_when_not_playing(self) -> None:
+        tab = self._make_tab()
+        try:
+            tab._load_history = mock.Mock()
+            tab.view_stack.setCurrentWidget(tab.library_page)
+            tab._player_item = None
+            tab._on_player_save(
+                {
+                    "path": "/tmp/x.mp4",
+                    "title": "X",
+                    "kind": "movie",
+                    "progress_ms": 2000,
+                    "duration_ms": 120000,
+                }
+            )
+            tab._load_history.assert_called_once_with()
         finally:
             self._teardown_tab(tab)
 

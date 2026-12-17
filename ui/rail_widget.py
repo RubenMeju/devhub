@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
 )
 
 from ui.media_card import MediaCard
-from ui.theme import OCIO_HOME_QSS
+from ui.theme import OCIO_HOME_QSS, TEXT_MUTED
 
 SPACING = 28
 DEFAULT_PREFETCH = 3
@@ -81,6 +81,35 @@ def _bind_card(
         if item.get("external"):
             # Estreno TMDB: no hay progreso ni biblioteca; año + nota.
             subtitle = _external_subtitle(item) or "🎬 Estreno · TMDB"
+        elif kind == "music":
+            subtitle = "🎵 Música"
+        elif kind == "musicartist":
+            n_alb = item.get("album_count")
+            try:
+                n_alb = int(n_alb) if n_alb is not None else len(item.get("albums") or [])
+            except (TypeError, ValueError):
+                n_alb = 0
+            n_tr = item.get("track_count")
+            try:
+                n_tr = int(n_tr) if n_tr is not None else 0
+            except (TypeError, ValueError):
+                n_tr = 0
+            if n_alb and n_tr:
+                subtitle = (
+                    f"🎤 {n_alb} {'álbum' if n_alb == 1 else 'álbumes'} · "
+                    f"🎵 {n_tr} {'canción' if n_tr == 1 else 'canciones'}"
+                )
+            elif n_alb:
+                subtitle = f"🎤 {n_alb} {'álbum' if n_alb == 1 else 'álbumes'}"
+            else:
+                subtitle = "🎤 Cantante"
+        elif kind == "musicdir":
+            count = item.get("track_count")
+            try:
+                n = int(count) if count is not None else len(item.get("tracks") or [])
+            except (TypeError, ValueError):
+                n = 0
+            subtitle = f"📁 {n} {'canción' if n == 1 else 'canciones'}" if n else "📁 Carpeta"
         else:
             subtitle = "🎬 Película" if kind == "movie" else "📺 Serie"
     card.set_content(title, kind, str(subtitle))
@@ -177,6 +206,7 @@ class RailWidget(QFrame):
 
     clicked = Signal(dict)
     card_double_clicked = Signal(dict)
+    more_requested = Signal(str)
 
     def __init__(
         self,
@@ -196,32 +226,70 @@ class RailWidget(QFrame):
         self._progress_of = progress_of
         self._model: list[dict[str, Any]] = []
         self._bound_items: list[dict[str, Any]] = []
-        self._window_start = 0
+        self._win_start = -1
+        self._win_end = -1
+        self._win_capacity = -1
+        self._win_n = -1
+        self._row_id = ""
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(6)
+        outer.setContentsMargins(14, 12, 14, 14)
+        outer.setSpacing(10)
 
         head = QHBoxLayout()
         head.setSpacing(8)
         self.title_label = QLabel(title)
         self.title_label.setObjectName("railTitle")
+        try:
+            self.title_label.setToolTip(title)
+        except (RuntimeError, AttributeError):
+            pass
         head.addWidget(self.title_label)
         self.badge_label = QLabel("")
         self.badge_label.setObjectName("railBadge")
         self.badge_label.setVisible(False)
         head.addWidget(self.badge_label)
+        self.count_label = QLabel("")
+        self.count_label.setObjectName("railCount")
+        self.count_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
+        self.count_label.setVisible(False)
+        head.addWidget(self.count_label)
         head.addStretch(1)
-        self.btn_left = QPushButton("‹")
+        self.btn_more = QPushButton("Ver todo ›")
+        self.btn_more.setObjectName("ghostButton")
+        self.btn_more.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_more.setToolTip("Abrir la vista completa de esta fila")
+        try:
+            self.btn_more.setAccessibleName("Ver todo de esta fila")
+        except (RuntimeError, AttributeError):
+            pass
+        self.btn_more.setVisible(False)
+        self.btn_more.clicked.connect(lambda: self.more_requested.emit(self._row_id))
+        head.addWidget(self.btn_more)
+        self.btn_left = QPushButton("◀ Anterior")
         self.btn_left.setObjectName("railArrow")
-        self.btn_left.setFixedSize(34, 34)
+        self.btn_left.setProperty("navDir", "left")
+        self.btn_left.setMinimumWidth(100)
+        self.btn_left.setFixedHeight(32)
         self.btn_left.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_left.setToolTip("Ver las películas anteriores de esta fila")
+        try:
+            self.btn_left.setAccessibleName("Ver elementos anteriores de esta fila")
+        except (RuntimeError, AttributeError):
+            pass
         self.btn_left.clicked.connect(self._scroll_left)
         head.addWidget(self.btn_left)
-        self.btn_right = QPushButton("›")
+        self.btn_right = QPushButton("Siguiente ▶")
         self.btn_right.setObjectName("railArrow")
-        self.btn_right.setFixedSize(34, 34)
+        self.btn_right.setProperty("navDir", "right")
+        self.btn_right.setMinimumWidth(100)
+        self.btn_right.setFixedHeight(32)
         self.btn_right.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_right.setToolTip("Ver las siguientes películas de esta fila")
+        try:
+            self.btn_right.setAccessibleName("Ver elementos siguientes de esta fila")
+        except (RuntimeError, AttributeError):
+            pass
         self.btn_right.clicked.connect(self._scroll_right)
         head.addWidget(self.btn_right)
         outer.addLayout(head)
@@ -243,8 +311,8 @@ class RailWidget(QFrame):
             viewport.setAutoFillBackground(False)
             palette = viewport.palette()
             palette.setColor(_QPalette.ColorRole.Base, _QColor(0, 0, 0, 0))
+            palette.setColor(_QPalette.ColorRole.Window, _QColor(0, 0, 0, 0))
             viewport.setPalette(palette)
-            viewport.setStyleSheet("background: transparent; border: none;")
         except RuntimeError:
             pass
 
@@ -267,7 +335,7 @@ class RailWidget(QFrame):
             self._image_service,
             self._forward_click,
             self._forward_double_click,
-            transparent_cards=True,
+            transparent_cards=False,
         )
         self.row_layout.addWidget(self._trail_spacer)
 
@@ -293,6 +361,32 @@ class RailWidget(QFrame):
     # ------------------------------------------------------------------
     def set_title(self, title: str) -> None:
         self.title_label.setText(title)
+        try:
+            self.title_label.setToolTip(title)
+        except (RuntimeError, AttributeError):
+            pass
+
+    def set_row_id(self, row_id: str) -> None:
+        self._row_id = str(row_id or "")
+
+    def set_count(self, count: int | None) -> None:
+        """Contador discreto junto al título (None/0 lo oculta)."""
+        try:
+            if count:
+                self.count_label.setText(f"{int(count)}")
+                self.count_label.setVisible(True)
+            else:
+                self.count_label.setVisible(False)
+        except (RuntimeError, TypeError, ValueError):
+            pass
+
+    def set_see_all(self, visible: bool, text: str = "Ver todo ›") -> None:
+        try:
+            if text:
+                self.btn_more.setText(str(text))
+            self.btn_more.setVisible(bool(visible))
+        except RuntimeError:
+            pass
 
     def set_badge(self, text: str = "") -> None:
         """Etiqueta pequeña junto al título (p. ej. "TMDB" en Novedades)."""
@@ -303,10 +397,37 @@ class RailWidget(QFrame):
             pass
 
     def set_model(self, items: list[dict[str, Any]]) -> None:
-        self._model = [it for it in (items or []) if isinstance(it, dict)]
-        self._window_start = 0
+        new_model = [it for it in (items or []) if isinstance(it, dict)]
         try:
-            self.scroll.horizontalScrollBar().setValue(0)
+            old_ids = [_item_id(it) for it in self._model]
+        except (RuntimeError, AttributeError, TypeError):
+            old_ids = None
+        try:
+            new_ids = [_item_id(it) for it in new_model]
+        except (RuntimeError, AttributeError, TypeError):
+            new_ids = None
+        same_order = (
+            old_ids is not None
+            and new_ids is not None
+            and old_ids == new_ids
+            and len(new_model) > 0
+        )
+        saved_value = 0
+        if same_order:
+            # Refresco en segundo plano (música/novedades/historial) con
+            # el mismo contenido: conserva la posición de scroll en vez
+            # de devolver al usuario al principio de la fila.
+            try:
+                saved_value = int(self.scroll.horizontalScrollBar().value())
+            except (RuntimeError, TypeError, ValueError):
+                saved_value = 0
+        self._model = new_model
+        self._win_start = -1
+        self._win_end = -1
+        self._win_capacity = -1
+        self._win_n = -1
+        try:
+            self.scroll.horizontalScrollBar().setValue(saved_value if same_order else 0)
         except RuntimeError:
             pass
         self._layout_window()
@@ -353,8 +474,13 @@ class RailWidget(QFrame):
                 except RuntimeError:
                     pass
             self._bound_items = []
+            self._win_start = -1
+            self._win_end = -1
+            self._win_capacity = -1
+            self._win_n = 0
             self._lead_spacer.setFixedWidth(0)
             self._trail_spacer.setFixedWidth(0)
+            self._update_arrows()
             return
         try:
             value = self.scroll.horizontalScrollBar().value()
@@ -368,6 +494,16 @@ class RailWidget(QFrame):
         # Anclar al final si la ventana recorta la cola.
         if end == n:
             start = max(0, end - capacity)
+        # Sin cambios de ventana: no revincular. Cada valueChanged por
+        # píxel rebotaba aquí y cancelaba las cargas del pipeline antes
+        # de completarse (carátulas que "desaparecen" al hacer scroll).
+        if (
+            start == self._win_start
+            and end == self._win_end
+            and capacity == self._win_capacity
+            and n == self._win_n
+        ):
+            return
         window = self._model[start:end]
 
         cards = self._pool.ensure(len(window))
@@ -383,10 +519,14 @@ class RailWidget(QFrame):
                     card.setVisible(False)
                 except RuntimeError:
                     pass
-        self._window_start = start
+        self._win_start = start
+        self._win_end = end
+        self._win_capacity = capacity
+        self._win_n = n
         self._lead_spacer.setFixedWidth(start * stride)
         self._trail_spacer.setFixedWidth(max(0, (n - end) * stride))
         self._update_container_width(n)
+        self._update_arrows()
 
     def _card_content_height(self) -> int:
         """Altura real de una tarjeta (sonda viva o fórmula de MediaCard)."""
@@ -440,6 +580,29 @@ class RailWidget(QFrame):
         try:
             bar = self.scroll.horizontalScrollBar()
             bar.setValue(bar.value() + max(1, self.scroll.viewport().width() - 100))
+        except RuntimeError:
+            pass
+
+    def _update_arrows(self) -> None:
+        """Deshabilita flechas en los extremos o si no hay desbordamiento."""
+        try:
+            bar = self.scroll.horizontalScrollBar()
+            lo = int(bar.minimum())
+            hi = int(bar.maximum())
+            value = int(bar.value())
+        except (RuntimeError, TypeError, ValueError):
+            return
+        try:
+            if hi <= lo:
+                self.btn_left.setEnabled(False)
+                self.btn_right.setEnabled(False)
+                self.btn_left.setToolTip("No hay más elementos en esta fila")
+                self.btn_right.setToolTip("No hay más elementos en esta fila")
+            else:
+                self.btn_left.setEnabled(value > lo)
+                self.btn_right.setEnabled(value < hi)
+                self.btn_left.setToolTip("Ver los elementos anteriores de esta fila")
+                self.btn_right.setToolTip("Ver los siguientes elementos de esta fila")
         except RuntimeError:
             pass
 
@@ -508,6 +671,9 @@ class VirtualCardGrid(QWidget):
         self._model: list[dict[str, Any]] = []
         self._bound_items: list[dict[str, Any]] = []
         self._pending = False
+        self._last_start = -1
+        self._last_end = -1
+        self._last_n = -1
 
         from PySide6.QtWidgets import QGridLayout, QScrollArea
 
@@ -562,9 +728,40 @@ class VirtualCardGrid(QWidget):
     # API pública
     # ------------------------------------------------------------------
     def set_model(self, items: list[dict[str, Any]]) -> None:
-        self._model = [it for it in (items or []) if isinstance(it, dict)]
+        new_model = [it for it in (items or []) if isinstance(it, dict)]
         try:
-            self.scroll.verticalScrollBar().setValue(0)
+            old_ids = [_item_id(it) for it in self._model]
+        except (RuntimeError, AttributeError, TypeError):
+            old_ids = None
+        try:
+            new_ids = [_item_id(it) for it in new_model]
+        except (RuntimeError, AttributeError, TypeError):
+            new_ids = None
+        same_order = (
+            old_ids is not None
+            and new_ids is not None
+            and old_ids == new_ids
+            and len(new_model) > 0
+        )
+        saved_value = 0
+        if same_order:
+            # Refresco en segundo plano (fin de escaneo de música,
+            # novedades TMDB, overlay de historial) con idéntico
+            # contenido: conserva el scroll vertical. Sin esto, cada
+            # finalización en segundo plano devolvía al usuario arriba
+            # del todo y cancelaba las cargas de la ventana visible
+            # (carátulas que "desaparecen" solas, sin tocar nada).
+            try:
+                saved_value = int(self.scroll.verticalScrollBar().value())
+            except (RuntimeError, TypeError, ValueError):
+                saved_value = 0
+        self._model = new_model
+        self._last_start = -1
+        self._last_end = -1
+        self._last_n = -1
+        self._last_columns = 0
+        try:
+            self.scroll.verticalScrollBar().setValue(saved_value if same_order else 0)
         except RuntimeError:
             pass
         self._layout_window()
@@ -629,17 +826,21 @@ class VirtualCardGrid(QWidget):
 
     def _layout_window(self) -> None:
         n = len(self._model)
-        for card in self._pool._cards:
+        if n == 0:
+            for card in self._pool._cards:
+                try:
+                    card.setVisible(False)
+                except RuntimeError:
+                    pass
             try:
-                card.setVisible(False)
+                self._top_spacer.setVisible(False)
             except RuntimeError:
                 pass
-        try:
-            self._top_spacer.setVisible(False)
-        except RuntimeError:
-            pass
-        self._bound_items = []
-        if n == 0:
+            self._bound_items = []
+            self._last_start = -1
+            self._last_end = -1
+            self._last_n = 0
+            self._last_columns = 0
             return
         columns = self._columns()
         row_h = self._card_height() + self.ROW_SPACING
@@ -676,6 +877,27 @@ class VirtualCardGrid(QWidget):
         last_row_excl = max(first_row + 1, min(last_row_excl, total_rows))
         start = first_row * columns
         end = min(n, last_row_excl * columns)
+        # Sin cambios de ventana: no revincular. Cada tick de scroll
+        # (por píxel) entraba aquí, ocultaba todo y cancelaba las cargas
+        # del pipeline antes de completarse: al bajar desaparecían las
+        # carátulas y al subir tampoco volvían las ya vistas.
+        if (
+            start == self._last_start
+            and end == self._last_end
+            and columns == self._last_columns
+            and n == self._last_n
+        ):
+            return
+        for card in self._pool._cards:
+            try:
+                card.setVisible(False)
+            except RuntimeError:
+                pass
+        try:
+            self._top_spacer.setVisible(False)
+        except RuntimeError:
+            pass
+        self._bound_items = []
         window_items = self._model[start:end]
         # Rejilla completa bajo la ventana para no dejar huecos visuales.
         self._pool.ensure(len(window_items))
@@ -724,6 +946,9 @@ class VirtualCardGrid(QWidget):
         # dimensiona por sizeHint y el mínimo no genera rango de scroll.
         self.container.setFixedHeight(max(viewport_h, total_rows * row_h))
         self._last_columns = columns
+        self._last_start = start
+        self._last_end = end
+        self._last_n = n
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
         super().resizeEvent(event)

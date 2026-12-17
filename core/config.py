@@ -62,7 +62,11 @@ __all__ = [
     "ConfigLoadResult",
     "ConfigLoadStatus",
     "purge_legacy_key_from_memory",
+    "sanitize_download_folders",
+    "sanitize_network_settings",
+    "sanitize_notifications_settings",
     "sanitize_ui_settings",
+    "sanitize_update_check_settings",
     "sanitize_vault_autolock_settings",
     "sanitize_vault_backup_settings",
     "sanitize_weather_settings",
@@ -117,6 +121,26 @@ UI_DEFAULT_DENSITY = "comfortable"
 UI_THEMES = ("dark", "dark-high-contrast")
 UI_DENSITIES = ("comfortable", "compact")
 
+# Notificaciones: activas por defecto; duración del aviso entre 1 y 60 s.
+NOTIF_DEFAULT_ENABLED = True
+NOTIF_DEFAULT_EXPIRE_MS = 8000
+NOTIF_MIN_EXPIRE_MS = 1000
+NOTIF_MAX_EXPIRE_MS = 60000
+
+# Actualizaciones: comprobación automática cada 1-168 h (24 h por defecto).
+UPDATE_CHECK_DEFAULT_AUTO_ENABLED = True
+UPDATE_CHECK_DEFAULT_INTERVAL_HOURS = 24
+UPDATE_CHECK_MIN_INTERVAL_HOURS = 1
+UPDATE_CHECK_MAX_INTERVAL_HOURS = 168
+
+# Opciones avanzadas (requieren reinicio o se aplican en caliente el monitor).
+MONITOR_INTERVAL_MIN_MS = 250
+MONITOR_INTERVAL_MAX_MS = 10000
+TASK_POLL_INTERVAL_MIN_MS = 250
+TASK_POLL_INTERVAL_MAX_MS = 10000
+TASK_HISTORY_LIMIT_MIN = 50
+TASK_HISTORY_LIMIT_MAX = 5000
+
 # Red (Fase C): velocidades siempre visibles (psutil, local);
 # latencia TCP opt-in, desactivada por defecto (sin host no hay red).
 NETWORK_PING_DEFAULT_ENABLED = False
@@ -156,12 +180,13 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "tray_hint_shown": False,
     "start_on_boot": False,
     "notifications": {
-        "enabled": True,
-        "expire_ms": 8000,
+        "enabled": NOTIF_DEFAULT_ENABLED,
+        "expire_ms": NOTIF_DEFAULT_EXPIRE_MS,
     },
     "media": {
         "movies_folder": "",
         "series_folder": "",
+        "music_folder": "",
         # Carpetas de descargas (eMule/Descargas/…): el usuario elige qué
         # directorios aparecen en la fila «Descargadas» de Ocio. Vacío = oculto.
         "download_folders": [],
@@ -188,8 +213,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "min_height": 600,
     },
     "update_check": {
-        "auto_check_enabled": True,
-        "check_interval_hours": 24,
+        "auto_check_enabled": UPDATE_CHECK_DEFAULT_AUTO_ENABLED,
+        "check_interval_hours": UPDATE_CHECK_DEFAULT_INTERVAL_HOURS,
         "last_check_iso": "",
         "skipped_version": "",
     },
@@ -816,6 +841,7 @@ _KEEP: Any = object()
 def update_media_preferences(
     movies_folder: Any = _KEEP,
     series_folder: Any = _KEEP,
+    music_folder: Any = _KEEP,
     download_folders: Any = _KEEP,
     scan_on_startup: Any = _KEEP,
     history_limit: Any = _KEEP,
@@ -838,6 +864,10 @@ def update_media_preferences(
             if not isinstance(series_folder, str):
                 raise ConfigWriteError("Carpeta de series no válida.")
             media["series_folder"] = series_folder
+        if music_folder is not _KEEP:
+            if not isinstance(music_folder, str):
+                raise ConfigWriteError("Carpeta de música no válida.")
+            media["music_folder"] = music_folder
         if download_folders is not _KEEP:
             media["download_folders"] = sanitize_download_folders(download_folders)
         if scan_on_startup is not _KEEP:
@@ -976,6 +1006,55 @@ def sanitize_vault_autolock_settings(raw: Any) -> tuple[bool, int]:
     if minutes < AUTOLOCK_MIN_MINUTES or minutes > AUTOLOCK_MAX_MINUTES:
         minutes = AUTOLOCK_DEFAULT_MINUTES
     return enabled, minutes
+
+
+def sanitize_notifications_settings(raw: Any) -> tuple[bool, int]:
+    """Sanea la sección ``notifications`` (``enabled``, ``expire_ms``).
+
+    ``expire_ms`` se limita a ``[NOTIF_MIN_EXPIRE_MS, NOTIF_MAX_EXPIRE_MS]``.
+    Ausentes o inválidos caen a los valores seguros por defecto.
+    """
+    enabled = NOTIF_DEFAULT_ENABLED
+    expire_ms = NOTIF_DEFAULT_EXPIRE_MS
+    if isinstance(raw, dict):
+        raw_enabled = raw.get("enabled", enabled)
+        if isinstance(raw_enabled, bool):
+            enabled = raw_enabled
+        raw_expire = raw.get("expire_ms", expire_ms)
+        if not isinstance(raw_expire, bool):
+            try:
+                expire_ms = int(raw_expire)
+            except (TypeError, ValueError, OverflowError):
+                expire_ms = NOTIF_DEFAULT_EXPIRE_MS
+    if expire_ms < NOTIF_MIN_EXPIRE_MS or expire_ms > NOTIF_MAX_EXPIRE_MS:
+        expire_ms = NOTIF_DEFAULT_EXPIRE_MS
+    return enabled, expire_ms
+
+
+def sanitize_update_check_settings(raw: Any) -> tuple[bool, int]:
+    """Sanea la sección ``update_check`` (``auto_check_enabled``, horas).
+
+    El intervalo se limita a
+    ``[UPDATE_CHECK_MIN_INTERVAL_HOURS, UPDATE_CHECK_MAX_INTERVAL_HOURS]``.
+    """
+    auto = UPDATE_CHECK_DEFAULT_AUTO_ENABLED
+    hours = UPDATE_CHECK_DEFAULT_INTERVAL_HOURS
+    if isinstance(raw, dict):
+        raw_auto = raw.get("auto_check_enabled", auto)
+        if isinstance(raw_auto, bool):
+            auto = raw_auto
+        raw_hours = raw.get("check_interval_hours", hours)
+        if not isinstance(raw_hours, bool):
+            try:
+                hours = int(raw_hours)
+            except (TypeError, ValueError, OverflowError):
+                hours = UPDATE_CHECK_DEFAULT_INTERVAL_HOURS
+    if (
+        hours < UPDATE_CHECK_MIN_INTERVAL_HOURS
+        or hours > UPDATE_CHECK_MAX_INTERVAL_HOURS
+    ):
+        hours = UPDATE_CHECK_DEFAULT_INTERVAL_HOURS
+    return auto, hours
 
 
 def sanitize_ui_settings(raw: Any) -> tuple[str, str]:

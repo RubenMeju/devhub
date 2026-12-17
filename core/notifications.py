@@ -59,16 +59,43 @@ def _shorten(text: str, limit: int) -> str:
     return text[: max(0, limit - 1)] + "…"
 
 
+def _config_notification_prefs() -> tuple[bool, int]:
+    """Lee ``notifications`` de la configuración (fallback seguro)."""
+    try:
+        from core.config import sanitize_notifications_settings, load_config
+
+        enabled, expire_ms = sanitize_notifications_settings(
+            load_config().get("notifications")
+        )
+        return bool(enabled), int(expire_ms)
+    except Exception:
+        return True, DEFAULT_EXPIRE_MS
+
+
 def send(
     title: str,
     body: str = "",
     *,
     urgency: str = "normal",
     icon: str = DEFAULT_ICON,
-    expire_ms: int = DEFAULT_EXPIRE_MS,
+    expire_ms: int | None = None,
     app_name: str = APP_NAME,
 ) -> bool:
-    """Send a desktop notification, returning ``True`` if it was launched."""
+    """Send a desktop notification, returning ``True`` if it was launched.
+
+    Respeta la sección ``notifications`` de la configuración: si están
+    desactivadas no se envía nada, y ``expire_ms`` omitido usa la
+    duración configurada (con fallback seguro). Nunca lanza.
+    """
+    try:
+        enabled, configured_expire = _config_notification_prefs()
+        if not enabled:
+            return False
+        if expire_ms is None:
+            expire_ms = configured_expire
+    except Exception:
+        if expire_ms is None:
+            expire_ms = DEFAULT_EXPIRE_MS
     if _os_name() == "nt":
         # Windows: delegar en la bandeja; sin ella no hay canal nativo.
         notifier = _tray_notifier
@@ -161,7 +188,7 @@ def _notification_text(task: dict[str, Any]) -> tuple[str, str, str]:
 def notify_task_finished(
     task: dict[str, Any],
     *,
-    expire_ms: int = DEFAULT_EXPIRE_MS,
+    expire_ms: int | None = None,
 ) -> bool:
     """Send the standard notification for a completed task record."""
     title, body, urgency = _notification_text(task)

@@ -65,6 +65,7 @@ AppDir:
     include:
       - packaging/linux/devhub.desktop
       - assets/devhub.svg
+      - assets/devhub-256.png
     exclude: []
 
   runtime:
@@ -120,10 +121,19 @@ AppDir:
     # añade X-AppImage-* y escribe la copia enriquecida en AppDir/devhub.desktop.
     - cp packaging/linux/devhub.desktop AppDir/devhub.desktop
     - cp assets/devhub.svg AppDir/devhub.svg
+    # .DirIcon en PNG: los gestores/thumbnailers resuelven el icono del
+    # fichero .AppImage sin depender de un renderizador SVG.
+    - cp assets/devhub-256.png AppDir/devhub.png
+    - ln -sf devhub.png AppDir/.DirIcon
     # Icono en ruta estándar: el bundler de iconos solo busca en
     # usr/share/icons (la raíz de AppDir no basta en versiones nuevas).
     - mkdir -p AppDir/usr/share/icons/hicolor/scalable/apps
     - cp assets/devhub.svg AppDir/usr/share/icons/hicolor/scalable/apps/devhub.svg
+    - mkdir -p AppDir/usr/share/icons/hicolor/256x256/apps AppDir/usr/share/icons/hicolor/48x48/apps
+    - cp assets/devhub-256.png AppDir/usr/share/icons/hicolor/256x256/apps/devhub.png
+    - cp assets/devhub-48.png AppDir/usr/share/icons/hicolor/48x48/apps/devhub.png
+    - test -e AppDir/devhub.png
+    - test -L AppDir/.DirIcon
     # NOTA: no se copia AppRun.sh a AppDir/AppRun; appimage-builder despliega
     # su propio AppRun v2 (usa runtime.env de arriba). AppRun.sh queda como
     # referencia/documentación del entorno equivalente.
@@ -158,6 +168,9 @@ AppDir:
     # poda más abajo con los huérfanos; qml/QtQuick/Pdf también).
     - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/QtPdf.abi3.so AppDir/usr/lib/python3.10/site-packages/PySide6/QtPdf.pyi AppDir/usr/lib/python3.10/site-packages/PySide6/QtPdfWidgets.abi3.so AppDir/usr/lib/python3.10/site-packages/PySide6/QtPdfWidgets.pyi
     - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6Pdf.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6PdfQuick.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6PdfWidgets.so.6
+    # LED del G203 en Ocio: la regla udev que la app auto-instala con
+    # pkexec DEBE viajar en el bundle (cero pasos manuales en Mint).
+    - test -e AppDir/usr/src/devhub/assets/udev/60-devhub-g203.rules
     # Reproductor integrado: estos bindings/libs/plugins DEBEN existir.
     # Sin ellos el paquete arranca pero Ocio cae a reproductor externo.
     - test -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtMultimedia.abi3.so
@@ -297,6 +310,8 @@ AppDir:
     # por un icono del tema del host con el mismo nombre; restaurar el
     # icono oficial del repo tras el setup del runtime.
     - cp assets/devhub.svg AppDir/devhub.svg
+    - cp assets/devhub-256.png AppDir/devhub.png
+    - ln -sf devhub.png AppDir/.DirIcon
 
 AppImage:
   arch: x86_64

@@ -71,6 +71,7 @@ from ui.theme import (
     BORDER,
     DANGER,
     OCIO_BG,
+    OCIO_HOME_QSS,
     SURFACE,
     SURFACE_ALT,
     SURFACE_HOVER,
@@ -81,6 +82,38 @@ from ui.theme import (
 
 
 PLACEHOLDER = "—"
+
+# Workers que sobreviven al teardown del widget: la referencia fuerte
+# evita que Python/Qt destruya un QThread todavía en ejecución. Se
+# liberan solos al llegar ``finished``.
+_DETACHED_WORKERS: set[QThread] = set()
+_CLEANUP_WAIT_S = 2.5
+
+
+def _detach_running_worker(worker: QThread) -> None:
+    """Desvincula un worker en marcha y lo libera solo al terminar."""
+    _DETACHED_WORKERS.add(worker)
+
+    def _release(_worker_ref: QThread = worker) -> None:
+        _DETACHED_WORKERS.discard(_worker_ref)
+        try:
+            _worker_ref.deleteLater()
+        except RuntimeError:
+            pass
+
+    try:
+        worker.setParent(None)
+    except RuntimeError:
+        pass
+    try:
+        worker.finished.connect(_release)
+    except (RuntimeError, TypeError):
+        pass
+    try:
+        if not worker.isRunning():
+            _release()
+    except RuntimeError:
+        pass
 
 
 class LibraryGridWidget(QWidget):
@@ -447,6 +480,7 @@ class _CopyDownloadThread(QThread):
 
     done = Signal(str)
     failed = Signal(str)
+    cancelled = Signal()
 
     def __init__(
         self,
@@ -457,12 +491,30 @@ class _CopyDownloadThread(QThread):
         super().__init__(parent)
         self._src = src
         self._dest_dir = dest_dir
+        self._stop_event = threading.Event()
+
+    def cancel(self) -> None:
+        self._stop_event.set()
+        try:
+            self.requestInterruption()
+        except RuntimeError:
+            pass
 
     def run(self) -> None:  # noqa: D401 - Qt API (hilo worker)
         try:
-            from core.downloads_service import DownloadsError, copy_to_library
+            from core.downloads_service import CopyCancelled, copy_to_library
 
-            final = copy_to_library(self._src, self._dest_dir)
+            final = copy_to_library(
+                self._src,
+                self._dest_dir,
+                is_cancelled=self._stop_event.is_set,
+            )
+        except CopyCancelled:
+            try:
+                self.cancelled.emit()
+            except RuntimeError:
+                pass
+            return
         except Exception as exc:
             try:
                 message = str(exc) or "No se pudo copiar el archivo."
@@ -470,6 +522,12 @@ class _CopyDownloadThread(QThread):
                 message = "No se pudo copiar el archivo."
             try:
                 self.failed.emit(message)
+            except RuntimeError:
+                pass
+            return
+        if self._stop_event.is_set():
+            try:
+                self.cancelled.emit()
             except RuntimeError:
                 pass
             return
@@ -497,6 +555,12 @@ class _CopySeriesThread(QThread):
         self._show_title = show_title
         self._episodes = [dict(e) for e in (episodes or []) if isinstance(e, dict)]
         self._series_root = series_root
+
+    def cancel(self) -> None:
+        try:
+            self.requestInterruption()
+        except RuntimeError:
+            pass
 
     def run(self) -> None:  # noqa: D401 - Qt API (hilo worker)
         try:
@@ -532,13 +596,12 @@ class _CopySeriesThread(QThread):
 
 
 class OcioTab(QWidget):
-    """Main Ocio tab with Library and History sections.
+    """Main Ocio tab: TopBar + persistent stack (Inicio/biblioteca/Historial).
 
-    Layout:
-    - Header: title, subtitle, folder buttons (movies + series), scan button, progress bar, poster download button
-    - Main tabs: "Biblioteca" | "Últimos Vistos"
-      - Biblioteca: internal tabs "Películas" | "Series" (each with grid + search)
-      - Últimos Vistos: table with poster, title, type, date, progress, play button
+    Visible navigation is ``OcioTopBar`` + ``OcioStack`` (Inicio |
+    Películas | Series | Música | Historial | Estadísticas + global
+    search). The legacy hidden ``main_tabs`` remain only as a compatible
+    data store during the strangler migration and are not user-visible.
     """
 
     def __init__(
@@ -566,6 +629,7 @@ class OcioTab(QWidget):
         # calcular). Solo lectura local vía ``has_key()``; sin red.
         self._tmdb_online_available: bool | None = None
         self._worker_registry = worker_registry
+        self._closing = False
         # Diálogos de detalle abiertos (para cerrarlos en cleanup, C2).
         self._open_detail_dialogs: list = []
         self._media_manager = MediaManager()
@@ -627,6 +691,14 @@ class OcioTab(QWidget):
         # y re-renderizan al recibirse (caché 12 h en disco).
         self._home_movies: list[dict[str, Any]] = []
         self._home_shows: list[dict[str, Any]] = []
+        self._home_music: list[dict[str, Any]] = []
+        self._music_items: list[dict[str, Any]] = []
+        self._music_groups: list[dict[str, Any]] = []
+        self._music_artists: list[dict[str, Any]] = []
+        self._music_thread = None
+        self._music_queue: list[dict[str, Any]] = []
+        self._music_queue_pos: int = -1
+        self._music_queue_active: bool = False
         self._home_novedades: list[dict[str, Any]] = []
         self._novedades_thread: _NovedadesFetchThread | None = None
         # H6: rutas detenidas expresamente (Detener = reiniciar): la
@@ -660,6 +732,34 @@ class OcioTab(QWidget):
     def set_worker_registry(self, registry: Any | None) -> None:
         """Retiene el registro de trabajadores de aplicación (o None)."""
         self._worker_registry = registry
+
+    def _track_worker(self, worker: QThread) -> bool:
+        """Registra un worker en el coordinador de apagado compartido.
+
+        Sin registro (tests/standalone) el worker sigue viviendo bajo
+        ``self``; con registro, ``track`` lo mantiene vivo hasta
+        ``finished`` y rechaza arranques durante el drenaje.
+        """
+        registry = getattr(self, "_worker_registry", None)
+        if registry is None:
+            return True
+        track = getattr(registry, "track", None)
+        if not callable(track):
+            return True
+        try:
+            return bool(track(worker))
+        except (RuntimeError, TypeError, AttributeError):
+            return False
+
+    def _is_closing(self) -> bool:
+        """True durante cleanup o drenaje global (sin diálogos ni UI)."""
+        if getattr(self, "_closing", False):
+            return True
+        registry = getattr(self, "_worker_registry", None)
+        try:
+            return bool(getattr(registry, "is_draining", False))
+        except (RuntimeError, AttributeError):
+            return False
 
     def _notify_config_fresh(self, fresh: dict[str, Any]) -> None:
         """M-1a: propaga el objeto vigente al propietario (best-effort)."""
@@ -800,7 +900,10 @@ class OcioTab(QWidget):
         self._scan_spinner.setAlignment(
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         )
-        self._scan_spinner.setVisible(False)
+        # Reservar el hueco desde el inicio (texto vacío pero visible):
+        # así el primer escaneo no desplaza el conteo ni la TopBar.
+        self._scan_spinner.setText("")
+        self._scan_spinner.setVisible(True)
         self._spinner_frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
         self._spinner_frame = 0
         self._spinner_timer = QTimer(self)
@@ -814,10 +917,9 @@ class OcioTab(QWidget):
         )
         self.scan_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11px;")
 
-        self.btn_settings = QPushButton("⚙")
-        self.btn_settings.setToolTip("Abrir Ajustes (carpetas, escaneo, portadas, general)")
-        self.btn_settings.setFixedWidth(36)
-        self.btn_settings.clicked.connect(self._open_settings)
+        # Los Ajustes globales viven en la barra de título (botón ⚙ siempre
+        # visible) y en Ctrl+,; Ocio no duplica el botón. El banner
+        # contextual de abajo aparece solo si no hay carpetas configuradas.
 
         # Compatibilidad: los controles de configuración siguen existiendo
         # como objetos (tests + lógica delegada desde Ajustes) pero ya no
@@ -959,6 +1061,11 @@ class OcioTab(QWidget):
         self.series_grid.clicked.connect(self._on_card_clicked)
         self.library_tabs.addTab(self.series_grid, "Series")
 
+        self.music_grid = LibraryGridWidget(kind_filter=None)
+        self.music_grid.card_double_clicked.connect(self._on_card_double_clicked)
+        self.music_grid.clicked.connect(self._on_card_clicked)
+        self.library_tabs.addTab(self.music_grid, "Música")
+
         self.main_tabs.addTab(self.library_widget, "Biblioteca")
 
         # ---- Sub-tab 2: Últimos Vistos ----
@@ -999,35 +1106,77 @@ class OcioTab(QWidget):
             self._home_topbar.home_requested.connect(self._show_home_view)
             self._home_topbar.movies_requested.connect(self._show_movies_view)
             self._home_topbar.series_requested.connect(self._show_series_view)
+            self._home_topbar.music_requested.connect(self._show_music_view)
+            self._home_topbar.history_requested.connect(self._show_history_view)
             self._home_topbar.stats_requested.connect(self._show_stats_view)
             self._home_topbar.search_changed.connect(self._on_home_search)
-            # Estado TMDB + conteo debajo + Ajustes a la derecha de la TopBar.
-            # El spinner de escaneo va junto al conteo (fila horizontal).
             try:
-                from PySide6.QtWidgets import QHBoxLayout as _HB
-
-                _tb_layout = self._home_topbar.layout()
-                _right_texts = QVBoxLayout()
-                _right_texts.setContentsMargins(0, 0, 0, 0)
-                _right_texts.setSpacing(0)
-                _right_texts.addWidget(self.tmdb_status_label)
-                _scan_row = _HB()
-                _scan_row.setContentsMargins(0, 0, 0, 0)
-                _scan_row.setSpacing(4)
-                _scan_row.addWidget(self._scan_spinner)
-                _scan_row.addWidget(self.scan_label)
-                _right_texts.addLayout(_scan_row)
-                _tb_layout.addLayout(_right_texts)
-                _tb_layout.addWidget(self.btn_settings)
-            except (RuntimeError, TypeError, AttributeError):
+                self._home_topbar.search_escaped.connect(self._on_search_escaped)
+            except (RuntimeError, AttributeError):
                 pass
             library_page_layout.addWidget(self._home_topbar)
+            # Franja de estado compacta, separada de la navegación para que
+            # las pestañas y el buscador conserven todo el ancho útil.
+            try:
+                from PySide6.QtWidgets import QSizePolicy as _SP
+
+                self._status_bar = QFrame()
+                self._status_bar.setObjectName("ocioStatusBar")
+                self._status_bar.setStyleSheet(OCIO_HOME_QSS)
+                self._status_bar.setFixedHeight(28)
+                _status_layout = QHBoxLayout(self._status_bar)
+                _status_layout.setContentsMargins(12, 0, 8, 0)
+                _status_layout.setSpacing(6)
+                _status_layout.addWidget(self.tmdb_status_label)
+                _status_layout.addWidget(self._scan_spinner)
+                try:
+                    self.scan_label.setSizePolicy(
+                        _SP.Policy.Expanding, _SP.Policy.Preferred
+                    )
+                except (RuntimeError, AttributeError):
+                    pass
+                _status_layout.addWidget(self.scan_label, 1)
+                library_page_layout.addWidget(self._status_bar)
+            except (RuntimeError, TypeError, AttributeError):
+                pass
             self._home_stack = OcioStack(image_service=self._image_service)
             self._home_stack.card_clicked.connect(self._on_card_clicked)
             self._home_stack.card_double_clicked.connect(self._on_card_double_clicked)
             self._home_stack.hero_play_requested.connect(self._on_card_double_clicked)
             self._home_stack.hero_info_requested.connect(self._on_card_clicked)
+            try:
+                self._home_stack.history_play_requested.connect(self._on_play_requested)
+                self._home_stack.history_next_requested.connect(self._on_next_requested)
+                self._home_stack.history_restart_requested.connect(self._on_history_restart)
+                self._home_stack.history_mark_seen_requested.connect(self._on_history_mark_seen)
+                self._home_stack.empty_action_requested.connect(self._on_stack_empty_action)
+                self._home_stack.home_more_requested.connect(self._on_rail_more)
+            except (RuntimeError, AttributeError):
+                pass
             library_page_layout.addWidget(self._home_stack, 1)
+            # Toast efímero (Fase 1): un solo canal para avisos no críticos
+            # (cola musical, copias, atajos). El scan_label queda reservado
+            # al progreso de escaneo/descargas.
+            try:
+                from PySide6.QtWidgets import QLabel as _ToastLabel
+
+                self._toast = _ToastLabel("")
+                self._toast.setObjectName("ocioToast")
+                self._toast.setWordWrap(True)
+                self._toast.setStyleSheet(
+                    f"color: {TEXT}; font-size: 12px; "
+                    f"background-color: {SURFACE_ALT}; border: 1px solid {BORDER}; "
+                    "border-radius: 8px; padding: 6px 10px;"
+                )
+                self._toast.setVisible(False)
+                library_page_layout.addWidget(self._toast)
+                self._toast_timer = QTimer(self)
+                self._toast_timer.setSingleShot(True)
+                self._toast_timer.setInterval(4000)
+                self._toast_timer.timeout.connect(lambda: self._toast.setVisible(False))
+            except Exception:
+                self._toast = None
+                self._toast_timer = None
             self._search_debounce = QTimer(self)
             self._search_debounce.setSingleShot(True)
             self._search_debounce.setInterval(250)
@@ -1075,6 +1224,19 @@ class OcioTab(QWidget):
 
         # Load initial history
         self._load_history()
+        # Fase 1 fundación: atajos locales + última sección persistida.
+        try:
+            self._search_return_to = "home"
+        except Exception:
+            pass
+        try:
+            self._install_ocio_shortcuts()
+        except Exception:
+            pass
+        try:
+            self._restore_ocio_section()
+        except Exception:
+            pass
 
     # ------------------------------------------------------------------
     # Home cinematográfico (Fase 1)
@@ -1110,6 +1272,7 @@ class OcioTab(QWidget):
         bar = getattr(self, "_home_topbar", None)
         if bar is not None:
             bar.set_section("home")
+        self._persist_ocio_section("home")
         if stack is not None:
             try:
                 stack.show_home()
@@ -1121,6 +1284,7 @@ class OcioTab(QWidget):
         bar = getattr(self, "_home_topbar", None)
         if bar is not None:
             bar.set_section("movies")
+        self._persist_ocio_section("movies")
         if stack is not None:
             try:
                 stack.show_movies()
@@ -1132,11 +1296,149 @@ class OcioTab(QWidget):
         bar = getattr(self, "_home_topbar", None)
         if bar is not None:
             bar.set_section("series")
+        self._persist_ocio_section("series")
         if stack is not None:
             try:
                 stack.show_series()
             except RuntimeError:
                 pass
+
+    def _show_music_view(self) -> None:
+        stack = getattr(self, "_home_stack", None)
+        bar = getattr(self, "_home_topbar", None)
+        if bar is not None:
+            bar.set_section("music")
+        self._persist_ocio_section("music")
+        if stack is not None:
+            try:
+                stack.show_music()
+            except RuntimeError:
+                pass
+
+    def _show_history_view(self) -> None:
+        """Muestra el Historial como página visible del stack (Fase 1)."""
+        stack = getattr(self, "_home_stack", None)
+        bar = getattr(self, "_home_topbar", None)
+        if bar is not None:
+            try:
+                bar.set_section("history")
+            except RuntimeError:
+                pass
+        self._persist_ocio_section("history")
+        if stack is not None:
+            try:
+                stack.show_history()
+            except (RuntimeError, AttributeError):
+                pass
+
+    def _persist_ocio_section(self, section: str) -> None:
+        """Guarda la última sección visible de Ocio (QSettings, best-effort)."""
+        try:
+            from PySide6.QtCore import QSettings
+
+            QSettings("DevHub", "DevHub").setValue("ocio/last_section", section)
+        except Exception:
+            pass
+
+    def _restore_ocio_section(self) -> None:
+        """Restaura la última sección tras construir la UI (sin red)."""
+        try:
+            from PySide6.QtCore import QSettings
+
+            section = str(QSettings("DevHub", "DevHub").value("ocio/last_section", "home") or "home")
+        except Exception:
+            section = "home"
+        show = {
+            "home": self._show_home_view,
+            "movies": self._show_movies_view,
+            "series": self._show_series_view,
+            "music": self._show_music_view,
+            "history": self._show_history_view,
+            "stats": self._show_stats_view,
+        }.get(section)
+        if show is None:
+            return
+        try:
+            show()
+        except Exception:
+            pass
+
+    def show_toast(self, text: str) -> None:
+        """Aviso efímero no modal (Fase 1). No pisa el progreso de escaneo."""
+        toast = getattr(self, "_toast", None)
+        if toast is None:
+            return
+        try:
+            toast.setText(text)
+            toast.setToolTip(text)
+            toast.setVisible(True)
+            timer = getattr(self, "_toast_timer", None)
+            if timer is not None:
+                timer.start()
+        except RuntimeError:
+            pass
+
+    def focus_ocio_search(self) -> None:
+        """Lleva el foco al buscador global de Ocio."""
+        bar = getattr(self, "_home_topbar", None)
+        if bar is not None:
+            try:
+                bar.focus_search()
+            except (RuntimeError, AttributeError):
+                pass
+
+    def _install_ocio_shortcuts(self) -> None:
+        """Atajos locales de Ocio: Alt+1..6 secciones, '/' buscar.
+
+        Locales (QShortcut con contexto WidgetWithChildren): no tocan el
+        registro global de ui/shortcuts.py ni sus tests.
+        """
+        if getattr(self, "_ocio_shortcuts_installed", False):
+            return
+        try:
+            from PySide6.QtCore import Qt as _Qt
+            from PySide6.QtGui import QShortcut as _QShortcut
+
+            targets = (
+                ("Alt+1", self._show_home_view),
+                ("Alt+2", self._show_movies_view),
+                ("Alt+3", self._show_series_view),
+                ("Alt+4", self._show_music_view),
+                ("Alt+5", self._show_history_view),
+                ("Alt+6", self._show_stats_view),
+            )
+            self._ocio_shortcuts = []
+            for seq, slot in targets:
+                try:
+                    sc = _QShortcut(seq, self)
+                    sc.setContext(_Qt.ShortcutContext.WidgetWithChildrenShortcut)
+                    sc.activated.connect(slot)
+                    self._ocio_shortcuts.append(sc)
+                except (RuntimeError, TypeError, AttributeError):
+                    continue
+            try:
+                search_sc = _QShortcut("/", self)
+                search_sc.setContext(_Qt.ShortcutContext.WidgetWithChildrenShortcut)
+                search_sc.activated.connect(self._on_ocio_search_shortcut)
+                self._ocio_shortcuts.append(search_sc)
+            except (RuntimeError, TypeError, AttributeError):
+                pass
+            self._ocio_shortcuts_installed = True
+        except Exception:
+            pass
+
+    def _on_ocio_search_shortcut(self) -> None:
+        """Foco al buscador salvo que ya se esté escribiendo en un editor."""
+        try:
+            from PySide6.QtWidgets import QApplication as _QApp
+
+            from ui.shortcuts import is_text_edit_focused
+
+            if is_text_edit_focused(_QApp.focusWidget()):
+                return
+        except Exception:
+            pass
+        self.focus_ocio_search()
 
     def _show_stats_view(self) -> None:
         """Muestra Estadísticas y recarga datos en 2º plano (Fase B)."""
@@ -1147,6 +1449,7 @@ class OcioTab(QWidget):
                 bar.set_section("stats")
             except RuntimeError:
                 pass
+        self._persist_ocio_section("stats")
         if stack is not None:
             try:
                 stack.show_stats()
@@ -1179,6 +1482,13 @@ class OcioTab(QWidget):
             loader = StatsLoader(
                 getattr(self, "_media_manager", None), parent=self
             )
+            if not self._track_worker(loader):
+                try:
+                    loader.setParent(None)
+                    loader.deleteLater()
+                except RuntimeError:
+                    pass
+                return
             token = int(getattr(self, "_stats_token", 0) or 0) + 1
             self._stats_token = token
             loader.stats_ready.connect(
@@ -1195,6 +1505,8 @@ class OcioTab(QWidget):
 
     def _on_stats_ready(self, data: dict, token: int) -> None:
         try:
+            if self._is_closing():
+                return
             if token != getattr(self, "_stats_token", None):
                 return
             stack = getattr(self, "_home_stack", None)
@@ -1206,6 +1518,8 @@ class OcioTab(QWidget):
 
     def _on_stats_failed(self, token: int) -> None:
         try:
+            if self._is_closing():
+                return
             if token != getattr(self, "_stats_token", None):
                 return
             stack = getattr(self, "_home_stack", None)
@@ -1220,6 +1534,12 @@ class OcioTab(QWidget):
         if bar is not None:
             try:
                 if bar.current_section() != "search":
+                    # Recordar de dónde venía la búsqueda para volver
+                    # con el scroll intacto al limpiar/Esc.
+                    try:
+                        self._search_return_to = bar.current_section()
+                    except (RuntimeError, AttributeError):
+                        self._search_return_to = "home"
                     bar.set_section("search")
             except RuntimeError:
                 pass
@@ -1229,6 +1549,83 @@ class OcioTab(QWidget):
                 timer.start()
             except RuntimeError:
                 self._apply_home_search()
+
+    def _on_search_escaped(self) -> None:
+        """Esc con búsqueda vacía: volver a la sección anterior."""
+        bar = getattr(self, "_home_topbar", None)
+        if bar is not None:
+            try:
+                if bar.search_text():
+                    return
+            except (RuntimeError, AttributeError):
+                pass
+        target = getattr(self, "_search_return_to", None) or "home"
+        show = {
+            "home": self._show_home_view,
+            "movies": self._show_movies_view,
+            "series": self._show_series_view,
+            "music": self._show_music_view,
+            "history": self._show_history_view,
+            "stats": self._show_stats_view,
+        }.get(target, self._show_home_view)
+        try:
+            show()
+        except Exception:
+            pass
+
+    def _on_rail_more(self, row_id: str) -> None:
+        """"Ver todo" de una fila de Inicio → página completa (Fase 2)."""
+        try:
+            target = str(row_id or "")
+        except (AttributeError, TypeError):
+            return
+        if target == "movies":
+            self._show_movies_view()
+        elif target == "series":
+            self._show_series_view()
+        elif target == "continue":
+            self._show_history_view()
+        elif target in ("novedades", "downloads"):
+            stack = getattr(self, "_home_stack", None)
+            bar = getattr(self, "_home_topbar", None)
+            if bar is not None:
+                try:
+                    bar.set_section("home")
+                except RuntimeError:
+                    pass
+            if stack is not None:
+                try:
+                    if target == "novedades":
+                        stack.show_novedades()
+                    else:
+                        stack.show_downloads()
+                except (RuntimeError, AttributeError):
+                    pass
+
+    def _on_stack_empty_action(self, action: str) -> None:
+        """CTA de los estados vacíos: Ajustes / Escanear / Limpiar."""
+        try:
+            page, _sep, _kind = action.partition(":")
+        except (AttributeError, TypeError):
+            return
+        if page in ("movies", "series", "music", "downloads"):
+            if action.endswith("primary"):
+                try:
+                    self._open_settings()
+                except Exception:
+                    pass
+            else:
+                try:
+                    self._start_scan()
+                except Exception:
+                    pass
+        elif page == "search":
+            bar = getattr(self, "_home_topbar", None)
+            if bar is not None:
+                try:
+                    bar.search_edit.clear()
+                except (RuntimeError, AttributeError):
+                    pass
 
     def _apply_home_search(self) -> None:
         stack = getattr(self, "_home_stack", None)
@@ -1240,14 +1637,38 @@ class OcioTab(QWidget):
         except RuntimeError:
             return
         if not term:
+            # Búsqueda global vacía: volver a la sección anterior
+            # (conserva modelos y scroll) en vez de página vacía.
+            target = getattr(self, "_search_return_to", None) or "home"
+            show = {
+                "home": stack.show_home,
+                "movies": stack.show_movies,
+                "series": stack.show_series,
+                "music": stack.show_music,
+                "history": stack.show_history,
+                "stats": stack.show_stats,
+            }.get(target)
+            bar_set = {
+                "home": "home",
+                "movies": "movies",
+                "series": "series",
+                "music": "music",
+                "history": "history",
+                "stats": "stats",
+            }.get(target, "home")
             try:
                 stack.search_page.set_model([])
-                stack.show_search()
+                if show is not None:
+                    show()
+                bar.set_section(bar_set)
             except RuntimeError:
                 pass
             return
         movies = getattr(self, "_home_movies", None) or []
         shows = getattr(self, "_home_shows", None) or []
+        music_artists = getattr(self, "_home_music", None) or []
+        music_albums = getattr(self, "_music_groups", None) or []
+        music_tracks = getattr(self, "_music_items", None) or []
         novedades = getattr(self, "_home_novedades", None) or []
         downloads = (
             getattr(self, "_home_downloads", None)
@@ -1255,10 +1676,38 @@ class OcioTab(QWidget):
             or []
         )
         matches: list[dict[str, Any]] = []
-        for item in list(movies) + list(shows) + list(novedades) + list(downloads):
+        for item in list(movies) + list(shows) + list(music_artists) + list(novedades) + list(downloads):
             try:
-                if term in str(item.get("title", "")).lower():
+                hay = term in str(item.get("title", "")).lower()
+                if not hay:
+                    hay = term in str(item.get("artist", "")).lower()
+                if not hay and item.get("kind") in ("musicdir", "musicartist"):
+                    hay = term in str(item.get("rel_dir", "")).lower()
+                if hay:
                     matches.append(item)
+            except (AttributeError, TypeError):
+                continue
+        for item in list(music_albums):
+            try:
+                if not isinstance(item, dict) or item in matches:
+                    continue
+                if (
+                    term in str(item.get("title", "")).lower()
+                    or term in str(item.get("artist", "")).lower()
+                ):
+                    matches.append(item)
+            except (AttributeError, TypeError):
+                continue
+        for track in music_tracks:
+            try:
+                if not isinstance(track, dict):
+                    continue
+                if (
+                    term in str(track.get("title", "")).lower()
+                    or term in str(track.get("artist", "")).lower()
+                ):
+                    if track not in matches:
+                        matches.append(track)
             except (AttributeError, TypeError):
                 continue
         try:
@@ -1403,6 +1852,33 @@ class OcioTab(QWidget):
                 self._home_novedades = cached
             self._home_movies = movies
             self._home_shows = shows
+            try:
+                music_artists = [
+                    m for m in (getattr(self.music_grid, "_all_items", None) or [])
+                    if isinstance(m, dict)
+                    and m.get("kind", "musicartist") in ("musicartist", "musicdir", "music")
+                ]
+                if not music_artists:
+                    music_artists = list(getattr(self, "_music_artists", None) or [])
+                if not music_artists:
+                    # Compat: escaneo antiguo solo con pistas planas.
+                    flat = list(getattr(self, "_music_items", None) or [])
+                    if flat:
+                        try:
+                            from core.music_manager import build_music_library
+
+                            lib = build_music_library(flat, root_name="Música")
+                            music_artists = [dict(a) for a in (lib.get("artists") or [])]
+                        except Exception:
+                            music_artists = []
+                # La página de Música muestra cantantes (1 tarjeta = 1 cantante).
+                music_artists = [
+                    m for m in music_artists
+                    if isinstance(m, dict) and m.get("kind") == "musicartist"
+                ] or music_artists
+            except Exception:
+                music_artists = list(getattr(self, "_music_artists", None) or [])
+            self._home_music = music_artists
             flat_downloads = [d for d in (getattr(self, "_downloads_items", None) or []) if isinstance(d, dict)]
             # Descargadas: pelis sueltas + series agrupadas por show
             # (igual que la rejilla de Series de la biblioteca).
@@ -1423,21 +1899,28 @@ class OcioTab(QWidget):
                     continue
             self._home_downloads = downloads
             rows = build_rows(movies, shows, list(self._home_novedades), downloads)
-            # Hero = último estreno de cine TMDB; sin estrenos (offline
-            # y sin caché) se recurre al destacado de la biblioteca.
-            hero = None
+            # Hero (Fase 2): biblioteca local primero (en progreso →
+            # reciente → mejor valorada, con imagen); Novedades TMDB solo
+            # cuando no hay héroe local aprovechable.
             try:
-                fresh = [n for n in self._home_novedades if isinstance(n, dict)]
-                fresh.sort(
-                    key=lambda n: (str(n.get("release_date") or ""),
-                                   str(n.get("id") or "")),
-                    reverse=True,
-                )
-                hero = fresh[0] if fresh else None
-            except (AttributeError, TypeError, IndexError):
-                hero = None
-            if hero is None:
+                from core.row_model import pick_hero as _pick_hero
+            except Exception:
+                _pick_hero = None
+            if _pick_hero is not None:
+                hero = _pick_hero(movies, shows, list(self._home_novedades))
+            else:  # pragma: no cover - compat si el import falla
                 hero = select_hero(movies, shows)
+                if hero is None:
+                    try:
+                        fresh = [n for n in self._home_novedades if isinstance(n, dict)]
+                        fresh.sort(
+                            key=lambda n: (str(n.get("release_date") or ""),
+                                           str(n.get("id") or "")),
+                            reverse=True,
+                        )
+                        hero = fresh[0] if fresh else None
+                    except (AttributeError, TypeError, IndexError):
+                        hero = None
             stack.home.set_hero(hero, self._hero_meta_line(hero) if hero else "")
             stack.home.set_rows(rows)
             try:
@@ -1448,6 +1931,34 @@ class OcioTab(QWidget):
                 )
                 stack.series_page.set_model(
                     sorted(shows, key=lambda s: (norm_title(s.get("title")), str(s.get("id"))))
+                )
+                stack.music_page.set_model(
+                    sorted(
+                        list(getattr(self, "_home_music", None) or []),
+                        key=lambda s: (
+                            norm_title(s.get("title")),
+                            str(s.get("rel_dir") or ""),
+                            str(s.get("id")),
+                        ),
+                    )
+                )
+                novedades_sorted = sorted(
+                    list(getattr(self, "_home_novedades", None) or []),
+                    key=lambda n: (
+                        str(n.get("release_date") or ""),
+                        str(n.get("id") or n.get("title") or ""),
+                    ),
+                    reverse=True,
+                )
+                stack.novedades_page.set_model(novedades_sorted)
+                stack.downloads_page.set_model(
+                    sorted(
+                        list(getattr(self, "_home_downloads", None) or []),
+                        key=lambda d: (
+                            norm_title(d.get("title")),
+                            str(d.get("id") or d.get("path") or ""),
+                        ),
+                    )
                 )
             except RuntimeError:
                 pass
@@ -1531,6 +2042,8 @@ class OcioTab(QWidget):
     def _on_novedades_ready(self, items: list[dict[str, Any]]) -> None:
         """Aplica los estrenos recibidos y re-renderiza solo las filas."""
         self._novedades_thread = None
+        if self._is_closing():
+            return
         try:
             self._home_novedades = [dict(it) for it in items if isinstance(it, dict)]
         except (TypeError, AttributeError):
@@ -1591,6 +2104,7 @@ class OcioTab(QWidget):
             media_config = {}
         movies_folder = media_config.get("movies_folder", "")
         series_folder = media_config.get("series_folder", "")
+        music_folder = media_config.get("music_folder", "")
         try:
             download_folders = sanitize_download_folders(media_config.get("download_folders", []))
         except Exception:
@@ -1611,10 +2125,10 @@ class OcioTab(QWidget):
             banner = getattr(self, "_folders_banner", None)
             btn = getattr(self, "_btn_banner_settings", None)
             if banner is not None:
-                if not movies_folder and not series_folder and not download_folders:
+                if not movies_folder and not series_folder and not music_folder and not download_folders:
                     banner.setText(
                         "Sin carpetas configuradas. Abre Ajustes para elegir "
-                        "dónde están tus películas, series y descargas."
+                        "dónde están tus películas, series, música y descargas."
                     )
                     banner.setVisible(True)
                     if btn is not None:
@@ -1628,7 +2142,7 @@ class OcioTab(QWidget):
 
         # Auto-scan if folders exist (respeta scan_on_startup)
         scan_on_startup = media_config.get("scan_on_startup", True)
-        if (movies_folder or series_folder or download_folders) and scan_on_startup:
+        if (movies_folder or series_folder or music_folder or download_folders) and scan_on_startup:
             self._start_scan()
 
     def _select_movies_folder(self) -> None:
@@ -1691,6 +2205,10 @@ class OcioTab(QWidget):
                 _fresh, _res = update_media_preferences(
                     series_folder=value
                 )
+            elif key == "music_folder":
+                _fresh, _res = update_media_preferences(
+                    music_folder=value
+                )
             else:
                 from core.config import update_config as _uc
 
@@ -1745,6 +2263,8 @@ class OcioTab(QWidget):
         if self._is_scanning:
             self._set_scan_busy_note()
             return False
+        if self._is_closing():
+            return False
 
         from core.config import sanitize_download_folders
 
@@ -1754,6 +2274,7 @@ class OcioTab(QWidget):
 
         movies_folder = media_config.get("movies_folder", "")
         series_folder = media_config.get("series_folder", "")
+        music_folder = media_config.get("music_folder", "")
         try:
             download_folders = sanitize_download_folders(
                 media_config.get("download_folders", [])
@@ -1761,7 +2282,7 @@ class OcioTab(QWidget):
         except Exception:
             download_folders = []
 
-        if not movies_folder and not series_folder and not download_folders:
+        if not movies_folder and not series_folder and not music_folder and not download_folders:
             self._set_scan_no_folders_note()
             return False
 
@@ -1796,12 +2317,18 @@ class OcioTab(QWidget):
             except Exception:
                 continue
         if not queue:
+            # Solo música: no hay fases de vídeo, pero sí escaneo musical.
+            try:
+                started_music = bool(self._start_music_scan(music_folder))
+            except Exception:
+                started_music = False
             self._is_scanning = False
             self.btn_scan.setEnabled(True)
             self.btn_scan.setText("🔄 Escanear bibliotecas")
             self.progress_bar.setVisible(False)
-            self._set_scan_spinning(False)
-            return False
+            if not started_music:
+                self._set_scan_spinning(False)
+            return started_music
 
         # H6: no se limpia la biblioteca anterior al iniciar. Los grids
         # solo se actualizan al recibir resultados (éxito: reemplazo;
@@ -1819,6 +2346,11 @@ class OcioTab(QWidget):
             pass
         first_folder, first_mode = queue[0]
         self._scan_one(first_folder, first_mode)
+        # Música: hilo independiente en paralelo (no bloquea vídeo).
+        try:
+            self._start_music_scan(music_folder)
+        except Exception:
+            pass
         return True
 
     def _scan_one(self, folder: Path, mode: str) -> None:
@@ -1844,7 +2376,23 @@ class OcioTab(QWidget):
                     pass
         except Exception:
             pass
-        self._scan_thread = MediaScanThread(self._media_manager, folder, kind=kind, parent=self)
+        thread = MediaScanThread(self._media_manager, folder, kind=kind, parent=self)
+        if not self._track_worker(thread):
+            try:
+                thread.setParent(None)
+                thread.deleteLater()
+            except RuntimeError:
+                pass
+            self._scan_thread = None
+            self._is_scanning = False
+            try:
+                self._set_scan_spinning(False)
+                self.btn_scan.setEnabled(True)
+                self.btn_scan.setText("🔄 Escanear bibliotecas")
+            except RuntimeError:
+                pass
+            return
+        self._scan_thread = thread
         self._scan_current_mode = mode
         self._scan_current_folder = folder
         self._scan_thread.progress.connect(self._on_scan_progress)
@@ -1852,6 +2400,130 @@ class OcioTab(QWidget):
             lambda e: self._on_scan_completed(e, mode)
         )
         self._scan_thread.start()
+
+    # ------------------------------------------------------------------
+    # Música (MVP): hilo independiente en paralelo al de vídeo.
+    # ------------------------------------------------------------------
+    def _start_music_scan(self, music_folder: str) -> bool:
+        """Escanea la carpeta musical sin bloquear el escaneo de vídeo."""
+        if not music_folder or self._is_closing():
+            return False
+        old = getattr(self, "_music_thread", None)
+        try:
+            if old is not None and old.isRunning():
+                return False
+        except RuntimeError:
+            self._music_thread = None
+        try:
+            from core.music_manager import MusicScanThread
+
+            thread = MusicScanThread(music_folder, parent=self)
+        except Exception:
+            return False
+        if not self._track_worker(thread):
+            try:
+                thread.setParent(None)
+                thread.deleteLater()
+            except RuntimeError:
+                pass
+            return False
+        self._music_thread = thread
+        try:
+            self._scan_current_music_folder = str(music_folder)
+        except Exception:
+            pass
+        try:
+            thread.progress.connect(self._on_music_progress)
+        except RuntimeError:
+            pass
+        try:
+            thread.scan_completed.connect(self._on_music_completed)
+        except RuntimeError:
+            pass
+        try:
+            self._set_scan_spinning(True, tip="Escaneando música…")
+        except Exception:
+            pass
+        try:
+            thread.start()
+        except RuntimeError:
+            self._music_thread = None
+            return False
+        return True
+
+    def _on_music_progress(self, files_seen: int, tracks_found: int) -> None:
+        try:
+            self._set_scan_spinning(True, tip=f"Escaneando música… {files_seen} archivos")
+            base = (self.scan_label.text() or "").strip()
+            if "🎵" not in base:
+                suffix = f" · 🎵 {tracks_found} canciones"
+                self.scan_label.setText(f"{base}{suffix}" if base else f"🎵 {tracks_found} canciones")
+        except RuntimeError:
+            pass
+
+    def _on_music_completed(self, error: str | None) -> None:
+        thread = getattr(self, "_music_thread", None)
+        results = getattr(thread, "results", None) if thread is not None else None
+        self._music_thread = None
+        if self._is_closing():
+            return
+        if error:
+            try:
+                self.scan_label.setText(f"No se pudo escanear música: {error}")
+            except RuntimeError:
+                pass
+            return
+        tracks = [dict(t) for t in (results or []) if isinstance(t, dict)]
+        self._music_items = tracks
+        try:
+            from core.music_manager import build_music_groups, build_music_library
+        except Exception:
+            build_music_groups = None  # type: ignore[assignment]
+            build_music_library = None  # type: ignore[assignment]
+        groups: list[dict[str, Any]] = []
+        artists: list[dict[str, Any]] = []
+        try:
+            try:
+                from pathlib import Path as _P
+
+                _root = _P(str(getattr(self, "_scan_current_music_folder", None) or "")).name
+            except Exception:
+                _root = ""
+            if callable(build_music_library):
+                lib = build_music_library(tracks, root_name=_root or "Música")
+                artists = [dict(a) for a in (lib.get("artists") or []) if isinstance(a, dict)]
+                groups = [dict(g) for g in (lib.get("albums") or []) if isinstance(g, dict)]
+            elif callable(build_music_groups):
+                groups = build_music_groups(tracks, root_name=_root or "Música")
+        except Exception:
+            groups = []
+            artists = []
+        self._music_groups = groups
+        self._music_artists = artists
+        try:
+            self.music_grid.set_items(artists or groups or tracks)
+        except RuntimeError:
+            pass
+        try:
+            self._refresh_home_music()
+        except Exception:
+            pass
+        try:
+            base = (self.scan_label.text() or "").strip()
+            if tracks:
+                extra = f"🎵 {len(tracks)} canciones"
+                if "🎵" not in base:
+                    self.scan_label.setText(f"{base} · {extra}" if base else extra)
+                    self.scan_label.setToolTip(extra)
+        except RuntimeError:
+            pass
+
+    def _refresh_home_music(self) -> None:
+        """Refresca solo el modelo musical del Home (sin rebuild completo)."""
+        try:
+            self._rebuild_home_rows()
+        except Exception:
+            pass
 
     def _shows_count(self, episodes: list[dict[str, Any]] | None = None) -> int:
         """Número de series (shows) a partir de la lista de episodios.
@@ -1922,9 +2594,12 @@ class OcioTab(QWidget):
     def _set_scan_no_folders_note(self) -> None:
         """Indica cómo configurar carpetas en vez de terminar en silencio."""
         try:
-            self.scan_label.setText(
-                "Sin carpetas configuradas. Abre Ajustes para elegir "
-                "dónde están tus películas, series y descargas."
+            # Texto corto en la TopBar (el bloque derecho es de ancho fijo):
+            # el detalle largo vive en el banner + tooltip, sin saltos.
+            self.scan_label.setText("Sin carpetas. Abre Ajustes.")
+            self.scan_label.setToolTip(
+                "Abre Ajustes para elegir dónde están tus películas, "
+                "series, música y descargas."
             )
         except RuntimeError:
             pass
@@ -1934,7 +2609,7 @@ class OcioTab(QWidget):
             if banner is not None:
                 banner.setText(
                     "Sin carpetas configuradas. Abre Ajustes para elegir "
-                    "dónde están tus películas, series y descargas."
+                    "dónde están tus películas, series, música y descargas."
                 )
                 banner.setVisible(True)
             if btn is not None:
@@ -1948,13 +2623,23 @@ class OcioTab(QWidget):
             frames = getattr(self, "_spinner_frames", None) or ["⟳"]
             self._spinner_frame = (getattr(self, "_spinner_frame", 0) + 1) % len(frames)
             spinner = getattr(self, "_scan_spinner", None)
-            if spinner is not None and not spinner.isHidden():
+            timer = getattr(self, "_spinner_timer", None)
+            # El spinner reserva su hueco siempre (ancho fijo): solo anima
+            # cuando el timer está activo, sin mostrar/ocultar el widget
+            # (evita saltos de 22 px en la fila de conteo).
+            if spinner is not None and timer is not None and timer.isActive():
                 spinner.setText(frames[self._spinner_frame])
         except RuntimeError:
             pass
 
     def _set_scan_spinning(self, active: bool, tip: str = "") -> None:
-        """Muestra u oculta el spinner junto al conteo (TopBar)."""
+        """Activa o para el spinner junto al conteo (TopBar).
+
+        El widget NUNCA se oculta: su ancho (18 px fijos) queda siempre
+        reservado dentro del bloque derecho de ancho fijo, así activar o
+        parar el spinner no desplaza ni el conteo ni los botones de la
+        TopBar. En reposo solo se vacía el texto.
+        """
         try:
             spinner = getattr(self, "_scan_spinner", None)
             timer = getattr(self, "_spinner_timer", None)
@@ -1966,7 +2651,10 @@ class OcioTab(QWidget):
                 if tip:
                     spinner.setToolTip(tip)
                     self.scan_label.setToolTip(tip)
-                spinner.setVisible(True)
+                try:
+                    spinner.setVisible(True)
+                except RuntimeError:
+                    pass
                 if timer is not None and not timer.isActive():
                     try:
                         timer.start()
@@ -1978,7 +2666,7 @@ class OcioTab(QWidget):
                         timer.stop()
                     except RuntimeError:
                         pass
-                spinner.setVisible(False)
+                spinner.setText("")
                 spinner.setToolTip("")
         except RuntimeError:
             pass
@@ -2017,6 +2705,12 @@ class OcioTab(QWidget):
         # Los resultados viajan por atributo del hilo, no por la señal
         # (ver MediaScanThread): leer antes de encadenar el siguiente
         # escaneo, que sustituye self._scan_thread.
+        if self._is_closing():
+            try:
+                self._is_scanning = False
+            except Exception:
+                pass
+            return
         thread = self._scan_thread
         results = getattr(thread, "results", None) if thread is not None else None
         if error is None and results is None:
@@ -2172,10 +2866,13 @@ class OcioTab(QWidget):
         total_episodes = len(getattr(self, "_series_episodes", None) or [])
         total_shows = self._shows_count()
         total_downloads = len(getattr(self, "_downloads_items", None) or [])
+        total_music = len(getattr(self, "_music_items", None) or [])
         try:
             text = self._scan_summary_text(total_movies, total_shows, is_partial)
             if total_downloads:
                 text += f" · {total_downloads} descargada{'s' if total_downloads != 1 else ''}"
+            if total_music:
+                text += f" · 🎵 {total_music}"
             if is_partial and combined_note:
                 text += f" ({combined_note})"
             self.scan_label.setText(text)
@@ -2187,7 +2884,16 @@ class OcioTab(QWidget):
             pass
         self.progress_bar.setVisible(False)
         self.progress_label.setText("")
-        self._set_scan_spinning(False)
+        # No apagar el spinner si la música sigue escaneando en paralelo.
+        try:
+            _music_running = bool(
+                getattr(self, "_music_thread", None) is not None
+                and self._music_thread.isRunning()
+            )
+        except RuntimeError:
+            _music_running = False
+        if not _music_running:
+            self._set_scan_spinning(False)
         self.btn_scan.setEnabled(True)
         self.btn_scan.setText("🔄 Escanear bibliotecas")
         self._is_scanning = False
@@ -2213,6 +2919,10 @@ class OcioTab(QWidget):
     def _on_search_changed(self, term: str) -> None:
         self.movies_grid.filter(term)
         self.series_grid.filter(term)
+        try:
+            self.music_grid.filter(term)
+        except (AttributeError, RuntimeError):
+            pass
 
     # ------------------------------------------------------------------
     # Series grouping
@@ -2283,6 +2993,17 @@ class OcioTab(QWidget):
         return ctx, "ok"
 
     def _on_card_clicked(self, item: dict[str, Any]) -> None:
+        # Música por cantante: la tarjeta abre su ficha con álbumes;
+        # el álbum abre su ficha; la pista suelta reproduce.
+        if isinstance(item, dict) and item.get("kind") == "musicartist":
+            self._open_music_artist_dialog(dict(item))
+            return
+        if isinstance(item, dict) and item.get("kind") == "musicdir":
+            self._open_music_folder_dialog(dict(item))
+            return
+        if isinstance(item, dict) and item.get("kind") == "music":
+            self._play_music_track(dict(item))
+            return
         # Estreno TMDB externo: solo ficha informativa + tráiler.
         if isinstance(item, dict) and item.get("external"):
             self._open_external_detail(item)
@@ -2327,6 +3048,17 @@ class OcioTab(QWidget):
                 try:
                     self._open_detail_dialogs.remove(dialog)
                 except ValueError:
+                    pass
+                # La ficha es modal: si se lanzó la reproducción desde ella,
+                # el showEvent del player ocurrió con el modal aún abierto y
+                # la OSD embebida (seek + botones + pantalla completa) quedó
+                # oculta. Re-sincronizar al cerrarse la deja visible al acto
+                # (el sondeo de respaldo también la recuperaría a los ~500ms).
+                try:
+                    player = getattr(self, "_player_widget", None)
+                    if player is not None:
+                        player._sync_emb_overlay()
+                except Exception:
                     pass
         except Exception as exc:
             QMessageBox.critical(self, "Error", f"No se pudo abrir la ficha: {exc}")
@@ -2485,6 +3217,289 @@ class OcioTab(QWidget):
             except Exception:
                 pass
 
+    # ------------------------------------------------------------------
+    # Música por cantante/álbum: fichas + carpeta completa + cola.
+    # ------------------------------------------------------------------
+    def _close_music_dialogs(self) -> None:
+        for child in self.findChildren(QWidget):
+            try:
+                if child.__class__.__name__ in ("MusicFolderDialog", "MusicArtistDialog"):
+                    child.accept()
+            except (RuntimeError, AttributeError):
+                continue
+
+    def _open_music_artist_dialog(self, artist: dict[str, Any]) -> None:
+        from ui.music_artist_dialog import MusicArtistDialog
+
+        try:
+            dialog = MusicArtistDialog(
+                artist=artist,
+                watched_paths=self._watched_paths(),
+                parent=self,
+            )
+            dialog.play_requested.connect(self._on_music_dialog_play)
+            dialog.play_album_requested.connect(self._on_music_folder_play)
+            dialog.open_album_requested.connect(self._on_music_album_open)
+            dialog.play_artist_requested.connect(self._on_music_artist_play)
+            dialog.enqueue_requested.connect(self._on_music_enqueue)
+            try:
+                win = self.window()
+            except Exception:
+                win = None
+            if win is not None:
+                try:
+                    avail = win.geometry()
+                    dw = max(640, min(900, int(avail.width() * 0.62)))
+                    dh = max(560, min(760, int(avail.height() * 0.78)))
+                    dialog.resize(dw, dh)
+                    frame = dialog.frameGeometry()
+                    frame.moveCenter(avail.center())
+                    dialog.move(frame.topLeft())
+                except Exception:
+                    pass
+            dialog.exec()
+        except Exception as exc:
+            try:
+                QMessageBox.critical(self, "Error", f"No se pudo abrir el cantante: {exc}")
+            except Exception:
+                pass
+
+    def _on_music_album_open(self, album: dict[str, Any]) -> None:
+        """Abrir la ficha del álbum encima de la del cantante."""
+        try:
+            self._open_music_folder_dialog(dict(album) if isinstance(album, dict) else {})
+        except Exception:
+            pass
+
+    def _on_music_artist_play(self, artist: dict[str, Any]) -> None:
+        self._close_music_dialogs()
+        try:
+            self._play_music_artist(dict(artist) if isinstance(artist, dict) else {})
+        except Exception:
+            pass
+
+    @staticmethod
+    def _artist_all_tracks(artist: dict[str, Any]) -> list[dict[str, Any]]:
+        """Todas las pistas del cantante: álbumes en orden + sueltas."""
+        ordered: list[dict[str, Any]] = []
+        try:
+            for album in (artist.get("albums") or []):
+                if not isinstance(album, dict):
+                    continue
+                for t in (album.get("tracks") or []):
+                    if isinstance(t, dict) and t.get("path"):
+                        ordered.append(dict(t))
+            for t in (artist.get("loose_tracks") or []):
+                if isinstance(t, dict) and t.get("path"):
+                    ordered.append(dict(t))
+        except Exception:
+            pass
+        return ordered
+
+    def _play_music_artist(self, artist: dict[str, Any]) -> None:
+        """Reproduce un cantante completo (álbumes ordenados + sueltas)."""
+        tracks = self._artist_all_tracks(artist)
+        tracks = [t for t in tracks if t.get("path") and Path(str(t["path"])).is_file()]
+        if not tracks:
+            try:
+                QMessageBox.information(self, "Música", "Este cantante no tiene canciones reproducibles.")
+            except Exception:
+                pass
+            return
+        self._music_queue = tracks
+        self._music_queue_pos = 0
+        self._music_queue_active = True
+        self._play_item(dict(tracks[0]))
+    def _open_music_folder_dialog(self, group: dict[str, Any]) -> None:
+        from ui.music_folder_dialog import MusicFolderDialog
+
+        try:
+            dialog = MusicFolderDialog(
+                group=group,
+                watched_paths=self._watched_paths(),
+                parent=self,
+            )
+            dialog.play_requested.connect(self._on_music_dialog_play)
+            dialog.play_folder_requested.connect(self._on_music_folder_play)
+            dialog.enqueue_requested.connect(self._on_music_enqueue)
+            try:
+                win = self.window()
+            except Exception:
+                win = None
+            if win is not None:
+                try:
+                    avail = win.geometry()
+                    dw = max(620, min(860, int(avail.width() * 0.6)))
+                    dh = max(520, min(720, int(avail.height() * 0.75)))
+                    dialog.resize(dw, dh)
+                    frame = dialog.frameGeometry()
+                    frame.moveCenter(avail.center())
+                    dialog.move(frame.topLeft())
+                except Exception:
+                    pass
+            dialog.exec()
+        except Exception as exc:
+            try:
+                QMessageBox.critical(self, "Error", f"No se pudo abrir la carpeta: {exc}")
+            except Exception:
+                pass
+
+    def _on_music_dialog_play(self, track: dict[str, Any]) -> None:
+        """Reproducir una canción desde la ficha: cierra y reproduce."""
+        try:
+            target = dict(track) if isinstance(track, dict) else {}
+        except Exception:
+            target = {}
+        # Cerrar todas las fichas de música abiertas (modal exec).
+        self._close_music_dialogs()
+        if target:
+            self._play_music_track(target)
+
+    def _on_music_folder_play(self, group: dict[str, Any]) -> None:
+        self._close_music_dialogs()
+        try:
+            self._play_music_folder(dict(group) if isinstance(group, dict) else {})
+        except Exception:
+            pass
+
+    def _on_music_enqueue(self, item: dict[str, Any]) -> None:
+        """Añade pista, carpeta o cantante entero a la cola (sin reproducir)."""
+        try:
+            if not isinstance(item, dict):
+                return
+            if item.get("kind") == "musicartist":
+                tracks = self._artist_all_tracks(item)
+                added = 0
+                for t in tracks:
+                    if self._enqueue_track(t, notify=False):
+                        added += 1
+                self._notify_music_queue(f"Añadidas {added} canciones a la cola.")
+            elif item.get("kind") == "musicdir":
+                tracks = [dict(t) for t in (item.get("tracks") or []) if isinstance(t, dict)]
+                added = 0
+                for t in tracks:
+                    if self._enqueue_track(t, notify=False):
+                        added += 1
+                self._notify_music_queue(f"Añadidas {added} canciones a la cola.")
+            else:
+                if self._enqueue_track(dict(item), notify=True):
+                    pass
+        except Exception:
+            pass
+
+    def _enqueue_track(self, track: dict[str, Any], notify: bool = True) -> bool:
+        try:
+            path = str(track.get("path") or "")
+            if not path or not Path(path).is_file():
+                return False
+            queue = getattr(self, "_music_queue", None)
+            if not isinstance(queue, list):
+                queue = []
+                self._music_queue = queue
+            known = {str(t.get("path") or "") for t in queue if isinstance(t, dict)}
+            if path in known:
+                if notify:
+                    self._notify_music_queue("Ya está en la cola.")
+                return False
+            queue.append(dict(track))
+            if notify:
+                self._notify_music_queue(f"Añadida a la cola ({len(queue)}).")
+            return True
+        except Exception:
+            return False
+
+    def _notify_music_queue(self, text: str) -> None:
+        # Fase 1: la cola musical avisa por toast, no por scan_label
+        # (reservado al progreso de escaneo). Fallback al label si el
+        # toast aún no existe (p. ej. tests sin _build_ui completo).
+        try:
+            toast = getattr(self, "_toast", None)
+            if toast is not None:
+                self.show_toast(f"🎵 {text}")
+                return
+            self.scan_label.setText(f"🎵 {text}")
+            self.scan_label.setToolTip(f"Cola de música: {len(getattr(self, '_music_queue', None) or [])} canciones")
+        except (RuntimeError, AttributeError):
+            pass
+
+    def _play_music_track(self, track: dict[str, Any]) -> None:
+        """Reproduce una canción suelta (reinicia la cola a ese punto)."""
+        try:
+            target = dict(track) if isinstance(track, dict) else {}
+        except Exception:
+            return
+        if not target.get("path"):
+            return
+        # Cola = carpeta de la pista si se conoce, si no la pista sola.
+        group = self._find_music_group_for(target)
+        if group is not None:
+            tracks = [dict(t) for t in (group.get("tracks") or []) if isinstance(t, dict)]
+            if target.get("path") in {str(t.get("path") or "") for t in tracks}:
+                self._music_queue = tracks
+                self._music_queue_active = True
+                self._music_queue_pos = next(
+                    (i for i, t in enumerate(tracks) if str(t.get("path") or "") == str(target.get("path") or "")),
+                    0,
+                )
+                self._play_item(target)
+                return
+        self._music_queue = [target]
+        self._music_queue_pos = 0
+        self._music_queue_active = True
+        self._play_item(target)
+
+    def _play_music_folder(self, group: dict[str, Any]) -> None:
+        """Reproduce una carpeta completa en orden (nº pista → título)."""
+        try:
+            tracks = [dict(t) for t in (group.get("tracks") or []) if isinstance(t, dict)]
+        except Exception:
+            tracks = []
+        tracks = [t for t in tracks if t.get("path") and Path(str(t["path"])).is_file()]
+        if not tracks:
+            try:
+                QMessageBox.information(self, "Música", "Esta carpeta no tiene canciones reproducibles.")
+            except Exception:
+                pass
+            return
+        self._music_queue = tracks
+        self._music_queue_pos = 0
+        self._music_queue_active = True
+        self._play_item(dict(tracks[0]))
+
+    def _find_music_group_for(self, track: dict[str, Any]) -> dict[str, Any] | None:
+        try:
+            path = str(track.get("path") or "")
+            rel = str(track.get("rel_dir") or "")
+            for g in (getattr(self, "_music_groups", None) or []):
+                if not isinstance(g, dict):
+                    continue
+                if rel and str(g.get("rel_dir") or "") == rel:
+                    return g
+                for t in (g.get("tracks") or []):
+                    if isinstance(t, dict) and str(t.get("path") or "") == path:
+                        return g
+        except Exception:
+            pass
+        return None
+
+    def _advance_music_queue(self) -> bool:
+        """Avanza a la siguiente canción de la cola musical, si la hay."""
+        try:
+            if not getattr(self, "_music_queue_active", False):
+                return False
+            queue = getattr(self, "_music_queue", None) or []
+            pos = int(getattr(self, "_music_queue_pos", -1) or -1)
+            nxt = pos + 1
+            if 0 <= nxt < len(queue):
+                self._music_queue_pos = nxt
+                self._play_item(dict(queue[nxt]))
+                return True
+            self._music_queue_active = False
+            self._music_queue_pos = -1
+        except Exception:
+            pass
+        return False
+
     def _on_card_double_clicked(self, item: dict[str, Any]) -> None:
         # Estreno externo: el doble-clic abre la misma ficha informativa.
         if isinstance(item, dict) and item.get("external"):
@@ -2495,6 +3510,17 @@ class OcioTab(QWidget):
             if episode is None:
                 return
             self._play_item(episode)
+            return
+        if isinstance(item, dict) and item.get("kind") == "musicartist":
+            self._play_music_artist(dict(item))
+            return
+        if isinstance(item, dict) and item.get("kind") == "musicdir":
+            tracks = [dict(t) for t in (item.get("tracks") or []) if isinstance(t, dict)]
+            if tracks:
+                self._play_music_folder(dict(item))
+            return
+        if isinstance(item, dict) and item.get("kind") == "music":
+            self._play_music_track(dict(item))
             return
         self._play_item(item)
 
@@ -2675,6 +3701,14 @@ class OcioTab(QWidget):
             pass
         label = "películas" if kind == "movies" else "series"
         worker = _CopyDownloadThread(src, dest, parent=self)
+        if not self._track_worker(worker):
+            try:
+                worker.setParent(None)
+                worker.deleteLater()
+                self._set_scan_spinning(False)
+            except RuntimeError:
+                pass
+            return
         self._copy_thread = worker
         try:
             worker.done.connect(
@@ -2683,6 +3717,12 @@ class OcioTab(QWidget):
             worker.failed.connect(self._on_send_download_failed)
             worker.finished.connect(worker.deleteLater)
         except RuntimeError:
+            self._copy_thread = None
+            try:
+                worker.setParent(None)
+                worker.deleteLater()
+            except RuntimeError:
+                pass
             return
         try:
             worker.start()
@@ -2699,6 +3739,8 @@ class OcioTab(QWidget):
             self._set_scan_spinning(False)
         except RuntimeError:
             pass
+        if self._is_closing():
+            return
         try:
             name = Path(final).name
         except Exception:
@@ -2724,6 +3766,8 @@ class OcioTab(QWidget):
             self._set_scan_spinning(False)
         except RuntimeError:
             pass
+        if self._is_closing():
+            return
         try:
             QMessageBox.warning(self, "Enviar", str(message))
         except Exception:
@@ -2801,6 +3845,14 @@ class OcioTab(QWidget):
             pass
         title = str(show.get("title") or "Serie")
         worker = _CopySeriesThread(title, episodes, dest, parent=self)
+        if not self._track_worker(worker):
+            try:
+                worker.setParent(None)
+                worker.deleteLater()
+                self._set_scan_spinning(False)
+            except RuntimeError:
+                pass
+            return
         self._copy_series_thread = worker
         try:
             worker.progress.connect(self._on_send_show_progress)
@@ -2808,6 +3860,12 @@ class OcioTab(QWidget):
             worker.failed.connect(self._on_send_show_failed)
             worker.finished.connect(worker.deleteLater)
         except RuntimeError:
+            self._copy_series_thread = None
+            try:
+                worker.setParent(None)
+                worker.deleteLater()
+            except RuntimeError:
+                pass
             return
         try:
             worker.start()
@@ -2831,6 +3889,8 @@ class OcioTab(QWidget):
             self._set_scan_spinning(False)
         except RuntimeError:
             pass
+        if self._is_closing():
+            return
         try:
             QMessageBox.warning(self, "Enviar serie", str(message))
         except Exception:
@@ -2846,6 +3906,8 @@ class OcioTab(QWidget):
             self._set_scan_spinning(False)
         except RuntimeError:
             pass
+        if self._is_closing():
+            return
         try:
             data = dict(payload or {})  # type: ignore[arg-type]
         except Exception:
@@ -2989,6 +4051,20 @@ class OcioTab(QWidget):
         path = item.get("path")
         if not path:
             return
+        # Al reproducir vídeo/serie fuera de la cola musical, la cola deja
+        # de estar activa (evita un "siguiente" musical fantasma).
+        try:
+            if item.get("kind") != "music" and getattr(self, "_music_queue_active", False):
+                # Solo se desactiva si el item no pertenece a la cola actual.
+                cur_paths = {
+                    str(t.get("path") or "")
+                    for t in (getattr(self, "_music_queue", None) or [])
+                    if isinstance(t, dict)
+                }
+                if str(path) not in cur_paths:
+                    self._music_queue_active = False
+        except Exception:
+            pass
         file_path = Path(path)
         if not file_path.is_file():
             try:
@@ -3058,7 +4134,13 @@ class OcioTab(QWidget):
             progress_ms=prev_progress if prev_progress > 0 else 0,
             duration_ms=prev_duration,
             year=item.get("year"),
-            subtitle=item.get("episode_label") if item.get("kind") == "series" else None,
+            subtitle=(
+                item.get("episode_label")
+                if item.get("kind") == "series"
+                else (item.get("subtitle") or item.get("artist"))
+                if item.get("kind") == "music"
+                else None
+            ),
         )
 
         # Refresh history cards and any open series dialog marks
@@ -3210,7 +4292,33 @@ class OcioTab(QWidget):
         return duration_n if duration_n and duration_n > 0 else None
 
     def _next_for_player(self, item: dict[str, Any]) -> dict[str, Any] | None:
-        """Siguiente episodio para el botón manual del reproductor."""
+        """Siguiente episodio / canción para el reproductor."""
+        if item.get("kind") == "music":
+            try:
+                queue = getattr(self, "_music_queue", None) or []
+                pos = int(getattr(self, "_music_queue_pos", -1) or -1)
+                if not getattr(self, "_music_queue_active", False):
+                    return None
+                # Sincronizar posición con el item actual (por si se abrió
+                # directo sin pasar por _play_music_track).
+                try:
+                    cur = str(item.get("path") or "")
+                    for i, t in enumerate(queue):
+                        if isinstance(t, dict) and str(t.get("path") or "") == cur:
+                            pos = i
+                            self._music_queue_pos = i
+                            break
+                except Exception:
+                    pass
+                nxt = pos + 1
+                if 0 <= nxt < len(queue) and isinstance(queue[nxt], dict):
+                    out = dict(queue[nxt])
+                    if not out.get("poster") and out.get("cover"):
+                        out["poster"] = out["cover"]
+                    return out
+            except Exception:
+                pass
+            return None
         if item.get("kind") != "series":
             return None
         try:
@@ -3268,6 +4376,23 @@ class OcioTab(QWidget):
         except (TypeError, ValueError):
             pass
         self._history_ui_last_ms = now
+        # Modo cine: mientras el reproductor está en pantalla NO se
+        # reconstruye el historial (caro: relee el archivo, reindexa la
+        # biblioteca y recrea hasta 200 tarjetas en el hilo GUI; el
+        # vídeo tropezaba con el audio perfecto). El progreso ya quedó
+        # persistido arriba; al volver, _hide_player recarga todo.
+        try:
+            _stack = getattr(self, "view_stack", None)
+            _page = getattr(self, "player_page", None)
+            if (
+                _stack is not None
+                and _page is not None
+                and _stack.currentWidget() is _page
+                and getattr(self, "_player_item", None) is not None
+            ):
+                return
+        except Exception:
+            pass
         try:
             self._load_history()
         except Exception:
@@ -3299,6 +4424,19 @@ class OcioTab(QWidget):
 
     def _on_player_next(self, next_item: dict[str, Any]) -> None:
         """El usuario pulsa «Reproducir siguiente»: decisión manual explícita."""
+        try:
+            nxt = dict(next_item) if isinstance(next_item, dict) else {}
+            if nxt.get("kind") == "music" and getattr(self, "_music_queue_active", False):
+                try:
+                    queue = getattr(self, "_music_queue", None) or []
+                    for i, t in enumerate(queue):
+                        if isinstance(t, dict) and str(t.get("path") or "") == str(nxt.get("path") or ""):
+                            self._music_queue_pos = i
+                            break
+                except Exception:
+                    pass
+        except Exception:
+            pass
         self._play_item(dict(next_item))
 
     def _on_player_audio_output(self, pref: str) -> None:
@@ -3325,22 +4463,22 @@ class OcioTab(QWidget):
             pass
 
     def play_external_file(self, path: str) -> bool:
-        """Reproduce un archivo de vídeo arrastrado desde el explorador.
+        """Reproduce un archivo de vídeo/audio arrastrado desde el explorador.
 
         Construye el item mínimo (título limpio + año + detección de
-        episodio) y lo cede a :meth:`_play_item`, que ya gestiona el
-        reproductor integrado, el historial y el cambio de vista.
+        episodio / artista-título) y lo cede a :meth:`_play_item`, que ya
+        gestiona el reproductor integrado, el historial y el cambio de vista.
         Devuelve ``True`` si se inició la reproducción. Nunca lanza.
         """
         try:
-            from ui.player_widget import build_dropped_item, is_supported_video_path
+            from ui.player_widget import build_dropped_item, is_supported_media_path
         except Exception:
             build_dropped_item = None  # type: ignore[assignment]
-            is_supported_video_path = None  # type: ignore[assignment]
+            is_supported_media_path = None  # type: ignore[assignment]
         try:
             if not path:
                 return False
-            if callable(is_supported_video_path) and not is_supported_video_path(path):
+            if callable(is_supported_media_path) and not is_supported_media_path(path):
                 return False
             if not Path(path).is_file():
                 return False
@@ -3763,7 +4901,17 @@ class OcioTab(QWidget):
         limit = int(media_config.get("history_limit", 200))
         history = self._media_manager.get_history(limit=limit)
         self._rebuild_history_library_index()
-        self.history_list.set_items([self._history_display(record) for record in history])
+        displays = [self._history_display(record) for record in history]
+        self.history_list.set_items(displays)
+        # Fase 1: la página visible de Historial comparte los mismos datos
+        # que la lista heredada (que sigue como almacén compatible).
+        try:
+            stack = getattr(self, "_home_stack", None)
+            page = getattr(stack, "history_page", None) if stack is not None else None
+            if page is not None:
+                page.set_items(displays)
+        except (RuntimeError, AttributeError):
+            pass
         # El Home ya no consume el historial (sin "Vistos recientemente"):
         # solo re-renderiza sus filas (biblioteca + Novedades).
         # Con vídeo abierto se omite ese re-render: es el tramo más caro
@@ -3789,11 +4937,28 @@ class OcioTab(QWidget):
             pass
 
     def _clear_history(self) -> None:
+        # Fase 1: limpiar el historial pide confirmación (acción destructiva).
+        try:
+            answer = QMessageBox.question(
+                self,
+                "Limpiar historial",
+                "¿Borrar todo el historial de visionado? Esta acción no se puede deshacer.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        except (RuntimeError, AttributeError, TypeError):
+            pass
         removed = self._media_manager.clear_history()
         if removed:
             self._load_history()
             try:
                 self._refresh_home()
+            except Exception:
+                pass
+            try:
+                self.show_toast("Historial borrado.")
             except Exception:
                 pass
 
@@ -3977,6 +5142,8 @@ class OcioTab(QWidget):
         self.scan_label.setToolTip(title)
 
     def _on_poster_completed(self, payload: object) -> None:
+        if self._is_closing():
+            return
         self.progress_bar.setVisible(False)
         self.progress_label.setText("")
         self._set_scan_spinning(False)
@@ -4162,6 +5329,7 @@ class OcioTab(QWidget):
     # Cleanup
     # ------------------------------------------------------------------
     def cleanup(self) -> None:
+        self._closing = True
         # Fase 1.1 (P6): cancelar solo las suscripciones propias de Ocio
         # (tarjetas + héroe del stack). Idempotente, sin drenar ni destruir
         # el servicio compartido de la aplicación; las cargas compartidas
@@ -4201,52 +5369,106 @@ class OcioTab(QWidget):
                 active_series.close()
             except Exception:
                 pass
-        thread = getattr(self, "_poster_thread", None)
-        if thread is not None:
+        # Todos los workers largos de Ocio: cancelación cooperativa, espera
+        # acotada y, si alguno sigue vivo, desprendimiento seguro. Nunca
+        # terminate() ni destrucción de un QThread en marcha.
+        candidates: list[Any] = []
+        for attr in (
+            "_scan_thread",
+            "_music_thread",
+            "_copy_thread",
+            "_copy_series_thread",
+            "_stats_loader",
+            "_poster_thread",
+            "_novedades_thread",
+        ):
             try:
-                thread.cancel()
+                candidates.append(getattr(self, attr, None))
+            except Exception:
+                candidates.append(None)
+        try:
+            retired = getattr(self, "_retired_scan_threads", None) or []
+            candidates.extend(list(retired))
+        except (RuntimeError, TypeError):
+            pass
+        seen: set[int] = set()
+        workers: list[QThread] = []
+        for worker in candidates:
+            if not isinstance(worker, QThread):
+                continue
+            ident = id(worker)
+            if ident in seen:
+                continue
+            seen.add(ident)
+            workers.append(worker)
+        running_workers: list[QThread] = []
+        for worker in workers:
+            try:
+                running = bool(worker.isRunning())
+            except RuntimeError:
+                running = False
+            if not running:
+                continue
+            running_workers.append(worker)
+            cancel = getattr(worker, "cancel", None)
+            try:
+                if callable(cancel):
+                    cancel()
+                else:
+                    worker.requestInterruption()
+            except (RuntimeError, AttributeError, TypeError):
+                try:
+                    worker.requestInterruption()
+                except RuntimeError:
+                    pass
+            try:
+                worker.quit()
             except RuntimeError:
                 pass
-        if self._scan_thread and self._scan_thread.isRunning():
-            # run() no entra en exec(): quit() sería no-op. La cancelación
-            # es cooperativa (isInterruptionRequested en scan_folder).
-            self._scan_thread.requestInterruption()
-            stopped = self._scan_thread.wait(2000)
-            if not stopped:
-                # No destruir un QThread en marcha al morir el padre:
-                # se desvincula para que sobreviva al teardown.
-                try:
-                    self._scan_thread.setParent(None)
-                except Exception:
-                    pass
-        if self._poster_thread and self._poster_thread.isRunning():
+        deadline = time.monotonic() + _CLEANUP_WAIT_S
+        for worker in running_workers:
             try:
-                self._poster_thread.cancel()
-            except Exception:
-                pass
-            self._poster_thread.quit()
-            stopped = self._poster_thread.wait(3000)
-            if not stopped:
-                try:
-                    self._poster_thread.setParent(None)
-                except Exception:
-                    pass
-        # Novedades: cancelación cooperativa del worker de estrenos.
-        # Si sigue en red, se desvincula (el registro de aplicación
-        # conserva la referencia hasta ``finished`` y lo destruye
-        # entonces; las señales a este receptor se desconectan solas).
-        worker = getattr(self, "_novedades_thread", None)
-        if worker is not None:
+                if not worker.isRunning():
+                    continue
+            except RuntimeError:
+                continue
+            remaining = max(0.0, deadline - time.monotonic())
             try:
-                worker.cancel()
+                stopped = bool(worker.wait(int(remaining * 1000)))
+            except RuntimeError:
+                stopped = False
+            if not stopped and remaining > 0:
+                try:
+                    stopped = bool(worker.wait(50))
+                except RuntimeError:
+                    stopped = False
+            if not stopped:
+                _detach_running_worker(worker)
+        # Soltar referencias locales a los workers ya gestionados.
+        for attr in (
+            "_scan_thread",
+            "_music_thread",
+            "_copy_thread",
+            "_copy_series_thread",
+            "_stats_loader",
+            "_poster_thread",
+            "_novedades_thread",
+        ):
+            try:
+                setattr(self, attr, None)
             except (RuntimeError, AttributeError):
                 pass
-            try:
-                if worker.isRunning():
-                    worker.setParent(None)
-            except RuntimeError:
-                pass
-            self._novedades_thread = None
+        try:
+            self._retired_scan_threads = []
+        except (RuntimeError, AttributeError):
+            pass
+        try:
+            for timer_name in ("_spinner_timer", "_toast_timer", "_search_debounce"):
+                timer = getattr(self, timer_name, None)
+                if timer is not None:
+                    timer.stop()
+        except (RuntimeError, AttributeError):
+            pass
         # Fase 2B: soltar referencias transitorias locales sin invalidar
         # el store compartido (prohibido: clear_memory(),
         # invalidate_app_generations(), lock()).

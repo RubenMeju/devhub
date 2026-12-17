@@ -12,27 +12,44 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtGui import QAction, QIcon
+from PySide6.QtGui import QAction, QIcon, QPixmap
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
 from core import autostart
 from core.notifications import set_tray_notifier
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[1]
+_ICON_SVG = _PROJECT_ROOT / "assets" / "devhub.svg"
+_ICON_PNG_SIZES = (256, 128, 64, 48, 32, 16)
+# Compat: rutas históricas probadas en orden (primero el maestro SVG).
 _ICON_CANDIDATES = (
-    _PROJECT_ROOT / "assets" / "devhub.svg",
+    _ICON_SVG,
     _PROJECT_ROOT / "assets" / "devhub-256.png",
     _PROJECT_ROOT / "assets" / "devhub.png",
 )
 
 
 def find_app_icon() -> QIcon:
-    """Icono de la app (SVG maestro, PNG generado o fallback del tema)."""
+    """Icono de la app: SVG maestro + PNGs generados (multitamaño).
+
+    Un ``QIcon`` con varias pixmaps rinde nítido tanto en la bandeja
+    (16-22px) como en diálogos (grandes). Fallback al tema si faltan
+    los assets empaquetados.
+    """
+    icon = QIcon()
+    if _ICON_SVG.is_file():
+        icon.addFile(str(_ICON_SVG))
+    for size in _ICON_PNG_SIZES:
+        png = _PROJECT_ROOT / "assets" / f"devhub-{size}.png"
+        if png.is_file():
+            icon.addPixmap(QPixmap(str(png)))
+    if not icon.isNull():
+        return icon
     for candidate in _ICON_CANDIDATES:
         if candidate.is_file():
-            icon = QIcon(str(candidate))
-            if not icon.isNull():
-                return icon
+            candidate_icon = QIcon(str(candidate))
+            if not candidate_icon.isNull():
+                return candidate_icon
     return QIcon.fromTheme("utilities-terminal")
 
 
