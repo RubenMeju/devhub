@@ -4356,6 +4356,7 @@ class PlayerWidget(QWidget):
                     pass
             if (
                 event is not None
+                and bool(getattr(self, "_is_fullscreen", False))
                 and self._fs_window is not None
                 and watched is self._fs_window
                 and event.type()
