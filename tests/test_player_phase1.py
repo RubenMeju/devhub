@@ -156,6 +156,34 @@ class EmbeddedKeysTests(unittest.TestCase):
             finally:
                 _teardown(w)
 
+    def test_eventfilter_only_consumes_when_player_acts(self) -> None:
+        # Regresión CI: un QShortcut de aplicación se comía ←/→ aunque
+        # el reproductor no actuara (rompía navegación de chips Ocio).
+        # El eventFilter solo consume si _handle_player_key actúa.
+        from PySide6.QtCore import QEvent, Qt
+        from PySide6.QtGui import QKeyEvent
+
+        with tempfile.TemporaryDirectory() as tmp:
+            clip = Path(tmp) / "x.mp4"
+            clip.write_bytes(b"\x00" * 16)
+            w = PlayerWidget()
+            try:
+                _fake_item(w, str(clip))
+                w._player = mock.Mock()
+                ev = QKeyEvent(
+                    QEvent.Type.KeyPress, Qt.Key.Key_Right,
+                    Qt.KeyboardModifier.NoModifier,
+                )
+                # Oculto: no consume (la tecla sigue para el widget focuseado).
+                self.assertFalse(w.eventFilter(w, ev))
+                w._player.setPosition.assert_not_called()
+                w.show()
+                _app().processEvents()
+                self.assertTrue(w.eventFilter(w, ev))
+                w._player.setPosition.assert_called_once_with(30000)
+            finally:
+                _teardown(w)
+
     def test_keys_ignored_when_hidden_or_fullscreen(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             clip = Path(tmp) / "x.mp4"

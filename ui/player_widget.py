@@ -77,6 +77,17 @@ SESSION_HEARTBEAT_MS = 30000
 # Desplazamiento de los botones de salto rápido (ms).
 SKIP_MS = 20000
 
+# Atajos embebidos del reproductor (Qt.Key -> acción), sin modificadores.
+_PLAYER_KEY_ACTIONS = {
+    Qt.Key.Key_Space: "play_toggle",
+    Qt.Key.Key_Left: "seek_back",
+    Qt.Key.Key_Right: "seek_fwd",
+    Qt.Key.Key_Up: "vol_up",
+    Qt.Key.Key_Down: "vol_down",
+    Qt.Key.Key_M: "mute",
+    Qt.Key.Key_F: "fullscreen",
+}
+
 # Estilos del reproductor: un único acento (theme.py). Las firmas con
 # ``base``/``hover`` se conservan como envoltorios por compatibilidad:
 # el color ya no depende del botón, siempre ACCENT.
@@ -865,30 +876,22 @@ class PlayerWidget(QWidget):
             self._esc_shortcut = None
         # Fase 1: atajos de reproducción también en modo embebido (antes
         # solo existían en la ventana FS y los tooltips prometían
-        # Espacio/←/→/↑↓/M en vano). Guardados en _handle_player_key:
-        # solo con el reproductor visible, sin FS (allí manda su ventana)
-        # y nunca mientras se escribe en un campo de texto.
-        self._player_shortcuts: list = []
+        # Espacio/←/→/↑↓/M en vano). Se instalan como eventFilter de la
+        # aplicación (ver eventFilter): solo se CONSUME la tecla si
+        # _handle_player_key actúa de verdad (reproductor visible, sin
+        # FS, sin escribir en un campo). Un QShortcut de aplicación, en
+        # cambio, consume la tecla aunque el handler decline, lo que
+        # rompía la navegación por teclado de otros widgets (←/→ en
+        # los chips de Ocio).
+        self._player_shortcuts: list = []  # compat: ya no se usan QShortcuts
         try:
-            from PySide6.QtGui import QShortcut
+            from PySide6.QtWidgets import QApplication
 
-            for _key, _action in (
-                (Qt.Key.Key_Space, "play_toggle"),
-                (Qt.Key.Key_Left, "seek_back"),
-                (Qt.Key.Key_Right, "seek_fwd"),
-                (Qt.Key.Key_Up, "vol_up"),
-                (Qt.Key.Key_Down, "vol_down"),
-                (Qt.Key.Key_M, "mute"),
-                (Qt.Key.Key_F, "fullscreen"),
-            ):
-                _sc = QShortcut(_key, self)
-                _sc.setContext(Qt.ShortcutContext.ApplicationShortcut)
-                _sc.activated.connect(
-                    lambda _a=_action: self._handle_player_key(_a)
-                )
-                self._player_shortcuts.append(_sc)
+            _app_inst = QApplication.instance()
+            if _app_inst is not None:
+                _app_inst.installEventFilter(self)
         except Exception:
-            self._player_shortcuts = []
+            pass
 
     def _handle_player_key(self, action: str) -> bool:
         """Atajos embebidos del reproductor. Devuelve si actuó."""
@@ -4304,6 +4307,25 @@ class PlayerWidget(QWidget):
         try:
             from PySide6.QtCore import QEvent
 
+            # Atajos embebidos (Fase 1): interceptar KeyPress de toda la
+            # app, pero consumir SOLO si el reproductor actúa (visible,
+            # con item, sin FS, sin text-edit focuseado, sin Ctrl/Alt).
+            # Si _handle_player_key declina, el evento sigue su curso.
+            if event is not None and event.type() == QEvent.Type.KeyPress:
+                try:
+                    _mods = event.modifiers()
+                    _blocked = (
+                        Qt.KeyboardModifier.ControlModifier
+                        | Qt.KeyboardModifier.AltModifier
+                        | Qt.KeyboardModifier.MetaModifier
+                    )
+                    # Flags PySide6: int() no vale, & directo sí.
+                    if not (_mods & _blocked):
+                        _action = _PLAYER_KEY_ACTIONS.get(event.key())
+                        if _action is not None and self._handle_player_key(_action):
+                            return True
+                except Exception:
+                    pass
             if event is not None and event.type() == QEvent.Type.ChildAdded:
                 # Hijo tardío (p. ej. el contenedor interno de Qt6 al
                 # empezar a reproducir): rastrearlo al instante.
