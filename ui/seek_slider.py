@@ -139,8 +139,12 @@ class ClickSeekSlider(QSlider):
                     x = float(pos.x())
                 except AttributeError:
                     x = float(event.x())
-                self._seek_to_x(x)
+                # Primero down=True: así setValue emite sliderMoved con
+                # isSliderDown()==True (origen "slider", con throttle) en
+                # vez de un sliderMoved manual clasificado como "release"
+                # que bypassaba el throttle y duplicaba el setPosition.
                 self.setSliderDown(True)
+                self._seek_to_x(x)
                 self._update_bubble(x)
                 self._refresh_hover(True)
                 self.update()

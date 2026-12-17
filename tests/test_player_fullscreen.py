@@ -376,7 +376,7 @@ class KeyboardTests(unittest.TestCase):
             press(Qt.Key.Key_M)
             self.assertEqual(seen, ["play_toggle", "seek_delta", "mute"])
             # Escape emite exit_requested en lugar de key_action.
-            self.assertEqual(vals, [-1, -10000, -1])
+            self.assertEqual(vals, [-1, -20000, -1])
         finally:
             win.deleteLater()
 

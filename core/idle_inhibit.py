@@ -27,10 +27,32 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
+import threading
 
 
 APP_WHO = "DevHub"
 DEFAULT_REASON = "Reproducción en pantalla completa"
+
+
+def _pdeathsig_preexec() -> None:  # noqa: D401 - solo en el hijo tras fork
+    """``PR_SET_PDEATHSIG(SIGNAL=SIGTERM)`` en el hijo recién creado.
+
+    Sin esto, si DevHub muere por crash/kill -9, el ``systemd-inhibit``
+    (con ``sleep infinity``) queda huérfano y el lock de logind no se
+    libera nunca. Best-effort: cualquier fallo se ignora y el hijo
+    sigue con el comportamiento anterior. La guarda ``getppid()==1``
+    cubre la carrera de morir entre el fork y el prctl.
+    """
+    try:
+        import ctypes
+
+        libc = ctypes.CDLL("libc.so.6", use_errno=True)
+        libc.prctl(1, 15, 0, 0, 0)  # PR_SET_PDEATHSIG, SIGTERM
+        if os.getppid() == 1:
+            os._exit(1)
+    except Exception:
+        pass
 
 
 def _env_disabled() -> bool:
@@ -48,6 +70,9 @@ class IdleInhibitor:
         self._dbus_cookie: int | None = None
         self._gnome_cookie: int | None = None
         self._windows_held: bool = False
+        # Serializa acquire/release entre hilos (Fase 1): el watchdog de
+        # FS y los cambios de estado pueden coincidir.
+        self._lock = threading.RLock()
 
     @property
     def is_active(self) -> bool:
@@ -69,6 +94,10 @@ class IdleInhibitor:
         return False
 
     def acquire(self, reason: str = DEFAULT_REASON) -> bool:
+        with self._lock:
+            return self._acquire_locked(reason)
+
+    def _acquire_locked(self, reason: str = DEFAULT_REASON) -> bool:
         """Adquiere la inhibición. Devuelve True si quedó activa.
 
         Intenta TODOS los mecanismos disponibles (systemd + ScreenSaver
@@ -111,6 +140,10 @@ class IdleInhibitor:
             return False
 
     def release(self) -> None:
+        with self._lock:
+            self._release_locked()
+
+    def _release_locked(self) -> None:
         """Libera la inhibición. Nunca lanza."""
         try:
             if self._proc is not None:
@@ -152,6 +185,10 @@ class IdleInhibitor:
         try:
             if shutil.which("systemd-inhibit") is None:
                 return False
+            _kwargs: dict = {}
+            if sys.platform.startswith("linux"):
+                # Muere con DevHub aunque sea por crash/kill -9 (Fase 1).
+                _kwargs["preexec_fn"] = _pdeathsig_preexec
             proc = subprocess.Popen(  # noqa: S603 - argv interno fijo
                 [
                     "systemd-inhibit",
@@ -167,6 +204,7 @@ class IdleInhibitor:
                 stderr=subprocess.DEVNULL,
                 close_fds=True,
                 start_new_session=True,
+                **_kwargs,
             )
             try:
                 if proc.poll() is not None:

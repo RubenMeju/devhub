@@ -28,11 +28,14 @@ empieza uno nuevo. Nunca se borra nada.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1
 
@@ -206,16 +209,42 @@ def maybe_rotate(
             target.rename(archived)
         except OSError:
             return None
+        # Durabilidad del rename ante pérdida de energía (Fase 1).
+        try:
+            from core.filelock import fsync_parent_dir
+
+            fsync_parent_dir(target.parent)
+        except Exception:
+            pass
         return archived
     except Exception:
         return None
+
+
+def _ends_without_newline(target: Path) -> bool:
+    """True si el fichero existe y su último byte no es ``\\n``.
+
+    Un crash a mitad de escritura puede dejar una línea parcial sin
+    salto; el siguiente append pegaría su JSON al fragmento y el
+    lector perdería ambos registros. Detectarlo permite anteponer el
+    salto que falta antes de escribir (reparación, Fase 1).
+    """
+    try:
+        with open(target, "rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            if handle.tell() == 0:
+                return False
+            handle.seek(-1, os.SEEK_END)
+            return handle.read(1) != b"\n"
+    except OSError:
+        return False
 
 
 def append_session(
     record: dict[str, Any] | None,
     path: Path | str | None = None,
 ) -> bool:
-    """Añade una línea JSON (append atómico). Nunca lanza; ``False`` si falla."""
+    """Añade una línea JSON (append bajo lock). Nunca lanza; ``False`` si falla."""
     if not record:
         return False
     try:
@@ -223,35 +252,48 @@ def append_session(
     except Exception:
         return False
     try:
-        try:
-            maybe_rotate(target)
-        except Exception:
-            pass
-        existed = target.exists()
-        try:
-            target.parent.mkdir(parents=True, exist_ok=True)
-        except OSError:
-            return False
-        line = json.dumps(record, ensure_ascii=False)
-        try:
-            with open(target, "a", encoding="utf-8") as handle:
-                handle.write(line + "\n")
-                try:
-                    handle.flush()
-                    os.fsync(handle.fileno())
-                except OSError:
-                    pass
-        except OSError:
-            return False
-        if not existed:
-            # Solo al crear: 0600 en Linux, ACL solo-usuario en Windows.
-            try:
-                from core.platform_utils import secure_vault_file
+        from core.filelock import file_lock, fsync_parent_dir
 
-                secure_vault_file(target)
+        # Lock de fichero (Fase 1): serializa appends entre procesos y
+        # protege rotación+escritura como unidad. La instancia única ya
+        # lo mitigaba, pero tests/procesos paralelos podían entrelazar.
+        with file_lock(str(target) + ".lock"):
+            try:
+                maybe_rotate(target)
             except Exception:
                 pass
-        return True
+            existed = target.exists()
+            try:
+                target.parent.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                return False
+            line = json.dumps(record, ensure_ascii=False)
+            prefix = "\n" if (existed and _ends_without_newline(target)) else ""
+            try:
+                with open(target, "a", encoding="utf-8") as handle:
+                    handle.write(prefix + line + "\n")
+                    try:
+                        handle.flush()
+                        os.fsync(handle.fileno())
+                    except OSError:
+                        pass
+            except OSError:
+                logger.warning("watch_sessions: append falló para %s", target)
+                return False
+            if not existed:
+                # Solo al crear: 0600 en Linux, ACL solo-usuario en Windows.
+                try:
+                    from core.platform_utils import secure_vault_file
+
+                    secure_vault_file(target)
+                except Exception:
+                    pass
+                # Durabilidad del nombre/ruta recién creado (Fase 1).
+                try:
+                    fsync_parent_dir(target.parent)
+                except Exception:
+                    pass
+            return True
     except Exception:
         return False
 

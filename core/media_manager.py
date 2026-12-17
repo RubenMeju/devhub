@@ -35,6 +35,11 @@ POSTER_NAMES = {"poster.jpg", "poster.jpeg", "poster.png", "folder.jpg", "folder
 EPISODE_PATTERN = re.compile(r"[\[(]?s(\d+)[e \-_](\d+)[\])]?", re.IGNORECASE)
 HISTORY_VERSION = 1
 ID_LENGTH = 16
+# Tope duro de entradas en disco (Fase 1): el límite de Ajustes solo
+# trocea la vista, así que sin poda el fichero crecía sin límite y cada
+# guardado periódico lo reescribía entero. 5000 = ventana que ya usa
+# la búsqueda de resume en OcioTab.
+HISTORY_MAX_ENTRIES = 5000
 
 
 def now_iso() -> str:
@@ -2111,6 +2116,7 @@ class MediaManager:
         watched_at: str | None = None,
         year: int | None = None,
         subtitle: str | None = None,
+        restart: bool = False,
     ) -> dict[str, Any]:
         """Insert or update a watch history entry.
 
@@ -2125,6 +2131,12 @@ class MediaManager:
         ``progress_ms``/``duration_ms`` so resume keeps working. Explicit
         restarts carry a known duration ``(0, known)`` and still reset.
         Deliberate wipes use :meth:`clear_history`/:meth:`delete_history_entry`.
+
+        ``restart=True`` (Detener expreso, Fase 1): persiste la marca
+        ``restart`` en el registro para que la siguiente apertura
+        empiece de cero incluso tras reiniciar la app. Cualquier
+        guardado normal posterior la elimina (el contenido vuelve a
+        ser reanudable desde el progreso que genere).
         """
         new_progress = _as_optional_int(progress_ms) or 0
         new_duration = _as_optional_int(duration_ms)
@@ -2142,7 +2154,11 @@ class MediaManager:
         if subtitle:
             record["subtitle"] = str(subtitle)
 
+        if restart:
+            record["restart"] = True
+
         def mutation(items: list[dict[str, Any]]) -> dict[str, Any]:
+            result: dict[str, Any] | None = None
             for existing in items:
                 if existing.get("path") == path:
                     if new_progress == 0 and new_duration is None:
@@ -2152,10 +2168,30 @@ class MediaManager:
                             record["duration_ms"] = _as_optional_int(
                                 existing.get("duration_ms")
                             )
+                    if not restart and not (new_progress == 0 and new_duration is None):
+                        # Un guardado normal rehabilita el resume: la
+                        # marca de Detener solo vive hasta la reapertura.
+                        # El guardado vacío inicial (0, None) no la toca:
+                        # aún no hay reproducción nueva que reanudar.
+                        existing.pop("restart", None)
                     existing.update(record)
-                    return dict(existing)
-            items.insert(0, record)
-            return dict(record)
+                    result = dict(existing)
+                    break
+            if result is None:
+                items.insert(0, record)
+                result = dict(record)
+            # Poda acotada (Fase 1): conserva las HISTORY_MAX_ENTRIES más
+            # recientes por watched_at; solo actúa al superar el tope.
+            try:
+                if len(items) > HISTORY_MAX_ENTRIES:
+                    items.sort(
+                        key=lambda r: str(r.get("watched_at") or ""),
+                        reverse=True,
+                    )
+                    del items[HISTORY_MAX_ENTRIES:]
+            except Exception:
+                pass
+            return result
 
         return self._mutate(mutation)
 

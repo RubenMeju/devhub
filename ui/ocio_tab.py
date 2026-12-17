@@ -4185,8 +4185,11 @@ class OcioTab(QWidget):
                     pass
         except Exception:
             pass
-        resume_ms = self._resume_position_ms(item)
-        known_ms = self._known_duration_ms(item)
+        # Fase 1: una sola lectura del historial por apertura (antes
+        # dos completas, cada una con overlay TMDB por registro).
+        _record = self._history_record_for(str(item.get("path") or ""))
+        resume_ms = self._resume_position_ms(item, _record)
+        known_ms = self._known_duration_ms(item, _record)
         next_item = self._next_for_player(item)
         try:
             from core.config import sanitize_autoplay_next
@@ -4239,18 +4242,31 @@ class OcioTab(QWidget):
         return True
 
     def _history_record_for(self, path: str) -> dict[str, Any] | None:
-        """Registro previo del historial para ``path`` (o ``None``)."""
+        """Registro previo del historial para ``path`` (o ``None``).
+
+        Fase 1: lectura directa sin overlay TMDB ni ordenación (el
+        resume solo necesita path/progreso/duración/marca restart);
+        antes se leía el historial completo dos veces por apertura.
+        """
         if not path:
             return None
         try:
-            for record in self._media_manager.get_history(limit=5000):
+            records = None
+            reader = getattr(self._media_manager, "_history_records", None)
+            if callable(reader):
+                records = reader()
+            if records is None:
+                records = self._media_manager.get_history(limit=5000)
+            for record in records or []:
                 if str(record.get("path") or "") == path:
                     return dict(record)
         except Exception:
             return None
         return None
 
-    def _resume_position_ms(self, item: dict[str, Any]) -> int | None:
+    def _resume_position_ms(
+        self, item: dict[str, Any], _record: Any = ...
+    ) -> int | None:
         """Posición anterior guardada, o ``None`` para empezar de cero."""
         path = str(item.get("path") or "")
         if not path:
@@ -4261,9 +4277,16 @@ class OcioTab(QWidget):
                 return None
         except Exception:
             pass
-        record = self._history_record_for(path)
+        record = self._history_record_for(path) if _record is ... else _record
         if record is None:
             return None
+        # Fase 1: Detener expreso persistido en el propio historial
+        # (sobrevive al reinicio de la app, no solo a la sesión).
+        try:
+            if record.get("restart"):
+                return None
+        except Exception:
+            pass
         try:
             progress = int(record.get("progress_ms") or 0)
         except (TypeError, ValueError):
@@ -4279,9 +4302,15 @@ class OcioTab(QWidget):
             return None  # ya vista: reiniciar desde el principio
         return progress
 
-    def _known_duration_ms(self, item: dict[str, Any]) -> int | None:
+    def _known_duration_ms(
+        self, item: dict[str, Any], _record: Any = ...
+    ) -> int | None:
         """Duración válida anterior (H1: no destruirla al reabrir)."""
-        record = self._history_record_for(str(item.get("path") or ""))
+        record = (
+            self._history_record_for(str(item.get("path") or ""))
+            if _record is ...
+            else _record
+        )
         if record is None:
             return None
         try:
@@ -4365,6 +4394,7 @@ class OcioTab(QWidget):
                 duration_ms=payload.get("duration_ms"),
                 year=payload.get("year"),
                 subtitle=payload.get("subtitle"),
+                restart=bool(payload.get("restart")),
             )
         except Exception:
             return

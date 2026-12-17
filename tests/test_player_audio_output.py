@@ -212,8 +212,8 @@ class OcioAudioWiringTests(unittest.TestCase):
         tab._restart_paths = set()
         tab._history_ui_last_ms = None
         tab.view_stack = mock.Mock()
-        tab._resume_position_ms = lambda _item: None  # type: ignore[method-assign]
-        tab._known_duration_ms = lambda _item: None  # type: ignore[method-assign]
+        tab._resume_position_ms = lambda _item, *_a: None  # type: ignore[method-assign]
+        tab._known_duration_ms = lambda _item, *_a: None  # type: ignore[method-assign]
         tab._next_for_player = lambda _item: None  # type: ignore[method-assign]
         player.open_item.return_value = True
         with (

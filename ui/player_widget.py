@@ -18,6 +18,7 @@ Arquitectura:
 
 from __future__ import annotations
 
+import logging
 import time
 from pathlib import Path
 from typing import Any
@@ -51,6 +52,8 @@ from ui.theme import (
     player_volume_slider_qss,
 )
 
+logger = logging.getLogger(__name__)
+
 try:  # Import opcional: las distribuciones oficiales no incluyen Multimedia.
     from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
     from PySide6.QtMultimediaWidgets import QVideoWidget
@@ -65,6 +68,11 @@ except ImportError:  # pragma: no cover - depende del entorno
 
 # Intervalo mínimo entre escrituras periódicas de progreso (ms de reloj).
 SAVE_INTERVAL_MS = 7000
+
+# Heartbeat de sesiones de visionado (ms): checkpoint periódico del
+# segmento reproducido para Estadísticas (Fase 1). Sin esto, un crash
+# perdía todo lo visto desde el último checkpoint en pausa.
+SESSION_HEARTBEAT_MS = 30000
 
 # Desplazamiento de los botones de salto rápido (ms).
 SKIP_MS = 20000
@@ -460,6 +468,17 @@ class PlayerWidget(QWidget):
         self._session_meta: dict[str, Any] | None = None
         self._session_open = False
         self._session_file = None
+        # Heartbeat de sesiones (Fase 1): checkpoint periódico para que
+        # un crash/cierre abrupto no pierda todo lo visto desde el
+        # último checkpoint en pausa (el progreso ya sobrevivía cada
+        # 7 s, pero las Estadísticas no). Lo crea _start_session.
+        self._session_heartbeat_timer = None
+        # Objetivo de resume abandonado (Fase 1): si el backend no honró
+        # el seek y se reproduce desde 0, los guardados protegen este
+        # objetivo hasta que el usuario haga un seek manual (decisión
+        # explícita), para que un cierre inmediato no sobrescriba el
+        # progreso previo con ~0.
+        self._abandoned_resume_ms: int | None = None
         # Autoplay del siguiente episodio (Fase 4): ON por defecto;
         # OcioTab lo sincroniza desde media.autoplay_next al abrir.
         self._autoplay_enabled = True
@@ -659,6 +678,9 @@ class PlayerWidget(QWidget):
             pos = anchor.mapToGlobal(anchor.rect().bottomLeft())
             menu.exec(pos)
         except Exception:
+            pass
+        finally:
+            # Fase 1: sin esto cada apertura dejaba un QMenu hijo vivo.
             try:
                 menu.deleteLater()
             except Exception:
@@ -841,6 +863,75 @@ class PlayerWidget(QWidget):
             self._esc_shortcut.activated.connect(self.exit_fullscreen)
         except Exception:
             self._esc_shortcut = None
+        # Fase 1: atajos de reproducción también en modo embebido (antes
+        # solo existían en la ventana FS y los tooltips prometían
+        # Espacio/←/→/↑↓/M en vano). Guardados en _handle_player_key:
+        # solo con el reproductor visible, sin FS (allí manda su ventana)
+        # y nunca mientras se escribe en un campo de texto.
+        self._player_shortcuts: list = []
+        try:
+            from PySide6.QtGui import QShortcut
+
+            for _key, _action in (
+                (Qt.Key.Key_Space, "play_toggle"),
+                (Qt.Key.Key_Left, "seek_back"),
+                (Qt.Key.Key_Right, "seek_fwd"),
+                (Qt.Key.Key_Up, "vol_up"),
+                (Qt.Key.Key_Down, "vol_down"),
+                (Qt.Key.Key_M, "mute"),
+                (Qt.Key.Key_F, "fullscreen"),
+            ):
+                _sc = QShortcut(_key, self)
+                _sc.setContext(Qt.ShortcutContext.ApplicationShortcut)
+                _sc.activated.connect(
+                    lambda _a=_action: self._handle_player_key(_a)
+                )
+                self._player_shortcuts.append(_sc)
+        except Exception:
+            self._player_shortcuts = []
+
+    def _handle_player_key(self, action: str) -> bool:
+        """Atajos embebidos del reproductor. Devuelve si actuó."""
+        try:
+            if self._item is None or bool(getattr(self, "_is_fullscreen", False)):
+                return False
+            try:
+                if not self.isVisible():
+                    return False
+            except Exception:
+                return False
+            try:
+                from PySide6.QtWidgets import QApplication
+
+                from ui.shortcuts import is_text_edit_focused
+
+                if is_text_edit_focused(QApplication.focusWidget()):
+                    return False
+            except Exception:
+                pass
+            if action == "play_toggle":
+                self.toggle_play()
+            elif action == "seek_back":
+                self.seek_by(-SKIP_MS)
+            elif action == "seek_fwd":
+                self.seek_by(SKIP_MS)
+            elif action == "vol_up":
+                self.volume_slider.setValue(
+                    max(0, min(100, int(self.volume_slider.value()) + 5))
+                )
+            elif action == "vol_down":
+                self.volume_slider.setValue(
+                    max(0, min(100, int(self.volume_slider.value()) - 5))
+                )
+            elif action == "mute":
+                self.toggle_mute()
+            elif action == "fullscreen":
+                self.toggle_fullscreen()
+            else:
+                return False
+            return True
+        except Exception:
+            return False
 
     def _build_player(self) -> None:
         """Crea QMediaPlayer + QAudioOutput con conexiones únicas."""
@@ -868,7 +959,7 @@ class PlayerWidget(QWidget):
             if tracks_changed is not None:
                 tracks_changed.connect(self._on_tracks_changed)
         except Exception:
-            pass
+            logger.warning("player: no se pudieron conectar las señales del backend", exc_info=True)
         # Cambios de dispositivos (enchufar/desconectar auriculares):
         # seguir al sistema en modo "default" o re-elegir si el
         # dispositivo desaparece. Sin recrear nada: la reproducción sigue.
@@ -1078,6 +1169,7 @@ class PlayerWidget(QWidget):
         self._seek_issued = False
         self._media_loaded = False
         self._pending_manual_seek_ms = None
+        self._abandoned_resume_ms = None
         self._stop_resume_timer()
         self.btn_next.setVisible(False)
         self._next_item = dict(next_item) if next_item else None
@@ -1119,7 +1211,7 @@ class PlayerWidget(QWidget):
         except Exception:
             self.title_label.setText(f"{title} · {subtitle}" if subtitle else title)
         self._sync_fs_title()
-        self.status_label.setText("")
+        self._set_status_message("")
         if not HAS_MULTIMEDIA or self._player is None:
             self.error_message.emit("Reproductor integrado no disponible en este paquete.")
             return False
@@ -1163,7 +1255,7 @@ class PlayerWidget(QWidget):
             self._resume_target_ms = self._pending_resume_ms
             self._seeking_resume = True
             self.time_current.setText(format_time_ms(self._position_ms))
-            self.status_label.setText(
+            self._set_status_message(
                 f"Reanudando desde {format_time_ms(self._position_ms)}…"
             )
             # Red de seguridad: si el backend nunca informa duración /
@@ -1290,17 +1382,21 @@ class PlayerWidget(QWidget):
                 opened = False
         if not opened:
             try:
-                self.status_label.setText("No se pudo abrir la carpeta del archivo.")
+                self._set_status_message("No se pudo abrir la carpeta del archivo.")
             except Exception:
                 pass
 
-    def _emit_save(self, force: bool = False) -> None:
+    def _emit_save(self, force: bool = False, *, restart: bool = False) -> None:
         """Emite ``save_progress`` con throttling salvo ``force=True``.
 
         H3: nunca emite para archivos inexistentes (evita registros
         espurios cuando el archivo se elimina durante la reproducción).
         H1: mientras el backend no informa duración, se usa la duración
         válida anterior en lugar de destruirla con ``None``.
+        ``restart=True`` (solo Detener expreso): el payload lleva la
+        marca ``restart`` para que Ocio la persista en el historial y
+        la siguiente apertura empiece de cero incluso tras reiniciar
+        la app (antes solo vivía en memoria en ``_restart_paths``).
         """
         if self._item is None:
             return
@@ -1337,17 +1433,47 @@ class PlayerWidget(QWidget):
             duration = self._known_duration_ms
         else:
             duration = None
+        # Protección de resume abandonado: mientras el usuario no haya
+        # hecho un seek manual, no degradar el progreso previo.
+        _progress = int(self._position_ms or 0)
+        try:
+            _protected = int(self._abandoned_resume_ms or 0)
+        except (TypeError, ValueError):
+            _protected = 0
+        if _protected > 0 and _progress < _protected:
+            _progress = _protected
         payload = {
             "path": str(self._item.get("path") or ""),
             "title": str(self._item.get("title") or ""),
             "kind": str(self._item.get("kind") or "movie"),
-            "progress_ms": int(self._position_ms or 0),
+            "progress_ms": _progress,
             "duration_ms": int(duration) if duration else None,
             "year": self._item.get("year"),
             "subtitle": self._item.get("episode_label") or self._item.get("subtitle"),
         }
+        if restart:
+            payload["restart"] = True
         try:
             self.save_progress.emit(dict(payload))
+        except Exception:
+            logger.warning("player: no se pudo emitir save_progress", exc_info=True)
+
+    def _set_status_message(self, text: str) -> None:
+        """Estado textual en embebido Y en fullscreen (Fase 1).
+
+        Antes los mensajes (buffering, timeout de resume, fin, error)
+        solo se escribían en la etiqueta embebida, invisible en FS:
+        un buffering en pantalla completa era un frame congelado sin
+        explicación. Nunca lanza.
+        """
+        try:
+            self.status_label.setText(str(text or ""))
+        except Exception:
+            pass
+        try:
+            overlay = getattr(self, "_fs_overlay", None)
+            if overlay is not None:
+                overlay.set_status(str(text or ""))
         except Exception:
             pass
 
@@ -1363,6 +1489,13 @@ class PlayerWidget(QWidget):
             if self._item is None:
                 return
             self._emit_save(force=True)
+            # Fase 1: checkpoint de sesión también aquí (cambio de
+            # pestaña/minimizar): sin esto, lo visto desde el último
+            # checkpoint en pausa se perdía si la app caía después.
+            try:
+                self._flush_session_checkpoint()
+            except Exception:
+                pass
         except Exception:
             pass
 
@@ -1706,6 +1839,39 @@ class PlayerWidget(QWidget):
             self._session_tracker = None
             self._session_meta = None
             self._session_open = False
+        # Heartbeat (Fase 1): checkpoint cada SESSION_HEARTBEAT_MS
+        # mientras la sesión siga abierta. Se crea una sola vez.
+        try:
+            timer = getattr(self, "_session_heartbeat_timer", None)
+            if timer is None:
+                timer = QTimer(self)
+                timer.setInterval(SESSION_HEARTBEAT_MS)
+                try:
+                    timer.setTimerType(Qt.TimerType.CoarseTimer)
+                except Exception:
+                    pass
+                timer.timeout.connect(self._on_session_heartbeat)
+                self._session_heartbeat_timer = timer
+            if self._session_open and not timer.isActive():
+                timer.start()
+        except Exception:
+            pass
+
+    def _on_session_heartbeat(self) -> None:
+        """Checkpoint periódico de la sesión (nunca lanza)."""
+        try:
+            if self._session_open:
+                self._flush_session_checkpoint()
+        except Exception:
+            pass
+
+    def _stop_session_heartbeat(self) -> None:
+        try:
+            timer = getattr(self, "_session_heartbeat_timer", None)
+            if timer is not None:
+                timer.stop()
+        except Exception:
+            pass
 
     def _feed_session(self) -> None:
         """Alimenta el tracker con la posición/estado actuales. Nunca lanza."""
@@ -1728,11 +1894,16 @@ class PlayerWidget(QWidget):
             pass
 
     def _flush_session_pause(self) -> None:
-        """Checkpoint en pausa: si hay >= 10 s, escribe el segmento.
+        """Checkpoint en pausa (compat): delega en el checkpoint común."""
+        self._flush_session_checkpoint()
+
+    def _flush_session_checkpoint(self) -> None:
+        """Checkpoint de sesión: si hay >= 10 s, escribe el segmento.
 
         Evita duplicar dividiendo la sesión en segmentos: tras un append
         con éxito se renueva ``started_at``/``date`` y se reinicia el
         acumulado; el cierre final solo escribe el resto pendiente.
+        Usado en pausa, en el heartbeat periódico y en guardados pasivos.
         """
         try:
             tracker = self._session_tracker
@@ -1748,6 +1919,10 @@ class PlayerWidget(QWidget):
             if record is None:
                 return
             if not _ws.append_session(record, path=self._session_file):
+                logger.warning(
+                    "player: checkpoint de sesión no escrito para %s",
+                    record.get("path"),
+                )
                 return
             now = _dt.now().astimezone()
             meta = dict(self._session_meta or {})
@@ -1766,6 +1941,7 @@ class PlayerWidget(QWidget):
             if tracker is None or not self._session_open:
                 return
             self._session_open = False
+            self._stop_session_heartbeat()
             try:
                 record = tracker.finalize(meta or {})
             finally:
@@ -1775,7 +1951,11 @@ class PlayerWidget(QWidget):
                 return
             from core import watch_sessions as _ws
 
-            _ws.append_session(record, path=self._session_file)
+            if not _ws.append_session(record, path=self._session_file):
+                logger.warning(
+                    "player: cierre de sesión no escrito para %s (se conserva el resto)",
+                    record.get("path"),
+                )
         except Exception:
             pass
 
@@ -1965,21 +2145,6 @@ class PlayerWidget(QWidget):
             return
         try:
             self._player.setActiveAudioTrack(index)
-        except Exception:
-            pass
-
-    def _select_subtitle_track(self, track_index: int) -> None:
-        """Activa una pista de subtítulos (``-1`` = Desactivados)."""
-        if not HAS_MULTIMEDIA or self._player is None:
-            return
-        try:
-            index = int(track_index)
-        except (TypeError, ValueError):
-            return
-        except Exception:
-            return
-        try:
-            self._player.setActiveSubtitleTrack(index)
         except Exception:
             pass
 
@@ -2254,6 +2419,8 @@ class PlayerWidget(QWidget):
             pos = anchor.mapToGlobal(anchor.rect().bottomLeft())
             menu.exec(pos)
         except Exception:
+            pass
+        finally:
             try:
                 menu.deleteLater()
             except Exception:
@@ -2275,6 +2442,8 @@ class PlayerWidget(QWidget):
                 pos = QCursor.pos()
             menu.exec(pos)
         except Exception:
+            pass
+        finally:
             try:
                 menu.deleteLater()
             except Exception:
@@ -2482,14 +2651,27 @@ class PlayerWidget(QWidget):
 
         Se usa cuando el resume no es aplicable (duración desconocida
         con medio ya cargado, seek rechazado, error): el progreso previo
-        queda intacto en disco porque aquí nunca se emite guardado.
+        queda intacto en disco porque aquí nunca se emite guardado, y
+        además el objetivo queda protegido (``_abandoned_resume_ms``)
+        para que los guardados siguientes al reproducir desde 0 no lo
+        sobrescriban con ~0 hasta que el usuario haga un seek manual.
         """
+        try:
+            _target = int(
+                getattr(self, "_resume_target_ms", None)
+                or getattr(self, "_pending_resume_ms", None)
+                or 0
+            )
+        except (TypeError, ValueError):
+            _target = 0
+        if _target > 0:
+            self._abandoned_resume_ms = _target
         self._seeking_resume = False
         self._seek_issued = False
         self._pending_resume_ms = None
         self._resume_target_ms = None
         self._stop_resume_timer()
-        self.status_label.setText("")
+        self._set_status_message("")
         if start_playback and self._player is not None:
             self._position_ms = 0
             self.time_current.setText(format_time_ms(0))
@@ -2505,13 +2687,14 @@ class PlayerWidget(QWidget):
         la posición recuperada y persiste la posición confirmada (nunca
         un transitorio).
         """
+        self._abandoned_resume_ms = None
         self._seeking_resume = False
         self._seek_issued = False
         self._pending_resume_ms = None
         self._resume_target_ms = None
         self._stop_resume_timer()
         self._position_ms = max(0, int(position))
-        self.status_label.setText("")
+        self._set_status_message("")
         if not self.seek_slider.isSliderDown() and self._duration_ms > 0:
             self.seek_slider.setValue(self._position_ms)
         self.time_current.setText(format_time_ms(self._position_ms))
@@ -2665,14 +2848,27 @@ class PlayerWidget(QWidget):
                 self._emit_save(force=True)
             else:
                 if self._seeking_resume:
-                    # El usuario toma el control durante la restauración:
-                    # intentar honrar el resume ahora y reproducir; la
-                    # maquinaria pendiente confirma o persiste sin
-                    # transitorios.
+                    # Intentar honrar el resume ahora, pero NO reproducir
+                    # desde 0 mientras siga sin confirmar: _confirm_resume
+                    # (eco) o el timeout de 8 s arrancarán la reproducción.
                     self._try_apply_resume()
+                    if self._seeking_resume:
+                        return
+                # Reproducir tras Fin/Detener (sesión ya cerrada): nueva
+                # sesión para que Estadísticas no pierda este visionado,
+                # y _ended deja de estar pegado.
+                try:
+                    self._ended = False
+                    if (
+                        self._item is not None
+                        and not bool(getattr(self, "_session_open", False))
+                    ):
+                        self._start_session(dict(self._item))
+                except Exception:
+                    pass
                 self._player.play()
         except Exception:
-            pass
+            logger.warning("player: toggle_play falló", exc_info=True)
 
     def stop(self) -> None:
         """Detener expreso: guarda el progreso anterior y reinicia (H6).
@@ -2693,8 +2889,13 @@ class PlayerWidget(QWidget):
             self._pending_resume_ms = None
             self._resume_target_ms = None
             self._stop_resume_timer()
-            self.status_label.setText("")
+            self._set_status_message("")
+        # Detener expreso = reiniciar la próxima vez, también tras
+        # reiniciar la app: segundo guardado con marca restart (el
+        # primero conserva la posición actual en el historial, H2).
+        self._abandoned_resume_ms = None
         self._emit_save(force=True)
+        self._emit_save(force=True, restart=True)
         self._stopping = True
         try:
             self._player.stop()
@@ -3062,7 +3263,7 @@ class PlayerWidget(QWidget):
                 pass
         finally:
             self._is_fullscreen = False
-            self.status_label.setText("")
+            self._set_status_message("")
         # Fase 4: trasladar la tarjeta al modo embebido (sin reiniciar).
         try:
             self._relocate_next_card()
@@ -3458,7 +3659,7 @@ class PlayerWidget(QWidget):
             self.error_message.emit(f"No se pudo activar la pantalla completa: {exc}")
             return
         self._is_fullscreen = True
-        self.status_label.setText("Pantalla completa (Esc para salir)")
+        self._set_status_message("Pantalla completa (Esc para salir)")
         # Suprimir el flash del autoplay inicial (~1s).
         try:
             import time as _time
@@ -3468,6 +3669,13 @@ class PlayerWidget(QWidget):
             pass
         try:
             self._fs_window.showFullScreen()
+        except Exception:
+            pass
+        # Fase 1: darle el foco a la ventana FS para que su teclado
+        # (Espacio/←/→/M/↑↓) funcione nada más entrar.
+        try:
+            self._fs_window.setFocus(Qt.FocusReason.PopupFocusReason)
+            self._fs_window.activateWindow()
         except Exception:
             pass
         self._show_fs_controls()
@@ -4515,7 +4723,11 @@ class PlayerWidget(QWidget):
             target = max(0, int(target_ms))
         except (TypeError, ValueError):
             return False
+        _was_seeking_resume = bool(getattr(self, "_seeking_resume", False))
         if origin in ("slider", "fs_slider", "release"):
+            # Seek manual = decisión explícita del usuario: deja de
+            # proteger el objetivo de un resume abandonado (Fase 1).
+            self._abandoned_resume_ms = None
             # El usuario toma el control durante una restauración.
             if self._seeking_resume:
                 try:
@@ -4526,7 +4738,7 @@ class PlayerWidget(QWidget):
                     self._pending_resume_ms = None
                     self._resume_target_ms = None
                     try:
-                        self.status_label.setText("")
+                        self._set_status_message("")
                     except Exception:
                         pass
         else:
@@ -4534,11 +4746,23 @@ class PlayerWidget(QWidget):
             # ya toleran item ausente (no-op). Solo resume/parada vetan.
             if self._seeking_resume or self._stopping:
                 return False
+            # Salto discreto aceptado: decisión explícita (ver arriba).
+            self._abandoned_resume_ms = None
         try:
             if self._duration_ms > 0:
                 target = max(0, min(int(self._duration_ms), target))
         except (TypeError, ValueError):
             pass
+        if (
+            origin == "release"
+            and not _was_seeking_resume
+            and getattr(self, "_pending_manual_seek_ms", None) is None
+            and target == getattr(self, "_last_sent_seek_ms", None)
+        ):
+            # Clic sin arrastre: el press ya envió este mismo destino
+            # (con el fix de ClickSeekSlider). Soltar no debe repetir
+            # setPosition ni guardado para el mismo valor.
+            return True
         if origin in ("slider", "fs_slider"):
             # Anti-tormenta: el soltado ("release") siempre envía.
             try:
@@ -4580,6 +4804,16 @@ class PlayerWidget(QWidget):
                     )
                 except Exception:
                     pass
+            # Fase 1: buscar atrás desde el final deja de ser "terminado"
+            # (antes _ended quedaba pegado y la tarjeta no se ocultaba).
+            try:
+                if bool(getattr(self, "_ended", False)) and (
+                    int(self._duration_ms or 0) <= 0
+                    or target < int(self._duration_ms or 0)
+                ):
+                    self._ended = False
+            except Exception:
+                pass
             self._emit_save(force=True)
             # Seek atrás durante la cuenta la cancela (aislado).
             try:
@@ -4626,7 +4860,7 @@ class PlayerWidget(QWidget):
             if not bool(getattr(self, "_seeking_resume", False)):
                 return
             try:
-                self.status_label.setText("Reanudación lenta: empezando desde el inicio…")
+                self._set_status_message("Reanudación lenta: empezando desde el inicio…")
             except Exception:
                 pass
             self._abandon_resume(start_playback=True)
@@ -4889,7 +5123,7 @@ class PlayerWidget(QWidget):
                 # Salir de un posible aviso de buffering previo.
                 try:
                     if str(self.status_label.text() or "") in ("Cargando…", "Buffer insuficiente…"):
-                        self.status_label.setText("")
+                        self._set_status_message("")
                 except Exception:
                     pass
                 # Pistas reales disponibles a partir de aquí (Fase 3).
@@ -4925,13 +5159,13 @@ class PlayerWidget(QWidget):
                 self._seek_issued = False
                 self._pending_resume_ms = None
                 self._resume_target_ms = None
-                self.status_label.setText("")
+                self._set_status_message("")
                 self._emit_save(force=True)
                 if self._next_item is not None:
                     self.btn_next.setVisible(True)
-                    self.status_label.setText("Episodio terminado: puedes reproducir el siguiente.")
+                    self._set_status_message("Episodio terminado: puedes reproducir el siguiente.")
                 else:
-                    self.status_label.setText("Reproducción terminada.")
+                    self._set_status_message("Reproducción terminada.")
                 # Fase A: fin de medio cierra la sesión (una sola escritura).
                 try:
                     self._close_session()
@@ -4960,7 +5194,7 @@ class PlayerWidget(QWidget):
                 # USB/HDD lentos o red). Avisar sin tocar guardado/sesión.
                 try:
                     if not bool(self._seeking_resume):
-                        self.status_label.setText(
+                        self._set_status_message(
                             "Cargando…" if status == _P.MediaStatus.BufferingMedia
                             else "Buffer insuficiente…"
                         )
@@ -4996,8 +5230,14 @@ class PlayerWidget(QWidget):
             self._sync_mouse_led()
         except Exception:
             pass
-        self.status_label.setText(f"Error: {message}")
+        self._set_status_message(f"Error: {message}")
         # Guardar lo avanzado antes de informar (nunca corrompe historial:
         # OcioTab hace mark_watched dentro de try/except).
         self._emit_save(force=True)
+        # Fase 1: el error cierra la sesión de visionado (antes quedaba
+        # huérfana hasta la siguiente apertura o el apagado).
+        try:
+            self._close_session()
+        except Exception:
+            pass
         self.error_message.emit(f"No se puede reproducir este archivo dentro de DevHub. {message}")

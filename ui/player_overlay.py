@@ -610,7 +610,10 @@ class ControlOverlay(QWidget):
         self.volume_slider.setStyleSheet(_volume_slider_style())
         self.volume_slider.valueChanged.connect(self.volume_changed.emit)
         self.volume_slider.sliderPressed.connect(self._on_slider_pressed)
-        self.volume_slider.sliderReleased.connect(self._on_slider_released)
+        # OJO: soltar el VOLUMEN no debe emitir seek (antes compartía
+        # _on_slider_released y cada ajuste de volumen provocaba un
+        # setPosition espurio al reproductor).
+        self.volume_slider.sliderReleased.connect(self._on_volume_released)
         self.volume_slider.setVisible(True)
         btn_row.addWidget(self.volume_slider)
 
@@ -668,6 +671,9 @@ class ControlOverlay(QWidget):
         if self._embedded:
             btn_row.addWidget(self.status_label)
         else:
+            # Fase 1: en FS la etiqueta también forma parte del layout,
+            # pero solo se muestra cuando hay texto (buffering/error).
+            btn_row.addWidget(self.status_label)
             self.status_label.setVisible(False)
         outer.addLayout(btn_row)
 
@@ -744,14 +750,21 @@ class ControlOverlay(QWidget):
         self._interacting = True
 
     def _on_slider_released(self) -> None:
+        """Soltado del slider de SEEK: flush final del arrastre."""
         self._interacting = False
         # El seek por click/drag emite sliderMoved en la mayoría de
         # estilos, pero por teclado/ruedecilla llega valueChanged sin
         # sliderMoved: sincronizar posición al soltar cubre ambos casos.
+        # PlayerWidget deduplica si el valor ya se envió (release sin
+        # pending), así un clic no hace dos setPosition.
         try:
             self.seek_requested.emit(int(self.seek_slider.value()))
         except Exception:
             pass
+
+    def _on_volume_released(self) -> None:
+        """Soltado del slider de VOLUMEN: solo fin de interacción."""
+        self._interacting = False
 
     def is_interacting(self) -> bool:
         """True mientras el usuario arrastra seek o volumen."""
@@ -786,9 +799,12 @@ class ControlOverlay(QWidget):
             pass
 
     def set_status(self, text: str) -> None:
-        """Etiqueta de estado (visible solo en embebido)."""
+        """Etiqueta de estado (embebido siempre; FS solo con texto)."""
         try:
-            self.status_label.setText(str(text or ""))
+            message = str(text or "")
+            self.status_label.setText(message)
+            if not self._embedded:
+                self.status_label.setVisible(bool(message))
         except Exception:
             pass
 
@@ -1241,7 +1257,8 @@ class FullscreenWindow(QWidget):
       vídeo y los overlays tienen mouse tracking) para que PlayerWidget
       muestre controles y reinicie el temporizador de ocultación.
     - Teclado propio (cuando tiene foco): Esc/F salir, Espacio play/pausa,
-      ←/→ ±10s, M mute, ↑/↓ volumen. Emite ``key_action(str, int|None)``.
+      ←/→ ±20s (igual que los botones), M mute, ↑/↓ volumen.
+      Emite ``key_action(str, int|None)``.
     """
 
     mouse_moved = Signal()
@@ -1265,6 +1282,12 @@ class FullscreenWindow(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setStyleSheet("FullscreenWindow { background-color: #000000; }")
         self.setMouseTracking(True)
+        # Fase 1: sin esto la ventana nunca recibía el teclado tras
+        # showFullScreen() y Espacio/←/→/M quedaban muertos en FS.
+        try:
+            self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        except Exception:
+            pass
 
         self.video_widget: QWidget | None = None
         if HAS_VIDEO_WIDGET and QVideoWidget is not None:
@@ -1465,12 +1488,12 @@ class FullscreenWindow(QWidget):
                 event.accept()
                 return
             if key == Qt.Key.Key_Left:
-                self.key_value.emit(-10000)
+                self.key_value.emit(-20000)
                 self.key_action.emit("seek_delta")
                 event.accept()
                 return
             if key == Qt.Key.Key_Right:
-                self.key_value.emit(10000)
+                self.key_value.emit(20000)
                 self.key_action.emit("seek_delta")
                 event.accept()
                 return

@@ -5,6 +5,25 @@ La versión actual vive en `core/version.py`.
 
 ## [No publicado]
 
+## [0.3.0] — 2026-12-17
+
+- **Reproductor (Fase 1: correcciones y resiliencia):** soltar el slider
+  de volumen ya no emite un seek espurio y el clic-seek ya no hace doble
+  `setPosition`; atajos de teclado en modo embebido (Espacio, ←/→ ±20 s,
+  ↑/↓ volumen, M, F) con guardas de visibilidad/foco, foco real en
+  pantalla completa y teclas FS alineadas a ±20 s; mensajes de estado
+  (buffering, reanudación, fin, error) visibles también en pantalla
+  completa. Las sesiones de visionado ganan heartbeat de 30 s y
+  checkpoint al cambiar de pestaña/minimizar (un crash ya no pierde
+  todo lo visto), el JSONL repara líneas parciales, usa lock de fichero
+  y `fsync` de directorio, y el cierre por error ya no deja sesiones
+  huérfanas. «Detener» persiste la marca de reinicio en el historial
+  (sobrevive al reinicio de la app), un resume abandonado ya no se
+  sobrescribe con ~0, `_ended` se resetea al buscar atrás/reproducir,
+  el historial se poda a 5.000 entradas y al abrir solo se lee una vez.
+  El hijo `systemd-inhibit` muere con DevHub (`PR_SET_PDEATHSIG`) y el
+  inhibidor gana lock de hilo. Tests nuevos en
+  `tests/test_player_phase1.py`.
 - **Reproductor (modo cine):** en pantalla completa reproduciendo o en
   pausa, el monitor del Panel se pausa por completo (sin recolectar,
   emitir ni repintar) y la sonda de latencia se suspende; al salir se

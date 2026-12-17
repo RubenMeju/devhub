@@ -88,7 +88,9 @@ def wait_deleted(app, obj: Any, timeout_ms: int = 3000) -> None:
 
 
 def stop_timers(widget: Any, names=("_poll_timer", "_resume_timer", "_hide_timer",
-                                   "_emb_follow_timer")) -> None:
+                                   "_emb_follow_timer",
+                                   "_session_heartbeat_timer",
+                                   "_inhibit_grace_timer")) -> None:
     """Para los timers conocidos del reproductor (best-effort)."""
     for name in names:
         try:
