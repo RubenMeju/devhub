@@ -11,11 +11,22 @@
   inseguros con ``pytest-xdist -n N``.
 - Gate rápido (bloqueante): ``pytest tests -m "not slow" -n 4``
 - Suite lenta (informativa): ``pytest tests -m "slow"`` en serie.
+- Fixture autouse ``_flush_deleted_widgets``: vacía los ``deleteLater``
+  pendientes y recoge basura tras cada test. Sin esto, los widgets de
+  tests anteriores se acumulan como zombis en el worker xdist y la
+  primera ``apply_theme`` posterior (setStyle/setStyleSheet sobre
+  cientos de top-levels) tarda minutos o parece colgada (medido:
+  62 top-levels -> ``apply_theme`` 47 s; tras vaciar, 11 -> 0,0 s).
+  Con ``unittest discover`` este fichero se ignora y no hay fixture;
+  la suite unittest corre en serie y no acumula igual.
 """
 
 from __future__ import annotations
 
+import gc
 import os
+
+import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -59,6 +70,57 @@ def _module_and_class(nodeid: str) -> tuple[str, str]:
         module = module[:-3]
     cls = parts[1] if len(parts) > 2 else ""
     return module, cls
+
+
+@pytest.fixture(autouse=True)
+def _flush_deleted_widgets():  # type: ignore[no-untyped-def]
+    """Vacía widgets con deleteLater pendiente tras cada test.
+
+    También restaura stylesheet/fuente/paleta capturados al inicio
+    del test: ``apply_theme`` es estado global de la QApplication y
+    un test que deja la densidad compacta cambia alturas/métricas de
+    widgets en los siguientes tests del mismo worker (fallo
+    intermitente por orden, p. ej. altura de botones del rail).
+    Capturar al inicio preserva lo aplicado en setUpClass/setup.
+    """
+    _snap = None
+    try:
+        from PySide6.QtWidgets import QApplication
+
+        _app0 = QApplication.instance()
+        if _app0 is not None:
+            from PySide6.QtGui import QFont, QPalette
+
+            _snap = (
+                str(_app0.styleSheet()),
+                QFont(_app0.font()),
+                QPalette(_app0.palette()),
+            )
+    except Exception:
+        _snap = None
+    yield
+    try:
+        from PySide6.QtCore import QCoreApplication, QEvent
+        from PySide6.QtWidgets import QApplication
+
+        app = QApplication.instance()
+        if app is None:
+            return
+        for _ in range(3):
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            app.processEvents()
+            gc.collect()
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            app.processEvents()
+        if _snap is not None:
+            try:
+                app.setStyleSheet(_snap[0])
+                app.setFont(_snap[1])
+                app.setPalette(_snap[2])
+            except Exception:
+                pass
+    except Exception:
+        pass
 
 
 def pytest_collection_modifyitems(items) -> None:  # type: ignore[no-untyped-def]
