@@ -459,7 +459,9 @@ jobs:
         run: |
           cp linux/DevHub-*.AppImage .
           cp linux/DevHub-*.AppImage.zsync .
-          cp windows/DevHub-Setup-*.exe .
+          # upload-artifact preserva dist-installer/ dentro del artefacto
+          # windows: buscar el Setup en cualquier subcarpeta.
+          find windows -name 'DevHub-Setup-*.exe' -exec cp {} . \;
           sha256sum DevHub-*.AppImage DevHub-Setup-*.exe > SHA256.txt
           ls -lh DevHub-* SHA256.txt
 
