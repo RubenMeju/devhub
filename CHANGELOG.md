@@ -17,8 +17,12 @@ La versión actual vive en `core/version.py`.
   color. Botón «Pausar» para inspeccionar valores, lenguaje único de
   frescura («· en vivo»), stretch responsive del cuerpo y texto
   accesible en las KPI. Sin cambios de datos: mismos hilos, cachés y
-  señales. Captura del README regenerada a 1280×820. Tests nuevos en
-  `tests/test_dashboard_redesign.py`.
+  señales. Captura del README regenerada a 1280×820.
+- **Tests (poda Fase 0):** la suite pasa de 109 a 64 ficheros
+  (1.640 → ~950 tests) eliminando tests de desarrollo/visual y de UI
+  duplicados por fases; se rescata la lógica pura que había dentro de
+  los ficheros eliminados (`sanitize_ui_settings`, `storage_info`,
+  helpers de audio y formato de título FS). Sin cambios de producto.
 
 ## [0.3.0] — 2026-12-17
 

@@ -47,13 +47,8 @@ SLOW_MODULES = frozenset({
 
 # (módulo, clase) fuera del gate rápido. El resto del fichero sí corre.
 SLOW_CLASSES = frozenset({
-    # Reproductor con backend/clips reales.
-    ("test_player_widget", "RealBackendFormatTests"),
-    ("test_player_widget", "OcioPlayerIntegrationTests"),
-    ("test_player_widget", "H1OpenPreservesProgressTests"),
-    ("test_player_widget", "H2NoZeroOverwriteTests"),
-    ("test_player_widget", "H6StopRestartsVolverKeepsTests"),
-    ("test_player_widget", "H4RapidSwitchTests"),
+    # Reproductor con backend/clips reales (test_resume_sync es el
+    # único fichero con backend real que queda tras la poda Fase 0).
     ("test_resume_sync", "RealBackendCycleTests"),
     ("test_resume_sync", "LongClipEvidenceTests"),
     # Nombre global fijo (devhub-single-instance): dos workers xdist

@@ -14,7 +14,14 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from core.config import sanitize_audio_output, sanitize_player_volume  # noqa: E402
 from ui import player_widget as pw  # noqa: E402
+from ui.player_widget import (  # noqa: E402
+    AUDIO_OUTPUT_DEFAULT,
+    audio_device_id_str,
+    audio_device_label,
+    format_fs_title,
+)
 
 
 class FormatTimeTests(unittest.TestCase):
@@ -66,6 +73,132 @@ class OptionalImportTests(unittest.TestCase):
         # backend objects, helpers still work and HAS_MULTIMEDIA is a bool.
         self.assertIsInstance(bool(pw.HAS_MULTIMEDIA), bool)
         self.assertEqual(pw.format_time_ms(61000), "1:01")
+
+
+# --- Rescatados en la poda Fase 0 (lógica pura, sin GUI) ---
+# De test_player_audio_output: saneado de salida de audio/volumen e
+# identificación de dispositivos. De test_player_fs_title: formato
+# puro del título en pantalla completa.
+
+
+class _FakeQByteArray:
+    """Imita QByteArray de PySide6 (no es bytes/bytearray)."""
+
+    def __init__(self, payload: bytes):
+        self._payload = payload
+
+    def data(self) -> bytes:
+        return self._payload
+
+
+class _FakeDevice:
+    def __init__(self, desc: str = "", dev_id=None):
+        self._desc = desc
+        self._id = dev_id
+
+    def description(self):
+        return self._desc
+
+    def id(self):
+        return self._id
+
+    def isNull(self):
+        return False
+
+
+class AudioSanitizeTests(unittest.TestCase):
+    def test_defaults(self) -> None:
+        self.assertEqual(sanitize_audio_output(None), "default")
+        self.assertEqual(sanitize_audio_output(""), "default")
+        self.assertEqual(sanitize_audio_output("   "), "default")
+        self.assertEqual(sanitize_audio_output(123), "default")
+        self.assertEqual(sanitize_audio_output(True), "default")
+
+    def test_keeps_device_id(self) -> None:
+        self.assertEqual(sanitize_audio_output("alsa_usb-x"), "alsa_usb-x")
+        self.assertEqual(sanitize_audio_output("  alsa_usb-x  "), "alsa_usb-x")
+        self.assertEqual(AUDIO_OUTPUT_DEFAULT, "default")
+
+    def test_player_volume_sanitize(self) -> None:
+        self.assertEqual(sanitize_player_volume(None), 70)
+        self.assertEqual(sanitize_player_volume("abc"), 70)
+        self.assertEqual(sanitize_player_volume(True), 70)
+        self.assertEqual(sanitize_player_volume(0), 0)
+        self.assertEqual(sanitize_player_volume(33), 33)
+        self.assertEqual(sanitize_player_volume(150), 100)
+        self.assertEqual(sanitize_player_volume(-5), 0)
+
+
+class AudioDeviceHelpersTests(unittest.TestCase):
+    def test_id_from_qbytearray_like(self) -> None:
+        dev = _FakeDevice("Auriculares", _FakeQByteArray(b"alsa_usb-x"))
+        self.assertEqual(audio_device_id_str(dev), "alsa_usb-x")
+
+    def test_id_from_bytes_and_str(self) -> None:
+        self.assertEqual(audio_device_id_str(_FakeDevice("A", b"abc")), "abc")
+        self.assertEqual(audio_device_id_str(_FakeDevice("A", "abc")), "abc")
+
+    def test_id_none_safe(self) -> None:
+        self.assertEqual(audio_device_id_str(None), "")
+        self.assertEqual(audio_device_label(None), "")
+
+    def test_label_prefers_description(self) -> None:
+        dev = _FakeDevice("Monitor HDMI", _FakeQByteArray(b"hdmi-1"))
+        self.assertEqual(audio_device_label(dev), "Monitor HDMI")
+
+    def test_label_falls_back_to_id(self) -> None:
+        dev = _FakeDevice("", _FakeQByteArray(b"hdmi-1"))
+        self.assertEqual(audio_device_label(dev), "hdmi-1")
+
+
+class FormatFsTitleTests(unittest.TestCase):
+    def test_movie_shows_only_title(self) -> None:
+        self.assertEqual(format_fs_title({"title": "Dune", "kind": "movie"}), "Dune")
+
+    def test_series_shows_title_and_episode_label(self) -> None:
+        item = {
+            "title": "Show",
+            "kind": "series",
+            "episode_label": "S02E04 · El reencuentro",
+        }
+        self.assertEqual(format_fs_title(item), "Show · S02E04 · El reencuentro")
+
+    def test_series_falls_back_to_subtitle(self) -> None:
+        item = {"title": "Show", "kind": "series", "subtitle": "S01E02 · Piloto"}
+        self.assertEqual(format_fs_title(item), "Show · S01E02 · Piloto")
+
+    def test_missing_data_never_invents(self) -> None:
+        self.assertEqual(format_fs_title({}), "Sin título")
+        self.assertEqual(format_fs_title(None), "Sin título")
+        self.assertEqual(format_fs_title({"title": "", "kind": "movie"}), "Sin título")
+        self.assertEqual(
+            format_fs_title({"title": "Show", "kind": "series"}), "Show"
+        )
+        self.assertEqual(
+            format_fs_title(
+                {"title": "Show", "kind": "series", "episode_label": ""}
+            ),
+            "Show",
+        )
+
+    def test_matches_embedded_view_format(self) -> None:
+        # La vista embebida usa ``f"{title} · {subtitle}"`` (open_item).
+        cases = [
+            {"title": "Dune", "kind": "movie"},
+            {"title": "Show", "kind": "series", "episode_label": "S01E01"},
+            {
+                "title": "Show",
+                "kind": "series",
+                "episode_label": "S02E04 · El reencuentro",
+            },
+        ]
+        for item in cases:
+            title = str(item.get("title") or "Sin título")
+            subtitle = str(
+                item.get("episode_label") or item.get("subtitle") or ""
+            ).strip()
+            embedded = f"{title} · {subtitle}" if subtitle else title
+            self.assertEqual(format_fs_title(item), embedded)
 
 
 if __name__ == "__main__":

@@ -183,5 +183,48 @@ class LoadConfigP3Tests(unittest.TestCase):
             self.assertFalse(res.config["close_to_tray"])
 
 
+class UiConfigTests(unittest.TestCase):
+    """Rescatado de test_fase4_appearance_storage (poda Fase 0): defaults
+    y saneado de la sección ``ui`` — lógica pura de config, sin GUI."""
+
+    def test_defaults(self) -> None:
+        from core.config import DEFAULT_CONFIG, UI_DEFAULT_DENSITY, UI_DEFAULT_THEME
+
+        self.assertEqual(DEFAULT_CONFIG["ui"]["theme"], UI_DEFAULT_THEME)
+        self.assertEqual(DEFAULT_CONFIG["ui"]["density"], UI_DEFAULT_DENSITY)
+
+    def test_sanitize_valid(self) -> None:
+        from core.config import sanitize_ui_settings
+
+        self.assertEqual(
+            sanitize_ui_settings(
+                {"theme": "dark-high-contrast", "density": "compact"}
+            ),
+            ("dark-high-contrast", "compact"),
+        )
+
+    def test_sanitize_invalid_falls_back(self) -> None:
+        from core.config import sanitize_ui_settings
+
+        self.assertEqual(sanitize_ui_settings(None), ("dark", "comfortable"))
+        self.assertEqual(
+            sanitize_ui_settings({"theme": "light", "density": "huge"}),
+            ("dark", "comfortable"),
+        )
+        self.assertEqual(
+            sanitize_ui_settings({"theme": "dark"}), ("dark", "comfortable")
+        )
+
+    def test_legacy_config_without_ui_loads(self) -> None:
+        from core.config import load_config_ex
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp) / "config.json"
+            cfg.write_text(json.dumps({"close_to_tray": True}), encoding="utf-8")
+            result = load_config_ex(cfg)
+            self.assertEqual(result.status, "OK")
+            self.assertEqual(result.config["ui"]["theme"], "dark")
+
+
 if __name__ == "__main__":
     unittest.main()
