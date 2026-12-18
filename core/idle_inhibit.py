@@ -218,22 +218,38 @@ class IdleInhibitor:
         with self._lock:
             self._release_locked()
 
+    @staticmethod
+    def _reap(proc: subprocess.Popen) -> None:
+        """Termina un hijo y lo COSECHA siempre (sin zombies).
+
+        terminate → wait(2 s) → kill → wait(2 s): tras el kill hay que
+        esperar de nuevo o el hijo queda zombie hasta que el padre
+        muere. Nunca lanza.
+        """
+        try:
+            proc.terminate()
+        except Exception:
+            pass
+        try:
+            proc.wait(timeout=2)
+            return
+        except Exception:
+            pass
+        try:
+            proc.kill()
+        except Exception:
+            pass
+        try:
+            proc.wait(timeout=2)
+        except Exception:
+            pass
+
     def _release_locked(self) -> None:
         """Libera la inhibición. Nunca lanza."""
         try:
             if self._proc is not None:
                 proc, self._proc = self._proc, None
-                try:
-                    proc.terminate()
-                except Exception:
-                    pass
-                try:
-                    proc.wait(timeout=2)
-                except Exception:
-                    try:
-                        proc.kill()
-                    except Exception:
-                        pass
+                self._reap(proc)
             if self._dbus_cookie is not None:
                 cookie, self._dbus_cookie = self._dbus_cookie, None
                 try:

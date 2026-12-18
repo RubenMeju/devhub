@@ -434,5 +434,51 @@ class PlayerWiringTests(unittest.TestCase):
             self._teardown(w)
 
 
+class ReapTests(unittest.TestCase):
+    """_reap cosecha al hijo también cuando hay que matarlo (sin zombies)."""
+
+    def test_killed_child_is_waited_again(self) -> None:
+        import subprocess
+
+        from core.idle_inhibit import IdleInhibitor
+
+        calls: list = []
+
+        class _FakeProc:
+            def terminate(self):
+                calls.append("terminate")
+
+            def kill(self):
+                calls.append("kill")
+
+            def wait(self, timeout=None):
+                calls.append("wait")
+                if calls.count("wait") == 1:
+                    raise subprocess.TimeoutExpired("x", timeout)
+                return 0
+
+        IdleInhibitor._reap(_FakeProc())
+        self.assertEqual(calls, ["terminate", "wait", "kill", "wait"])
+
+    def test_cooperative_child_not_killed(self) -> None:
+        from core.idle_inhibit import IdleInhibitor
+
+        calls: list = []
+
+        class _FakeProc:
+            def terminate(self):
+                calls.append("terminate")
+
+            def kill(self):
+                calls.append("kill")
+
+            def wait(self, timeout=None):
+                calls.append("wait")
+                return 0
+
+        IdleInhibitor._reap(_FakeProc())
+        self.assertEqual(calls, ["terminate", "wait"])
+
+
 if __name__ == "__main__":
     unittest.main()
