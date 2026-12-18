@@ -13,37 +13,60 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
+# NOTA (Fase 1 CI Windows): los imports pesados (PySide6, ui.main_window,
+# core.*) NO van en el nivel de módulo. El ``devhub.exe --version`` del
+# frozen windowed se colgaba en el CI: importaba toda la GUI (QtMultimedia
+# incluido) antes de responder, y con ``sys.stdout`` inservible en un
+# proceso sin consola. El CLI mínimo se resuelve primero, sin Qt.
+def _cli_early_exit(argv: list[str]) -> int | None:
+    """``--help``/``--version``: salida inmediata sin GUI ni imports Qt.
 
-from core.config import ensure_directories, load_config, sanitize_ui_settings  # noqa: E402
-from core.config_lock import ConfigError  # noqa: E402
-from core.platform_utils import (  # noqa: E402
-    is_windows,
-    set_windows_app_id,
-)
-from core.singleinstance import SingleInstance, SingleInstanceBusy  # noqa: E402
-from ui.main_window import MainWindow  # noqa: E402
-from ui.theme import apply_theme  # noqa: E402
-
-
-def main() -> int:
-    import logging as _logging
-
-    _log = _logging.getLogger("devhub")
-    # CLI mínimo para empaquetado/CI: salida inmediata sin GUI.
-    if "--help" in sys.argv or "-h" in sys.argv:
-        sys.stdout.write(
+    Devuelve 0 si hay que salir, ``None`` para seguir el arranque normal.
+    La escritura tolera ``sys.stdout`` ausente/roto (windowed frozen):
+    intenta stdout y, si falla, el descriptor crudo; el código de
+    salida es lo que valida el CI.
+    """
+    if "--help" in argv or "-h" in argv:
+        text = (
             "devhub — centro multimedia y bóveda\n"
             "Uso: devhub [--minimized] [--help] [--version]\n"
         )
-        return 0
-    if "--version" in sys.argv:
+    elif "--version" in argv:
         try:
             from core.version import __version__ as _v
         except Exception:
             _v = "unknown"
-        sys.stdout.write(f"devhub {_v}\n")
-        return 0
+        text = f"devhub {_v}\n"
+    else:
+        return None
+    try:
+        sys.stdout.write(text)
+        sys.stdout.flush()
+    except Exception:
+        try:
+            os.write(1, text.encode("utf-8", "replace"))
+        except Exception:
+            pass
+    return 0
+
+
+def main() -> int:
+    _early = _cli_early_exit(sys.argv)
+    if _early is not None:
+        return _early
+
+    import logging as _logging
+
+    from PySide6.QtWidgets import QApplication, QMessageBox
+
+    from core.config import ensure_directories, load_config, sanitize_ui_settings
+    from core.config_lock import ConfigError
+    from core.platform_utils import is_windows, set_windows_app_id
+    from core.singleinstance import SingleInstance, SingleInstanceBusy
+    from ui.main_window import MainWindow
+    from ui.theme import apply_theme
+
+    _log = _logging.getLogger("devhub")
     ensure_directories()
 
     app = QApplication(sys.argv)
