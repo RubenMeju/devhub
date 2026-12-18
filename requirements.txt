@@ -34,7 +34,7 @@ PySide6_Essentials==6.11.3
 PySide6_Addons==6.11.3
 shiboken6==6.11.3
 psutil==7.2.2
-cryptography==50.0.2
+cryptography==51.0.1
 cffi==2.1.1
 # pycparser 3.11 (NO 3.12): pycparser>=3.12 exige Python>=3.11 y el bundle
 # AppImage usa Python 3.10 (Jammy). BSD-3-Clause en ambas; pycparser solo
