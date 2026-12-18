@@ -1,0 +1,12 @@
+# Dependabot: PRs semanales para actions (fijadas por SHA en
+# release.yml) y paquetes pip (requirements.txt + herramientas de CI).
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
