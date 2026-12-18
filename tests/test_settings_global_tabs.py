@@ -309,5 +309,65 @@ class NotificationAndUpdateConfigTests(unittest.TestCase):
             self.assertIn("5000", args)
 
 
+class GeneralVersionUpdatesTests(unittest.TestCase):
+    """General: version actual visible + buscar actualizaciones."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        _app()
+
+    def _dialog(self, config: dict | None = None) -> object:
+        from ui.settings_dialog import SettingsDialog
+
+        dlg = SettingsDialog(config=config or {})
+        self.addCleanup(dlg.deleteLater)
+        return dlg
+
+    def test_general_shows_current_version(self) -> None:
+        from core.version import __version__
+
+        dlg = self._dialog()
+        self.assertEqual(
+            dlg.lbl_app_version.text(), f"Versión actual: {__version__}"
+        )
+        texts = [
+            w.text()
+            for w in dlg.findChildren(type(dlg.lbl_app_version))
+        ]
+        self.assertIn(f"Versión actual: {__version__}", texts)
+
+    def test_general_button_launches_manual_check(self) -> None:
+        dlg = self._dialog()
+        calls: list[bool] = []
+        parent = mock.Mock()
+        parent.check_updates_manual = lambda: calls.append(True)
+        with mock.patch.object(dlg, "parent", return_value=parent):
+            dlg.btn_check_updates_general.click()
+        self.assertEqual(calls, [True])
+        self.assertIn("lanzada", dlg.general_status.text())
+
+    def test_general_shows_last_update_check_from_config(self) -> None:
+        dlg = self._dialog()
+        dlg.refresh(
+            {
+                "update_check": {
+                    "auto_check_enabled": True,
+                    "check_interval_hours": 24,
+                    "last_check_iso": "2026-12-17T08:36:32+00:00",
+                    "skipped_version": "",
+                }
+            }
+        )
+        _app().processEvents()
+        self.assertIn("Última comprobación:", dlg.lbl_last_update_check.text())
+        self.assertIn("2026-12-17", dlg.lbl_last_update_check.text())
+
+    def test_general_button_opens_updates_tab(self) -> None:
+        dlg = self._dialog()
+        dlg.btn_open_updates_tab.click()
+        _app().processEvents()
+        self.assertIs(dlg.tabs.currentWidget(), dlg._updates_tab)
+
+
 if __name__ == "__main__":
     unittest.main()

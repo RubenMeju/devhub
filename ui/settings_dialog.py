@@ -490,6 +490,62 @@ class SettingsDialog(QDialog):
         self.btn_shortcuts.clicked.connect(self._show_shortcuts_help)
         layout.addWidget(self.btn_shortcuts)
 
+        # Versión y actualizaciones: visible sin cambiar de pestaña.
+        # La versión sale de core.version (única fuente); el botón
+        # reutiliza el mismo chequeo manual que la pestaña
+        # Actualizaciones («Comprobar ahora»).
+        try:
+            from core.version import __version__ as _app_version
+        except Exception:
+            _app_version = "—"
+        version_group = QGroupBox("Versión y actualizaciones")
+        version_layout = QVBoxLayout(version_group)
+        version_layout.setSpacing(8)
+        self.lbl_app_version = QLabel(f"Versión actual: {_app_version}")
+        self.lbl_app_version.setAccessibleName("Versión actual de DevHub")
+        version_layout.addWidget(self.lbl_app_version)
+        self.lbl_last_update_check = self._make_info_label(
+            "Última comprobación: —"
+        )
+        self.lbl_last_update_check.setAccessibleName(
+            "Fecha de la última comprobación de actualizaciones"
+        )
+        version_layout.addWidget(self.lbl_last_update_check)
+        version_actions = QHBoxLayout()
+        version_actions.setSpacing(8)
+        self.btn_check_updates_general = QPushButton(
+            "Buscar actualizaciones…"
+        )
+        self.btn_check_updates_general.setToolTip(
+            "Consulta GitHub ahora si hay una versión nueva "
+            "(ignora la caché de 24 h)"
+        )
+        self.btn_check_updates_general.setAccessibleName(
+            "Buscar actualizaciones"
+        )
+        self.btn_check_updates_general.clicked.connect(
+            self._on_check_updates_now
+        )
+        version_actions.addWidget(self.btn_check_updates_general)
+        self.btn_open_updates_tab = QPushButton(
+            "Opciones de actualización…"
+        )
+        self.btn_open_updates_tab.setToolTip(
+            "Abrir la pestaña Actualizaciones (automático/cada cuánto)"
+        )
+        self.btn_open_updates_tab.setAccessibleName(
+            "Abrir opciones de actualización"
+        )
+        self.btn_open_updates_tab.clicked.connect(
+            self._on_open_updates_tab
+        )
+        version_actions.addWidget(self.btn_open_updates_tab)
+        version_actions.addStretch(1)
+        version_wrap = QWidget()
+        version_wrap.setLayout(version_actions)
+        version_layout.addWidget(version_wrap)
+        layout.addWidget(version_group)
+
         # Opciones avanzadas: intervalos y límites internos.
         advanced = QGroupBox("Avanzado")
         adv_layout = QVBoxLayout(advanced)
@@ -1208,6 +1264,31 @@ class SettingsDialog(QDialog):
                     )
                 else:
                     self.update_skipped_label.setText("Sin versión omitida.")
+            except Exception:
+                pass
+            # General: última comprobación (de last_check_iso, en local).
+            try:
+                _last_raw = ""
+                if isinstance(update_section, dict):
+                    _last_raw = str(
+                        update_section.get("last_check_iso") or ""
+                    ).strip()
+                if _last_raw:
+                    try:
+                        from datetime import datetime as _dt
+
+                        _when = _dt.fromisoformat(_last_raw).astimezone()
+                        _last_text = _when.strftime("%Y-%m-%d %H:%M")
+                    except Exception:
+                        _last_text = _last_raw
+                    self.lbl_last_update_check.setText(
+                        f"Última comprobación: {_last_text}"
+                    )
+                else:
+                    self.lbl_last_update_check.setText(
+                        "Última comprobación: nunca "
+                        "(se hará tras arrancar)"
+                    )
             except Exception:
                 pass
             try:
@@ -2724,22 +2805,42 @@ class SettingsDialog(QDialog):
         except Exception:
             pass
 
+    def _on_open_updates_tab(self) -> None:
+        """Salta a la pestaña Actualizaciones (opciones automaticas)."""
+        try:
+            self.tabs.setCurrentWidget(self._updates_tab)
+        except Exception:
+            self.show_tab("Actualizaciones")
+
     def _on_check_updates_now(self) -> None:
         parent = self.parent()
         fn = getattr(parent, "check_updates_manual", None)
         if callable(fn):
             try:
                 fn()
-                self.updates_status.setText("Comprobación manual lanzada…")
+                for _label in (
+                    getattr(self, "updates_status", None),
+                    getattr(self, "general_status", None),
+                ):
+                    try:
+                        if _label is not None:
+                            _label.setText("Comprobación manual lanzada…")
+                    except Exception:
+                        pass
                 return
             except Exception:
                 pass
-        try:
-            self.updates_status.setText(
-                "No se pudo lanzar la comprobación manual ahora."
-            )
-        except Exception:
-            pass
+        for _label in (
+            getattr(self, "updates_status", None),
+            getattr(self, "general_status", None),
+        ):
+            try:
+                if _label is not None:
+                    _label.setText(
+                        "No se pudo lanzar la comprobación manual ahora."
+                    )
+            except Exception:
+                pass
 
     # ------------------------------------------------------------------
     # Bloqueo automático (Fase 1, F3)
