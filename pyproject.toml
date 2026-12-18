@@ -7,8 +7,11 @@ requires-python = ">=3.10"
 # usa estos rangos: instala versiones exactas desde requirements.txt
 # (PySide6_Essentials==6.11.3, etc.). Ver docs/BUILDING.md §1.
 dependencies = [
-    "PySide6_Essentials>=6.5",
-    "PySide6_Addons>=6.5",
+    # <6.12: la línea 6.12.x pierde una referencia de True por emisión
+    # Qt→Python (SIGABRT en CPython 3.10); ver requirements.txt §FASE FINAL.
+    # Cuando se valide la corrección upstream, revisar este tope.
+    "PySide6_Essentials>=6.5,<6.12",
+    "PySide6_Addons>=6.5,<6.12",
     "psutil>=5.9",
     "cryptography>=41.0",
 ]
@@ -28,6 +31,15 @@ include = ["core*", "ui*"]
 
 [tool.setuptools.dynamic]
 version = {attr = "core.version.__version__"}
+
+[tool.coverage.run]
+# Cobertura informativa en CI (job test-fast-linux con pytest-cov):
+# visibilidad de módulos sin cubrir, sin umbral bloqueante por ahora.
+source = ["core", "ui"]
+omit = ["tests/*", "*/__pycache__/*"]
+
+[tool.coverage.report]
+show_missing = true
 
 [tool.pytest.ini_options]
 # Suite rápida/bloqueante:  pytest tests -m "not slow"

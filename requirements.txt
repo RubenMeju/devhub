@@ -1,4 +1,4 @@
-# Dependencias de DISTRIBUCIÓN de DevHub 0.1.0 (fijadas, reproducibles).
+# Dependencias de DISTRIBUCIÓN de DevHub (fijadas, reproducibles).
 #
 # Este fichero es la ÚNICA entrada de dependencias para los paquetes
 # distribuidos:

@@ -5,7 +5,8 @@ Este documento acompaña a las distribuciones binarias de DevHub
 
 ## 1. DevHub
 
-DevHub — Developer Hub, versión 0.1.0.
+DevHub — Developer Hub (la versión del árbol distribuido es la de
+`core/version.py`).
 
 Copyright (c) 2026 RubenMeju.
 
