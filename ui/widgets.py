@@ -172,13 +172,16 @@ class TitleBar(QWidget):
         )
         return button
 
+    def sync_maximize_button(self) -> None:
+        """Refleja el estado maximizado actual en el icono del botón."""
+        self.btn_max.setText("\u2750" if self._window.isMaximized() else "\u25a1")
+
     def _toggle_maximize(self) -> None:
         if self._window.isMaximized():
             self._window.showNormal()
-            self.btn_max.setText("\u25a1")
         else:
             self._window.showMaximized()
-            self.btn_max.setText("\u2750")
+        self.sync_maximize_button()
 
     def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt API
         if event.button() == Qt.MouseButton.LeftButton:
@@ -192,7 +195,7 @@ class TitleBar(QWidget):
         if self._drag_pos is not None and event.buttons() & Qt.MouseButton.LeftButton:
             if self._window.isMaximized():
                 self._window.showNormal()
-                self.btn_max.setText("\u25a1")
+                self.sync_maximize_button()
                 self._drag_pos = QPoint(self._window.width() // 2, 21)
             self._window.move(event.globalPosition().toPoint() - self._drag_pos)
             event.accept()

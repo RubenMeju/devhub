@@ -123,7 +123,7 @@ def main() -> int:
     if minimized:
         window.start_minimized()
     else:
-        window.show()
+        window.start_maximized()
     window.start_update_checks()
     code = app.exec()
     # Salida forzada del proceso: el intérprete empaquetado (PySide6 cp310,

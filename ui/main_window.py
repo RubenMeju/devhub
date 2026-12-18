@@ -870,11 +870,19 @@ class MainWindow(QMainWindow):
     def tray(self):  # type: ignore[no-untyped-def]
         return self._tray
 
+    def start_maximized(self) -> None:
+        """Arranque normal: mostrar la ventana maximizada."""
+        self.showMaximized()
+        try:
+            self.title_bar.sync_maximize_button()
+        except Exception:
+            pass
+
     def start_minimized(self) -> None:
         """Arranque con --minimized: solo bandeja si existe, si no ventana."""
         if self._tray is not None and self._tray.is_visible():
             return  # quedarse en bandeja, sin mostrar ventana
-        self.show()
+        self.start_maximized()
 
     def show_from_external(self) -> None:
         """Mostrar y traer al frente (segunda instancia, clic en bandeja).
@@ -1283,6 +1291,14 @@ class MainWindow(QMainWindow):
         # reproducción (pasivo: sin detener ni destruir la sesión).
         try:
             if event.type() == QEvent.Type.WindowStateChange:
+                # Mantener el icono de maximizar/restaurar sincronizado
+                # también cuando el cambio viene del gestor de ventanas.
+                try:
+                    title_bar = getattr(self, "title_bar", None)
+                    if title_bar is not None:
+                        title_bar.sync_maximize_button()
+                except Exception:
+                    pass
                 if self.isMinimized():
                     try:
                         self.ocio_tab.save_player_progress()
