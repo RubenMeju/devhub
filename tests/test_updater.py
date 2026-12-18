@@ -188,6 +188,24 @@ class UrlValidationTests(unittest.TestCase):
 
 
 class SignatureTests(unittest.TestCase):
+    def test_pinned_public_key_is_valid_ed25519(self) -> None:
+        """La pubkey fijada decodifica a 32 bytes y construye una clave.
+
+        Guarda contra un typo silencioso que dejaría el updater en
+        fail-closed permanente (ninguna release verificaría jamás).
+        """
+        import base64
+
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+            Ed25519PublicKey,
+        )
+
+        raw = base64.b64decode(
+            up.UPDATE_SIGNING_PUBLIC_KEY_B64, validate=True
+        )
+        self.assertEqual(len(raw), 32)
+        Ed25519PublicKey.from_public_bytes(raw)  # no lanza
+
     def _keypair(self):
         import base64
 

@@ -43,11 +43,12 @@ MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024
 MAX_DOWNLOAD_SECONDS = 600
 
 # Clave pública Ed25519 (32 bytes crudos, base64) del firmante de
-# releases. La privada vive SOLO en el secret de Actions
-# DEVHUB_UPDATE_PRIVATE_KEY_B64, nunca en el repo. Generación e
+# releases, fijada el 2026-12-18. La privada vive SOLO en el secret de
+# entorno `release` de GitHub Actions
+# (DEVHUB_UPDATE_PRIVATE_KEY_B64), nunca en el repo. Generación e
 # instrucciones: docs/ACTUALIZAR.md. Vacía = fail-closed: ninguna
 # actualización se instala hasta fijar una clave pública válida.
-UPDATE_SIGNING_PUBLIC_KEY_B64 = ""
+UPDATE_SIGNING_PUBLIC_KEY_B64 = "zm5Krm1bqgaNFJ2fnZ6Nk7ZzRdbNQM3o0lIEkUeq9/U="
 
 _ALLOWED_EXACT_HOSTS = {"github.com"}
 _ALLOWED_HOST_SUFFIXES = (".githubusercontent.com",)
