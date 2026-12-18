@@ -1775,16 +1775,26 @@ class DashboardTab(QWidget):
             from core.docker_actions import DockerActionWorker
 
             self._docker_running.add(name)
-            # Repintar la tabla cacheada para deshabilitar los botones.
             try:
-                self._update_docker(dict(self._docker_last))
+                # Repintar la tabla cacheada para deshabilitar los botones.
+                try:
+                    self._update_docker(dict(self._docker_last))
+                except Exception:
+                    pass
+                worker = DockerActionWorker(kind, name, known=set(self._docker_names),
+                                           parent=self)
+                worker.action_finished.connect(self._on_docker_action_finished)
+                worker.finished.connect(worker.deleteLater)
+                worker.start()
             except Exception:
-                pass
-            worker = DockerActionWorker(kind, name, known=set(self._docker_names),
-                                       parent=self)
-            worker.action_finished.connect(self._on_docker_action_finished)
-            worker.finished.connect(worker.deleteLater)
-            worker.start()
+                # Sin esta limpieza el contenedor quedaba con los
+                # botones deshabilitados para siempre (el worker nunca
+                # llegaba a emitir action_finished).
+                self._docker_running.discard(name)
+                try:
+                    self._update_docker(dict(self._docker_last))
+                except Exception:
+                    pass
         except Exception:
             pass
 

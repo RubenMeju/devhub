@@ -54,6 +54,7 @@ class TMDBRequestAbortedError(TMDBError):
 
 
 BASE_URL = "https://api.themoviedb.org/3"
+MAX_JSON_BYTES = 2 * 1024 * 1024
 IMAGE_BASE_URL = "https://image.tmdb.org/t/p"
 DEFAULT_LANGUAGE = "es-ES"
 DEFAULT_POSTER_SIZE = "w500"  # 500px wide, good for thumbnails
@@ -107,7 +108,12 @@ class TMDBClient:
         )
         try:
             with urllib.request.urlopen(req, timeout=self._timeout) as resp:
-                raw = resp.read().decode("utf-8")
+                from core.http_body import read_body_bounded
+
+                raw_bytes = read_body_bounded(resp, MAX_JSON_BYTES)
+                if len(raw_bytes) > MAX_JSON_BYTES:
+                    raise TMDBError("Respuesta de TMDB demasiado grande")
+                raw = raw_bytes.decode("utf-8")
         except urllib.error.HTTPError as exc:
             if exc.code == 401:
                 raise TMDBInvalidAPIKeyError("API key inválida o no autorizada") from exc

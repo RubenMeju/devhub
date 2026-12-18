@@ -44,6 +44,7 @@ from typing import Any
 
 USAGE_URL = "https://opencode.ai/zen/go/v1/usage"
 REQUEST_TIMEOUT_S = 15
+MAX_USAGE_BYTES = 1024 * 1024
 USER_AGENT = "devhub/1.0"
 
 AUTH_FILENAME = "auth.json"
@@ -237,7 +238,12 @@ def fetch_usage_snapshot(key: str,
     )
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
-            raw = response.read()
+            from core.http_body import read_body_bounded
+
+            raw = read_body_bounded(response, MAX_USAGE_BYTES)
+            if len(raw) > MAX_USAGE_BYTES:
+                raise UsageFormatError(
+                    "La respuesta de consumo es demasiado grande.")
     except urllib.error.HTTPError as exc:
         if exc.code == 401:
             raise UsageAuthError(

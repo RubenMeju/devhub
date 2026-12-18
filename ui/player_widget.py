@@ -1941,7 +1941,10 @@ class PlayerWidget(QWidget):
             self._session_meta = meta
             tracker.reset()
         except Exception:
-            pass
+            logger.warning(
+                "player: checkpoint de sesión perdido por excepción",
+                exc_info=True,
+            )
 
     def _close_session(self) -> None:
         """Cierra y escribe la sesión si dura >= 10 s. Idempotente."""
@@ -1952,11 +1955,13 @@ class PlayerWidget(QWidget):
                 return
             self._session_open = False
             self._stop_session_heartbeat()
-            try:
-                record = tracker.finalize(meta or {})
-            finally:
-                self._session_tracker = None
-                self._session_meta = None
+            # El tracker/meta se anulan DESPUÉS de intentar escribir el
+            # registro finalizado: si finalize/append lanzan, el
+            # registro no se pierde en silencio (queda logueado abajo
+            # y el estado sigue siendo consistente para el cierre).
+            record = tracker.finalize(meta or {})
+            self._session_tracker = None
+            self._session_meta = None
             if record is None:
                 return
             from core import watch_sessions as _ws
@@ -1967,7 +1972,10 @@ class PlayerWidget(QWidget):
                     record.get("path"),
                 )
         except Exception:
-            pass
+            logger.warning(
+                "player: cierre de sesión perdido por excepción",
+                exc_info=True,
+            )
 
     # ------------------------------------------------------------------
     # Pistas de audio y subtítulos: menú contextual (clic derecho)

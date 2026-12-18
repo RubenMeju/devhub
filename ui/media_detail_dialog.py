@@ -141,7 +141,9 @@ class MediaDetailFetchThread(QThread):
             with urllib.request.urlopen(req, timeout=10) as resp:
                 if resp.status != 200:
                     return None
-                data = resp.read(MAX_IMAGE_BYTES + 1)
+                from core.http_body import read_body_bounded
+
+                data = read_body_bounded(resp, MAX_IMAGE_BYTES)
             if len(data) > MAX_IMAGE_BYTES:
                 return None
             image = QImage()
