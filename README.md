@@ -59,7 +59,7 @@ Lo comparto públicamente por si le resulta útil a alguien más. Eres libre de 
 <img src="docs/screenshots/boveda.png" alt="Bóveda bloqueada de DevHub" width="100%" />
 
 ### 🔐 Bóveda
-- Gestor local de contraseñas cifrado con **Fernet** (PBKDF2-HMAC-SHA256, 390 000 iteraciones).
+- Gestor local de contraseñas cifrado con **Fernet** (PBKDF2-HMAC-SHA256, 600 000 iteraciones; las bóvedas antiguas se refuerzan solas al desbloquear).
 - La contraseña maestra **nunca se guarda en disco**.
 - `vault.enc` se escribe de forma atómica y con permisos privados.
 
@@ -201,7 +201,7 @@ DevHub separa estrictamente **programa** y **datos personales**. Los instaladore
  
 ## 🔐 Bóveda y seguridad
  
-- 🔑 La contraseña maestra **nunca se guarda en disco**; solo se deriva una clave Fernet con **PBKDF2-HMAC-SHA256** (390 000 iteraciones) y sal aleatoria de 16 bytes.
+- 🔑 La contraseña maestra **nunca se guarda en disco**; solo se deriva una clave Fernet con **PBKDF2-HMAC-SHA256** (600 000 iteraciones) y sal aleatoria de 16 bytes.
 - 📦 `vault.enc` contiene un sobre JSON con parámetros KDF + token cifrado, escrito de forma **atómica** y con permisos privados.
 - 🛡️ **Permisos:** directorios `0700` y ficheros `0600` en Linux; ACL NTFS solo-usuario en Windows (con advertencia visible si no puede aplicarse).
 - 🔄 La migración de rutas antiguas (`core/migration.py`) **solo copia, nunca mueve ni sobrescribe**: ante dos `vault.enc` distintas se detiene y pide tu decisión.
@@ -224,7 +224,7 @@ Los pósters se descargan de [TMDB](https://www.themoviedb.org/) **solo si tú l
 ## 🔄 Actualización y desinstalación
  
 - 🔔 **Comprobación de versiones:** DevHub puede consultar el último Release estable en GitHub (`core/update_check.py` + `core/update_worker.py`) y mostrarte un diálogo con la novedad, fecha y notas. Incluye caché, omisión de versiones y comprobación manual (bandeja → *Buscar actualizaciones…*, o desde *Acerca de*). Ver [`docs/ACTUALIZAR.md`](docs/ACTUALIZAR.md).
-- 🐧 **Actualización en un clic (solo Linux/AppImage):** el botón *Actualizar ahora* descarga la nueva versión, verifica su **SHA256** y su **firma Ed25519** contra los publicados en la Release, sustituye el AppImage (conserva una copia `.bak` del anterior) y ofrece reiniciar. Sin SHA256 o firma válidos, o sin permiso de escritura, no instala nada (fail-closed).
+- 🐧 **Actualización en un clic (solo Linux/AppImage):** el botón *Actualizar ahora* descarga la nueva versión, verifica su **SHA256** contra el publicado en la Release, sustituye el AppImage (conserva una copia `.bak` del anterior) y ofrece reiniciar. Sin SHA256 publicado o sin permiso de escritura no instala nada.
 - 🪟 **En Windows el flujo sigue siendo manual:** descarga el instalador `DevHub-Setup-<versión>.exe` desde la Release y ejecútalo.
 - 🗑️ **Desinstalación:** conserva tus datos por defecto en ambos sistemas. Bórralos a mano solo si quieres eliminarlos definitivamente. Ver [`docs/DESINSTALAR.md`](docs/DESINSTALAR.md).
 

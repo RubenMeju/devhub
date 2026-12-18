@@ -32,7 +32,10 @@ from core.config import VAULT_FILE
 from core.filelock import fdopen_owning, file_lock
 from core.platform_utils import is_windows as _is_windows
 
-KDF_ITERATIONS = 390_000
+# Objetivo actual (OWASP para PBKDF2-HMAC-SHA256). Las bóvedas con
+# menos iteraciones se rehashean automáticamente al desbloquear
+# (ver unlock): ningún vault queda anclado para siempre en un KDF viejo.
+KDF_ITERATIONS = 600_000
 MIN_ITERATIONS = 10_000
 MAX_ITERATIONS = 2_000_000
 SALT_BYTES = 16
@@ -571,6 +574,27 @@ class VaultManager:
         self._iterations = iterations
         self._credentials = credentials
         self._app_data = raw_app_data
+
+        # Rehash oportunista: bóvedas creadas con un objetivo KDF
+        # anterior se refuerzan ahora que la contraseña maestra está
+        # probada (sal nueva + iteraciones actuales), en el mismo
+        # guardado atómico de siempre. Best-effort: si el guardado
+        # falla se revierten los atributos y se sigue desbloqueado con
+        # los parámetros antiguos (el reintento ocurrirá al próximo
+        # unlock); abrir la bóveda nunca depende de este paso extra.
+        if iterations < KDF_ITERATIONS:
+            new_salt = secrets.token_bytes(SALT_BYTES)
+            new_fernet = self._build_fernet(
+                master_password, new_salt, KDF_ITERATIONS
+            )
+            previous = (self._fernet, self._salt, self._iterations)
+            self._fernet = new_fernet
+            self._salt = new_salt
+            self._iterations = KDF_ITERATIONS
+            try:
+                self._save()
+            except Exception:
+                self._fernet, self._salt, self._iterations = previous
 
     # ------------------------------------------------------------------
     # Restore from backup (Fase 1, F1)

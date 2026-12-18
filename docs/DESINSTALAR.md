@@ -32,5 +32,5 @@ Por defecto la desinstalación **conserva** tus datos personales:
 1. Desinstala el programa.
 2. Borra las carpetas de datos de la tabla de `docs/INSTALAR.md`.
 3. Sin la contraseña maestra, cualquier copia residual de `vault.enc` es
-   criptográficamente ilegible (Fernet + PBKDF2-HMAC-SHA256, 390 000
-   iteraciones).
+   criptográficamente ilegible (Fernet + PBKDF2-HMAC-SHA256, 600 000
+   iteraciones en bóvedas actuales).
