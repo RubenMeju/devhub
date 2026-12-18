@@ -226,25 +226,62 @@ class DashboardTab(QWidget):
         headset_layout.setContentsMargins(14, 16, 14, 14)
         headset_layout.setSpacing(8)
 
+        # Pill de carga (⚡ Cargando / ✓ Completado), visible solo mientras
+        # carga. El estado (charging/completado) es la propiedad dinámica
+        # que consume el QSS de #headsetChargeBadge.
         self.headset_title = QLabel("Arctis Nova 5")
         self.headset_title.setStyleSheet(f"color: {TEXT}; font-size: 14px; font-weight: 700;")
         self.headset_title.setAccessibleName("Auriculares")
+
+        self.headset_charge_badge = QLabel("")
+        self.headset_charge_badge.setObjectName("headsetChargeBadge")
+        self.headset_charge_badge.setProperty("state", "charging")
+        self.headset_charge_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.headset_charge_badge.setAccessibleName("Estado de carga de los auriculares")
+        self.headset_charge_badge.setVisible(False)
+
         headset_layout.addWidget(self.headset_title)
+
+        # % grande único (fuera de la barra) + pill de carga + estado.
+        # La pill va en esta fila (no en la cabecera) para que nunca se
+        # solape con el título, que puede ser largo («SteelSeries …»).
+        self.headset_percent = QLabel("—")
+        self.headset_percent.setObjectName("headsetPercent")
+        self.headset_percent.setAccessibleName("Porcentaje de batería de auriculares")
+
+        self.headset_status = QLabel("Consultando auriculares...")
+        self.headset_status.setObjectName("muted")
+        self.headset_status.setWordWrap(True)
+        self.headset_status.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+
+        headset_percent_row = QHBoxLayout()
+        headset_percent_row.setSpacing(10)
+        headset_percent_row.addWidget(self.headset_percent)
+        headset_percent_row.addWidget(self.headset_charge_badge)
+        headset_percent_row.addWidget(self.headset_status, 1)
+        headset_layout.addLayout(headset_percent_row)
 
         self.headset_bar = QProgressBar()
         self.headset_bar.setObjectName("headsetBar")
         self.headset_bar.setProperty("level", "ok")
         self.headset_bar.setRange(0, 100)
         self.headset_bar.setValue(0)
-        self.headset_bar.setTextVisible(True)
-        self.headset_bar.setFormat("—")
+        self.headset_bar.setTextVisible(False)
         self.headset_bar.setAccessibleName("Batería de auriculares")
         headset_layout.addWidget(self.headset_bar)
 
-        self.headset_status = QLabel("Consultando auriculares...")
-        self.headset_status.setObjectName("muted")
-        self.headset_status.setWordWrap(True)
-        headset_layout.addWidget(self.headset_status)
+        # El firmware actualiza el % a saltos (captura en vivo 18-12-2026:
+        # 52→55% en una muestra cargando, estable 55% tras desenchufar):
+        # se muestra el valor crudo y se explica, no se inventa otro.
+        _headset_tip = (
+            "El porcentaje lo estima el firmware de los auriculares y puede "
+            "actualizarse a saltos, sobre todo al empezar a cargar."
+        )
+        for _widget in (headset_group, self.headset_percent, self.headset_bar):
+            try:
+                _widget.setToolTip(_headset_tip)
+            except Exception:
+                pass
 
         self.headset_source = QLabel("")
         self.headset_source.setObjectName("muted")
@@ -677,14 +714,18 @@ class DashboardTab(QWidget):
             status = getattr(self, "headset_status", None)
             title = getattr(self, "headset_title", None)
             source = getattr(self, "headset_source", None)
+            percent_label = getattr(self, "headset_percent", None)
+            badge = getattr(self, "headset_charge_badge", None)
             if bar is None or status is None:
                 return
 
             def _paint_off(extra: str = "") -> None:
                 try:
                     bar.setValue(0)
-                    bar.setFormat("—")
                     self._set_headset_level(bar, "ok")
+                    if percent_label is not None:
+                        percent_label.setText("—")
+                    self._set_headset_badge(badge, None)
                 except Exception:
                     pass
                 try:
@@ -728,8 +769,10 @@ class DashboardTab(QWidget):
                     # lectura baja válida; se descarta confirmación.
                     try:
                         bar.setValue(0)
-                        bar.setFormat("—")
                         self._set_headset_level(bar, "ok")
+                        if percent_label is not None:
+                            percent_label.setText("—")
+                        self._set_headset_badge(badge, None)
                         status.setText("Encendidos")
                     except Exception:
                         pass
@@ -757,17 +800,26 @@ class DashboardTab(QWidget):
             )
             try:
                 bar.setValue(percent)
-                bar.setFormat(f"{percent}%")
                 self._set_headset_level(bar, level)
+                if percent_label is not None:
+                    percent_label.setText(f"{percent}%")
             except Exception:
                 pass
             charging = headset.get("charging")
-            if charging is True:
-                text = f"{percent}% · Cargando"
-            elif headset.get("source") == "kernel":
-                text = f"{percent}% · Encendidos"
+            # Pill de carga: ⚡ Cargando, o ✓ Completado si ya está al 100%.
+            # El % no se repite en el texto de estado (etiqueta grande).
+            if charging is True and percent >= 100:
+                self._set_headset_badge(badge, "completado", "✓ Completado")
+                text = ""
+            elif charging is True:
+                self._set_headset_badge(badge, "charging", "⚡ Cargando")
+                text = ""
             else:
-                text = f"{percent}% · En uso"
+                self._set_headset_badge(badge, None)
+                if headset.get("source") == "kernel":
+                    text = "Encendidos"
+                else:
+                    text = "En uso"
             try:
                 status.setText(text)
             except Exception:
@@ -819,6 +871,29 @@ class DashboardTab(QWidget):
                 bar.setProperty("level", level)
                 bar.style().unpolish(bar)
                 bar.style().polish(bar)
+        except Exception:
+            pass
+
+    @staticmethod
+    def _set_headset_badge(badge, state: str | None, text: str = "") -> None:
+        """Muestra/oculta la pill de carga (propiedad dinámica + repolish).
+
+        ``state=None`` oculta la pill; si no, ``charging``/`completado`
+        con el texto dado. Nunca lanza.
+        """
+        try:
+            if badge is None:
+                return
+            if state is None:
+                badge.setVisible(False)
+                return
+            if text:
+                badge.setText(text)
+            if badge.property("state") != state:
+                badge.setProperty("state", state)
+                badge.style().unpolish(badge)
+                badge.style().polish(badge)
+            badge.setVisible(True)
         except Exception:
             pass
 

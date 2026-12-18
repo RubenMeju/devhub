@@ -219,6 +219,8 @@ class DashboardHeadsetTests(unittest.TestCase):
         tab.apply_metrics({})
         self.assertEqual(tab.headset_bar.value(), 0)
         self.assertIn("Apagados", tab.headset_status.text())
+        self.assertEqual(tab.headset_percent.text(), "—")
+        self.assertTrue(tab.headset_charge_badge.isHidden())
 
     def test_with_battery(self) -> None:
         from ui.dashboard_tab import DashboardTab
@@ -230,7 +232,11 @@ class DashboardHeadsetTests(unittest.TestCase):
             "source": "headsetcontrol",
         }})
         self.assertEqual(tab.headset_bar.value(), 68)
-        self.assertIn("68%", tab.headset_status.text())
+        # El % vive solo en la etiqueta grande; el estado ya no lo repite.
+        self.assertEqual(tab.headset_percent.text(), "68%")
+        self.assertEqual(tab.headset_status.text(), "En uso")
+        self.assertNotIn("68%", tab.headset_status.text())
+        self.assertTrue(tab.headset_charge_badge.isHidden())
 
     def test_charging(self) -> None:
         from ui.dashboard_tab import DashboardTab
@@ -241,7 +247,10 @@ class DashboardHeadsetTests(unittest.TestCase):
             "charging": True, "device": "Arctis Nova 5",
             "source": "headsetcontrol",
         }})
-        self.assertIn("Cargando", tab.headset_status.text())
+        self.assertEqual(tab.headset_percent.text(), "12%")
+        self.assertFalse(tab.headset_charge_badge.isHidden())
+        self.assertIn("Cargando", tab.headset_charge_badge.text())
+        self.assertEqual(tab.headset_charge_badge.property("state"), "charging")
 
     def test_needs_tool_hint(self) -> None:
         from ui.dashboard_tab import DashboardTab
@@ -388,15 +397,37 @@ class DashboardHeadsetVisualTests(unittest.TestCase):
             "charging": True, "device": "SteelSeries Arctis Nova 5",
             "source": "headsetcontrol", "read_at": time.time(),
         }})
-        self.assertIn("Cargando", tab.headset_status.text())
+        self.assertFalse(tab.headset_charge_badge.isHidden())
+        self.assertIn("Cargando", tab.headset_charge_badge.text())
         self.assertIn("HeadsetControl", tab.headset_source.text())
         self.assertIn("hace", tab.headset_source.text())
+
+    def test_full_charging_shows_completado(self) -> None:
+        tab = self._tab()
+        tab.apply_metrics({"headset": {
+            "available": True, "connected": True, "percent": 100,
+            "charging": True, "device": "SteelSeries Arctis Nova 5",
+            "source": "headsetcontrol",
+        }})
+        self.assertEqual(tab.headset_percent.text(), "100%")
+        self.assertFalse(tab.headset_charge_badge.isHidden())
+        self.assertIn("Completado", tab.headset_charge_badge.text())
+        self.assertEqual(tab.headset_charge_badge.property("state"), "completado")
+
+    def test_bar_text_hidden_and_gauge_tooltip(self) -> None:
+        # Sin % dentro de la barra (fuera en la etiqueta grande) y con la
+        # nota del gauge a saltos del firmware (captura en vivo).
+        tab = self._tab()
+        self.assertFalse(tab.headset_bar.isTextVisible())
+        self.assertIn("firmware", tab.headset_percent.toolTip())
 
     def test_off_state_text(self) -> None:
         tab = self._tab()
         tab.apply_metrics({"headset": empty_snapshot("off")})
         self.assertIn("Apagados", tab.headset_status.text())
         self.assertEqual(tab.headset_bar.value(), 0)
+        self.assertEqual(tab.headset_percent.text(), "—")
+        self.assertTrue(tab.headset_charge_badge.isHidden())
 
     def _low_snapshot(self, percent=15, charging=False, read_at=None,
                         connected=True):

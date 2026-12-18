@@ -589,26 +589,53 @@ QProgressBar#driveBar::chunk {{
 }}
 /* Batería de auriculares (Dashboard): color por nivel vía la
    propiedad dinámica ``level`` (ok/warn/low). El reposicionado del
-   estilo (unpolish/polish) lo hace el propio DashboardTab. */
+   estilo (unpolish/polish) lo hace el propio DashboardTab. El % va
+   en una etiqueta grande fuera de la barra (sin texto en la barra). */
 QProgressBar#headsetBar {{
     background-color: {SURFACE_ALT};
     border: 1px solid {BORDER};
-    border-radius: 4px;
-    min-height: 10px;
-    max-height: 10px;
+    border-radius: 7px;
+    min-height: 14px;
+    max-height: 14px;
     text-align: center;
 }}
 QProgressBar#headsetBar[level="ok"]::chunk {{
     background-color: {SUCCESS};
-    border-radius: 3px;
+    border-radius: 6px;
 }}
 QProgressBar#headsetBar[level="warn"]::chunk {{
     background-color: {WARNING};
-    border-radius: 3px;
+    border-radius: 6px;
 }}
 QProgressBar#headsetBar[level="low"]::chunk {{
     background-color: {DANGER};
-    border-radius: 3px;
+    border-radius: 6px;
+}}
+QLabel#headsetPercent {{
+    color: {TEXT};
+    font-size: 22px;
+    font-weight: 700;
+}}
+/* Pill de carga: estado visual vía la propiedad dinámica ``state``
+   (charging/completado); el reposicionado lo hace DashboardTab. */
+QLabel#headsetChargeBadge {{
+    font-size: 11px;
+    font-weight: 700;
+    border: 1px solid {BORDER_LIGHT};
+    border-radius: 8px;
+    padding: 2px 8px;
+    color: {TEXT_MUTED};
+    background-color: {SURFACE_ALT};
+}}
+QLabel#headsetChargeBadge[state="charging"] {{
+    color: {WARNING};
+    background-color: {WARNING_BG};
+    border: 1px solid {WARNING_BORDER};
+}}
+QLabel#headsetChargeBadge[state="completado"] {{
+    color: {SUCCESS};
+    background-color: {SUCCESS_BG};
+    border: 1px solid {SUCCESS_BORDER};
 }}
 /* Segmented usage bar (custom paint): orange consumed + green
    available. Threshold levels (ok/warn/crit) are intentionally NOT
