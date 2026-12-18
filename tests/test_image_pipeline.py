@@ -149,10 +149,12 @@ class BasicTests(PipelineCase):
         self.service.request(path, 200, 300, item_id="a", callback=lambda p, k: got.append(1))
         self.service.request(path, 200, 300, item_id="b", callback=lambda p, k: got.append(2))
         self.service.cancel_all()
-        for _ in range(100):
-            self._app.processEvents()
+        # Esperar al drenaje real (worker + señales encoladas): bombear
+        # un número fijo de rondas instantáneas dejaba is_empty a False
+        # en runners cargados (flake CI). Al estar vacío, cualquier
+        # entrega indebida ya habría llegado: got debe seguir vacío.
+        self.assertTrue(self._wait(lambda: self.service.is_empty))
         self.assertEqual(got, [])
-        self.assertTrue(self.service.is_empty)
 
     def test_stale_token_never_paints(self) -> None:
         # Dos tarjetas piden la misma imagen; la primera se recicla y

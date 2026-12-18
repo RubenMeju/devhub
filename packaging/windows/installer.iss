@@ -5,7 +5,7 @@
 ;
 ; Datos personales: %APPDATA%\DevHub y %LOCALAPPDATA%\DevHub, creados en
 ; runtime. El instalador NUNCA escribe ni borra datos; la desinstalación
-; los conserva por defecto (pregunta opcional con checkbox desmarcado).
+; los conserva por defecto (pregunta de confirmación al desinstalar).
 
 #define MyAppName "DevHub"
 #define MyAppExeName "devhub.exe"
@@ -67,25 +67,27 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 Filename: "{app}\{#MyAppExeName}"; Description: "Iniciar DevHub ahora"; Flags: nowait postinstall skipifsilent
 
 [Code]
-// Borrado opcional de datos personales: checkbox DESMARCADO por defecto.
-var
-  DeleteDataPage: TInputOptionWizardPage;
-
-procedure InitializeWizard;
-begin
-  DeleteDataPage := CreateInputOptionPage(wpUninstall,
-    'Datos personales', '¿Eliminar también los datos personales?',
-    'Por defecto se conservan configuración, bóveda, tareas e historial.',
-    False, False);
-  DeleteDataPage.Add('Eliminar mis datos de DevHub (%APPDATA%\DevHub y %LOCALAPPDATA%\DevHub)');
-  DeleteDataPage.Values[0] := False;
-end;
-
+// Borrado opcional de datos personales: Inno no permite añadir páginas
+// al wizard del desinstalador (no existe wpUninstall) y una página creada
+// en InitializeWizard (wizard del instalador) jamás aparecería al
+// desinstalar. Patrón soportado: preguntar con MsgBox al terminar la
+// desinstalación; por defecto NO se responde que sí (MB_DEFBUTTON2), así
+// que ante cualquier cierre accidental se conservan los datos.
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  ResultId: Integer;
 begin
-  if (CurUninstallStep = usPostUninstall) and DeleteDataPage.Values[0] then
+  if CurUninstallStep = usPostUninstall then
   begin
-    DelTree(ExpandConstant('{userappdata}\DevHub'), True, True, True);
-    DelTree(ExpandConstant('{userlocalappdata}\DevHub'), True, True, True);
+    ResultId := MsgBox(
+      '¿Eliminar también los datos personales de DevHub?' #13#10#13#10 +
+      'Por defecto se conservan configuración, bóveda, tareas e historial' #13#10 +
+      '(%APPDATA%\DevHub y %LOCALAPPDATA%\DevHub).',
+      mbConfirmation, MB_YESNO or MB_DEFBUTTON2);
+    if ResultId = IDYES then
+    begin
+      DelTree(ExpandConstant('{userappdata}\DevHub'), True, True, True);
+      DelTree(ExpandConstant('{userlocalappdata}\DevHub'), True, True, True);
+    end;
   end;
 end;
