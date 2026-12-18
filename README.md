@@ -251,7 +251,7 @@ devhub/
 │   ├── netstats.py net_latency.py docker_actions.py  # red local + sonda TCP opt-in + control Docker
 │   ├── watch_sessions.py stats.py  # sesiones de visionado + estadísticas locales
 │   ├── weather_client.py weather_cache.py  # meteorología Open-Meteo (solo lectura)
-│   ├── task_manager.py tasks_watcher.py  # modelo de tareas manuales (headless)
+│   ├── task_manager.py  # modelo de tareas manuales (headless)
 │   ├── vault_manager.py vault_backup.py  # bóveda Fernet + PBKDF2 + backups
 │   ├── media_manager.py image_pipeline.py row_model.py  # escaneo y agrupado de pelis/series + historial + caché TMDB
 │   ├── tmdb_client.py tmdb_provider.py tmdb_key_store.py tmdb_novedades.py  # TMDB (clave en bóveda)
