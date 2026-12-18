@@ -536,14 +536,33 @@ class WeatherCache(QObject):
                 pass
 
     def shutdown(self, timeout_ms: int = 5000) -> None:
-        """Espera al fetch en curso (llamar desde MainWindow.shutdown)."""
+        """Espera al fetch en curso (llamar desde MainWindow.shutdown).
+
+        Si el hilo no termina en ``timeout_ms`` NO se suelta la
+        referencia: sigue siendo hijo de la caché y su señal
+        ``finished`` liberará el objeto vía ``_on_finished`` al
+        terminar de verdad (sin ``deleteLater`` perdido ni emisiones
+        tardías: los resultados se desconectan).
+        """
         thread = self._thread
         if thread is None:
+            self._fetching = False
             return
+        stopped = True
         try:
-            if thread.isRunning():
-                thread.wait(timeout_ms)
+            stopped = not thread.isRunning() or bool(thread.wait(timeout_ms))
         except RuntimeError:
-            pass
-        self._fetching = False
-        self._thread = None
+            stopped = True  # ya destruido
+        if stopped:
+            self._fetching = False
+            self._thread = None
+            try:
+                thread.deleteLater()
+            except RuntimeError:
+                pass
+            return
+        for signal in (thread.finished_ok, thread.failed):
+            try:
+                signal.disconnect()
+            except (RuntimeError, TypeError):
+                pass
