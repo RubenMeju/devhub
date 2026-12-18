@@ -23,7 +23,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from core.config import sanitize_audio_output  # noqa: E402
+from core.config import sanitize_audio_output, sanitize_player_volume  # noqa: E402
 from ui import player_widget as pw  # noqa: E402
 from ui.player_widget import (  # noqa: E402
     AUDIO_OUTPUT_DEFAULT,
@@ -77,6 +77,15 @@ class SanitizeTests(unittest.TestCase):
         self.assertEqual(sanitize_audio_output("alsa_usb-x"), "alsa_usb-x")
         self.assertEqual(sanitize_audio_output("  alsa_usb-x  "), "alsa_usb-x")
         self.assertEqual(AUDIO_OUTPUT_DEFAULT, "default")
+
+    def test_player_volume_sanitize(self) -> None:
+        self.assertEqual(sanitize_player_volume(None), 70)
+        self.assertEqual(sanitize_player_volume("abc"), 70)
+        self.assertEqual(sanitize_player_volume(True), 70)
+        self.assertEqual(sanitize_player_volume(0), 0)
+        self.assertEqual(sanitize_player_volume(33), 33)
+        self.assertEqual(sanitize_player_volume(150), 100)
+        self.assertEqual(sanitize_player_volume(-5), 0)
 
 
 class DeviceHelpersTests(unittest.TestCase):
@@ -199,6 +208,52 @@ class OutputMenuTests(unittest.TestCase):
             self._close(widget)
 
 
+class VolumePersistenceTests(unittest.TestCase):
+    def setUp(self) -> None:
+        _app()
+
+    def _close(self, widget) -> None:
+        try:
+            widget.hide()
+        except Exception:
+            pass
+        try:
+            widget.deleteLater()
+        except Exception:
+            pass
+        _app().processEvents()
+
+    def test_set_volume_percent_does_not_emit(self) -> None:
+        """Sincronizar el volumen guardado no debe re-guardarlo."""
+        if not pw.has_multimedia():
+            self.skipTest("Qt Multimedia unavailable")
+        widget = PlayerWidget()
+        emitted: list[int] = []
+        widget.volume_changed.connect(emitted.append)
+        try:
+            widget.set_volume_percent(25)
+            self.assertEqual(emitted, [])
+            self.assertEqual(widget._volume_percent, 25)
+            self.assertEqual(widget.volume_slider.value(), 25)
+            self.assertAlmostEqual(widget._audio.volume(), 0.25)
+        finally:
+            self._close(widget)
+
+    def test_user_volume_change_emits(self) -> None:
+        if not pw.has_multimedia():
+            self.skipTest("Qt Multimedia unavailable")
+        widget = PlayerWidget()
+        emitted: list[int] = []
+        widget.volume_changed.connect(emitted.append)
+        try:
+            widget._on_volume_changed(40)
+            self.assertEqual(emitted, [40])
+            self.assertEqual(widget._volume_percent, 40)
+            self.assertAlmostEqual(widget._audio.volume(), 0.40)
+        finally:
+            self._close(widget)
+
+
 class OcioAudioWiringTests(unittest.TestCase):
     def test_open_applies_configured_output(self) -> None:
         from ui import ocio_tab as ocio_mod
@@ -241,6 +296,56 @@ class OcioAudioWiringTests(unittest.TestCase):
             tab._on_player_audio_output("alsa_usb-x")
         upd.assert_called_once_with(audio_output="alsa_usb-x")
         self.assertEqual(notified, [fresh])
+
+    def test_open_applies_configured_volume(self) -> None:
+        from ui import ocio_tab as ocio_mod
+
+        _app()
+        tab = ocio_mod.OcioTab.__new__(ocio_mod.OcioTab)
+        tab.config = {"media": {"volume": 33, "audio_output": "default"}}
+        player = mock.Mock()
+        tab._player_widget = player
+        tab._player_item = None
+        tab._restart_paths = set()
+        tab._history_ui_last_ms = None
+        tab.view_stack = mock.Mock()
+        tab._resume_position_ms = lambda _item, *_a: None  # type: ignore[method-assign]
+        tab._known_duration_ms = lambda _item, *_a: None  # type: ignore[method-assign]
+        tab._next_for_player = lambda _item: None  # type: ignore[method-assign]
+        player.open_item.return_value = True
+        with (
+            mock.patch.object(ocio_mod, "has_multimedia", return_value=True),
+            mock.patch.object(
+                ocio_mod.OcioTab, "_history_record_for", return_value=None
+            ),
+        ):
+            tab._open_in_player(
+                {"path": "/tmp/x.mp4", "title": "X", "kind": "movie"}
+            )
+        player.set_volume_percent.assert_called_once_with(33)
+
+    def test_player_volume_persisted_after_debounce(self) -> None:
+        from ui import ocio_tab as ocio_mod
+
+        tab = ocio_mod.OcioTab.__new__(ocio_mod.OcioTab)
+        notified: list[dict] = []
+        tab._on_config_fresh = notified.append  # type: ignore[method-assign]
+        tab._player_volume_pending = None
+        timer = mock.Mock()
+        tab._player_volume_timer = timer  # type: ignore[method-assign]
+        fresh = {"media": {"volume": 55}}
+        with mock.patch(
+            "ui.ocio_tab.update_media_preferences",
+            return_value=(fresh, mock.Mock()),
+        ) as upd:
+            tab._on_player_volume(55)
+            # Debounce: aún no se ha escrito nada.
+            upd.assert_not_called()
+            timer.start.assert_called_once()
+            tab._save_player_volume_pending()
+        upd.assert_called_once_with(volume=55)
+        self.assertEqual(notified, [fresh])
+        self.assertIsNone(tab._player_volume_pending)
 
 
 if __name__ == "__main__":

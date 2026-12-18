@@ -403,6 +403,8 @@ class PlayerWidget(QWidget):
     - ``next_requested(dict)``: el usuario pulsa «Reproducir siguiente».
     - ``audio_output_changed(str)``: el usuario eligió otra salida de
       audio (``"default"`` = sistema, o id de ``QAudioDevice``).
+    - ``volume_changed(int)``: el usuario cambió el volumen (0-100)
+      desde los controles; OcioTab lo persiste en ``media.volume``.
     """
 
     back_requested = Signal()
@@ -412,6 +414,7 @@ class PlayerWidget(QWidget):
     stopped = Signal(dict)  # Detener expreso: guarda y la próxima vez reinicia
     file_dropped = Signal(str)  # Archivo de vídeo arrastrado al reproductor
     audio_output_changed = Signal(str)  # Nueva salida de audio elegida
+    volume_changed = Signal(int)  # Volumen elegido por el usuario (0-100)
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -507,6 +510,9 @@ class PlayerWidget(QWidget):
         # la predeterminada del sistema; otro valor es el id de un
         # QAudioDevice concreto (persistido en media.audio_output).
         self._audio_output_pref = AUDIO_OUTPUT_DEFAULT
+        # Volumen recordado (media.volume, 0-100): OcioTab lo sincroniza
+        # al abrir; 70 es el valor histórico del slider.
+        self._volume_percent = 70
         # QMediaDevices vivo (para audioOutputsChanged): se crea en
         # _build_player; None sin Multimedia.
         self._media_devices = None
@@ -942,7 +948,8 @@ class PlayerWidget(QWidget):
         self._player = QMediaPlayer(self)
         self._audio = QAudioOutput(self)
         try:
-            self._audio.setVolume(0.7)
+            _vol = getattr(self, "_volume_percent", 70)
+            self._audio.setVolume(max(0.0, min(1.0, int(_vol) / 100.0)))
         except Exception:
             pass
         try:
@@ -2194,6 +2201,51 @@ class PlayerWidget(QWidget):
             self._apply_audio_output_pref()
         except Exception:
             pass
+
+    def set_volume_percent(self, value: Any) -> None:
+        """Aplica el volumen persistido sin emitir ni persistir.
+
+        OcioTab lo llama al abrir con el valor de ``media.volume``; el
+        guardado solo ocurre ante cambio explícito del usuario (ver
+        ``_on_volume_changed`` → señal ``volume_changed``). No toca el
+        estado de silencio (mute transitorio). Nunca lanza.
+        """
+        try:
+            from core.config import sanitize_player_volume
+
+            percent = sanitize_player_volume(value)
+        except Exception:
+            try:
+                percent = max(0, min(100, int(value)))  # type: ignore[arg-type]
+            except Exception:
+                percent = 70
+        self._volume_percent = percent
+        self._muted_before = percent / 100.0
+        slider = getattr(self, "volume_slider", None)
+        if slider is not None:
+            try:
+                blocked = slider.blockSignals(True)
+                try:
+                    slider.setValue(percent)
+                finally:
+                    slider.blockSignals(blocked)
+            except Exception:
+                pass
+        if getattr(self, "_fs_overlay", None) is not None:
+            try:
+                muted = bool(self._audio.isMuted()) if self._audio else False
+            except Exception:
+                muted = False
+            try:
+                self._fs_overlay.set_volume(percent, muted)
+            except Exception:
+                pass
+        if self._audio is not None:
+            try:
+                self._audio.setVolume(percent / 100.0)
+                self._refresh_mute_icon()
+            except Exception:
+                pass
 
     def audio_output_devices(self) -> list:
         """Dispositivos de salida no nulos (nunca lanza)."""
@@ -4894,11 +4946,23 @@ class PlayerWidget(QWidget):
         self.request_seek(value, origin="slider")
 
     def _on_volume_changed(self, value: int) -> None:
+        try:
+            percent = max(0, min(100, int(value)))
+        except (TypeError, ValueError):
+            return
+        self._volume_percent = percent
+        # Aviso a OcioTab para persistir media.volume. Se emite también
+        # sin backend de audio (tests/sin Multimedia): es la intención
+        # del usuario, no el estado del dispositivo.
+        try:
+            self.volume_changed.emit(percent)
+        except Exception:
+            pass
         if self._audio is None:
             return
         try:
-            self._audio.setVolume(max(0.0, min(1.0, int(value) / 100.0)))
-            if int(value) > 0 and bool(self._audio.isMuted()):
+            self._audio.setVolume(percent / 100.0)
+            if percent > 0 and bool(self._audio.isMuted()):
                 self._audio.setMuted(False)
             self._refresh_mute_icon()
             if self._fs_overlay is not None:

@@ -199,6 +199,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # predeterminada del sistema; cualquier otro valor es el id de
         # un QAudioDevice concreto (p. ej. auriculares o monitor).
         "audio_output": "default",
+        # Volumen del reproductor integrado (0-100). Se persiste al
+        # cambiarlo desde los controles del reproductor; el silencio
+        # (mute) es transitorio y no se guarda.
+        "volume": 70,
         # Legado: las bóvedas antiguas guardaban la key aquí en claro.
         # Siempre se purga al leer/escribir (L1); solo existe para que la
         # migración la detecte y la traslade a la bóveda. No documentar
@@ -848,6 +852,7 @@ def update_media_preferences(
     download_posters: Any = _KEEP,
     autoplay_next: Any = _KEEP,
     audio_output: Any = _KEEP,
+    volume: Any = _KEEP,
 ) -> tuple[dict[str, Any], WriteResult]:
     """Conveniencia sobre update_config para Ocio (W4)."""
 
@@ -890,6 +895,14 @@ def update_media_preferences(
             media["autoplay_next"] = autoplay_next
         if audio_output is not _KEEP:
             media["audio_output"] = sanitize_audio_output(audio_output)
+        if volume is not _KEEP:
+            if isinstance(volume, bool):
+                raise ConfigWriteError("Volumen no válido.")
+            try:
+                vol = int(volume)
+            except (TypeError, ValueError, OverflowError):
+                raise ConfigWriteError("Volumen no válido.")
+            media["volume"] = max(0, min(100, vol))
 
     return update_config(_mut)
 
@@ -924,6 +937,21 @@ def sanitize_audio_output(raw: Any) -> str:
     except Exception:
         pass
     return AUDIO_OUTPUT_DEFAULT
+
+
+def sanitize_player_volume(raw: Any) -> int:
+    """Sanea ``media.volume`` (volumen del reproductor, 0-100).
+
+    Ausente/no numérico/booleano -> 70 (valor histórico del slider).
+    Fuera de rango se limita a [0, 100]. Nunca lanza.
+    """
+    if isinstance(raw, bool):
+        return 70
+    try:
+        value = int(raw)  # type: ignore[arg-type]
+    except (TypeError, ValueError, OverflowError):
+        return 70
+    return max(0, min(100, value))
 
 
 def sanitize_download_folders(raw: Any) -> list[str]:

@@ -1212,6 +1212,22 @@ class OcioTab(QWidget):
             )
         except Exception:
             pass
+        # Volumen persistido (media.volume): el slider emite muchos
+        # valores seguidos al arrastrar; se guarda con debounce.
+        try:
+            self._player_volume_pending: int | None = None
+            self._player_volume_timer = QTimer(self)
+            self._player_volume_timer.setSingleShot(True)
+            self._player_volume_timer.setInterval(500)
+            self._player_volume_timer.timeout.connect(
+                self._save_player_volume_pending
+            )
+        except Exception:
+            pass
+        try:
+            self._player_widget.volume_changed.connect(self._on_player_volume)
+        except Exception:
+            pass
         player_page_layout.addWidget(self._player_widget, 1)
         self.view_stack.addWidget(self.player_page)
         self.view_stack.setCurrentWidget(self.library_page)
@@ -4208,6 +4224,17 @@ class OcioTab(QWidget):
             player.set_audio_output(sanitize_audio_output(raw_out))
         except Exception:
             pass
+        # Volumen recordado (media.volume).
+        try:
+            from core.config import sanitize_player_volume
+
+            media = self.config.get("media")
+            raw_vol = media.get("volume") if isinstance(media, dict) else None
+            setter = getattr(player, "set_volume_percent", None)
+            if callable(setter):
+                setter(sanitize_player_volume(raw_vol))
+        except Exception:
+            pass
         try:
             opened = bool(
                 player.open_item(
@@ -4468,6 +4495,40 @@ class OcioTab(QWidget):
         except Exception:
             pass
         self._play_item(dict(next_item))
+
+    def _on_player_volume(self, value: int) -> None:
+        """El usuario cambió el volumen: persistir ``media.volume``.
+
+        Con debounce de 500 ms (el slider emite por cada paso al
+        arrastrar). Nunca muestra diálogos ni toca la reproducción;
+        ante fallo de escritura conserva el comportamiento en memoria.
+        """
+        try:
+            from core.config import sanitize_player_volume
+
+            percent = sanitize_player_volume(value)
+        except Exception:
+            return
+        self._player_volume_pending = percent
+        timer = getattr(self, "_player_volume_timer", None)
+        if timer is not None:
+            try:
+                timer.start()
+                return
+            except Exception:
+                pass
+        self._save_player_volume_pending()
+
+    def _save_player_volume_pending(self) -> None:
+        pending = getattr(self, "_player_volume_pending", None)
+        if pending is None:
+            return
+        self._player_volume_pending = None
+        try:
+            fresh, _res = update_media_preferences(volume=int(pending))
+            self._notify_config_fresh(fresh)
+        except Exception:
+            pass
 
     def _on_player_audio_output(self, pref: str) -> None:
         """El usuario eligió salida de audio: persistir la preferencia.
