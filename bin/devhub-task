@@ -232,7 +232,8 @@ def _run(args: argparse.Namespace) -> int:
         "exit_code": code,
         "message": message,
     }
-    notified = _notification(provisional, args)
+    # Persistir ANTES de notificar (evita aviso sin registro si falla
+    # el guardado); el aviso se marca después con mark_notified.
     try:
         manager.finish_task(
             task["id"],
@@ -240,11 +241,17 @@ def _run(args: argparse.Namespace) -> int:
             exit_code=code,
             message=message,
             finished_at=finished,
-            notified=notified,
+            notified=False,
         )
     except TaskError as exc:
         print(f"devhub-task: no se pudo guardar el resultado: {exc}", file=sys.stderr)
         return _exit_status(code)
+    notified = _notification(provisional, args)
+    if notified:
+        try:
+            manager.mark_notified([task["id"]])
+        except Exception:
+            pass
 
     duration = format_duration(started, finished)
     detail = f" · {message}" if message else ""
@@ -306,7 +313,7 @@ def _finish(args: argparse.Namespace) -> int:
         "exit_code": args.exit_code,
         "message": message,
     }
-    notified = _notification(provisional, args)
+    # Persistir ANTES de notificar (ver _run).
     try:
         manager.finish_task(
             args.task_id,
@@ -314,11 +321,17 @@ def _finish(args: argparse.Namespace) -> int:
             exit_code=args.exit_code,
             message=message,
             finished_at=finished,
-            notified=notified,
+            notified=False,
         )
     except TaskError as exc:
         print(f"devhub-task: {exc}", file=sys.stderr)
         return 1
+    notified = _notification(provisional, args)
+    if notified:
+        try:
+            manager.mark_notified([args.task_id])
+        except Exception:
+            pass
 
     duration = format_duration(task.get("started_at"), finished)
     print(

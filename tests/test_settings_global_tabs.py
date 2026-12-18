@@ -410,6 +410,18 @@ class NotificationAndUpdateConfigTests(unittest.TestCase):
             (True, 8000),
         )
 
+    def test_sanitize_headset_low(self) -> None:
+        from core.config import sanitize_headset_low_setting
+
+        self.assertTrue(sanitize_headset_low_setting(None))
+        self.assertTrue(sanitize_headset_low_setting({}))
+        self.assertTrue(
+            sanitize_headset_low_setting({"headset_low_enabled": True}))
+        self.assertFalse(
+            sanitize_headset_low_setting({"headset_low_enabled": False}))
+        self.assertTrue(
+            sanitize_headset_low_setting({"headset_low_enabled": "no"}))
+
     def test_sanitize_update_check(self) -> None:
         from core.config import sanitize_update_check_settings
 

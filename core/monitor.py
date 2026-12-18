@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import subprocess
 import threading
@@ -19,6 +20,8 @@ from PySide6.QtCore import QThread, Signal
 
 GIB = 1024 ** 3
 MIB = 1024 ** 2
+
+_logger = logging.getLogger(__name__)
 
 
 def _as_float(value: Any) -> float | None:
@@ -360,6 +363,22 @@ class MetricsCollector:
                 snapshot = {"available": False, "connected": False,
                             "percent": None, "device": "Arctis Nova 5",
                             "source": "none", "needs_tool": False}
+        # Solo muestras frescas (fuera de caché): diagnóstico de
+        # transiciones on/off con lecturas residuales.
+        try:
+            _logger.debug(
+                "headset fresh: available=%s connected=%s percent=%s "
+                "charging=%s source=%s raw_status=%s read_at=%s",
+                snapshot.get("available"),
+                snapshot.get("connected"),
+                snapshot.get("percent"),
+                snapshot.get("charging"),
+                snapshot.get("source"),
+                snapshot.get("raw_status"),
+                snapshot.get("read_at"),
+            )
+        except Exception:
+            pass
         self._headset_cache = snapshot
         self._headset_last = now
         return snapshot

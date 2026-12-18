@@ -64,6 +64,7 @@ __all__ = [
     "purge_legacy_key_from_memory",
     "sanitize_download_folders",
     "sanitize_network_settings",
+    "sanitize_headset_low_setting",
     "sanitize_notifications_settings",
     "sanitize_ui_settings",
     "sanitize_update_check_settings",
@@ -124,6 +125,9 @@ UI_DENSITIES = ("comfortable", "compact")
 # Notificaciones: activas por defecto; duración del aviso entre 1 y 60 s.
 NOTIF_DEFAULT_ENABLED = True
 NOTIF_DEFAULT_EXPIRE_MS = 8000
+#: Interruptor propio del aviso de batería baja de auriculares
+#: (independiente del toggle global ``enabled``).
+NOTIF_HEADSET_LOW_DEFAULT_ENABLED = True
 NOTIF_MIN_EXPIRE_MS = 1000
 NOTIF_MAX_EXPIRE_MS = 60000
 
@@ -182,6 +186,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "notifications": {
         "enabled": NOTIF_DEFAULT_ENABLED,
         "expire_ms": NOTIF_DEFAULT_EXPIRE_MS,
+        "headset_low_enabled": NOTIF_HEADSET_LOW_DEFAULT_ENABLED,
     },
     "media": {
         "movies_folder": "",
@@ -1057,6 +1062,19 @@ def sanitize_notifications_settings(raw: Any) -> tuple[bool, int]:
     if expire_ms < NOTIF_MIN_EXPIRE_MS or expire_ms > NOTIF_MAX_EXPIRE_MS:
         expire_ms = NOTIF_DEFAULT_EXPIRE_MS
     return enabled, expire_ms
+
+
+def sanitize_headset_low_setting(raw: Any) -> bool:
+    """Sanea el interruptor propio de batería baja (`headset_low_enabled`).
+
+    Ausente o no booleano -> ``True`` (activo por defecto, migración de
+    configs antiguos). Nunca lanza.
+    """
+    if isinstance(raw, dict):
+        value = raw.get("headset_low_enabled", NOTIF_HEADSET_LOW_DEFAULT_ENABLED)
+        if isinstance(value, bool):
+            return value
+    return NOTIF_HEADSET_LOW_DEFAULT_ENABLED
 
 
 def sanitize_update_check_settings(raw: Any) -> tuple[bool, int]:

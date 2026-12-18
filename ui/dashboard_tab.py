@@ -35,6 +35,12 @@ _PLACEHOLDER = "-"
 #: Umbrales de color de la batería de auriculares (%).
 _HEADSET_LOW_PCT = 20
 _HEADSET_WARN_PCT = 50
+#: Histéresis: el aviso (<20%) solo se rearma al recuperar de verdad
+#: (cargando o ≥30% conectado). Desconectar NO rearma.
+_HEADSET_REARM_PCT = 30
+#: Lecturas frescas consecutivas <umbral exigidas antes de avisar
+#: (una muestra transitoria/residual al reconectar no basta).
+_HEADSET_LOW_CONFIRM_READS = 2
 
 
 def _format_age(seconds: object) -> str:
@@ -120,9 +126,13 @@ class DashboardTab(QWidget):
         self._docker_names: set[str] = set()
         self._docker_running: set[str] = set()
         self._docker_last: dict = {}
-        # Auriculares: flanco de aviso de batería baja (una sola vez
-        # por descarga; se rearma al superar el umbral o desconectar).
+        # Auriculares: flanco de aviso de batería baja (una sola vez por
+        # descarga; se rearma solo al recuperar conectado —cargando o
+        # ≥30%—, nunca al desconectar). La confirmación exige 2 lecturas
+        # frescas (read_at distinto) por debajo del umbral.
         self._headset_low_notified: bool = False
+        self._headset_low_pending: int = 0
+        self._headset_low_last_read_at: object = None
         # Última lectura válida (%, cargando, instante): con los
         # auriculares apagados el dongle no responde y no hay forma de
         # saber si cargan por cable; se muestra la última conocida.
@@ -686,9 +696,12 @@ class DashboardTab(QWidget):
                 except Exception:
                     pass
                 self._set_headset_source(source, headset)
-                # Sin lectura válida se rearma el aviso de batería baja.
+                # Desconectado/apagado: NO se rearma el aviso (evita el
+                # doble aviso al reconectar con una lectura residual) y
+                # se descarta cualquier confirmación a medias.
                 try:
-                    self._headset_low_notified = False
+                    self._headset_low_pending = 0
+                    self._headset_low_last_read_at = None
                 except Exception:
                     pass
 
@@ -711,12 +724,18 @@ class DashboardTab(QWidget):
                 percent = None
             if not available or percent is None:
                 if available:
-                    # Encendidos pero sin % (rara vez): no es apagado.
+                    # Encendidos pero sin % (rara vez): no es apagado ni
+                    # lectura baja válida; se descarta confirmación.
                     try:
                         bar.setValue(0)
                         bar.setFormat("—")
                         self._set_headset_level(bar, "ok")
                         status.setText("Encendidos")
+                    except Exception:
+                        pass
+                    try:
+                        self._headset_low_pending = 0
+                        self._headset_low_last_read_at = None
                     except Exception:
                         pass
                     self._set_headset_source(source, headset)
@@ -764,7 +783,12 @@ class DashboardTab(QWidget):
             except Exception:
                 pass
             self._set_headset_source(source, headset)
-            self._maybe_notify_headset_low(percent, charging)
+            self._maybe_notify_headset_low(
+                percent,
+                charging,
+                connected=bool(headset.get("connected", available)),
+                read_at=headset.get("read_at"),
+            )
         except Exception:
             pass
 
@@ -839,15 +863,63 @@ class DashboardTab(QWidget):
         except Exception:
             pass
 
-    def _maybe_notify_headset_low(self, percent: int, charging: object) -> None:
-        """Aviso de batería baja por flanco (<20%, una vez). Nunca lanza."""
+    def _maybe_notify_headset_low(
+        self,
+        percent: int,
+        charging: object,
+        connected: bool = True,
+        read_at: object = None,
+    ) -> None:
+        """Aviso de batería baja: confirmado, conectado y por flanco.
+
+        Solo avisa con 2 lecturas *frescas* consecutivas (``read_at``
+        distinto; la caché de 30 s repinta la misma muestra) por debajo
+        del umbral, estando conectado y sin cargar. Desconectar no
+        rearma: el rearme exige recuperación real (cargando o ≥30%).
+        Nunca lanza.
+        """
         try:
-            if charging is True or percent >= _HEADSET_LOW_PCT:
+            if charging is True or percent >= _HEADSET_REARM_PCT:
                 self._headset_low_notified = False
+                self._headset_low_pending = 0
+                self._headset_low_last_read_at = None
+                return
+            if not connected or percent >= _HEADSET_LOW_PCT:
+                # Desconectado (nunca avisar) o zona de histéresis
+                # 20-29%: ni aviso ni rearme; confirmación a cero.
+                self._headset_low_pending = 0
+                self._headset_low_last_read_at = None
                 return
             if self._headset_low_notified:
                 return
+            try:
+                from core.notifications import headset_low_notifications_enabled
+
+                if not headset_low_notifications_enabled():
+                    self._headset_low_pending = 0
+                    self._headset_low_last_read_at = None
+                    return
+            except Exception:
+                pass
+            fresh_read_at: float | None = None
+            try:
+                if read_at is not None:
+                    fresh_read_at = float(read_at)  # type: ignore[arg-type]
+            except (TypeError, ValueError):
+                fresh_read_at = None
+            if (
+                fresh_read_at is not None
+                and self._headset_low_last_read_at is not None
+                and fresh_read_at == self._headset_low_last_read_at
+            ):
+                return  # misma muestra cacheada: no contar dos veces
+            if fresh_read_at is not None:
+                self._headset_low_last_read_at = fresh_read_at
+            self._headset_low_pending += 1
+            if self._headset_low_pending < _HEADSET_LOW_CONFIRM_READS:
+                return
             self._headset_low_notified = True
+            self._headset_low_pending = 0
         except Exception:
             return
         try:

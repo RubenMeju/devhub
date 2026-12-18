@@ -76,6 +76,26 @@ class ParseJsonTests(unittest.TestCase):
         assert parsed is not None
         self.assertEqual(parsed["percent"], 77)
 
+    def test_partial_with_residual_level_rejected(self) -> None:
+        # Transición on/off: estado partial con un level residual no es
+        # una lectura válida (era el falso «19%» estando al 34%).
+        parsed = parse_headsetcontrol_json(_json([{
+            "status": "partial",
+            "device": "SteelSeries Arctis Nova 5",
+            "battery": {"status": "BATTERY_AVAILABLE", "level": 19},
+            "errors": {"battery": "Device is offline or not responding"},
+        }]))
+        self.assertIsNone(parsed)
+
+    def test_battery_error_rejected_even_with_level(self) -> None:
+        parsed = parse_headsetcontrol_json(_json([{
+            "status": "success",
+            "device": "SteelSeries Arctis Nova 5",
+            "battery": {"status": "BATTERY_AVAILABLE", "level": 19},
+            "errors": {"battery": "Device is offline or not responding"},
+        }]))
+        self.assertIsNone(parsed)
+
 
 class ParsePlainTests(unittest.TestCase):
     def test_level_percent(self) -> None:
@@ -92,6 +112,14 @@ class ParsePlainTests(unittest.TestCase):
     def test_no_device_none(self) -> None:
         self.assertIsNone(parse_headsetcontrol_plain("No device found"))
         self.assertIsNone(parse_headsetcontrol_plain(""))
+
+    def test_off_with_stray_percent_none(self) -> None:
+        # Un % ajeno (volumen/chatmix) en un texto de error no es batería.
+        self.assertIsNone(parse_headsetcontrol_plain(
+            "Battery:\n\tStatus: BATTERY_UNAVAILABLE\n"
+            "Error: [battery] Device is offline or not responding\n"
+            "\tVolume: 64%"))
+        self.assertIsNone(parse_headsetcontrol_plain("Chatmix: 64%"))
 
 
 class SnapshotTests(unittest.TestCase):
@@ -370,24 +398,81 @@ class DashboardHeadsetVisualTests(unittest.TestCase):
         self.assertIn("Apagados", tab.headset_status.text())
         self.assertEqual(tab.headset_bar.value(), 0)
 
+    def _low_snapshot(self, percent=15, charging=False, read_at=None,
+                        connected=True):
+        return {"available": True, "connected": connected,
+                "percent": percent, "charging": charging,
+                "device": "Arctis Nova 5", "source": "headsetcontrol",
+                "read_at": read_at}
+
     def test_low_battery_notifies_once_per_discharge(self) -> None:
         tab = self._tab()
-        low = {"available": True, "connected": True, "percent": 15,
-               "charging": False, "device": "Arctis Nova 5",
-               "source": "headsetcontrol"}
-        with mock.patch("core.notifications.send") as sender:
-            tab.apply_metrics({"headset": dict(low)})
-            tab.apply_metrics({"headset": dict(low)})
+        low = lambda **kw: self._low_snapshot(**kw)  # noqa: E731
+        with mock.patch("core.notifications.send") as sender, \
+                mock.patch("core.notifications.headset_low_notifications_enabled",
+                           return_value=True):
+            # 1ª lectura fresca baja: aún no confirma (2 exigidas).
+            tab.apply_metrics({"headset": low(read_at=1000.0)})
+            self.assertEqual(sender.call_count, 0)
+            # Misma muestra cacheada (read_at repetido): no cuenta.
+            tab.apply_metrics({"headset": low(read_at=1000.0)})
+            self.assertEqual(sender.call_count, 0)
+            # 2ª lectura fresca baja: confirma y avisa una vez.
+            tab.apply_metrics({"headset": low(read_at=1030.0)})
             self.assertEqual(sender.call_count, 1)
-            # Al cargar o superar el umbral se rearma.
-            tab.apply_metrics({"headset": {**low, "charging": True}})
-            tab.apply_metrics({"headset": {**low, "percent": 80}})
-            tab.apply_metrics({"headset": dict(low)})
+            tab.apply_metrics({"headset": low(read_at=1060.0)})
+            self.assertEqual(sender.call_count, 1)
+            # Histéresis: 25% conectado ni avisa ni rearma.
+            tab.apply_metrics({"headset": low(percent=25, read_at=1090.0)})
+            tab.apply_metrics({"headset": low(read_at=1120.0)})
+            tab.apply_metrics({"headset": low(read_at=1150.0)})
+            self.assertEqual(sender.call_count, 1)
+            # Recuperación real (cargando) sí rearma; exige confirmar otra vez.
+            tab.apply_metrics({"headset": low(charging=True, read_at=1180.0)})
+            tab.apply_metrics({"headset": low(read_at=1210.0)})
+            self.assertEqual(sender.call_count, 1)
+            tab.apply_metrics({"headset": low(read_at=1240.0)})
             self.assertEqual(sender.call_count, 2)
-            # Apagado también rearma (sin notificar).
+            # Desconectar NO rearma ya: sin segundo aviso por reconectar.
             tab.apply_metrics({"headset": empty_snapshot("off")})
-            tab.apply_metrics({"headset": dict(low)})
-            self.assertEqual(sender.call_count, 3)
+            tab.apply_metrics({"headset": low(read_at=1270.0)})
+            tab.apply_metrics({"headset": low(read_at=1300.0)})
+            self.assertEqual(sender.call_count, 2)
+
+    def test_transient_single_low_reading_does_not_notify(self) -> None:
+        # El falso «19%» transitorio estando al 34%: una sola muestra
+        # baja fresca seguida de la real no debe avisar.
+        tab = self._tab()
+        with mock.patch("core.notifications.send") as sender, \
+                mock.patch("core.notifications.headset_low_notifications_enabled",
+                           return_value=True):
+            tab.apply_metrics({"headset": self._low_snapshot(percent=19, read_at=2000.0)})
+            tab.apply_metrics({"headset": self._low_snapshot(percent=34, read_at=2030.0)})
+            tab.apply_metrics({"headset": self._low_snapshot(percent=34, read_at=2060.0)})
+            sender.assert_not_called()
+
+    def test_disconnected_never_notifies(self) -> None:
+        tab = self._tab()
+        with mock.patch("core.notifications.send") as sender, \
+                mock.patch("core.notifications.headset_low_notifications_enabled",
+                           return_value=True):
+            # Disponible pero no conectado: nunca avisar.
+            tab.apply_metrics({"headset": self._low_snapshot(
+                percent=10, read_at=3000.0, connected=False)})
+            tab.apply_metrics({"headset": self._low_snapshot(
+                percent=10, read_at=3030.0, connected=False)})
+            # Apagado/desconectado puro: tampoco.
+            tab.apply_metrics({"headset": empty_snapshot("off")})
+            sender.assert_not_called()
+
+    def test_headset_low_toggle_off_suppresses(self) -> None:
+        tab = self._tab()
+        with mock.patch("core.notifications.send") as sender, \
+                mock.patch("core.notifications.headset_low_notifications_enabled",
+                           return_value=False):
+            tab.apply_metrics({"headset": self._low_snapshot(read_at=4000.0)})
+            tab.apply_metrics({"headset": self._low_snapshot(read_at=4030.0)})
+            sender.assert_not_called()
 
     def test_no_notify_when_charging_or_ok(self) -> None:
         tab = self._tab()

@@ -507,6 +507,14 @@ class SettingsDialog(QDialog):
         notif_wrap.setLayout(notif_row)
         layout.addWidget(notif_wrap)
 
+        self.chk_headset_low = QCheckBox("Avisar batería baja de auriculares")
+        self.chk_headset_low.setToolTip(
+            "Aviso del Panel (Arctis Nova 5) al bajar del 20%, "
+            "solo con los auriculares conectados"
+        )
+        self.chk_headset_low.toggled.connect(self._on_headset_low_toggled)
+        layout.addWidget(self.chk_headset_low)
+
         # Fase 2: ayuda de atajos (solo lectura, sin estado).
         self.btn_shortcuts = QPushButton("⌨ Ver atajos de teclado (F1)")
         self.btn_shortcuts.setToolTip("Muestra la lista de atajos de teclado (F1)")
@@ -1235,6 +1243,13 @@ class SettingsDialog(QDialog):
                 enabled = bool(notif.get("enabled", True))
             self.chk_notifications.setChecked(enabled)
             try:
+                from core.config import sanitize_headset_low_setting
+
+                self.chk_headset_low.setChecked(sanitize_headset_low_setting(notif))
+            except Exception:
+                self.chk_headset_low.setChecked(True)
+            self.chk_headset_low.setEnabled(enabled)
+            try:
                 from core.config import sanitize_notifications_settings
 
                 _notif_on, notif_expire_ms = sanitize_notifications_settings(notif)
@@ -1406,6 +1421,7 @@ class SettingsDialog(QDialog):
             getattr(self, "chk_autostart", None),
             getattr(self, "chk_notifications", None),
             getattr(self, "spin_notif_expire", None),
+            getattr(self, "chk_headset_low", None),
             getattr(self, "spin_monitor_interval", None),
             getattr(self, "spin_task_poll", None),
             getattr(self, "spin_task_history_limit", None),
@@ -2703,8 +2719,9 @@ class SettingsDialog(QDialog):
         self,
         enabled: bool | None = None,
         expire_ms: int | None = None,
+        headset_low_enabled: bool | None = None,
     ) -> bool:
-        """Persiste la sección ``notifications`` (enabled + expire_ms)."""
+        """Persiste la sección ``notifications`` (enabled + expire_ms + auriculares)."""
         try:
             from core.config import (
                 NOTIF_MAX_EXPIRE_MS,
@@ -2719,6 +2736,8 @@ class SettingsDialog(QDialog):
                     c["notifications"] = notif
                 if enabled is not None:
                     notif["enabled"] = bool(enabled)
+                if headset_low_enabled is not None:
+                    notif["headset_low_enabled"] = bool(headset_low_enabled)
                 if expire_ms is not None:
                     value = int(expire_ms)
                     if not (NOTIF_MIN_EXPIRE_MS <= value <= NOTIF_MAX_EXPIRE_MS):
@@ -2743,9 +2762,14 @@ class SettingsDialog(QDialog):
     def _on_notifications_toggled(self, checked: bool) -> None:
         try:
             self.spin_notif_expire.setEnabled(bool(checked))
+            self.chk_headset_low.setEnabled(bool(checked))
         except Exception:
             pass
         if not self._save_notifications(enabled=bool(checked)):
+            self.refresh()
+
+    def _on_headset_low_toggled(self, checked: bool) -> None:
+        if not self._save_notifications(headset_low_enabled=bool(checked)):
             self.refresh()
 
     def _on_notif_expire_changed(self, value: int) -> None:

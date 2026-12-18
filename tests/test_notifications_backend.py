@@ -79,5 +79,22 @@ class NotificationsWindowsTests(unittest.TestCase):
             self.assertTrue(nt.notify_task_finished(task))
 
 
+class HeadsetLowToggleTests(unittest.TestCase):
+    def test_default_enabled_and_config_respected(self) -> None:
+        from core import config as cfg
+
+        with mock.patch.object(cfg, "load_config", return_value={}):
+            self.assertTrue(nt.headset_low_notifications_enabled())
+        with mock.patch.object(
+            cfg, "load_config",
+            return_value={"notifications": {"headset_low_enabled": False}},
+        ):
+            self.assertFalse(nt.headset_low_notifications_enabled())
+        with mock.patch.object(
+            cfg, "load_config", side_effect=RuntimeError("boom")
+        ):
+            self.assertTrue(nt.headset_low_notifications_enabled())
+
+
 if __name__ == "__main__":
     unittest.main()

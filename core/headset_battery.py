@@ -182,16 +182,18 @@ def parse_headsetcontrol_json(text: str) -> dict[str, Any] | None:
         if not status or "TIMEOUT" in status.upper() or "UNAVAILABLE" in status.upper():
             return None
     # Dispositivo en estado parcial (p. ej. apagado: "partial" +
-    # errors.battery): sin % válido no hay lectura aprovechable.
-    if percent is None:
-        try:
-            dev_status = str(chosen.get("status") or "").lower()
-            errors = chosen.get("errors")
-            has_battery_error = isinstance(errors, dict) and errors.get("battery")
-            if has_battery_error or (dev_status and dev_status != "success"):
-                return None
-        except Exception:
+    # errors.battery): sin lectura aprovechable AUNQUE traiga un level
+    # residual (transiciones on/off devuelven niveles viejos que no
+    # deben tratarse como lectura válida).
+    try:
+        dev_status = str(chosen.get("status") or "").lower()
+        errors = chosen.get("errors")
+        if dev_status not in {"", "success"}:
             return None
+        if isinstance(errors, dict) and errors.get("battery"):
+            return None
+    except Exception:
+        return None
     name = (
         str(chosen.get("product") or "").strip()
         or str(chosen.get("device") or chosen.get("name") or "Auriculares").strip()
@@ -205,10 +207,11 @@ def parse_headsetcontrol_json(text: str) -> dict[str, Any] | None:
     }
 
 
+#: Solo patrones anclados a la etiqueta (Level/Battery): un «N%» suelto
+#: en cualquier parte de la salida (errores, volumen…) no es batería.
 _PLAIN_PATTERNS = (
     re.compile(r"level\s*[:=]\s*(\d{1,3})\s*%", re.IGNORECASE),
     re.compile(r"battery\s*(?:level|percentage|charge)?\s*[:=]\s*(\d{1,3})\s*%", re.IGNORECASE),
-    re.compile(r"(\d{1,3})\s*%\s*(?:battery|charge|level)?", re.IGNORECASE),
 )
 
 
@@ -222,15 +225,9 @@ def parse_headsetcontrol_plain(text: str) -> dict[str, Any] | None:
         return None
     lowered = body.lower()
     if any(tok in lowered for tok in ("no device", "not found", "timeout", "unavailable", "couldn't", "could not")):
-        # Puede ser "no device found" con auricular apagado: sin batería.
-        percent_try = None
-        for pattern in _PLAIN_PATTERNS:
-            match = pattern.search(body)
-            if match:
-                percent_try = _clamp_percent(match.group(1))
-                break
-        if percent_try is None:
-            return None
+        # Auricular apagado/desconectado: nunca rescatar un % que
+        # aparezca en el texto de error como si fuera batería.
+        return None
     percent: int | None = None
     for pattern in _PLAIN_PATTERNS:
         match = pattern.search(body)

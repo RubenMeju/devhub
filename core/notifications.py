@@ -72,6 +72,20 @@ def _config_notification_prefs() -> tuple[bool, int]:
         return True, DEFAULT_EXPIRE_MS
 
 
+def headset_low_notifications_enabled() -> bool:
+    """Interruptor propio del aviso de batería baja de auriculares.
+
+    Independiente del toggle global: el llamante (Dashboard) lo
+    consulta además de pasar por :func:`send`. Fallback seguro: ``True``.
+    """
+    try:
+        from core.config import load_config, sanitize_headset_low_setting
+
+        return bool(sanitize_headset_low_setting(load_config().get("notifications")))
+    except Exception:
+        return True
+
+
 def send(
     title: str,
     body: str = "",
