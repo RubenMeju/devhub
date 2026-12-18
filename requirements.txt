@@ -31,7 +31,7 @@
 # bundle: jamás se distribuyen. shiboken6 es dependencia transitiva.
 
 PySide6_Essentials==6.11.3
-PySide6_Addons==6.11.3
+PySide6_Addons==6.12.1
 shiboken6==6.11.3
 psutil==7.2.2
 cryptography==50.0.2
