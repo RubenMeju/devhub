@@ -261,7 +261,9 @@ devhub/
 │   ├── notifications.py
 │   ├── platform_utils.py # rutas/terminal/shell por SO
 │   ├── autostart.py singleinstance.py filelock.py
-│   ├── migration.py update_check.py update_worker.py updater.py version.py  # versión actual: 0.3.1
+│   ├── migration.py update_check.py update_worker.py updater.py version.py  # versión actual: 0.4.0
+│   ├── downloads_service.py headset_battery.py http_body.py idle_inhibit.py  # descargas, batería de auriculares, HTTP acotado, inhibición de suspensión
+│   ├── mouse_led.py mouse_led_hid.py music_manager.py  # LED del ratón G203 (HID directo) + biblioteca de música
 │   ├── history_progress.py
 ├── ui/                  # MainWindow + 4 pestañas: Dashboard (dashboard_tab + drives_widget + weather_widget),
 │                        # Actividad (opencode_tab), Bóveda (vault_tab + vault_dialogs), Ocio
@@ -278,7 +280,7 @@ devhub/
 ├── scripts/             # capture_screenshots.py (solo desarrollo: regenera docs/screenshots/)
 ├── assets/              # iconos propios (devhub.svg, devhub-*.png 16–256, devhub.ico)
 ├── licenses/            # textos LGPL-3.0-only y GPL-3.0-only
-├── tests/               # 67 ficheros test_*.py + helpers.py (unittest; pytest recomendado)
+├── tests/               # 68 ficheros test_*.py + helpers.py (unittest; pytest recomendado)
 ├── requirements.txt pyproject.toml
 ├── THIRD-PARTY-NOTICES.md
 └── LICENSE

@@ -3,6 +3,41 @@
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/).
 La versión actual vive en `core/version.py`.
 
+## [0.4.0] — 2026-12-18
+
+- **Seguridad (bóveda):** KDF elevado a PBKDF2-HMAC-SHA256 con 600 000
+  iteraciones; las bóvedas antiguas se refuerzan automáticamente al
+  desbloquear (rehash), sin quedarse ancladas en parámetros viejos.
+- **Seguridad (actualización):** la auto-actualización en Linux exige
+  firma Ed25519 válida (clave pública fijada en el cliente,
+  *fail-closed*: sin `.sig` no se instala nada), con descarga acotada
+  en bytes/tiempo y verificación+instalación fuera del hilo GUI. Las
+  releases se firman en CI (`<AppImage>.sig` junto al AppImage).
+- **Dashboard:** fila KPI a ancho completo con minigráfica de
+  tendencia (CPU/RAM/GPU) o barra (disco) y niveles semánticos
+  ok/aviso/crítico; procesos en tabla segmentada CPU/RAM/GPU; red con
+  doble serie bajada/subida y pico etiquetado; Docker con acción
+  principal etiquetada («Parar»/«Iniciar»).
+- **Estabilidad:** el shutdown ya no pierde hilos de fetch vivos;
+  cerrar Ajustes o los logs de Docker no destruye QThreads en marcha;
+  el inhibidor de suspensión cosecha al hijo tras el kill (sin
+  zombies); topes de lectura HTTP y errores de sesión/Docker ya no
+  silenciosos; diálogos modales efímeros con `WA_DeleteOnClose`;
+  re-descarga de pósters en QThread (fuera del hilo GUI); QImage en
+  workers y QPixmap solo en el hilo GUI.
+- **Reproductor:** un solo toggle por clic en el vídeo y pantalla
+  completa en su propio monitor; inhibición de bloqueo persistente
+  vía QDBus en fullscreen.
+- **CI/packaging:** permisos mínimos por job, actions fijadas por SHA
+  y herramientas con versión exacta; cobertura informativa en el gate
+  rápido de Linux; tope `PySide6<6.12` (la 6.12.x pierde una
+  referencia de True por emisión Qt→Python y aborta en CPython 3.10);
+  guarda automática de que la receta del AppImage (nombre de fichero
+  y `app_info.version`) coincide con `core/version.py`.
+- **Limpieza:** eliminado `core/tasks_watcher.py` (código muerto, no
+  instanciado) y módulos UI sin referencias; ramas de desarrollo ya
+  mergeadas eliminadas.
+
 ## [0.3.1] — 2026-12-18
 
 - **Dashboard (rediseño UI/UX completo, solo presentación):** fila KPI a

@@ -31,6 +31,17 @@ class PackagingVersionTests(unittest.TestCase):
         assert match is not None
         self.assertEqual(match.group(1), __version__)
 
+    def test_appimagebuilder_appinfo_version_matches_version(self) -> None:
+        from core.version import __version__
+
+        recipe = (
+            PROJECT_ROOT / "packaging" / "linux" / "AppImageBuilder.yml"
+        ).read_text(encoding="utf-8")
+        match = re.search(r"(?ms)^\s*app_info:.*?^\s+version:\s*(\S+)\s*$", recipe)
+        self.assertIsNotNone(match, "app_info.version no encontrado en la receta")
+        assert match is not None
+        self.assertEqual(match.group(1), __version__)
+
 
 if __name__ == "__main__":
     unittest.main()

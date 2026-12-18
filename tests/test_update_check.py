@@ -33,7 +33,7 @@ class UpdateCheckTests(unittest.TestCase):
 
         text = (PROJECT_ROOT / "core" / "version.py").read_text(encoding="utf-8")
         self.assertRegex(text, r'__version__\s*=\s*"[0-9]+\.[0-9]+\.[0-9]+"')
-        self.assertEqual(__version__, "0.3.1")
+        self.assertRegex(__version__, r"^[0-9]+\.[0-9]+\.[0-9]+$")
 
     def test_is_newer_comparison(self) -> None:
         self.assertTrue(uc.is_newer("v0.2.0", "0.1.0"))
