@@ -28,6 +28,9 @@ except ImportError:  # pragma: no cover - depende del entorno
     _HAS_QTSVG = False
 
 ICON_DIR = Path(__file__).resolve().parent.parent / "assets" / "icons" / "player"
+SETTINGS_ICON_DIR = (
+    Path(__file__).resolve().parent.parent / "assets" / "icons" / "settings"
+)
 
 DEFAULT_COLOR = "#ffffff"
 DEFAULT_DISABLED_COLOR = TEXT_FAINT
@@ -73,25 +76,20 @@ def _tinted_pixmap(renderer: QSvgRenderer, color: str, size_px: int) -> QPixmap 
         return None
 
 
-def player_icon(
-    name: str,
+def _render_icon(
+    path: Path,
+    key: tuple[str, str, str, int],
     *,
-    color: str = DEFAULT_COLOR,
-    disabled_color: str = DEFAULT_DISABLED_COLOR,
-    size_px: int = 26,
+    color: str,
+    disabled_color: str,
+    size_px: int,
 ) -> QIcon | None:
-    """QIcon teñido para ``name`` o ``None`` si no se puede renderizar.
-
-    Sin emojis ni dependencias extra: solo QtSvg + QPainter.
-    """
     if not _HAS_QTSVG or QSvgRenderer is None:
         return None
-    key = (str(name), str(color), str(disabled_color), int(size_px))
     cached = _icon_cache.get(key)
     if cached is not None:
         return cached
     try:
-        path = icon_path(name)
         if not path.is_file():
             return None
         renderer = QSvgRenderer(str(path))
@@ -112,6 +110,43 @@ def player_icon(
         return icon
     except Exception:
         return None
+
+
+def player_icon(
+    name: str,
+    *,
+    color: str = DEFAULT_COLOR,
+    disabled_color: str = DEFAULT_DISABLED_COLOR,
+    size_px: int = 26,
+) -> QIcon | None:
+    """QIcon teñido para ``name`` o ``None`` si no se puede renderizar.
+
+    Sin emojis ni dependencias extra: solo QtSvg + QPainter.
+    """
+    return _render_icon(
+        icon_path(name),
+        (str(name), str(color), str(disabled_color), int(size_px)),
+        color=color,
+        disabled_color=disabled_color,
+        size_px=int(size_px),
+    )
+
+
+def settings_icon(
+    name: str,
+    *,
+    color: str = DEFAULT_COLOR,
+    disabled_color: str = DEFAULT_DISABLED_COLOR,
+    size_px: int = 18,
+) -> QIcon | None:
+    """QIcon teñido para las secciones de Ajustes (``assets/icons/settings``)."""
+    return _render_icon(
+        SETTINGS_ICON_DIR / f"{name}.svg",
+        (f"settings/{name}", str(color), str(disabled_color), int(size_px)),
+        color=color,
+        disabled_color=disabled_color,
+        size_px=int(size_px),
+    )
 
 
 def set_button_icon(

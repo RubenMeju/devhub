@@ -769,6 +769,48 @@ QLabel#todoItem[group="done"] {{
 QLabel#todoItem[group="other"] {{
     border-left-color: {BORDER_LIGHT};
 }}
+
+/* ---------- Ajustes (navegación lateral + contenido) ---------- */
+QFrame#settingsSidebar {{
+    background-color: {SURFACE};
+    border: 1px solid {BORDER};
+    border-radius: 10px;
+}}
+QLabel#settingsNavCaption {{
+    color: {TEXT_FAINT};
+    font-size: 11px;
+    font-weight: 700;
+    padding: 0 6px;
+}}
+QPushButton#settingsNavButton {{
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-left: 3px solid transparent;
+    border-radius: 8px;
+    color: {TEXT_MUTED};
+    font-size: 13px;
+    font-weight: 600;
+    padding: 8px 10px;
+    text-align: left;
+}}
+QPushButton#settingsNavButton:hover {{
+    background-color: {SURFACE_HOVER};
+    color: {TEXT};
+}}
+QPushButton#settingsNavButton:focus {{
+    border: 1px solid {ACCENT};
+    border-left: 3px solid {ACCENT};
+    color: {TEXT};
+}}
+QPushButton#settingsNavButton[active="true"] {{
+    background-color: {SURFACE_ALT};
+    border-left: 3px solid {ACCENT};
+    color: {TEXT};
+}}
+QStackedWidget#settingsContent {{
+    background-color: transparent;
+    border: none;
+}}
 """
 
 
@@ -1430,6 +1472,31 @@ QLabel#statusLine, QLabel#sectionCaption, QLabel#emptyHint,
 QLabel#detailMeta, QLabel#gaugeSubDetail {
     color: #d0d0d8;
 }
+QFrame#settingsSidebar {
+    background-color: #0a0a0c;
+    border: 1px solid #8e8e99;
+}
+QLabel#settingsNavCaption {
+    color: #d0d0d8;
+}
+QPushButton#settingsNavButton {
+    color: #d0d0d8;
+    border-left: 3px solid transparent;
+}
+QPushButton#settingsNavButton:hover {
+    background-color: #1c1c22;
+    color: #ffffff;
+}
+QPushButton#settingsNavButton:focus {
+    border: 1px solid #66b3ff;
+    border-left: 3px solid #66b3ff;
+    color: #ffffff;
+}
+QPushButton#settingsNavButton[active="true"] {
+    background-color: #1c1c22;
+    border-left: 3px solid #66b3ff;
+    color: #ffffff;
+}
 """
 
 COMPACT_QSS = """
@@ -1452,6 +1519,13 @@ QTableWidget::item {
 QTableWidget#taskTable::item, QTableWidget#opencodeTable::item,
 QTableWidget#opencodeSessions::item {
     padding: 4px 7px;
+}
+QLabel#settingsNavCaption {
+    font-size: 10px;
+}
+QPushButton#settingsNavButton {
+    font-size: 12px;
+    padding: 6px 9px;
 }
 """
 

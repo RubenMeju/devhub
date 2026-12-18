@@ -39,13 +39,13 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSpinBox,
-    QTabWidget,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
+from ui.settings_nav import SettingsNav
 from ui.theme import TEXT_MUTED
 
 
@@ -131,8 +131,9 @@ class SettingsDialog(QDialog):
     ):
         super().__init__(parent)
         self.setWindowTitle("Ajustes")
-        self.setMinimumWidth(620)
-        self.setMinimumHeight(540)
+        self.setMinimumWidth(960)
+        self.setMinimumHeight(680)
+        self.resize(1060, 740)
         self._ocio = ocio_tab
         self._on_config_fresh = on_config_fresh
         self._config: dict[str, Any] = config if isinstance(config, dict) else {}
@@ -145,8 +146,8 @@ class SettingsDialog(QDialog):
         layout.setContentsMargins(16, 16, 16, 12)
         layout.setSpacing(12)
 
-        self.tabs = QTabWidget()
-        self.tabs.setDocumentMode(True)
+        self.tabs = SettingsNav()
+        self.tabs.setAccessibleName("Secciones de Ajustes")
         layout.addWidget(self.tabs, 1)
 
         self._build_media_tab()
@@ -252,6 +253,15 @@ class SettingsDialog(QDialog):
         self.btn_browse_movies = QPushButton("Examinar…")
         self.btn_browse_movies.clicked.connect(self._browse_movies)
         movies_row.addWidget(self.btn_browse_movies)
+        self.btn_movies_clear = QPushButton("Quitar")
+        self.btn_movies_clear.setToolTip(
+            "Quitar la carpeta de películas configurada"
+        )
+        self.btn_movies_clear.setAccessibleName(
+            "Quitar carpeta de películas"
+        )
+        self.btn_movies_clear.clicked.connect(self._clear_movies)
+        movies_row.addWidget(self.btn_movies_clear)
         movies_wrap = QWidget()
         movies_wrap.setLayout(movies_row)
         form.addRow("Películas:", movies_wrap)
@@ -265,6 +275,13 @@ class SettingsDialog(QDialog):
         self.btn_browse_series = QPushButton("Examinar…")
         self.btn_browse_series.clicked.connect(self._browse_series)
         series_row.addWidget(self.btn_browse_series)
+        self.btn_series_clear = QPushButton("Quitar")
+        self.btn_series_clear.setToolTip(
+            "Quitar la carpeta de series configurada"
+        )
+        self.btn_series_clear.setAccessibleName("Quitar carpeta de series")
+        self.btn_series_clear.clicked.connect(self._clear_series)
+        series_row.addWidget(self.btn_series_clear)
         series_wrap = QWidget()
         series_wrap.setLayout(series_row)
         form.addRow("Series:", series_wrap)
@@ -278,6 +295,13 @@ class SettingsDialog(QDialog):
         self.btn_browse_music = QPushButton("Examinar…")
         self.btn_browse_music.clicked.connect(self._browse_music)
         music_row.addWidget(self.btn_browse_music)
+        self.btn_music_clear = QPushButton("Quitar")
+        self.btn_music_clear.setToolTip(
+            "Quitar la carpeta de música configurada"
+        )
+        self.btn_music_clear.setAccessibleName("Quitar carpeta de música")
+        self.btn_music_clear.clicked.connect(self._clear_music)
+        music_row.addWidget(self.btn_music_clear)
         music_wrap = QWidget()
         music_wrap.setLayout(music_row)
         form.addRow("Música:", music_wrap)
@@ -490,61 +514,9 @@ class SettingsDialog(QDialog):
         self.btn_shortcuts.clicked.connect(self._show_shortcuts_help)
         layout.addWidget(self.btn_shortcuts)
 
-        # Versión y actualizaciones: visible sin cambiar de pestaña.
-        # La versión sale de core.version (única fuente); el botón
-        # reutiliza el mismo chequeo manual que la pestaña
-        # Actualizaciones («Comprobar ahora»).
-        try:
-            from core.version import __version__ as _app_version
-        except Exception:
-            _app_version = "—"
-        version_group = QGroupBox("Versión y actualizaciones")
-        version_layout = QVBoxLayout(version_group)
-        version_layout.setSpacing(8)
-        self.lbl_app_version = QLabel(f"Versión actual: {_app_version}")
-        self.lbl_app_version.setAccessibleName("Versión actual de DevHub")
-        version_layout.addWidget(self.lbl_app_version)
-        self.lbl_last_update_check = self._make_info_label(
-            "Última comprobación: —"
-        )
-        self.lbl_last_update_check.setAccessibleName(
-            "Fecha de la última comprobación de actualizaciones"
-        )
-        version_layout.addWidget(self.lbl_last_update_check)
-        version_actions = QHBoxLayout()
-        version_actions.setSpacing(8)
-        self.btn_check_updates_general = QPushButton(
-            "Buscar actualizaciones…"
-        )
-        self.btn_check_updates_general.setToolTip(
-            "Consulta GitHub ahora si hay una versión nueva "
-            "(ignora la caché de 24 h)"
-        )
-        self.btn_check_updates_general.setAccessibleName(
-            "Buscar actualizaciones"
-        )
-        self.btn_check_updates_general.clicked.connect(
-            self._on_check_updates_now
-        )
-        version_actions.addWidget(self.btn_check_updates_general)
-        self.btn_open_updates_tab = QPushButton(
-            "Opciones de actualización…"
-        )
-        self.btn_open_updates_tab.setToolTip(
-            "Abrir la pestaña Actualizaciones (automático/cada cuánto)"
-        )
-        self.btn_open_updates_tab.setAccessibleName(
-            "Abrir opciones de actualización"
-        )
-        self.btn_open_updates_tab.clicked.connect(
-            self._on_open_updates_tab
-        )
-        version_actions.addWidget(self.btn_open_updates_tab)
-        version_actions.addStretch(1)
-        version_wrap = QWidget()
-        version_wrap.setLayout(version_actions)
-        version_layout.addWidget(version_wrap)
-        layout.addWidget(version_group)
+        # Todo lo de actualizaciones (versión, última comprobación,
+        # chequeo manual y opciones automáticas) vive únicamente en la
+        # pestaña Actualizaciones.
 
         # Opciones avanzadas: intervalos y límites internos.
         advanced = QGroupBox("Avanzado")
@@ -552,25 +524,13 @@ class SettingsDialog(QDialog):
         adv_layout.setSpacing(8)
         adv_layout.addWidget(
             self._make_info_label(
-                "Ajustes internos de muestreo y retención. El intervalo del "
-                "monitor se aplica en caliente; el resto al reiniciar."
+                "Ajustes internos de Actividad (sondeo e historial de "
+                "tareas). Se aplican al reiniciar. El intervalo del "
+                "monitor del Dashboard vive en Panel."
             )
         )
         adv_form = QFormLayout()
         adv_form.setSpacing(8)
-
-        self.spin_monitor_interval = QSpinBox()
-        self.spin_monitor_interval.setMinimum(250)
-        self.spin_monitor_interval.setMaximum(10000)
-        self.spin_monitor_interval.setSingleStep(250)
-        self.spin_monitor_interval.setSuffix(" ms")
-        self.spin_monitor_interval.setToolTip(
-            "Intervalo de actualización del monitor (250-10000 ms)"
-        )
-        self.spin_monitor_interval.valueChanged.connect(
-            self._on_advanced_changed
-        )
-        adv_form.addRow("Monitor:", self.spin_monitor_interval)
 
         self.spin_task_poll = QSpinBox()
         self.spin_task_poll.setMinimum(250)
@@ -597,6 +557,31 @@ class SettingsDialog(QDialog):
 
         adv_layout.addLayout(adv_form)
         layout.addWidget(advanced)
+
+        # Restablecer valores por defecto (con confirmación previa).
+        reset_group = QGroupBox("Restablecer")
+        reset_layout = QVBoxLayout(reset_group)
+        reset_layout.setSpacing(8)
+        reset_layout.addWidget(
+            self._make_info_label(
+                "Vuelve todas las preferencias a sus valores por "
+                "defecto. No borra la bóveda, el historial ni ningún "
+                "archivo."
+            )
+        )
+        self.btn_reset_defaults = QPushButton(
+            "Restablecer valores por defecto…"
+        )
+        self.btn_reset_defaults.setToolTip(
+            "Restaura los valores de fábrica de todos los ajustes "
+            "(pide confirmación antes)"
+        )
+        self.btn_reset_defaults.setAccessibleName(
+            "Restablecer valores por defecto"
+        )
+        self.btn_reset_defaults.clicked.connect(self._on_reset_defaults)
+        reset_layout.addWidget(self.btn_reset_defaults)
+        layout.addWidget(reset_group)
 
         self.general_status = self._make_status_label()
         layout.addWidget(self.general_status)
@@ -731,15 +716,54 @@ class SettingsDialog(QDialog):
         layout.addStretch(1)
 
     # ------------------------------------------------------------------
-    # Tab Panel (Meteorología + Red, dos secciones)
+    # Tab Panel (Meteorología + Monitor + Red: widgets del Dashboard)
     # ------------------------------------------------------------------
     def _build_panel_tab(self) -> None:
         self._panel_tab = QWidget()
         layout = self._scrollable_content(self._panel_tab)
         layout.setSpacing(12)
         layout.addWidget(self._build_weather_tab())
+        layout.addWidget(self._build_monitor_tab())
         layout.addWidget(self._build_network_tab())
         layout.addStretch(1)
+
+    # ------------------------------------------------------------------
+    # Sección Monitor del sistema (intervalo del Dashboard, en caliente)
+    # ------------------------------------------------------------------
+    def _build_monitor_tab(self) -> QWidget:
+        box = QGroupBox("Monitor del sistema")
+        layout = QVBoxLayout(box)
+        layout.setSpacing(10)
+
+        layout.addWidget(
+            self._make_info_label(
+                "Frecuencia con la que el Dashboard refresca CPU, "
+                "memoria y procesos. Se aplica en caliente."
+            )
+        )
+
+        form = QFormLayout()
+        form.setSpacing(8)
+        self.spin_monitor_interval = QSpinBox()
+        self.spin_monitor_interval.setMinimum(250)
+        self.spin_monitor_interval.setMaximum(10000)
+        self.spin_monitor_interval.setSingleStep(250)
+        self.spin_monitor_interval.setSuffix(" ms")
+        self.spin_monitor_interval.setToolTip(
+            "Intervalo de actualización del monitor (250-10000 ms)"
+        )
+        self.spin_monitor_interval.setAccessibleName(
+            "Intervalo de actualización del monitor"
+        )
+        self.spin_monitor_interval.valueChanged.connect(
+            self._on_monitor_interval_changed
+        )
+        form.addRow("Intervalo:", self.spin_monitor_interval)
+        layout.addLayout(form)
+
+        self.monitor_status = self._make_status_label()
+        layout.addWidget(self.monitor_status)
+        return box
 
     # ------------------------------------------------------------------
     # Sección Meteorología (Open-Meteo, sin API key ni bóveda)
@@ -1025,6 +1049,23 @@ class SettingsDialog(QDialog):
             )
         )
 
+        # Versión actual y última comprobación: única ubicación de estos
+        # datos (fuente: core.version y update_check.last_check_iso).
+        try:
+            from core.version import __version__ as _app_version
+        except Exception:
+            _app_version = "—"
+        self.lbl_app_version = QLabel(f"Versión actual: {_app_version}")
+        self.lbl_app_version.setAccessibleName("Versión actual de DevHub")
+        layout.addWidget(self.lbl_app_version)
+        self.lbl_last_update_check = self._make_info_label(
+            "Última comprobación: —"
+        )
+        self.lbl_last_update_check.setAccessibleName(
+            "Fecha de la última comprobación de actualizaciones"
+        )
+        layout.addWidget(self.lbl_last_update_check)
+
         self.chk_auto_update_check = QCheckBox(
             "Comprobar actualizaciones automáticamente"
         )
@@ -1266,7 +1307,7 @@ class SettingsDialog(QDialog):
                     self.update_skipped_label.setText("Sin versión omitida.")
             except Exception:
                 pass
-            # General: última comprobación (de last_check_iso, en local).
+            # Actualizaciones: última comprobación (de last_check_iso).
             try:
                 _last_raw = ""
                 if isinstance(update_section, dict):
@@ -1333,6 +1374,7 @@ class SettingsDialog(QDialog):
             self._update_weather_selected_label(
                 weather_place, weather_lat, weather_lon
             )
+            self._set_weather_controls_enabled(bool(weather_enabled))
             # Red (Fase C): latencia opt-in, desactivada y sin host por defecto.
             try:
                 from core.config import sanitize_network_settings
@@ -1450,6 +1492,35 @@ class SettingsDialog(QDialog):
         if self._save_media(music_folder=folder):
             self.music_edit.setText(folder)
             self._trigger_scan()
+
+    def _clear_media_folder(
+        self, edit_attr: str, key: str, label: str
+    ) -> None:
+        """Quita la carpeta de películas/series/música configurada."""
+        edit = getattr(self, edit_attr, None)
+        if edit is not None and not str(edit.text() or "").strip():
+            try:
+                self.media_status.setText(
+                    f"Sin carpeta de {label} configurada."
+                )
+            except Exception:
+                pass
+            return
+        if self._save_media(**{key: ""}):
+            if edit is not None:
+                edit.setText("")
+            self._trigger_scan()
+        else:
+            self.refresh()
+
+    def _clear_movies(self) -> None:
+        self._clear_media_folder("movies_edit", "movies_folder", "películas")
+
+    def _clear_series(self) -> None:
+        self._clear_media_folder("series_edit", "series_folder", "series")
+
+    def _clear_music(self) -> None:
+        self._clear_media_folder("music_edit", "music_folder", "música")
 
     def _current_downloads(self) -> list[str]:
         try:
@@ -1974,10 +2045,35 @@ class SettingsDialog(QDialog):
         except Exception:
             pass
 
+    def _set_weather_controls_enabled(self, enabled: bool) -> None:
+        """Habilita/deshabilita los subcontroles de Meteorología.
+
+        Paridad con Red/Bóveda/Notificaciones: sin la tarjeta activa no
+        tiene sentido tocar localidad, intervalo ni flags de muestra.
+        """
+        for attr in (
+            "weather_search_edit",
+            "btn_weather_search",
+            "weather_results",
+            "btn_weather_pick",
+            "chk_weather_update_open",
+            "chk_weather_show_precip",
+            "chk_weather_show_humidity",
+            "chk_weather_show_wind",
+            "spin_weather_minutes",
+        ):
+            widget = getattr(self, attr, None)
+            try:
+                if widget is not None:
+                    widget.setEnabled(bool(enabled))
+            except Exception:
+                pass
+
     def _on_weather_enabled_toggled(self, checked: bool) -> None:
         if not self._save_weather(enabled=bool(checked)):
             self.refresh()
             return
+        self._set_weather_controls_enabled(bool(checked))
         try:
             if bool(checked):
                 self.weather_status.setText(
@@ -2657,13 +2753,46 @@ class SettingsDialog(QDialog):
             self.refresh()
 
     # ------------------------------------------------------------------
-    # Opciones avanzadas (intervalos y límites internos)
+    # Opciones avanzadas (Actividad) y monitor del Dashboard (Panel)
     # ------------------------------------------------------------------
-    def _on_advanced_changed(self, *_args: object) -> None:
+    def _on_monitor_interval_changed(self, value: int) -> None:
+        """Guarda ``monitor_interval_ms`` (Panel); aplica en caliente."""
         try:
             from core.config import (
                 MONITOR_INTERVAL_MAX_MS,
                 MONITOR_INTERVAL_MIN_MS,
+                update_config,
+            )
+
+            monitor_ms = max(
+                MONITOR_INTERVAL_MIN_MS,
+                min(MONITOR_INTERVAL_MAX_MS, int(value)),
+            )
+
+            def _mut(c: dict[str, Any]) -> None:
+                c["monitor_interval_ms"] = monitor_ms
+
+            fresh, _res = update_config(_mut)
+        except Exception:
+            self.refresh()
+            QMessageBox.warning(
+                self,
+                "Ajustes",
+                "No se pudo guardar el intervalo del monitor. "
+                "Se mantiene el último valor guardado.",
+            )
+            return
+        self._emit_fresh(fresh)
+        try:
+            self.monitor_status.setText(
+                f"Intervalo del monitor: cada {int(value)} ms."
+            )
+        except Exception:
+            pass
+
+    def _on_advanced_changed(self, *_args: object) -> None:
+        try:
+            from core.config import (
                 TASK_HISTORY_LIMIT_MAX,
                 TASK_HISTORY_LIMIT_MIN,
                 TASK_POLL_INTERVAL_MAX_MS,
@@ -2671,13 +2800,6 @@ class SettingsDialog(QDialog):
                 update_config,
             )
 
-            monitor_ms = max(
-                MONITOR_INTERVAL_MIN_MS,
-                min(
-                    MONITOR_INTERVAL_MAX_MS,
-                    int(self.spin_monitor_interval.value()),
-                ),
-            )
             poll_ms = max(
                 TASK_POLL_INTERVAL_MIN_MS,
                 min(
@@ -2694,7 +2816,6 @@ class SettingsDialog(QDialog):
             )
 
             def _mut(c: dict[str, Any]) -> None:
-                c["monitor_interval_ms"] = monitor_ms
                 c["task_poll_interval_ms"] = poll_ms
                 c["task_history_limit"] = history_limit
 
@@ -2711,8 +2832,102 @@ class SettingsDialog(QDialog):
         self._emit_fresh(fresh)
         try:
             self.general_status.setText(
-                "Opciones avanzadas guardadas. El monitor se aplica en "
-                "caliente; el sondeo de tareas al reiniciar."
+                "Opciones avanzadas guardadas. El sondeo de tareas "
+                "se aplica al reiniciar."
+            )
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------------
+    # Restablecer valores por defecto
+    # ------------------------------------------------------------------
+    def _on_reset_defaults(self) -> None:
+        """Vuelve todas las preferencias a ``DEFAULT_CONFIG``.
+
+        Conserva lo interno (geometría de ventana, aviso de bandeja ya
+        mostrado y claves desconocidas/futuras) y el estado real de
+        inicio automático del sistema. Nunca toca la bóveda, el
+        historial ni ningún archivo: solo ``config.json``.
+        """
+        try:
+            answer = QMessageBox.question(
+                self,
+                "Restablecer valores por defecto",
+                "Se restablecerán todas las preferencias:\n"
+                "· Carpetas de la biblioteca y descargas\n"
+                "· Tema y densidad\n"
+                "· Notificaciones y bandeja\n"
+                "· Comprobación de actualizaciones\n"
+                "· Meteorología, red y monitor\n"
+                "· Autobloqueo y copias de la bóveda\n"
+                "· Opciones avanzadas de Actividad\n\n"
+                "No se borra el contenido de la bóveda, el historial "
+                "ni ningún archivo. La clave TMDB guardada en la "
+                "bóveda no se toca.\n\n"
+                "¿Continuar?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+        except Exception:
+            return
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            import copy as _copy
+
+            from core.config import DEFAULT_CONFIG, update_config
+
+            autostart_now: Any = None
+            try:
+                from core import autostart as _autostart
+
+                autostart_now = bool(_autostart.is_enabled())
+            except Exception:
+                autostart_now = None
+
+            def _mut(c: dict[str, Any]) -> None:
+                preserved: dict[str, Any] = {}
+                for key in ("window", "tray_hint_shown"):
+                    if key in c:
+                        preserved[key] = c[key]
+                if autostart_now is not None:
+                    preserved["start_on_boot"] = autostart_now
+                elif "start_on_boot" in c:
+                    preserved["start_on_boot"] = c["start_on_boot"]
+                for key, value in c.items():
+                    if key not in DEFAULT_CONFIG:
+                        preserved[key] = value
+                c.clear()
+                c.update(_copy.deepcopy(DEFAULT_CONFIG))
+                c.update(preserved)
+
+            fresh, _res = update_config(_mut)
+        except Exception:
+            self.refresh()
+            QMessageBox.warning(
+                self,
+                "Ajustes",
+                "No se pudieron restablecer los valores por defecto. "
+                "Se mantiene la configuración actual.",
+            )
+            return
+        self._emit_fresh(fresh)
+        self.refresh(fresh)
+        # La apariencia restablecida se aplica en caliente.
+        try:
+            from core.config import sanitize_ui_settings
+
+            _theme, _density = sanitize_ui_settings(fresh.get("ui"))
+            self._apply_appearance_live(_theme, _density)
+        except Exception:
+            pass
+        self._refresh_vault_autolock()
+        # El volumen restablecido se aplicará al abrir la próxima
+        # reproducción (OcioTab sincroniza desde la configuración).
+        try:
+            self.general_status.setText(
+                "Valores por defecto restablecidos. El sondeo de "
+                "tareas se aplica al reiniciar."
             )
         except Exception:
             pass
@@ -2805,13 +3020,6 @@ class SettingsDialog(QDialog):
         except Exception:
             pass
 
-    def _on_open_updates_tab(self) -> None:
-        """Salta a la pestaña Actualizaciones (opciones automaticas)."""
-        try:
-            self.tabs.setCurrentWidget(self._updates_tab)
-        except Exception:
-            self.show_tab("Actualizaciones")
-
     def _on_check_updates_now(self) -> None:
         parent = self.parent()
         fn = getattr(parent, "check_updates_manual", None)
@@ -2890,6 +3098,11 @@ class SettingsDialog(QDialog):
             return False
         self._emit_fresh(fresh)
         # Refresca el temporizador de Bóveda sin reabrir la pestaña.
+        self._refresh_vault_autolock()
+        return True
+
+    def _refresh_vault_autolock(self) -> None:
+        """Relee los ajustes de autobloqueo en la pestaña Bóveda."""
         try:
             window = self.parent()
             vault_tab = getattr(window, "vault_tab", None)
@@ -2902,7 +3115,6 @@ class SettingsDialog(QDialog):
                 refresher()
         except Exception:
             pass
-        return True
 
     def _on_autolock_toggled(self, checked: bool) -> None:
         try:

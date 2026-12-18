@@ -182,6 +182,64 @@ class SettingsTabsTests(unittest.TestCase):
             dlg.deleteLater()
             _app().processEvents()
 
+    def test_monitor_interval_lives_in_panel_tab(self) -> None:
+        """El intervalo del monitor es del Dashboard: vive en Panel."""
+        from ui.settings_dialog import SettingsDialog
+
+        dlg = SettingsDialog(config={})
+        try:
+            spin_type = type(dlg.spin_monitor_interval)
+            self.assertIn(
+                dlg.spin_monitor_interval,
+                dlg._panel_tab.findChildren(spin_type),
+            )
+            self.assertNotIn(
+                dlg.spin_monitor_interval,
+                dlg._general_tab.findChildren(spin_type),
+            )
+            self.assertTrue(hasattr(dlg, "monitor_status"))
+        finally:
+            dlg.deleteLater()
+            _app().processEvents()
+
+    def test_weather_subcontrols_disabled_when_off(self) -> None:
+        """Sin tarjeta meteorológica, sus subcontroles quedan inertes."""
+        from ui.settings_dialog import SettingsDialog
+
+        off = SettingsDialog(config={"weather": {"enabled": False}})
+        try:
+            self.assertFalse(off.chk_weather.isChecked())
+            for widget in (
+                off.weather_search_edit,
+                off.btn_weather_search,
+                off.weather_results,
+                off.btn_weather_pick,
+                off.chk_weather_update_open,
+                off.spin_weather_minutes,
+            ):
+                self.assertFalse(widget.isEnabled(), widget)
+        finally:
+            off.deleteLater()
+            _app().processEvents()
+
+        on = SettingsDialog(
+            config={
+                "weather": {
+                    "enabled": True,
+                    "place_name": "Sevilla",
+                    "latitude": 37.38,
+                    "longitude": -5.99,
+                }
+            }
+        )
+        try:
+            self.assertTrue(on.chk_weather.isChecked())
+            self.assertTrue(on.spin_weather_minutes.isEnabled())
+            self.assertTrue(on.weather_search_edit.isEnabled())
+        finally:
+            on.deleteLater()
+            _app().processEvents()
+
 
 class SettingsPersistenceTests(unittest.TestCase):
     @classmethod
@@ -256,6 +314,87 @@ class SettingsPersistenceTests(unittest.TestCase):
         saved = json.loads(fake_file.read_text(encoding="utf-8"))
         self.assertEqual(saved["update_check"]["skipped_version"], "")
 
+    def test_clear_folder_buttons(self) -> None:
+        dlg, fake_file = self._dialog()
+        dlg.movies_edit.setText("/tmp/pelis")
+        dlg.series_edit.setText("/tmp/series")
+        dlg.music_edit.setText("/tmp/musica")
+        dlg._clear_movies()
+        dlg._clear_series()
+        dlg._clear_music()
+        _app().processEvents()
+        saved = json.loads(fake_file.read_text(encoding="utf-8"))
+        self.assertEqual(saved["media"]["movies_folder"], "")
+        self.assertEqual(saved["media"]["series_folder"], "")
+        self.assertEqual(saved["media"]["music_folder"], "")
+        self.assertEqual(dlg.movies_edit.text(), "")
+        self.assertEqual(dlg.series_edit.text(), "")
+        self.assertEqual(dlg.music_edit.text(), "")
+        # Quitar sin carpeta configurada: no rompe ni guarda basura.
+        dlg._clear_movies()
+        self.assertIn("Sin carpeta", dlg.media_status.text())
+
+    def test_reset_defaults_restores_and_preserves_internal(self) -> None:
+        from PySide6.QtWidgets import QMessageBox
+
+        dlg, fake_file = self._dialog()
+        fake_file.write_text(
+            json.dumps(
+                {
+                    "window": {"width": 1111, "height": 722},
+                    "tray_hint_shown": True,
+                    "monitor_interval_ms": 9999,
+                    "media": {"movies_folder": "/tmp/pelis"},
+                    "ui": {"theme": "dark", "density": "compact"},
+                    "weather": {
+                        "enabled": True,
+                        "place_name": "Sevilla",
+                        "latitude": 37.38,
+                        "longitude": -5.99,
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        dlg.refresh(json.loads(fake_file.read_text(encoding="utf-8")))
+        with mock.patch(
+            "ui.settings_dialog.QMessageBox.question",
+            return_value=QMessageBox.StandardButton.Yes,
+        ):
+            dlg._on_reset_defaults()
+        _app().processEvents()
+        saved = json.loads(fake_file.read_text(encoding="utf-8"))
+        self.assertEqual(saved["monitor_interval_ms"], 1500)
+        self.assertEqual(saved["media"]["movies_folder"], "")
+        self.assertEqual(saved["media"]["volume"], 70)
+        self.assertEqual(saved["ui"]["density"], "comfortable")
+        self.assertFalse(saved["weather"]["enabled"])
+        # Interno preservado: geometría y aviso de bandeja ya mostrado.
+        self.assertEqual(saved["window"]["width"], 1111)
+        self.assertTrue(saved["tray_hint_shown"])
+        # La UI refleja los valores restablecidos.
+        self.assertEqual(dlg.spin_monitor_interval.value(), 1500)
+        self.assertEqual(dlg.movies_edit.text(), "")
+        self.assertFalse(dlg.chk_weather.isChecked())
+        self.assertFalse(dlg.spin_weather_minutes.isEnabled())
+        self.assertIn("restablecidos", dlg.general_status.text())
+
+    def test_reset_defaults_cancelled_keeps_config(self) -> None:
+        from PySide6.QtWidgets import QMessageBox
+
+        dlg, fake_file = self._dialog()
+        fake_file.write_text(
+            json.dumps({"monitor_interval_ms": 9999}),
+            encoding="utf-8",
+        )
+        with mock.patch(
+            "ui.settings_dialog.QMessageBox.question",
+            return_value=QMessageBox.StandardButton.No,
+        ):
+            dlg._on_reset_defaults()
+        saved = json.loads(fake_file.read_text(encoding="utf-8"))
+        self.assertEqual(saved["monitor_interval_ms"], 9999)
+
 
 class NotificationAndUpdateConfigTests(unittest.TestCase):
     def test_sanitize_notifications(self) -> None:
@@ -309,8 +448,12 @@ class NotificationAndUpdateConfigTests(unittest.TestCase):
             self.assertIn("5000", args)
 
 
-class GeneralVersionUpdatesTests(unittest.TestCase):
-    """General: version actual visible + buscar actualizaciones."""
+class UpdatesTabVersionTests(unittest.TestCase):
+    """Actualizaciones: version actual visible + buscar actualizaciones.
+
+    Todo lo de actualizaciones vive solo en esta pestaña; General no
+    duplica ni la versión ni el chequeo manual.
+    """
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -323,7 +466,7 @@ class GeneralVersionUpdatesTests(unittest.TestCase):
         self.addCleanup(dlg.deleteLater)
         return dlg
 
-    def test_general_shows_current_version(self) -> None:
+    def test_updates_shows_current_version(self) -> None:
         from core.version import __version__
 
         dlg = self._dialog()
@@ -336,17 +479,30 @@ class GeneralVersionUpdatesTests(unittest.TestCase):
         ]
         self.assertIn(f"Versión actual: {__version__}", texts)
 
-    def test_general_button_launches_manual_check(self) -> None:
+    def test_updates_button_launches_manual_check(self) -> None:
         dlg = self._dialog()
         calls: list[bool] = []
         parent = mock.Mock()
         parent.check_updates_manual = lambda: calls.append(True)
         with mock.patch.object(dlg, "parent", return_value=parent):
-            dlg.btn_check_updates_general.click()
+            dlg.btn_check_updates_now.click()
         self.assertEqual(calls, [True])
-        self.assertIn("lanzada", dlg.general_status.text())
+        self.assertIn("lanzada", dlg.updates_status.text())
 
-    def test_general_shows_last_update_check_from_config(self) -> None:
+    def test_no_update_controls_in_general(self) -> None:
+        dlg = self._dialog()
+        self.assertFalse(hasattr(dlg, "btn_check_updates_general"))
+        self.assertFalse(hasattr(dlg, "btn_open_updates_tab"))
+        self.assertFalse(hasattr(dlg, "_on_open_updates_tab"))
+        # La versión y la última comprobación viven en la pestaña
+        # Actualizaciones, no en General.
+        texts = [
+            w.text() for w in dlg._updates_tab.findChildren(type(dlg.lbl_app_version))
+        ]
+        self.assertIn(dlg.lbl_app_version.text(), texts)
+        self.assertIn(dlg.lbl_last_update_check.text(), texts)
+
+    def test_updates_shows_last_update_check_from_config(self) -> None:
         dlg = self._dialog()
         dlg.refresh(
             {
@@ -362,9 +518,9 @@ class GeneralVersionUpdatesTests(unittest.TestCase):
         self.assertIn("Última comprobación:", dlg.lbl_last_update_check.text())
         self.assertIn("2026-12-17", dlg.lbl_last_update_check.text())
 
-    def test_general_button_opens_updates_tab(self) -> None:
+    def test_show_tab_updates_selects_updates_page(self) -> None:
         dlg = self._dialog()
-        dlg.btn_open_updates_tab.click()
+        self.assertTrue(dlg.show_tab("Actualizaciones"))
         _app().processEvents()
         self.assertIs(dlg.tabs.currentWidget(), dlg._updates_tab)
 
