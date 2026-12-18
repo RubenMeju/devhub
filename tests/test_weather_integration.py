@@ -127,20 +127,21 @@ class DashboardWeatherTest(unittest.TestCase):
     def test_widget_exists_and_order(self):
         tab = self._tab()
         self.assertTrue(hasattr(tab, "weather_widget"))
-        # Distribución 50/50: la tarjeta y las unidades viven en la
-        # columna derecha, la meteorología antes que las unidades.
-        from PySide6.QtWidgets import QScrollArea
-
-        scroll = tab.findChild(QScrollArea)
-        body = scroll.widget().layout()
-        right = body.itemAt(1).layout()
-        order = [
+        # Rediseño: la meteo compacta vive en la fila inferior junto a
+        # los auriculares; las unidades quedan en la columna derecha.
+        right = tab._body_layout.itemAt(1).layout()
+        right_order = [
             right.itemAt(i).widget() for i in range(right.count())
         ]
-        self.assertIn(tab.weather_widget, order)
-        self.assertIn(tab.drives_widget, order)
+        self.assertIn(tab.drives_widget, right_order)
+        bottom_order = [
+            tab._bottom_layout.itemAt(i).widget()
+            for i in range(tab._bottom_layout.count())
+        ]
+        self.assertIn(tab.weather_widget, bottom_order)
         self.assertLess(
-            order.index(tab.weather_widget), order.index(tab.drives_widget)
+            bottom_order.index(tab.weather_widget),
+            bottom_order.index(tab.headset_group),
         )
         for gauge in (tab.cpu_gauge, tab.ram_gauge, tab.gpu_gauge):
             self.assertTrue(hasattr(gauge, "set_metrics"))

@@ -240,7 +240,11 @@ class DashboardDockerTests(unittest.TestCase):
         self.assertIsNotNone(cell)
         buttons = cell.findChildren(__import__(
             "PySide6.QtWidgets", fromlist=["QPushButton"]).QPushButton)
-        self.assertEqual(len(buttons), 4)
+        # Rediseño: acción principal etiquetada + menú «Más ▾».
+        self.assertEqual(len(buttons), 2)
+        self.assertEqual(
+            [b.text() for b in buttons], ["Parar", "Más ▾"]
+        )
 
     def test_stop_requires_confirmation(self) -> None:
         from ui import dashboard_tab as mod
@@ -303,7 +307,7 @@ class DashboardDockerTests(unittest.TestCase):
 
 
 class DockerRowHeightTests(unittest.TestCase):
-    """Solo visual: filas de 48 px, botones de 36 px sin recortes."""
+    """Solo visual: filas de 40 px, controles etiquetados sin recortes."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -335,11 +339,11 @@ class DockerRowHeightTests(unittest.TestCase):
 
         tab = self._tab_with_rows()
         header = tab.docker_table.verticalHeader()
-        self.assertEqual(header.defaultSectionSize(), 48)
+        self.assertEqual(header.defaultSectionSize(), 40)
         self.assertEqual(
             header.sectionResizeMode(0), QHeaderView.ResizeMode.Fixed
         )
-        self.assertEqual(tab.docker_table.rowHeight(0), 48)
+        self.assertEqual(tab.docker_table.rowHeight(0), 40)
 
     def test_action_buttons_fit(self) -> None:
         from PySide6.QtWidgets import QHBoxLayout, QPushButton
@@ -350,15 +354,22 @@ class DockerRowHeightTests(unittest.TestCase):
         layout = cell.layout()
         self.assertIsInstance(layout, QHBoxLayout)
         margins = layout.contentsMargins()
-        self.assertGreaterEqual(margins.left(), 4)
+        self.assertGreaterEqual(margins.left(), 2)
         self.assertLessEqual(margins.left(), 6)
-        self.assertGreaterEqual(layout.spacing(), 6 - 1)
+        self.assertGreaterEqual(layout.spacing(), 5)
         buttons = cell.findChildren(QPushButton)
-        self.assertEqual(len(buttons), 4)
+        # Acción principal etiquetada + botón de menú.
+        self.assertEqual(len(buttons), 2)
         for button in buttons:
-            self.assertEqual((button.width(), button.height()), (36, 36))
-        # 4 botones + espacios + márgenes caben en la columna.
-        needed = 4 * 36 + 3 * layout.spacing() + margins.left() + margins.right()
+            self.assertGreaterEqual(button.height(), 32)
+            self.assertLessEqual(button.height(), 40)
+        # Anchos preferidos + espacios + márgenes caben en la columna.
+        needed = (
+            sum(b.sizeHint().width() for b in buttons)
+            + layout.spacing()
+            + margins.left()
+            + margins.right()
+        )
         self.assertLessEqual(needed, tab.docker_table.columnWidth(3))
 
     def test_text_columns_vertically_centered(self) -> None:
@@ -377,7 +388,7 @@ class DockerRowHeightTests(unittest.TestCase):
         tab = self._tab_with_rows(count=30)
         self.assertEqual(tab.docker_table.rowCount(), 30)
         for row in (0, 15, 29):
-            self.assertEqual(tab.docker_table.rowHeight(row), 48)
+            self.assertEqual(tab.docker_table.rowHeight(row), 40)
             self.assertIsNotNone(tab.docker_table.cellWidget(row, 3))
         # El scroll interno sigue disponible con muchas filas.
         self.assertIsNotNone(tab.docker_table.verticalScrollBar())

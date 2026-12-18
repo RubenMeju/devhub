@@ -5,6 +5,21 @@ La versión actual vive en `core/version.py`.
 
 ## [No publicado]
 
+- **Dashboard (rediseño UI/UX completo, solo presentación):** fila KPI a
+  ancho completo con minigráfica de tendencia (CPU/RAM/GPU) o barra
+  (disco) y niveles semánticos ok/aviso/crítico en sustitución de los
+  anillos de colores por métrica; procesos en una tabla segmentada
+  CPU/RAM/GPU con barra de nivel relativo; red con doble serie
+  bajada/subida y pico etiquetado; Meteorología y Auriculares
+  compactos en fila inferior (mañana se resume en la línea de estado
+  meteorológico); Docker con acción principal etiquetada («Parar» /
+  «Iniciar») y menú «Más»; unidades con uso en una línea y umbral de
+  color. Botón «Pausar» para inspeccionar valores, lenguaje único de
+  frescura («· en vivo»), stretch responsive del cuerpo y texto
+  accesible en las KPI. Sin cambios de datos: mismos hilos, cachés y
+  señales. Captura del README regenerada a 1280×820. Tests nuevos en
+  `tests/test_dashboard_redesign.py`.
+
 ## [0.3.0] — 2026-12-17
 
 - **Reproductor (Fase 1: correcciones y resiliencia):** soltar el slider

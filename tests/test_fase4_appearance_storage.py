@@ -397,11 +397,9 @@ class DashboardLayoutTests(unittest.TestCase):
         return tab
 
     def _columns(self, tab):
-        from PySide6.QtWidgets import QHBoxLayout, QScrollArea, QVBoxLayout
+        from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout
 
-        scroll = tab.findChild(QScrollArea)
-        self.assertIsNotNone(scroll)
-        body = scroll.widget().layout()
+        body = tab._body_layout
         self.assertIsInstance(body, QHBoxLayout)
         left = body.itemAt(0).layout()
         right = body.itemAt(1).layout()
@@ -432,33 +430,36 @@ class DashboardLayoutTests(unittest.TestCase):
         ]
         self.assertEqual(go_buttons, [])
 
-    def test_columns_have_equal_stretch(self) -> None:
+    def test_columns_weighted_stretch(self) -> None:
         tab = self._tab()
         body, _left, _right = self._columns(tab)
         self.assertEqual(body.count(), 2)
-        self.assertEqual(body.stretch(0), 1)
-        self.assertEqual(body.stretch(1), 1)
+        self.assertEqual(body.stretch(0), 3)
+        self.assertEqual(body.stretch(1), 2)
 
-    def test_gauges_grouped_horizontally(self) -> None:
-        from PySide6.QtWidgets import QHBoxLayout
+    def test_kpis_grouped_horizontally_full_width(self) -> None:
+        from PySide6.QtWidgets import QHBoxLayout, QScrollArea
 
         tab = self._tab()
-        _body, left, _right = self._columns(tab)
+        _body, _left, _right = self._columns(tab)
         gauge_row = None
         for layout in tab.findChildren(QHBoxLayout):
             widgets = [
                 layout.itemAt(i).widget() for i in range(layout.count())
             ]
             if widgets == [tab.cpu_gauge, tab.ram_gauge, tab.gpu_gauge,
-                             tab.disk_gauge]:
+                           tab.disk_gauge]:
                 gauge_row = layout
                 break
         self.assertIsNotNone(gauge_row)
-        # La fila de indicadores vive en la columna izquierda.
-        self.assertIs(gauge_row, left.itemAt(0).layout())
+        # La fila KPI vive a ancho completo, primera en la raíz del
+        # scroll (antes era la primera fila de la columna izquierda).
+        scroll = tab.findChild(QScrollArea)
+        self.assertIs(gauge_row, scroll.widget().layout().itemAt(0).layout())
+        self.assertIs(gauge_row, tab._kpi_layout)
 
-    def test_top3_stacked_vertically_in_order(self) -> None:
-        from PySide6.QtWidgets import QGroupBox, QTableWidget, QVBoxLayout
+    def test_top3_segmented_single_visible(self) -> None:
+        from PySide6.QtWidgets import QGroupBox
 
         tab = self._tab()
         _body, left, _right = self._columns(tab)
@@ -467,27 +468,23 @@ class DashboardLayoutTests(unittest.TestCase):
             if g.title() == "Top 3 procesos consumidores"
         ]
         self.assertEqual(len(groups), 1)
-        layout = groups[0].layout()
-        self.assertIsInstance(layout, QVBoxLayout)
-        tables = []
-        for i in range(layout.count()):
-            section = layout.itemAt(i).widget()
-            self.assertIsNotNone(section)
-            tables.append(section.findChild(QTableWidget))
-        self.assertEqual(tables, [tab.cpu_table, tab.ram_table, tab.gpu_table])
-        # El grupo Top 3 está en la columna izquierda, tras los gauges.
+        # Las tres tablas viven en el grupo; solo la de CPU se muestra.
+        for table in (tab.cpu_table, tab.ram_table, tab.gpu_table):
+            self.assertIsNotNone(table.parentWidget())
+            self.assertIn(table, groups[0].findChildren(type(table)))
+        self.assertFalse(tab.cpu_table.isHidden())
+        self.assertTrue(tab.ram_table.isHidden())
+        self.assertTrue(tab.gpu_table.isHidden())
+        self.assertTrue(tab._proc_seg_buttons["cpu"].isChecked())
+        # El grupo Top 3 está en la columna izquierda.
         left_widgets = [
             left.itemAt(i).widget()
             for i in range(left.count())
             if left.itemAt(i).widget() is not None
         ]
         self.assertIn(groups[0], left_widgets)
-        self.assertLess(
-            left_widgets.index(groups[0]),
-            len(left_widgets),  # existe y no es un stretch
-        )
 
-    def test_right_column_order(self) -> None:
+    def test_right_column_and_bottom_row_order(self) -> None:
         from PySide6.QtWidgets import QGroupBox
 
         tab = self._tab()
@@ -502,10 +499,18 @@ class DashboardLayoutTests(unittest.TestCase):
             if isinstance(w, QGroupBox) and w.title() == "Docker"
         ]
         self.assertEqual(len(docker_groups), 1)
+        # Columna derecha: unidades y Docker (el contexto va abajo).
         self.assertEqual(
-            widgets[:4],
-            [tab.weather_widget, tab.drives_widget,
-             tab.headset_group, docker_groups[0]],
+            widgets[:2], [tab.drives_widget, docker_groups[0]]
+        )
+        # Fila inferior: meteo compacta + auriculares compactos.
+        bottom_widgets = [
+            tab._bottom_layout.itemAt(i).widget()
+            for i in range(tab._bottom_layout.count())
+            if tab._bottom_layout.itemAt(i).widget() is not None
+        ]
+        self.assertEqual(
+            bottom_widgets, [tab.weather_widget, tab.headset_group]
         )
 
     def test_update_still_works(self) -> None:

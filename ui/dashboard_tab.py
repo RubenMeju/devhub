@@ -1,4 +1,4 @@
-"""Dashboard tab: hardware gauges (CPU/RAM/GPU/Disco), top processes and Docker."""
+"""Dashboard tab: KPI cards (CPU/RAM/GPU/Disco), processes, network and Docker."""
 
 from __future__ import annotations
 
@@ -6,18 +6,21 @@ from datetime import datetime
 from typing import Callable
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QPainter
+from PySide6.QtGui import QAction, QBrush, QColor, QIcon
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QButtonGroup,
     QFrame,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QMenu,
     QMessageBox,
     QPushButton,
     QProgressBar,
     QScrollArea,
+    QSizePolicy,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -26,9 +29,9 @@ from PySide6.QtWidgets import (
 
 from core.monitor import MonitorThread
 from ui.drives_widget import DrivesWidget
-from ui.theme import ACCENT, DANGER, SUCCESS, TEXT, TEXT_FAINT, TEXT_MUTED
+from ui.theme import ACCENT, DANGER, SUCCESS, TEXT_MUTED, WARNING
 from ui.weather_widget import WeatherWidget
-from ui.widgets import CircularGauge
+from ui.widgets import KpiCard, Sparkline
 
 _PLACEHOLDER = "-"
 
@@ -63,49 +66,24 @@ def _format_age(seconds: object) -> str:
 _NET_SPARK_SAMPLES = 40
 
 
-class _NetSparkline(QWidget):
-    """Mini-gráfica del tráfico total (B/s). Solo QPainter + tokens."""
+class _NetSparkline(Sparkline):
+    """Mini-gráfica de red de dos series (↓ ACCENT / ↑ SUCCESS).
+
+    Hereda ``push(value)`` (serie 0) del antiguo sparkline de una
+    línea; ``push_pair`` alimenta bajada y subida con escala común.
+    """
 
     def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self._samples: list[float] = []
-        self.setMinimumHeight(64)
+        super().__init__(
+            [QColor(ACCENT), QColor(SUCCESS)],
+            parent,
+            max_samples=_NET_SPARK_SAMPLES,
+            minimum_height=42,
+        )
+        self.setAccessibleName("Tráfico de red reciente (bajada y subida)")
 
-    def push(self, value: float) -> None:
-        try:
-            self._samples.append(max(0.0, float(value)))
-        except (TypeError, ValueError):
-            return
-        del self._samples[: -_NET_SPARK_SAMPLES :]
-        try:
-            self.update()
-        except RuntimeError:
-            pass
-
-    def paintEvent(self, event) -> None:  # noqa: N802 - Qt API
-        super().paintEvent(event)
-        samples = list(self._samples)
-        if len(samples) < 2:
-            return
-        try:
-            painter = QPainter(self)
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-            width = max(1, self.width())
-            height = max(1, self.height())
-            peak = max(samples)
-            if peak <= 0:
-                peak = 1.0
-            step = width / max(1, len(samples) - 1)
-            painter.setPen(QColor(ACCENT))
-            for i in range(1, len(samples)):
-                x0 = int((i - 1) * step)
-                x1 = int(i * step)
-                y0 = int(height - 2 - (samples[i - 1] / peak) * (height - 6))
-                y1 = int(height - 2 - (samples[i] / peak) * (height - 6))
-                painter.drawLine(x0, y0, x1, y1)
-            painter.end()
-        except Exception:
-            pass
+    def push_pair(self, down: float, up: float) -> None:
+        self.push_values([down, up])
 
 
 class DashboardTab(QWidget):
@@ -121,6 +99,8 @@ class DashboardTab(QWidget):
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self._thread: MonitorThread | None = None
+        self._paused: bool = False
+        self._last_update_text: str = "Esperando datos..."
         self.drives_widget: DrivesWidget | None = None
         # Fase D: control Docker (nombres conocidos + acciones en curso).
         self._docker_names: set[str] = set()
@@ -166,7 +146,18 @@ class DashboardTab(QWidget):
         self.last_update.setObjectName("muted")
         header.addWidget(self.last_update)
 
+        self.btn_pause = QPushButton("Pausar")
+        self.btn_pause.setCheckable(True)
+        self.btn_pause.setToolTip("Congela el pintado para inspeccionar los valores")
+        self.btn_pause.setAccessibleName("Pausar la actualización visual")
+        self.btn_pause.toggled.connect(self._on_pause_toggled)
+        header.addWidget(self.btn_pause)
+
         self.btn_update = QPushButton("Actualizar ahora")
+        self.btn_update.setToolTip(
+            "Refuerza las métricas y refresca unidades, meteo y auriculares"
+        )
+        self.btn_update.setAccessibleName("Actualizar ahora")
         self.btn_update.setEnabled(False)
         self.btn_update.clicked.connect(self._request_update)
         header.addWidget(self.btn_update)
@@ -180,40 +171,72 @@ class DashboardTab(QWidget):
         scroll.setWidget(content)
         outer.addWidget(scroll, 1)
 
-        body = QHBoxLayout(content)
+        # Raíz vertical: fila KPI a ancho completo, cuerpo 3/2 y fila
+        # inferior de contexto (meteo mini + auriculares mini). Todo
+        # visible sin ocultar secciones; el scroll es la degradación
+        # al reducir la ventana, no la vía normal de lectura.
+        root = QVBoxLayout(content)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(10)
+        self._content_layout = root
+
+        kpi_row = QHBoxLayout()
+        kpi_row.setContentsMargins(0, 0, 0, 0)
+        kpi_row.setSpacing(12)
+        self._kpi_layout = kpi_row
+        root.addLayout(kpi_row)
+
+        body = QHBoxLayout()
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(14)
+        self._body_layout = body
+        root.addLayout(body)
+
+        bottom = QHBoxLayout()
+        bottom.setContentsMargins(0, 0, 0, 0)
+        bottom.setSpacing(14)
+        self._bottom_layout = bottom
+        root.addLayout(bottom)
+        # El sobrante vertical va al spacer final, no a estirar las
+        # tarjetas de la fila inferior hasta rellenar la ventana.
+        root.addStretch(1)
 
         left = QVBoxLayout()
         left.setContentsMargins(0, 0, 0, 0)
-        left.setSpacing(14)
+        left.setSpacing(12)
         right = QVBoxLayout()
         right.setContentsMargins(0, 0, 0, 0)
-        right.setSpacing(14)
-        body.addLayout(left, 1)
-        body.addLayout(right, 1)
+        right.setSpacing(12)
+        body.addLayout(left, 3)
+        body.addLayout(right, 2)
 
-        # ---- Gauges (columna izquierda, agrupados en horizontal) -----
-        gauge_row = QHBoxLayout()
-        gauge_row.setSpacing(14)
-        self.cpu_gauge = CircularGauge("CPU", QColor(59, 157, 255))
-        self.ram_gauge = CircularGauge("RAM", QColor(52, 199, 89))
-        self.gpu_gauge = CircularGauge("GPU", QColor(176, 108, 240))
-        self.disk_gauge = CircularGauge("DISCO", QColor(255, 176, 32))
+        # ---- KPI (fila superior a ancho completo) --------------------
+        # Nombres cpu_gauge/... conservados: set_metrics() es la misma
+        # firma que CircularGauge y los tests la ejercitan. La forma
+        # pasa de anillo a % + tendencia (o barra en disco) con nivel
+        # semántico ok/warn/crit por tokens, no color por métrica.
+        self.cpu_gauge = KpiCard("CPU", ACCENT, warn_at=75.0, crit_at=90.0)
+        self.ram_gauge = KpiCard("RAM", ACCENT, warn_at=75.0, crit_at=90.0)
+        self.gpu_gauge = KpiCard("GPU", ACCENT, warn_at=75.0, crit_at=90.0)
+        self.disk_gauge = KpiCard(
+            "DISCO", ACCENT, bar=True, warn_at=85.0, crit_at=95.0
+        )
         for gauge in (self.cpu_gauge, self.ram_gauge, self.gpu_gauge,
                       self.disk_gauge):
-            gauge_row.addWidget(gauge, 1)
-        left.addLayout(gauge_row)
+            kpi_row.addWidget(gauge, 1)
 
         # ---- Meteorología (tarjeta pasiva; la red la posee el shell) --
-        self.weather_widget = WeatherWidget()
+        self.weather_widget = WeatherWidget(compact=True)
         try:
             self.weather_widget.retry_requested.connect(
                 lambda: self.weather_refresh_requested.emit(True)
             )
         except (RuntimeError, TypeError):
             pass
-        right.addWidget(self.weather_widget)
+        self.weather_widget.setSizePolicy(
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum
+        )
+        bottom.addWidget(self.weather_widget, 3)
 
         # ---- Almacenamiento por unidades -----------------------------
         self.drives_widget = DrivesWidget()
@@ -223,14 +246,14 @@ class DashboardTab(QWidget):
         headset_group = QGroupBox("Auriculares")
         self.headset_group = headset_group
         headset_layout = QVBoxLayout(headset_group)
-        headset_layout.setContentsMargins(14, 16, 14, 14)
-        headset_layout.setSpacing(8)
+        headset_layout.setContentsMargins(12, 10, 12, 10)
+        headset_layout.setSpacing(6)
 
         # Pill de carga (⚡ Cargando / ✓ Completado), visible solo mientras
         # carga. El estado (charging/completado) es la propiedad dinámica
         # que consume el QSS de #headsetChargeBadge.
         self.headset_title = QLabel("Arctis Nova 5")
-        self.headset_title.setStyleSheet(f"color: {TEXT}; font-size: 14px; font-weight: 700;")
+        self.headset_title.setObjectName("headsetTitle")
         self.headset_title.setAccessibleName("Auriculares")
 
         self.headset_charge_badge = QLabel("")
@@ -287,20 +310,23 @@ class DashboardTab(QWidget):
         self.headset_source.setObjectName("muted")
         self.headset_source.setWordWrap(True)
         headset_layout.addWidget(self.headset_source)
-        right.addWidget(headset_group)
+        headset_group.setSizePolicy(
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum
+        )
+        bottom.addWidget(headset_group, 2)
 
         # ---- Red (Fase C: velocidades + sparkline + latencia opt-in) --
         net_group = QGroupBox("Red")
         net_layout = QVBoxLayout(net_group)
-        net_layout.setContentsMargins(14, 16, 14, 14)
-        net_layout.setSpacing(8)
+        net_layout.setContentsMargins(12, 10, 12, 10)
+        net_layout.setSpacing(6)
 
         rates_row = QHBoxLayout()
         rates_row.setSpacing(14)
         self.net_down = QLabel("↓ —")
-        self.net_down.setStyleSheet(f"color: {TEXT}; font-size: 14px; font-weight: 700;")
+        self.net_down.setObjectName("netRate")
         self.net_up = QLabel("↑ —")
-        self.net_up.setStyleSheet(f"color: {TEXT}; font-size: 14px; font-weight: 700;")
+        self.net_up.setObjectName("netRate")
         rates_row.addWidget(self.net_down)
         rates_row.addWidget(self.net_up)
         rates_row.addStretch(1)
@@ -311,31 +337,85 @@ class DashboardTab(QWidget):
 
         self.net_latency = QLabel("Latencia: desactivada (opcional en Ajustes)")
         self.net_latency.setObjectName("muted")
-        net_layout.addWidget(self.net_latency)
+        self.net_peak = QLabel("Pico 60 s: —")
+        self.net_peak.setObjectName("muted")
+        self.net_peak.setAccessibleName("Pico de tráfico de los últimos 60 segundos")
+        net_meta_row = QHBoxLayout()
+        net_meta_row.setContentsMargins(0, 0, 0, 0)
+        net_meta_row.setSpacing(12)
+        net_meta_row.addWidget(self.net_latency, 1)
+        net_meta_row.addWidget(self.net_peak)
+        net_layout.addLayout(net_meta_row)
 
+        net_group.setSizePolicy(
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum
+        )
         left.addWidget(net_group)
 
-        # ---- Top processes (columna izquierda, apilados) ------------
+        # ---- Top processes: una tabla visible con selector -----------
+        # Las tres tablas se siguen creando y rellenando (contrato de
+        # tests y de apply_metrics); la UI muestra una y ahorra el
+        # alto de apilar tres tablas con cabeceras repetidas.
         processes_group = QGroupBox("Top 3 procesos consumidores")
         processes_layout = QVBoxLayout(processes_group)
-        processes_layout.setContentsMargins(14, 16, 14, 14)
-        processes_layout.setSpacing(14)
+        processes_layout.setContentsMargins(12, 10, 12, 10)
+        processes_layout.setSpacing(8)
 
-        self.cpu_table = self._make_process_table(["Proceso", "PID", "CPU %"])
-        self.ram_table = self._make_process_table(["Proceso", "PID", "RAM GB"])
-        self.gpu_table = self._make_process_table(["Proceso", "PID", "GPU GB"])
+        self.cpu_table = self._make_process_table(
+            ["Proceso", "PID", "CPU %", "Nivel"]
+        )
+        self.ram_table = self._make_process_table(
+            ["Proceso", "PID", "RAM GB", "Nivel"]
+        )
+        self.gpu_table = self._make_process_table(
+            ["Proceso", "PID", "GPU GB", "Nivel"]
+        )
+        self._process_tables = {
+            "cpu": self.cpu_table,
+            "ram": self.ram_table,
+            "gpu": self.gpu_table,
+        }
 
-        processes_layout.addWidget(self._make_section("CPU", self.cpu_table))
-        processes_layout.addWidget(self._make_section("RAM", self.ram_table))
-        processes_layout.addWidget(self._make_section("GPU", self.gpu_table))
+        seg_row = QHBoxLayout()
+        seg_row.setContentsMargins(0, 0, 0, 0)
+        seg_row.setSpacing(6)
+        self._proc_seg_group = QButtonGroup(processes_group)
+        self._proc_seg_group.setExclusive(True)
+        self._proc_seg_buttons: dict[str, QPushButton] = {}
+        for kind, label in (("cpu", "CPU"), ("ram", "RAM"), ("gpu", "GPU")):
+            btn = QPushButton(label)
+            btn.setObjectName("segmentButton")
+            btn.setCheckable(True)
+            btn.setChecked(kind == "cpu")
+            btn.setAccessibleName(f"Ver top 3 por {label}")
+            btn.clicked.connect(
+                lambda _checked=False, k=kind: self._show_process_table(k)
+            )
+            self._proc_seg_group.addButton(btn)
+            self._proc_seg_buttons[kind] = btn
+            seg_row.addWidget(btn)
+        seg_row.addStretch(1)
+        seg_wrap = QWidget()
+        seg_wrap.setLayout(seg_row)
+        processes_layout.addWidget(seg_wrap)
+
+        processes_group.setSizePolicy(
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum
+        )
+        processes_layout.addWidget(self.cpu_table)
+        processes_layout.addWidget(self.ram_table)
+        processes_layout.addWidget(self.gpu_table)
+        self.ram_table.setVisible(False)
+        self.gpu_table.setVisible(False)
+        self._visible_process_kind = "cpu"
         left.addWidget(processes_group)
         left.addStretch(1)
 
         # ---- Docker ------------------------------------------------
         docker_group = QGroupBox("Docker")
         docker_layout = QVBoxLayout(docker_group)
-        docker_layout.setContentsMargins(14, 16, 14, 14)
-        docker_layout.setSpacing(8)
+        docker_layout.setContentsMargins(12, 10, 12, 10)
+        docker_layout.setSpacing(6)
 
         self.docker_summary = QLabel("Consultando Docker...")
         self.docker_summary.setObjectName("muted")
@@ -343,15 +423,16 @@ class DashboardTab(QWidget):
 
         self.docker_empty = QLabel("Consultando Docker...")
         self.docker_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.docker_empty.setStyleSheet(
-            f"color: {TEXT_FAINT}; font-size: 14px; padding: 30px;"
-        )
+        self.docker_empty.setObjectName("dashEmptyLabel")
         docker_layout.addWidget(self.docker_empty)
 
         self.docker_table = self._make_docker_table()
         self.docker_table.setVisible(False)
         docker_layout.addWidget(self.docker_table)
 
+        docker_group.setSizePolicy(
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum
+        )
         right.addWidget(docker_group)
         right.addStretch(1)
 
@@ -362,14 +443,15 @@ class DashboardTab(QWidget):
         layout.setSpacing(6)
 
         label = QLabel(title)
-        label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px; font-weight: 700;")
+        label.setObjectName("sectionCaption")
         layout.addWidget(label)
         layout.addWidget(table)
         return section
 
     def _make_process_table(self, headers: list[str]) -> QTableWidget:
         table = QTableWidget()
-        table.setColumnCount(3)
+        table.setObjectName("dashProcessTable")
+        table.setColumnCount(4)
         table.setHorizontalHeaderLabels(headers)
         table.verticalHeader().setVisible(False)
         table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -380,18 +462,54 @@ class DashboardTab(QWidget):
         table.setShowGrid(False)
         table.setAlternatingRowColors(True)
         table.setRowCount(3)
-        table.setMinimumHeight(142)
+        table.setMinimumHeight(112)
+        # QTableWidget.sizeHint() vale 192 px por defecto: sin tope el
+        # layout estira la tabla a ese alto y deja medio panel vacío.
+        table.setMaximumHeight(122)
+        table.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum
+        )
+        try:
+            vertical = table.verticalHeader()
+            vertical.setDefaultSectionSize(26)
+            vertical.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+        except Exception:
+            pass
 
         header = table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
-        table.setColumnWidth(1, 68)
-        table.setColumnWidth(2, 82)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
+        table.setColumnWidth(1, 56)
+        table.setColumnWidth(2, 76)
+        table.setColumnWidth(3, 92)
 
         for row in range(3):
-            for column in range(3):
+            for column in range(4):
                 table.setItem(row, column, self._placeholder_item())
+        # Barras «Nivel» creadas una sola vez y reutilizadas en cada
+        # refresco: recrear cell-widgets cada 1,5 s dejaba widgets
+        # fantasma pintados sobre otras celdas (visto en captura).
+        level_bars: list[QProgressBar] = []
+        for row in range(3):
+            bar = self._level_placeholder()
+            try:
+                bar.setAttribute(
+                    Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+                )
+            except Exception:
+                pass
+            level_bars.append(bar)
+            try:
+                table.setCellWidget(row, 3, bar)
+                table.takeItem(row, 3)
+            except Exception:
+                pass
+        try:
+            table._level_bars = level_bars  # type: ignore[attr-defined]
+        except Exception:
+            pass
         return table
 
     def _make_docker_table(self) -> QTableWidget:
@@ -406,12 +524,18 @@ class DashboardTab(QWidget):
         table.setAccessibleName("Contenedores Docker")
         table.setShowGrid(False)
         table.setAlternatingRowColors(True)
-        table.setMinimumHeight(156)
-        # Filas fijas de 48 px: caben los botones de 36 px + margen
-        # vertical sin que el contenido se corte.
+        table.setMinimumHeight(88)
+        table.setMaximumHeight(220)
+        table.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum
+        )
+        # Filas fijas de 40 px: caben los botones etiquetados de 34 px
+        # + margen vertical sin que el contenido se corte. Con muchas
+        # filas la tabla hace scroll interno (maxHeight) en vez de
+        # empujar el resto del Dashboard fuera de pantalla.
         try:
             vertical = table.verticalHeader()
-            vertical.setDefaultSectionSize(48)
+            vertical.setDefaultSectionSize(40)
             vertical.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
         except Exception:
             pass
@@ -421,9 +545,9 @@ class DashboardTab(QWidget):
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
         header.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
-        table.setColumnWidth(0, 150)
-        table.setColumnWidth(2, 170)
-        table.setColumnWidth(3, 190)
+        table.setColumnWidth(0, 80)
+        table.setColumnWidth(2, 100)
+        table.setColumnWidth(3, 182)
         return table
 
     # ------------------------------------------------------------------
@@ -463,9 +587,76 @@ class DashboardTab(QWidget):
         except Exception:
             pass
 
+    def _on_pause_toggled(self, checked: bool) -> None:
+        self._paused = bool(checked)
+        try:
+            self.btn_pause.setText("Reanudar" if self._paused else "Pausar")
+        except Exception:
+            pass
+        if self._paused:
+            self._set_last_update_text(
+                f"Pausado · {self._last_update_text}"
+            )
+        else:
+            self._set_last_update_text(self._last_update_text)
+
+    def _set_last_update_text(self, text: str) -> None:
+        try:
+            self.last_update.setText(text)
+        except Exception:
+            pass
+
+    def _set_last_update_state(self, state: str) -> None:
+        try:
+            if self.last_update.property("state") != state:
+                self.last_update.setProperty("state", state)
+                style = self.last_update.style()
+                style.unpolish(self.last_update)
+                style.polish(self.last_update)
+        except Exception:
+            pass
+
+    def _show_process_table(self, kind: str) -> None:
+        tables = getattr(self, "_process_tables", {})
+        if kind not in tables:
+            return
+        self._visible_process_kind = str(kind)
+        for name, table in tables.items():
+            try:
+                table.setVisible(name == kind)
+            except Exception:
+                pass
+        for name, btn in getattr(
+            self, "_proc_seg_buttons", {}
+        ).items():
+            try:
+                btn.setChecked(name == kind)
+            except Exception:
+                pass
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().resizeEvent(event)
+        # Adaptación sin reparentar: en estrecho el cuerpo pasa a
+        # columnas equilibradas (la fila KPI ya es a ancho completo y
+        # sigue legible); en ancho recuperan el reparto 3/2.
+        try:
+            body = getattr(self, "_body_layout", None)
+            if body is None:
+                return
+            narrow = self.width() < 1024
+            left_stretch = 1 if narrow else 3
+            right_stretch = 1 if narrow else 2
+            if body.stretch(0) != left_stretch:
+                body.setStretch(0, left_stretch)
+            if body.stretch(1) != right_stretch:
+                body.setStretch(1, right_stretch)
+        except Exception:
+            pass
+
     def _on_monitor_error(self, message: str) -> None:
-        self.last_update.setText(message)
-        self.last_update.setStyleSheet(f"color: {DANGER}; font-size: 12px;")
+        self._set_last_update_state("error")
+        self._last_update_text = str(message)
+        self._set_last_update_text(str(message))
 
     # ------------------------------------------------------------------
     # Rendering
@@ -553,14 +744,19 @@ class DashboardTab(QWidget):
     def apply_metrics(self, metrics: dict) -> None:
         if not isinstance(metrics, dict):
             return
+        if getattr(self, "_paused", False):
+            # Pausa de inspección: el monitor sigue, el pintado no.
+            return
 
         timestamp = metrics.get("timestamp")
         if isinstance(timestamp, (int, float)):
             clock = datetime.fromtimestamp(timestamp).strftime("%H:%M:%S")
-            self.last_update.setText(f"Última actualización: {clock}")
+            fresh_text = f"Última actualización: {clock} · en vivo"
         else:
-            self.last_update.setText("Actualizado")
-        self.last_update.setStyleSheet("")
+            fresh_text = "Actualizado · en vivo"
+        self._last_update_text = fresh_text
+        self._set_last_update_text(fresh_text)
+        self._set_last_update_state("")
 
         # CPU
         cpu_temp = metrics.get("cpu_temp")
@@ -675,6 +871,10 @@ class DashboardTab(QWidget):
         if not isinstance(net, dict):
             self.net_down.setText("↓ —")
             self.net_up.setText("↑ —")
+            try:
+                self.net_peak.setText("Pico 60 s: —")
+            except Exception:
+                pass
             return
         try:
             down = float(net.get("down_bps") or 0.0)
@@ -687,8 +887,13 @@ class DashboardTab(QWidget):
         self.net_down.setText(f"↓ {format_rate(down)}")
         self.net_up.setText(f"↑ {format_rate(up)}")
         try:
-            self.net_chart.push(down + up)
+            self.net_chart.push_pair(down, up)
         except RuntimeError:
+            pass
+        try:
+            peak = float(self.net_chart.peak())
+            self.net_peak.setText(f"Pico 60 s: {format_rate(peak)}")
+        except Exception:
             pass
 
     def set_latency(self, ms: float | None, enabled: bool) -> None:
@@ -1017,6 +1222,14 @@ class DashboardTab(QWidget):
         name_alignment = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
         right_alignment = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
 
+        values: list[float] = []
+        for entry in list(rows)[:3]:
+            try:
+                values.append(float(entry[2]))
+            except Exception:
+                values.append(0.0)
+        peak = max(values) if values else 0.0
+
         for row in range(3):
             if row < len(rows):
                 try:
@@ -1031,10 +1244,48 @@ class DashboardTab(QWidget):
 
                 table.setItem(row, 0, self._item(display_name, name_alignment, tooltip=tooltip))
                 table.setItem(row, 1, self._item(str(pid), right_alignment))
-                table.setItem(row, 2, self._item(formatter(float(value)), right_alignment))
+                try:
+                    numeric = float(value)
+                except (TypeError, ValueError):
+                    numeric = 0.0
+                table.setItem(row, 2, self._item(formatter(numeric), right_alignment))
+                rel = int(round(numeric / peak * 100)) if peak > 0 else 0
+                rel = max(0, min(100, rel))
+                bars = getattr(table, "_level_bars", None)
+                if bars is not None and row < len(bars):
+                    level_bar = bars[row]
+                    level_bar.setValue(rel)
+                    level_bar.setToolTip(tooltip)
+                    try:
+                        level_bar.setAccessibleName(
+                            f"Nivel relativo de {display_name}: {rel}%"
+                        )
+                    except Exception:
+                        pass
+                else:
+                    level_bar = self._level_placeholder()
+                    level_bar.setValue(rel)
+                    level_bar.setToolTip(tooltip)
+                    try:
+                        table.setCellWidget(row, 3, level_bar)
+                        table.takeItem(row, 3)
+                    except Exception:
+                        pass
             else:
                 for column in range(3):
                     table.setItem(row, column, self._placeholder_item())
+                bars = getattr(table, "_level_bars", None)
+                if bars is not None and row < len(bars):
+                    try:
+                        bars[row].setValue(0)
+                    except Exception:
+                        pass
+                else:
+                    try:
+                        table.setCellWidget(row, 3, self._level_placeholder())
+                        table.takeItem(row, 3)
+                    except Exception:
+                        pass
 
     def _update_docker(self, docker: dict) -> None:
         available = bool(docker.get("available"))
@@ -1049,6 +1300,11 @@ class DashboardTab(QWidget):
         if not available:
             self._docker_names = set()
             self.docker_summary.setText("Docker no disponible")
+            # El texto ya lo dice la etiqueta de vacío: no duplicar.
+            try:
+                self.docker_summary.setVisible(False)
+            except Exception:
+                pass
             self.docker_table.setVisible(False)
             self.docker_empty.setVisible(True)
             self.docker_empty.setText(docker.get("error") or "Docker no disponible.")
@@ -1064,6 +1320,10 @@ class DashboardTab(QWidget):
         except Exception:
             pass
 
+        try:
+            self.docker_summary.setVisible(True)
+        except Exception:
+            pass
         self.docker_summary.setText(
             f"Proyectos: {len(projects)}    ·    "
             f"Contenedores: {len(containers)}    ·    "
@@ -1078,6 +1338,14 @@ class DashboardTab(QWidget):
 
         self.docker_empty.setVisible(False)
         self.docker_table.setVisible(True)
+        # Alto según filas (cabecera ~36 + 40/fila, tope 220 con scroll
+        # interno): con 1 contenedor no queda un panel vacío de 220 px.
+        try:
+            self.docker_table.setMaximumHeight(
+                max(88, min(220, 36 + 40 * len(containers)))
+            )
+        except Exception:
+            pass
         self.docker_table.setRowCount(len(containers))
 
         for row, container in enumerate(containers):
@@ -1096,75 +1364,171 @@ class DashboardTab(QWidget):
             if state == "running":
                 status_item.setForeground(QBrush(QColor(SUCCESS)))
             elif state in {"paused", "restarting"}:
-                status_item.setForeground(QBrush(QColor("#ffb020")))
+                status_item.setForeground(QBrush(QColor(WARNING)))
             else:
                 status_item.setForeground(QBrush(QColor(TEXT_MUTED)))
 
             self.docker_table.setItem(row, 0, project_item)
             self.docker_table.setItem(row, 1, name_item)
             self.docker_table.setItem(row, 2, status_item)
+            # Reutilizar el cell-widget de la fila si ya existe:
+            # recrear botones/menús en cada refresco dejaba fantasmas.
+            existing = None
             try:
-                self.docker_table.setCellWidget(
-                    row, 3, self._make_docker_actions(name, state)
-                )
+                existing = self.docker_table.cellWidget(row, 3)
+            except Exception:
+                existing = None
+            try:
+                if existing is not None:
+                    self._make_docker_actions(
+                        name, state, existing=existing
+                    )
+                else:
+                    self.docker_table.setCellWidget(
+                        row, 3, self._make_docker_actions(name, state)
+                    )
             except Exception:
                 pass
 
     # ------------------------------------------------------------------
     # Control Docker (Fase D): botones por fila + worker + confirmación.
     # ------------------------------------------------------------------
-    def _make_docker_actions(self, name: str, state: str) -> QWidget:
-        """Fila de botones Iniciar/Parar/Reiniciar/Logs. Nunca lanza."""
-        from ui.icons import set_button_icon
+    def _make_docker_actions(
+        self, name: str, state: str, existing: QWidget | None = None
+    ) -> QWidget:
+        """Acción principal etiquetada + menú «Más». Nunca lanza.
+
+        Antes: cuatro botones de solo icono dependientes del tooltip.
+        Ahora la acción válida según el estado va como botón con texto
+        («Parar» si corre, «Iniciar» si no) y el resto vive en un menú
+        con las mismas entradas y habilitaciones de antes.
+
+        Con ``existing`` se actualiza el cell-widget ya creado (nombre,
+        etiqueta, icono y habilitaciones) en vez de recrearlo en cada
+        refresco de 1,5 s: recrearlos dejaba widgets fantasma sobre
+        otras celdas. Las conexiones se hacen una sola vez y leen el
+        nombre/tipo actuales desde el propio widget.
+        """
+        from ui.icons import player_icon, set_button_icon
+
+        is_running = str(state or "") == "running"
+        busy = str(name or "") in self._docker_running
+        primary_kind = "stop" if is_running else "start"
+        primary_icon = "docker_stop" if is_running else "play"
+        primary_label = "Parar" if is_running else "Iniciar"
+        specs = (
+            ("start", "play", "Iniciar", is_running),
+            ("stop", "docker_stop", "Parar", (not is_running)),
+            ("restart", "docker_restart", "Reiniciar", (not is_running)),
+            ("logs", "docker_logs", "Logs", False),
+        )
+        disabled_by_kind = {kind: disabled for kind, _, _, disabled in specs}
+
+        if existing is not None:
+            try:
+                existing._docker_name = str(name)  # type: ignore[attr-defined]
+                existing._primary_kind = primary_kind  # type: ignore[attr-defined]
+                primary = existing._primary  # type: ignore[attr-defined]
+                menu_button = existing._menu_button  # type: ignore[attr-defined]
+                primary.setText(primary_label)
+                primary.setToolTip(f"{primary_label} \u00ab{name}\u00bb")
+                primary.setAccessibleName(f"{primary_label} \u00ab{name}\u00bb")
+                try:
+                    primary.setIcon(QIcon())
+                except Exception:
+                    pass
+                try:
+                    set_button_icon(primary, primary_icon, size_px=14)
+                except Exception:
+                    pass
+                primary.setEnabled(not busy)
+                menu_button.setToolTip(f"Más acciones para \u00ab{name}\u00bb")
+                menu_button.setAccessibleName(
+                    f"Más acciones para \u00ab{name}\u00bb"
+                )
+                menu_button.setEnabled(not busy)
+                for kind, action in existing._menu_actions.items():  # type: ignore[attr-defined]
+                    label = next(
+                        lbl for k, _, lbl, _ in specs if k == kind
+                    )
+                    action.setToolTip(f"{label} \u00ab{name}\u00bb")
+                    action.setEnabled(
+                        not disabled_by_kind.get(kind, False) and not busy
+                    )
+                return existing
+            except Exception:
+                pass
 
         wrap = QWidget()
+        wrap._docker_name = str(name)  # type: ignore[attr-defined]
+        wrap._primary_kind = primary_kind  # type: ignore[attr-defined]
         row = QHBoxLayout(wrap)
-        row.setContentsMargins(6, 6, 6, 6)
+        row.setContentsMargins(4, 3, 4, 3)
         row.setSpacing(6)
         try:
             row.setAlignment(Qt.AlignmentFlag.AlignVCenter)
         except Exception:
             pass
-        is_running = str(state or "") == "running"
-        busy = str(name or "") in self._docker_running
-        specs = (
-            ("start", "play", "Iniciar", f"Iniciar «{name}»", is_running),
-            ("stop", "docker_stop", "Parar", f"Parar «{name}»", (not is_running)),
-            ("restart", "docker_restart", "Reiniciar", f"Reiniciar «{name}»",
-             (not is_running)),
-            ("logs", "docker_logs", "Logs", f"Ver logs de «{name}»", False),
-        )
-        for kind, icon, fallback, tooltip, disabled in specs:
-            button = QPushButton()
-            button.setFixedSize(36, 36)
-            try:
-                # Sin padding del QSS global: el icono de 16 px no se recorta.
-                button.setStyleSheet("padding: 0px; margin: 0px;")
-            except Exception:
-                pass
-            button.setToolTip(tooltip)
-            button.setAccessibleName(tooltip)
-            try:
-                if not set_button_icon(button, icon, size_px=16):
-                    button.setText(fallback)
-            except Exception:
+
+        primary = QPushButton(primary_label)
+        primary.setObjectName("dockerActionButton")
+        primary.setFixedHeight(34)
+        primary.setToolTip(f"{primary_label} \u00ab{name}\u00bb")
+        primary.setAccessibleName(f"{primary_label} \u00ab{name}\u00bb")
+        try:
+            set_button_icon(primary, primary_icon, size_px=14)
+        except Exception:
+            pass
+        primary.setEnabled(not busy)
+        try:
+            primary.clicked.connect(
+                lambda _=False, w=wrap: self._on_docker_action(
+                    getattr(w, "_primary_kind", "start"),
+                    getattr(w, "_docker_name", ""),
+                )
+            )
+        except Exception:
+            pass
+        wrap._primary = primary  # type: ignore[attr-defined]
+        row.addWidget(primary)
+
+        menu_button = QPushButton("Más \u25be")
+        menu_button.setObjectName("dockerActionButton")
+        menu_button.setFixedHeight(34)
+        menu_button.setToolTip(f"Más acciones para \u00ab{name}\u00bb")
+        menu_button.setAccessibleName(f"Más acciones para \u00ab{name}\u00bb")
+        menu_button.setEnabled(not busy)
+        wrap._menu_button = menu_button  # type: ignore[attr-defined]
+        menu_actions: dict[str, QAction] = {}
+        try:
+            menu = QMenu(menu_button)
+            for kind, icon, fallback, disabled in specs:
+                action = QAction(fallback, menu)
+                action.setToolTip(f"{fallback} \u00ab{name}\u00bb")
                 try:
-                    button.setText(fallback)
+                    icon_obj = player_icon(icon, size_px=14)
+                    if icon_obj is not None:
+                        action.setIcon(icon_obj)
                 except Exception:
                     pass
-            if disabled or busy:
+                action.setEnabled(not disabled and not busy)
                 try:
-                    button.setEnabled(False)
-                except Exception:
-                    pass
-            else:
-                try:
-                    button.clicked.connect(
-                        lambda _=False, k=kind, n=name: self._on_docker_action(k, n)
+                    action.triggered.connect(
+                        lambda _checked=False, k=kind, w=wrap: (
+                            self._on_docker_action(
+                                k, getattr(w, "_docker_name", "")
+                            )
+                        )
                     )
                 except Exception:
                     pass
-            row.addWidget(button)
+                menu.addAction(action)
+                menu_actions[kind] = action
+            menu_button.setMenu(menu)
+        except Exception:
+            pass
+        wrap._menu_actions = menu_actions  # type: ignore[attr-defined]
+        row.addWidget(menu_button)
         row.addStretch(1)
         return wrap
 
@@ -1275,3 +1639,12 @@ class DashboardTab(QWidget):
     @classmethod
     def _placeholder_item(cls) -> QTableWidgetItem:
         return cls._item(_PLACEHOLDER, color=TEXT_MUTED)
+
+    @staticmethod
+    def _level_placeholder() -> QProgressBar:
+        bar = QProgressBar()
+        bar.setObjectName("dashLevelBar")
+        bar.setRange(0, 100)
+        bar.setValue(0)
+        bar.setTextVisible(False)
+        return bar

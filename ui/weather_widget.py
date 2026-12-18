@@ -170,14 +170,27 @@ class WeatherWidget(QGroupBox):
 
     retry_requested = Signal()
 
-    def __init__(self, parent: QWidget | None = None):
+    def __init__(self, parent: QWidget | None = None, *, compact: bool = False):
         super().__init__("Meteorología", parent)
         self.setObjectName("weatherCard")
+        self._compact = bool(compact)
+        if self._compact:
+            # La capa compacta vive en theme.py (#weatherCard[compact]):
+            # el QSS pisa la fuente del widget, así que el tamaño se
+            # pide por propiedad dinámica, no con setFont.
+            try:
+                self.setProperty("compact", "true")
+            except Exception:
+                pass
         self._has_data = False
         self._condition = "empty"
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 18, 16, 14)
-        layout.setSpacing(8)
+        if self._compact:
+            layout.setContentsMargins(12, 10, 12, 10)
+            layout.setSpacing(5)
+        else:
+            layout.setContentsMargins(16, 18, 16, 14)
+            layout.setSpacing(8)
 
         # Fila principal: icono generoso + temperatura protagonista.
         hero = QHBoxLayout()
@@ -187,7 +200,7 @@ class WeatherWidget(QGroupBox):
         self.icon_label.setAccessibleName("Icono meteorológico")
         try:
             font = self.icon_label.font()
-            font.setPointSize(48)
+            font.setPointSize(26 if self._compact else 48)
             self.icon_label.setFont(font)
         except Exception:
             pass
@@ -202,7 +215,7 @@ class WeatherWidget(QGroupBox):
         self.temp_label.setObjectName("weatherTemp")
         try:
             temp_font = self.temp_label.font()
-            temp_font.setPointSize(32)
+            temp_font.setPointSize(20 if self._compact else 32)
             temp_font.setBold(True)
             self.temp_label.setFont(temp_font)
         except Exception:
@@ -212,7 +225,7 @@ class WeatherWidget(QGroupBox):
         self.desc_label.setObjectName("weatherDesc")
         try:
             desc_font = self.desc_label.font()
-            desc_font.setPointSize(14)
+            desc_font.setPointSize(12 if self._compact else 14)
             desc_font.setBold(True)
             self.desc_label.setFont(desc_font)
         except Exception:
@@ -288,6 +301,21 @@ class WeatherWidget(QGroupBox):
         tomorrow_col.addWidget(self.tomorrow_rain_label)
         forecast.addLayout(tomorrow_col, 1)
         layout.addLayout(forecast)
+        if self._compact:
+            # Miniatura del Dashboard: la previsión Hoy/Mañana no ocupa
+            # sección propia; mañana se resume en la línea de estado
+            # (ver set_snapshot). Las etiquetas siguen existiendo y
+            # actualizándose (tests y accesibilidad incluidos).
+            for _w in (
+                forecast_separator,
+                self.today_title,
+                self.today_range_label,
+                self.tomorrow_title,
+                self.tomorrow_main_label,
+                self.tomorrow_range_label,
+                self.tomorrow_rain_label,
+            ):
+                _w.setVisible(False)
 
         # Fila de estado + reintento.
         status_row = QHBoxLayout()
@@ -318,7 +346,9 @@ class WeatherWidget(QGroupBox):
     def _make_detail(self, text: str) -> QLabel:
         label = QLabel(text)
         label.setObjectName("weatherDetail")
-        label.setWordWrap(True)
+        # En compacto las líneas de detalle no envuelven: cada salto
+        # añadía una fila entera a la tarjeta inferior del Dashboard.
+        label.setWordWrap(not getattr(self, "_compact", False))
         return label
 
     def _make_forecast_title(self, text: str) -> QLabel:
@@ -387,6 +417,14 @@ class WeatherWidget(QGroupBox):
             pass
 
     @property
+    def compact(self) -> bool:
+        """True si la tarjeta se construyó en modo compacto (Dashboard)."""
+        try:
+            return bool(getattr(self, "_compact", False))
+        except Exception:
+            return False
+
+    @property
     def condition(self) -> str:
         """Última condición visual aplicada (solo lectura)."""
         try:
@@ -431,7 +469,9 @@ class WeatherWidget(QGroupBox):
         """
         try:
             self.rain_label.setVisible(bool(show_precip))
-            self.tomorrow_rain_label.setVisible(bool(show_precip))
+            self.tomorrow_rain_label.setVisible(
+                bool(show_precip) and not getattr(self, "_compact", False)
+            )
             self.humidity_label.setVisible(bool(show_humidity))
             self.wind_label.setVisible(bool(show_wind))
         except Exception:
@@ -541,6 +581,27 @@ class WeatherWidget(QGroupBox):
                 pass
             self._apply_condition(classify_weather_condition(snapshot))
             self._paint_forecast(snapshot)
+            if getattr(self, "_compact", False):
+                # La sección Hoy/Mañana está oculta en compacto: su
+                # resumen («Mañana: …») vive en la línea de estado.
+                try:
+                    main_text = self.tomorrow_main_label.text()
+                    if main_text and "Sin previsión" not in main_text:
+                        current = self.status_label.text()
+                        rain_text = self.tomorrow_rain_label.text()
+                        suffix = (
+                            f" Mañana: {main_text} "
+                            f"({self.tomorrow_range_label.text()})."
+                        )
+                        if rain_text and "—" not in rain_text:
+                            suffix = (
+                                f" Mañana: {main_text} "
+                                f"({self.tomorrow_range_label.text()}; "
+                                f"{rain_text})."
+                            )
+                        self.status_label.setText(f"{current}{suffix}")
+                except Exception:
+                    pass
             self._refresh_accessible(
                 f"{temp}, {desc}. Sensación {self.feels_label.text()}. "
                 f"Hoy: {self.today_range_label.text()}. "

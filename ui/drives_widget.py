@@ -17,8 +17,10 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QGroupBox,
     QHeaderView,
+    QHBoxLayout,
     QLabel,
     QProgressBar,
+    QSizePolicy,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -68,7 +70,7 @@ class DrivesWidget(QGroupBox):
         self.table = QTableWidget()
         self.table.setColumnCount(5)
         self.table.setHorizontalHeaderLabels(
-            ["Unidad", "Punto de montaje", "Uso", "Libre", "Total"]
+            ["Unidad", "Montaje", "Uso", "Libre", "Total"]
         )
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -77,17 +79,30 @@ class DrivesWidget(QGroupBox):
         self.table.setAccessibleName("Almacenamiento por unidades")
         self.table.setShowGrid(False)
         self.table.setAlternatingRowColors(True)
-        self.table.setMinimumHeight(120)
+        self.table.setMinimumHeight(88)
+        self.table.setMaximumHeight(150)
+        self.table.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum
+        )
+        self.setSizePolicy(
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum
+        )
+        try:
+            vertical = self.table.verticalHeader()
+            vertical.setDefaultSectionSize(32)
+            vertical.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+        except Exception:
+            pass
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
         header.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
         header.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(1, 170)
-        self.table.setColumnWidth(2, 180)
-        self.table.setColumnWidth(3, 110)
-        self.table.setColumnWidth(4, 110)
+        self.table.setColumnWidth(1, 92)
+        self.table.setColumnWidth(2, 118)
+        self.table.setColumnWidth(3, 76)
+        self.table.setColumnWidth(4, 76)
         try:
             self.table.cellClicked.connect(self._on_cell_clicked)
             self.table.cellDoubleClicked.connect(self._on_cell_clicked)
@@ -118,6 +133,11 @@ class DrivesWidget(QGroupBox):
             rows = []
         self._drives = rows
         try:
+            # Tope por nº de filas (cabecera ~38 + 32/fila, máx. 190):
+            # con 1-2 unidades la tabla no estira a su sizeHint de 192.
+            self.table.setMaximumHeight(
+                max(88, min(190, 38 + 32 * len(rows)))
+            )
             self.table.setRowCount(len(rows))
             for row, drive in enumerate(rows):
                 self._fill_row(row, drive)
@@ -178,7 +198,10 @@ class DrivesWidget(QGroupBox):
         label = drive.get("label")
         fstype = str(drive.get("fstype") or "")
         if label:
-            unit_text = f"{label} ({device})" if device else str(label)
+            # Solo la etiqueta: el dispositivo va en el tooltip. Con
+            # «Demo (/dev/sda1)» la columna Unidad se elidía siempre
+            # en la columna derecha estrecha del Dashboard.
+            unit_text = str(label)
         else:
             unit_text = device or mount or "—"
         muted = QBrush(QColor(TEXT_MUTED))
@@ -227,6 +250,11 @@ class DrivesWidget(QGroupBox):
         bar.setRange(0, 100)
         bar.setValue(value if available else 0)
         bar.setTextVisible(False)
+        if available and percent is not None:
+            level = "crit" if value >= 95 else "warn" if value >= 85 else "ok"
+        else:
+            level = "ok"
+        bar.setProperty("level", level)
         bar.setToolTip(tooltip)
         try:
             bar.setAccessibleName(f"Uso de {unit_text}: {value}%")
@@ -240,12 +268,17 @@ class DrivesWidget(QGroupBox):
             usage = f"{value}%"
         caption = QLabel(usage)
         caption.setObjectName("muted")
+        caption.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
         caption.setToolTip(tooltip)
         cell = QWidget()
-        cell_layout = QVBoxLayout(cell)
+        # Una sola línea: barra + % a la derecha (antes el % quedaba
+        # bajo la barra y se truncaba en filas estrechas).
+        cell_layout = QHBoxLayout(cell)
         cell_layout.setContentsMargins(4, 4, 4, 4)
-        cell_layout.setSpacing(2)
-        cell_layout.addWidget(bar)
+        cell_layout.setSpacing(8)
+        cell_layout.addWidget(bar, 1)
         cell_layout.addWidget(caption)
         # La celda entera debe ser clicable: la barra/etiqueta no
         # consumen el ratón, el clic llega al QTableWidget.

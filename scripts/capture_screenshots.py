@@ -34,10 +34,9 @@ OUTPUT_DIR = PROJECT_ROOT / "docs" / "screenshots"
 
 # Tamaño de captura por pestaña (lógico, escala 1:1).
 SIZES = {
-    # El Dashboard es una columna con scroll: a 800 px de alto el pliegue
-    # corta procesos/Docker y a 1280 de ancho las columnas fijas de
-    # unidades/Docker quedan truncadas; se captura grande para verlo entero.
-    "dashboard": (1600, 1320),
+    # El Dashboard rediseñado cabe sin scroll a 1280x820 (todo visible);
+    # se captura a ese tamaño para que llene el marco del README.
+    "dashboard": (1280, 820),
     # 950 de alto: a 800 el pliegue corta el placeholder de detalle.
     "actividad": (1280, 950),
     "boveda": (1280, 800),
@@ -332,6 +331,20 @@ def _seed_dashboard(window) -> None:
             "source": "headsetcontrol",
         },
     }
+    tab.apply_metrics(metrics)
+    # Tendencia KPI:series cortas que terminan en los valores semilla
+    # para que las minigráficas de CPU/RAM/GPU se vean en la captura.
+    for cpu_v, ram_v, gpu_v in (
+        (26.0, 52.0, 35.0),
+        (31.0, 56.0, 44.0),
+        (38.0, 61.0, 38.0),
+    ):
+        tab.apply_metrics({
+            **metrics,
+            "cpu_percent": cpu_v,
+            "ram_percent": ram_v,
+            "gpu": {**metrics["gpu"], "utilization": gpu_v},
+        })
     tab.apply_metrics(metrics)
     # Sparkline con relieve: alimenta la gráfica de red con una serie.
     import math

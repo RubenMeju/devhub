@@ -899,7 +899,7 @@ def apply_theme(
         QColor(TEXT_FAINT if theme == "dark" else muted),
     )
     app.setPalette(palette)
-    stylesheet = APP_QSS + WEATHER_QSS
+    stylesheet = APP_QSS + WEATHER_QSS + DASH_QSS
     if theme == "dark-high-contrast":
         stylesheet += HIGH_CONTRAST_QSS + WEATHER_HC_QSS
     if density == "compact":
@@ -1503,6 +1503,13 @@ QFrame#settingsSidebar {
     background-color: #0a0a0c;
     border: 1px solid #8e8e99;
 }
+QFrame#dashKpiCard {
+    background-color: #0a0a0c;
+    border: 1px solid #8e8e99;
+}
+QLabel#dashKpiDetail {
+    color: #d0d0d8;
+}
 QLabel#settingsNavCaption {
     color: #d0d0d8;
 }
@@ -1550,10 +1557,134 @@ QTableWidget#opencodeSessions::item {
 QLabel#settingsNavCaption {
     font-size: 10px;
 }
+QLabel#dashKpiValue {
+    font-size: 19px;
+}
+QLabel#dashKpiDetail {
+    font-size: 10px;
+}
 QPushButton#settingsNavButton {
     font-size: 12px;
     padding: 6px 9px;
 }
+"""
+
+# ---------- Dashboard rediseñado: KPI + tarjetas compactas ----------
+# Bloque acotado por objectName (mismo patrón que Actividad/Ocio):
+# solo lo consumen ui/dashboard_tab.py, ui/widgets.KpiCard,
+# ui/drives_widget.py y ui/weather_widget.py (compact). No altera la
+# base ni el resto de pestañas.
+DASH_QSS = f"""
+QFrame#dashKpiCard {{
+    background-color: {SURFACE};
+    border: 1px solid {BORDER};
+    border-left: 3px solid {ACCENT};
+    border-radius: 12px;
+}}
+QFrame#dashKpiCard[level="warn"] {{ border-left-color: {WARNING}; }}
+QFrame#dashKpiCard[level="crit"] {{ border-left-color: {DANGER}; }}
+QLabel#dashKpiTitle {{
+    color: {TEXT};
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 1px;
+}}
+QLabel#dashKpiValue {{
+    color: {TEXT};
+    font-size: 23px;
+    font-weight: 800;
+}}
+QFrame#dashKpiCard[level="warn"] QLabel#dashKpiValue {{ color: {WARNING}; }}
+QFrame#dashKpiCard[level="crit"] QLabel#dashKpiValue {{ color: {DANGER}; }}
+QLabel#dashKpiState {{
+    font-size: 11px;
+    font-weight: 700;
+    border-radius: 8px;
+    padding: 2px 8px;
+    color: {TEXT_MUTED};
+    background-color: {SURFACE_ALT};
+    border: 1px solid {BORDER_LIGHT};
+}}
+QFrame#dashKpiCard[level="warn"] QLabel#dashKpiState {{
+    color: {WARNING};
+    background-color: {WARNING_BG};
+    border: 1px solid {WARNING_BORDER};
+}}
+QFrame#dashKpiCard[level="crit"] QLabel#dashKpiState {{
+    color: #ff8a80;
+    background-color: {DANGER_BG};
+    border: 1px solid {DANGER_BORDER};
+}}
+QLabel#dashKpiDetail {{
+    color: {TEXT_MUTED};
+    font-size: 11px;
+}}
+QProgressBar#dashKpiBar {{
+    background-color: {SURFACE_ALT};
+    border: 1px solid {BORDER};
+    border-radius: 6px;
+    text-align: center;
+}}
+QProgressBar#dashKpiBar::chunk {{
+    background-color: {ACCENT};
+    border-radius: 5px;
+}}
+QProgressBar#dashKpiBar[level="warn"]::chunk {{ background-color: {WARNING}; }}
+QProgressBar#dashKpiBar[level="crit"]::chunk {{ background-color: {DANGER}; }}
+QProgressBar#dashLevelBar {{
+    background-color: {SURFACE_ALT};
+    border: 1px solid {BORDER};
+    border-radius: 4px;
+    min-height: 8px;
+    max-height: 8px;
+    text-align: center;
+}}
+QProgressBar#dashLevelBar::chunk {{
+    background-color: {ACCENT};
+    border-radius: 3px;
+}}
+QProgressBar#driveBar[level="warn"]::chunk {{ background-color: {WARNING}; }}
+QProgressBar#driveBar[level="crit"]::chunk {{ background-color: {DANGER}; }}
+QLabel#netRate {{
+    color: {TEXT};
+    font-size: 14px;
+    font-weight: 700;
+}}
+QLabel#headsetTitle {{
+    color: {TEXT};
+    font-size: 14px;
+    font-weight: 700;
+}}
+QLabel#dashEmptyLabel {{
+    color: {TEXT_FAINT};
+    font-size: 14px;
+    padding: 18px;
+}}
+QLabel#muted[state="error"] {{ color: {DANGER}; }}
+QPushButton#dockerActionButton {{
+    background-color: {SURFACE_ALT};
+    color: {TEXT};
+    border: 1px solid {BORDER_LIGHT};
+    border-radius: 7px;
+    padding: 4px 7px;
+    min-height: 26px;
+    font-size: 11px;
+    font-weight: 600;
+}}
+QPushButton#dockerActionButton:hover {{
+    background-color: {SURFACE_HOVER};
+    border-color: {BORDER_LIGHT};
+}}
+QPushButton#dockerActionButton:disabled {{
+    background-color: {SURFACE};
+    color: {TEXT_FAINT};
+    border-color: {BORDER};
+}}
+QTableWidget:focus {{ border: 1px solid {ACCENT}; }}
+QTableWidget#dashProcessTable::item {{ padding: 4px 8px; }}
+QGroupBox#weatherCard[compact="true"] QLabel#weatherTemp {{ font-size: 18pt; }}
+QGroupBox#weatherCard[compact="true"] QLabel#weatherIcon {{ font-size: 22pt; }}
+QGroupBox#weatherCard[compact="true"] QLabel#weatherDesc {{ font-size: 11pt; }}
 """
 
 # ---------- Tarjeta meteorológica dinámica (solo Dashboard) ----------
