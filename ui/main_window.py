@@ -226,6 +226,19 @@ class MainWindow(QMainWindow):
                 )
             except RuntimeError:
                 pass
+        # «Ver en Actividad» del Dashboard: cambia de pestaña.
+        try:
+            self.dashboard_tab.activity_requested.connect(
+                lambda: self._goto_tab("tasks"),
+                Qt.ConnectionType.UniqueConnection,
+            )
+        except (RuntimeError, TypeError):
+            try:
+                self.dashboard_tab.activity_requested.connect(
+                    lambda: self._goto_tab("tasks")
+                )
+            except RuntimeError:
+                pass
         # Meteorología: caché TTL propia (Open-Meteo, sin API key), fuera
         # del ciclo de 1,5 s del monitor y sin bloquear la GUI
         # (ver core/weather_cache.py).

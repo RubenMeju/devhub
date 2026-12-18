@@ -1583,6 +1583,28 @@ QFrame#dashKpiCard {{
 }}
 QFrame#dashKpiCard[level="warn"] {{ border-left-color: {WARNING}; }}
 QFrame#dashKpiCard[level="crit"] {{ border-left-color: {DANGER}; }}
+QFrame#dashKpiCard[emphasis="primary"] {{
+    background-color: #0F1217;
+}}
+QFrame#dashKpiCard[emphasis="primary"] QLabel#dashKpiValue {{
+    font-size: 26px;
+}}
+QFrame#dashKpiCard[emphasis="hero"] {{
+    background-color: #111720;
+}}
+QFrame#dashKpiCard[emphasis="hero"] QLabel#dashKpiValue {{
+    font-size: 28px;
+}}
+QFrame#dashKpiCard[emphasis="compact"] QLabel#dashKpiValue {{
+    font-size: 20px;
+}}
+QFrame#dashKpiCard[emphasis="compact"] QLabel#dashKpiDetail {{
+    font-size: 10px;
+}}
+QFrame#dashKpiCard[emphasis="compact"] QProgressBar#dashKpiBar {{
+    min-height: 8px;
+    max-height: 8px;
+}}
 QLabel#dashKpiTitle {{
     color: {TEXT};
     font-size: 12px;
@@ -1682,9 +1704,97 @@ QPushButton#dockerActionButton:disabled {{
 }}
 QTableWidget:focus {{ border: 1px solid {ACCENT}; }}
 QTableWidget#dashProcessTable::item {{ padding: 4px 8px; }}
-QGroupBox#weatherCard[compact="true"] QLabel#weatherTemp {{ font-size: 18pt; }}
-QGroupBox#weatherCard[compact="true"] QLabel#weatherIcon {{ font-size: 22pt; }}
-QGroupBox#weatherCard[compact="true"] QLabel#weatherDesc {{ font-size: 11pt; }}
+QPushButton#pauseButton[paused="true"] {{
+    background-color: {WARNING_BG};
+    color: {WARNING};
+    border-color: {WARNING_BORDER};
+}}
+QLabel#liveDot {{ font-size: 10px; }}
+QLabel#liveDot[state="live"] {{ color: {SUCCESS}; }}
+QLabel#liveDot[state="paused"] {{ color: {WARNING}; }}
+QLabel#liveDot[state="error"] {{ color: {DANGER}; }}
+QLabel#netDownDot {{ color: {ACCENT}; font-size: 10px; }}
+QLabel#netUpDot {{ color: {SUCCESS}; font-size: 10px; }}
+QTableWidget#drivesTable::item:hover {{ background-color: {SURFACE_HOVER}; }}
+/* Tira meteorológica compacta del Dashboard: fondo oscuro y acentos
+   discretos por condición, para dar contexto sin competir con los KPI. */
+QGroupBox#weatherCard[compact="true"] {{
+    margin-top: 10px;
+    padding: 6px 10px 8px 10px;
+    border-radius: 10px;
+}}
+QGroupBox#weatherCard[compact="true"] QLabel#weatherTemp {{
+    color: {TEXT}; font-size: 14pt;
+}}
+QGroupBox#weatherCard[compact="true"] QLabel#weatherIcon {{
+    color: {TEXT}; font-size: 16pt;
+}}
+QGroupBox#weatherCard[compact="true"] QLabel#weatherDesc {{
+    color: {TEXT}; font-size: 10pt;
+}}
+QGroupBox#weatherCard[compact="true"] QLabel#weatherPlace,
+QGroupBox#weatherCard[compact="true"] QLabel#weatherDetail,
+QGroupBox#weatherCard[compact="true"] QLabel#weatherStatus {{
+    color: {TEXT_MUTED}; font-size: 11px;
+}}
+QGroupBox#weatherCard[compact="true"][condition="sunny"] {{
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 #211a10, stop:1 #14120f);
+    border: 1px solid #574126;
+    border-left: 3px solid #c98f2e;
+}}
+QGroupBox#weatherCard[compact="true"][condition="partly"] {{
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 #151c25, stop:1 #111317);
+    border: 1px solid #34485e;
+    border-left: 3px solid #7fa8d0;
+}}
+QGroupBox#weatherCard[compact="true"][condition="cloudy"] {{
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 #191d23, stop:1 #111317);
+    border: 1px solid #343b46;
+    border-left: 3px solid #8494a8;
+}}
+QGroupBox#weatherCard[compact="true"][condition="rain"] {{
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 #101b28, stop:1 #101417);
+    border: 1px solid #29445b;
+    border-left: 3px solid #438fc5;
+}}
+QGroupBox#weatherCard[compact="true"][condition="drizzle"] {{
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 #111e22, stop:1 #111516);
+    border: 1px solid #31534f;
+    border-left: 3px solid #4f9d90;
+}}
+QGroupBox#weatherCard[compact="true"][condition="storm"] {{
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 #191722, stop:1 #121318);
+    border: 1px solid #443a55;
+    border-left: 3px solid #8d78ba;
+}}
+QGroupBox#weatherCard[compact="true"][condition="snow"] {{
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 #171d25, stop:1 #111317);
+    border: 1px solid #394b5e;
+    border-left: 3px solid #a9c5e0;
+}}
+QGroupBox#weatherCard[compact="true"][condition="fog"] {{
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 #1b1d20, stop:1 #121416);
+    border: 1px solid #444a50;
+    border-left: 3px solid #9aa4ae;
+}}
+QGroupBox#weatherCard[compact="true"][condition="wind"] {{
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 #121d26, stop:1 #111516);
+    border: 1px solid #31504d;
+    border-left: 3px solid #58a69a;
+}}
+QGroupBox#headsetPanel {{
+    background-color: {SURFACE};
+    border-color: {BORDER};
+}}
 """
 
 # ---------- Tarjeta meteorológica dinámica (solo Dashboard) ----------

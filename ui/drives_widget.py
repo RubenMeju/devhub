@@ -76,7 +76,14 @@ class DrivesWidget(QGroupBox):
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self.table.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.table.setObjectName("drivesTable")
+        # Toda la fila abre la unidad: mano + hover lo hacen evidente.
+        try:
+            self.table.setCursor(Qt.CursorShape.PointingHandCursor)
+        except Exception:
+            pass
         self.table.setAccessibleName("Almacenamiento por unidades")
+        self.table.setToolTip("Clic en una unidad para abrirla en el explorador")
         self.table.setShowGrid(False)
         self.table.setAlternatingRowColors(True)
         self.table.setMinimumHeight(88)

@@ -297,7 +297,14 @@ class KpiCard(QFrame):
         parts = [str(detail)] if detail else []
         if subdetail:
             parts.append(str(subdetail))
-        self.detail_label.setText(" · ".join(parts) if parts else "--")
+        detail_text = " · ".join(parts) if parts else "--"
+        self.detail_label.setText(detail_text)
+        # En estrecho la línea se recorta: el texto completo queda
+        # en el tooltip y en la descripción accesible (abajo).
+        try:
+            self.detail_label.setToolTip(detail_text)
+        except Exception:
+            pass
         state_text = {"ok": "", "warn": "aviso", "crit": "crítico"}[level]
         bits = [self._title]
         bits.append(

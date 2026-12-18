@@ -95,12 +95,15 @@ class DashboardTab(QWidget):
     # Se emite al pedir la meteo (reintento o «Actualizar ahora») con el
     # flag ``force``: el shell (propietario de WeatherCache) decide.
     weather_refresh_requested = Signal(bool)
+    # «Ver en Actividad»: el shell cambia a la pestaña de Actividad.
+    activity_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self._thread: MonitorThread | None = None
         self._paused: bool = False
         self._last_update_text: str = "Esperando datos..."
+        self._last_clock: str = ""
         self.drives_widget: DrivesWidget | None = None
         # Fase D: control Docker (nombres conocidos + acciones en curso).
         self._docker_names: set[str] = set()
@@ -142,18 +145,37 @@ class DashboardTab(QWidget):
         header.addLayout(titles)
         header.addStretch(1)
 
+        # Indicador de frescura: ● en vivo / pausado / error. El texto
+        # de hora y estado va junto a él; el dot nunca es el único
+        # canal (el texto dice «en vivo» / «Pausado» / el error).
+        self.live_dot = QLabel("●")
+        self.live_dot.setObjectName("liveDot")
+        self.live_dot.setProperty("state", "paused")
+        self.live_dot.setAccessibleName("Estado de actualización")
+        header.addWidget(self.live_dot)
+
         self.last_update = QLabel("Esperando datos...")
         self.last_update.setObjectName("muted")
+        self.last_update.setWordWrap(False)
         header.addWidget(self.last_update)
 
         self.btn_pause = QPushButton("Pausar")
+        self.btn_pause.setObjectName("pauseButton")
         self.btn_pause.setCheckable(True)
+        self.btn_pause.setProperty("paused", "false")
         self.btn_pause.setToolTip("Congela el pintado para inspeccionar los valores")
         self.btn_pause.setAccessibleName("Pausar la actualización visual")
+        try:
+            from ui.icons import set_button_icon
+
+            set_button_icon(self.btn_pause, "pause", size_px=14)
+        except Exception:
+            pass
         self.btn_pause.toggled.connect(self._on_pause_toggled)
         header.addWidget(self.btn_pause)
 
         self.btn_update = QPushButton("Actualizar ahora")
+        self.btn_update.setObjectName("primaryButton")
         self.btn_update.setToolTip(
             "Refuerza las métricas y refresca unidades, meteo y auriculares"
         )
@@ -171,18 +193,24 @@ class DashboardTab(QWidget):
         scroll.setWidget(content)
         outer.addWidget(scroll, 1)
 
-        # Raíz vertical: fila KPI a ancho completo, cuerpo 3/2 y fila
-        # inferior de contexto (meteo mini + auriculares mini). Todo
-        # visible sin ocultar secciones; el scroll es la degradación
-        # al reducir la ventana, no la vía normal de lectura.
+        # Raíz vertical: fila KPI a ancho completo, cuerpo 3/2
+        # (rendimiento · infraestructura) y una franja contextual
+        # (meteorología · auriculares) debajo. Todo visible
+        # sin ocultar secciones; el scroll es la degradación al
+        # reducir la ventana, no la vía normal de lectura.
         root = QVBoxLayout(content)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(10)
         self._content_layout = root
 
-        kpi_row = QHBoxLayout()
+        # Rejilla (no fila): en estrecho pasa a 2×2 sin reparentar
+        # fuera del layout (ver resizeEvent / _layout_kpi_cards).
+        from PySide6.QtWidgets import QGridLayout
+
+        kpi_row = QGridLayout()
         kpi_row.setContentsMargins(0, 0, 0, 0)
-        kpi_row.setSpacing(12)
+        kpi_row.setHorizontalSpacing(12)
+        kpi_row.setVerticalSpacing(12)
         self._kpi_layout = kpi_row
         root.addLayout(kpi_row)
 
@@ -201,14 +229,21 @@ class DashboardTab(QWidget):
         # tarjetas de la fila inferior hasta rellenar la ventana.
         root.addStretch(1)
 
-        left = QVBoxLayout()
+        # Columnas como widgets (no layouts sueltos): resizeEvent
+        # puede girar el cuerpo a vertical en estrecho con
+        # setDirection, algo imposible con layouts anidados.
+        left_widget = QWidget()
+        left = QVBoxLayout(left_widget)
         left.setContentsMargins(0, 0, 0, 0)
         left.setSpacing(12)
-        right = QVBoxLayout()
+        right_widget = QWidget()
+        right = QVBoxLayout(right_widget)
         right.setContentsMargins(0, 0, 0, 0)
         right.setSpacing(12)
-        body.addLayout(left, 3)
-        body.addLayout(right, 2)
+        body.addWidget(left_widget, 3)
+        body.addWidget(right_widget, 2)
+        self._left_widget = left_widget
+        self._right_widget = right_widget
 
         # ---- KPI (fila superior a ancho completo) --------------------
         # Nombres cpu_gauge/... conservados: set_metrics() es la misma
@@ -221,9 +256,15 @@ class DashboardTab(QWidget):
         self.disk_gauge = KpiCard(
             "DISCO", ACCENT, bar=True, warn_at=85.0, crit_at=95.0
         )
-        for gauge in (self.cpu_gauge, self.ram_gauge, self.gpu_gauge,
-                      self.disk_gauge):
-            kpi_row.addWidget(gauge, 1)
+        self.cpu_gauge.setProperty("emphasis", "hero")
+        self.cpu_gauge.setMinimumHeight(120)
+        self.ram_gauge.setProperty("emphasis", "primary")
+        self.ram_gauge.setMinimumHeight(116)
+        for _card in (self.gpu_gauge, self.disk_gauge):
+            _card.setProperty("emphasis", "compact")
+            _card.setMinimumHeight(104)
+        self._kpi_two_col = False
+        self._layout_kpi_cards(two_by_two=False)
 
         # ---- Meteorología (tarjeta pasiva; la red la posee el shell) --
         self.weather_widget = WeatherWidget(compact=True)
@@ -236,6 +277,8 @@ class DashboardTab(QWidget):
         self.weather_widget.setSizePolicy(
             QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum
         )
+        # Tira contextual: meteorología ocupa la parte amplia y los
+        # auriculares una tarjeta secundaria al lado.
         bottom.addWidget(self.weather_widget, 3)
 
         # ---- Almacenamiento por unidades -----------------------------
@@ -244,6 +287,7 @@ class DashboardTab(QWidget):
 
         # ---- Auriculares (Arctis Nova 5: batería vía HeadsetControl) ---
         headset_group = QGroupBox("Auriculares")
+        headset_group.setObjectName("headsetPanel")
         self.headset_group = headset_group
         headset_layout = QVBoxLayout(headset_group)
         headset_layout.setContentsMargins(12, 10, 12, 10)
@@ -322,17 +366,34 @@ class DashboardTab(QWidget):
         net_layout.setSpacing(6)
 
         rates_row = QHBoxLayout()
-        rates_row.setSpacing(14)
+        rates_row.setSpacing(6)
+        # Dots de leyenda: asocian cada serie del sparkline con su
+        # tasa sin depender solo del glifo ↓/↑.
+        self.net_down_dot = QLabel("●")
+        self.net_down_dot.setObjectName("netDownDot")
+        self.net_down_dot.setAccessibleName("Bajada")
+        self.net_up_dot = QLabel("●")
+        self.net_up_dot.setObjectName("netUpDot")
+        self.net_up_dot.setAccessibleName("Subida")
         self.net_down = QLabel("↓ —")
         self.net_down.setObjectName("netRate")
+        self.net_down.setToolTip("Tasa de bajada actual")
         self.net_up = QLabel("↑ —")
         self.net_up.setObjectName("netRate")
-        rates_row.addWidget(self.net_down)
-        rates_row.addWidget(self.net_up)
+        self.net_up.setToolTip("Tasa de subida actual")
+        for widget in (
+            self.net_down_dot, self.net_down,
+            self.net_up_dot, self.net_up,
+        ):
+            rates_row.addWidget(widget)
         rates_row.addStretch(1)
         net_layout.addLayout(rates_row)
 
         self.net_chart = _NetSparkline()
+        self.net_chart.setToolTip(
+            "Tráfico de los últimos ~60 s (● bajada · ● subida, "
+            "escala común al pico)"
+        )
         net_layout.addWidget(self.net_chart)
 
         self.net_latency = QLabel("Latencia: desactivada (opcional en Ajustes)")
@@ -362,13 +423,13 @@ class DashboardTab(QWidget):
         processes_layout.setSpacing(8)
 
         self.cpu_table = self._make_process_table(
-            ["Proceso", "PID", "CPU %", "Nivel"]
+            ["Proceso", "PID", "CPU %", "Relativo"]
         )
         self.ram_table = self._make_process_table(
-            ["Proceso", "PID", "RAM GB", "Nivel"]
+            ["Proceso", "PID", "RAM GB", "Relativo"]
         )
         self.gpu_table = self._make_process_table(
-            ["Proceso", "PID", "GPU GB", "Nivel"]
+            ["Proceso", "PID", "GPU GB", "Relativo"]
         )
         self._process_tables = {
             "cpu": self.cpu_table,
@@ -395,6 +456,17 @@ class DashboardTab(QWidget):
             self._proc_seg_buttons[kind] = btn
             seg_row.addWidget(btn)
         seg_row.addStretch(1)
+        self.btn_activity = QPushButton("Ver en Actividad")
+        self.btn_activity.setObjectName("ghostButton")
+        self.btn_activity.setToolTip(
+            "Abrir la pestaña Actividad para ver más procesos"
+        )
+        self.btn_activity.setAccessibleName("Ver procesos en Actividad")
+        try:
+            self.btn_activity.clicked.connect(self.activity_requested.emit)
+        except Exception:
+            pass
+        seg_row.addWidget(self.btn_activity)
         seg_wrap = QWidget()
         seg_wrap.setLayout(seg_row)
         processes_layout.addWidget(seg_wrap)
@@ -459,6 +531,10 @@ class DashboardTab(QWidget):
         # Fase 2 (accesibilidad): foco por teclado sin selección.
         table.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         table.setAccessibleName("Top 3 de procesos")
+        table.setToolTip(
+            "La barra «Relativo» compara cada proceso con el mayor de "
+            "los tres (no con el total del sistema)"
+        )
         table.setShowGrid(False)
         table.setAlternatingRowColors(True)
         table.setRowCount(3)
@@ -545,8 +621,9 @@ class DashboardTab(QWidget):
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
         header.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
-        table.setColumnWidth(0, 80)
-        table.setColumnWidth(2, 100)
+        table.setColumnWidth(0, 76)
+        # «● En marcha» completo con aire para el contenedor.
+        table.setColumnWidth(2, 104)
         table.setColumnWidth(3, 182)
         return table
 
@@ -591,14 +668,32 @@ class DashboardTab(QWidget):
         self._paused = bool(checked)
         try:
             self.btn_pause.setText("Reanudar" if self._paused else "Pausar")
+            self.btn_pause.setProperty(
+                "paused", "true" if self._paused else "false"
+            )
+            style = self.btn_pause.style()
+            style.unpolish(self.btn_pause)
+            style.polish(self.btn_pause)
+        except Exception:
+            pass
+        try:
+            from ui.icons import set_button_icon
+
+            set_button_icon(
+                self.btn_pause,
+                "play" if self._paused else "pause",
+                size_px=14,
+            )
         except Exception:
             pass
         if self._paused:
-            self._set_last_update_text(
-                f"Pausado · {self._last_update_text}"
-            )
+            clock = getattr(self, "_last_clock", "") or ""
+            suffix = f"datos de {clock}" if clock else "sin datos nuevos"
+            self._set_last_update_text(f"Pausado · {suffix}")
+            self._set_live_state("paused")
         else:
             self._set_last_update_text(self._last_update_text)
+            self._set_live_state("live")
 
     def _set_last_update_text(self, text: str) -> None:
         try:
@@ -613,6 +708,34 @@ class DashboardTab(QWidget):
                 style = self.last_update.style()
                 style.unpolish(self.last_update)
                 style.polish(self.last_update)
+        except Exception:
+            pass
+        # El dot refleja error (estado explícito), pausa o en vivo.
+        if state == "error":
+            self._set_live_state("error")
+        elif getattr(self, "_paused", False):
+            self._set_live_state("paused")
+        else:
+            self._set_live_state("live")
+
+    def _set_live_state(self, state: str) -> None:
+        """Pinta el indicador de frescura (live/paused/error). Nunca lanza."""
+        try:
+            dot = getattr(self, "live_dot", None)
+            if dot is None:
+                return
+            texts = {
+                "live": "Datos en vivo",
+                "paused": "Actualización pausada",
+                "error": "Error de actualización",
+            }
+            if dot.property("state") != state:
+                dot.setProperty("state", state)
+                style = dot.style()
+                style.unpolish(dot)
+                style.polish(dot)
+            dot.setAccessibleDescription(texts.get(state, ""))
+            dot.setToolTip(texts.get(state, ""))
         except Exception:
             pass
 
@@ -634,22 +757,86 @@ class DashboardTab(QWidget):
             except Exception:
                 pass
 
+    def _layout_kpi_cards(self, two_by_two: bool) -> None:
+        """Coloca las 4 tarjetas KPI: 1×4 o 2×2 según el ancho."""
+        try:
+            grid = getattr(self, "_kpi_layout", None)
+            gauges = (
+                getattr(self, "cpu_gauge", None),
+                getattr(self, "ram_gauge", None),
+                getattr(self, "gpu_gauge", None),
+                getattr(self, "disk_gauge", None),
+            )
+            if grid is None or any(g is None for g in gauges):
+                return
+            for index, gauge in enumerate(gauges):
+                if two_by_two:
+                    grid.addWidget(gauge, index // 2, index % 2)
+                else:
+                    grid.addWidget(gauge, 0, index)
+            if two_by_two:
+                grid.setColumnStretch(0, 1)
+                grid.setColumnStretch(1, 1)
+                grid.setColumnStretch(2, 0)
+                grid.setColumnStretch(3, 0)
+                grid.setRowStretch(0, 1)
+                grid.setRowStretch(1, 1)
+            else:
+                # CPU es la tarjeta hero, RAM secundaria y GPU/disco
+                # compactas para conservar la lectura rápida.
+                for column, stretch in enumerate((5, 4, 3, 3)):
+                    grid.setColumnStretch(column, stretch)
+                grid.setRowStretch(0, 1)
+                grid.setRowStretch(1, 0)
+        except Exception:
+            pass
+
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
         super().resizeEvent(event)
-        # Adaptación sin reparentar: en estrecho el cuerpo pasa a
-        # columnas equilibradas (la fila KPI ya es a ancho completo y
-        # sigue legible); en ancho recuperan el reparto 3/2.
+        # Adaptación sin reparentar widgets fuera del árbol:
+        # - <880 px: KPI en 2×2 (la línea de detalle elide, no corta).
+        # - <980 px: el cuerpo se apila en vertical (izquierda sobre
+        #   derecha); el scroll de la pestaña absorbe el alto.
+        # - En ancho: KPI 1×4 y cuerpo horizontal 3/2.
         try:
+            width = self.width()
+            two_by_two = width < 880
+            if two_by_two != getattr(self, "_kpi_two_col", False):
+                self._kpi_two_col = two_by_two
+                self._layout_kpi_cards(two_by_two)
             body = getattr(self, "_body_layout", None)
             if body is None:
                 return
-            narrow = self.width() < 1024
-            left_stretch = 1 if narrow else 3
-            right_stretch = 1 if narrow else 2
-            if body.stretch(0) != left_stretch:
-                body.setStretch(0, left_stretch)
-            if body.stretch(1) != right_stretch:
-                body.setStretch(1, right_stretch)
+            from PySide6.QtWidgets import QBoxLayout
+
+            stacked = width < 980
+            if stacked != getattr(self, "_body_stacked", False):
+                self._body_stacked = stacked
+                body.setDirection(
+                    QBoxLayout.Direction.TopToBottom
+                    if stacked
+                    else QBoxLayout.Direction.LeftToRight
+                )
+                if stacked:
+                    body.setStretch(0, 1)
+                    body.setStretch(1, 1)
+                else:
+                    body.setStretch(0, 3)
+                    body.setStretch(1, 2)
+            bottom = getattr(self, "_bottom_layout", None)
+            if bottom is not None:
+                context_stacked = width < 980
+                bottom.setDirection(
+                    QBoxLayout.Direction.TopToBottom
+                    if context_stacked
+                    else QBoxLayout.Direction.LeftToRight
+                )
+                if context_stacked:
+                    bottom.setStretch(0, 1)
+                    bottom.setStretch(1, 1)
+                else:
+                    bottom.setStretch(0, 3)
+                    bottom.setStretch(1, 2)
         except Exception:
             pass
 
@@ -657,6 +844,13 @@ class DashboardTab(QWidget):
         self._set_last_update_state("error")
         self._last_update_text = str(message)
         self._set_last_update_text(str(message))
+        # El error puede ser largo: tooltip completo sin romper la
+        # cabecera (con «Actualizar ahora» como reintento visible).
+        try:
+            self.last_update.setToolTip(str(message))
+            self.last_update.setAccessibleDescription(str(message))
+        except Exception:
+            pass
 
     # ------------------------------------------------------------------
     # Rendering
@@ -749,13 +943,19 @@ class DashboardTab(QWidget):
             return
 
         timestamp = metrics.get("timestamp")
+        clock = ""
         if isinstance(timestamp, (int, float)):
             clock = datetime.fromtimestamp(timestamp).strftime("%H:%M:%S")
             fresh_text = f"Última actualización: {clock} · en vivo"
         else:
             fresh_text = "Actualizado · en vivo"
+        self._last_clock = clock
         self._last_update_text = fresh_text
         self._set_last_update_text(fresh_text)
+        try:
+            self.last_update.setToolTip("")
+        except Exception:
+            pass
         self._set_last_update_state("")
 
         # CPU
@@ -1356,9 +1556,23 @@ class DashboardTab(QWidget):
 
             project_item = self._item(project, tooltip=project)
             name_item = self._item(name, tooltip=f"{name}\n{container.get('image', '')}")
+            # Estado localizado (el crudo de Docker va en el tooltip):
+            # «Up 3 hours» en inglés rompía el resto de la UI en español.
+            _state_labels = {
+                "running": "En marcha",
+                "paused": "Pausado",
+                "restarting": "Reiniciando",
+                "exited": "Detenido",
+                "created": "Creado",
+                "dead": "Error",
+                "removing": "Eliminando",
+            }
+            status_label = _state_labels.get(str(state or ""), status)
             status_item = self._item(
-                status,
-                tooltip=f"Estado: {state}" if state else None,
+                f"● {status_label}",
+                tooltip=(
+                    f"Estado Docker: {status}" if status else None
+                ),
             )
 
             if state == "running":

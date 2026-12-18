@@ -186,8 +186,10 @@ class WeatherWidget(QGroupBox):
         self._condition = "empty"
         layout = QVBoxLayout(self)
         if self._compact:
-            layout.setContentsMargins(12, 10, 12, 10)
-            layout.setSpacing(5)
+            # Tira de contexto del Dashboard: márgenes mínimos para
+            # que ocupe una sola altura junto al resto de tarjetas.
+            layout.setContentsMargins(12, 6, 12, 6)
+            layout.setSpacing(2)
         else:
             layout.setContentsMargins(16, 18, 16, 14)
             layout.setSpacing(8)
@@ -200,7 +202,7 @@ class WeatherWidget(QGroupBox):
         self.icon_label.setAccessibleName("Icono meteorológico")
         try:
             font = self.icon_label.font()
-            font.setPointSize(26 if self._compact else 48)
+            font.setPointSize(18 if self._compact else 48)
             self.icon_label.setFont(font)
         except Exception:
             pass
@@ -230,16 +232,25 @@ class WeatherWidget(QGroupBox):
             self.desc_label.setFont(desc_font)
         except Exception:
             pass
-        self.desc_label.setWordWrap(True)
+        # En la tira compacta sin wrap: el alto manda (texto completo
+        # en tooltip/accesible, ver _refresh_accessible).
+        self.desc_label.setWordWrap(not self._compact)
         main_col.addWidget(self.desc_label)
-        hero.addLayout(main_col, 1)
+        if self._compact:
+            # Tira de una sola línea: temperatura y descripción en
+            # fila (el apilado costaba una altura entera).
+            hero.addWidget(self.temp_label)
+            hero.addWidget(self.desc_label)
+            hero.addStretch(1)
+        else:
+            hero.addLayout(main_col, 1)
 
         self.place_label = QLabel("")
         self.place_label.setObjectName("weatherPlace")
         self.place_label.setAlignment(
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop
         )
-        self.place_label.setWordWrap(True)
+        self.place_label.setWordWrap(not self._compact)
         hero.addWidget(self.place_label)
         layout.addLayout(hero)
 
@@ -302,11 +313,13 @@ class WeatherWidget(QGroupBox):
         forecast.addLayout(tomorrow_col, 1)
         layout.addLayout(forecast)
         if self._compact:
-            # Miniatura del Dashboard: la previsión Hoy/Mañana no ocupa
+            # Tira del Dashboard: la previsión Hoy/Mañana no ocupa
             # sección propia; mañana se resume en la línea de estado
             # (ver set_snapshot). Las etiquetas siguen existiendo y
-            # actualizándose (tests y accesibilidad incluidos).
+            # actualizándose (tests y accesibilidad incluidos). El
+            # separador hero/detalles también sobra en la tira.
             for _w in (
+                separator,
                 forecast_separator,
                 self.today_title,
                 self.today_range_label,
@@ -322,7 +335,7 @@ class WeatherWidget(QGroupBox):
         status_row.setSpacing(8)
         self.status_label = QLabel("Sin ubicación configurada")
         self.status_label.setObjectName("weatherStatus")
-        self.status_label.setWordWrap(True)
+        self.status_label.setWordWrap(not self._compact)
         status_row.addWidget(self.status_label, 1)
         self.retry_button = QPushButton("Reintentar")
         self.retry_button.setObjectName("ghostButton")
@@ -689,5 +702,12 @@ class WeatherWidget(QGroupBox):
     def _refresh_accessible(self, description: str) -> None:
         try:
             self.setAccessibleDescription(str(description))
+        except Exception:
+            pass
+        # En la tira compacta la línea de estado puede recortarse:
+        # el texto completo va en su tooltip.
+        try:
+            if getattr(self, "_compact", False):
+                self.status_label.setToolTip(str(description))
         except Exception:
             pass
