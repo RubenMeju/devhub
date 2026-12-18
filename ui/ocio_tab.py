@@ -116,6 +116,53 @@ def _detach_running_worker(worker: QThread) -> None:
         pass
 
 
+class _SinglePosterThread(QThread):
+    """Re-descarga de UN póster en segundo plano (red fuera del hilo GUI).
+
+    Usa las mismas funciones de ``PosterDownloader`` que el camino
+    síncrono anterior (``_download_show_poster`` /
+    ``_download_single_poster``, con sus guardas de sesión TMDB) y
+    emite el dict de resultado ya construido; OcioTab aplica los
+    efectos de UI en el hilo GUI al recibir ``finished_result``.
+    """
+
+    finished_result = Signal(object)  # dict de resultado de PosterDownloader
+
+    def __init__(
+        self,
+        item: dict[str, Any],
+        snapshot: Any,
+        store: Any,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._item = item
+        self._snapshot = snapshot
+        self._store = store
+
+    def run(self) -> None:  # noqa: D401 - QThread entry point
+        from core.poster_downloader import PosterDownloader
+
+        try:
+            if isinstance(self._item, dict) and "seasons" in self._item:
+                result = PosterDownloader._download_show_poster(
+                    str(self._item.get("show_key") or ""),
+                    str(self._item.get("title") or ""),
+                    self._snapshot,
+                    self._store,
+                )
+            else:
+                result = PosterDownloader._download_single_poster(
+                    self._item, self._snapshot, self._store
+                )
+        except Exception as exc:  # noqa: BLE001 - se reporta como error
+            result = {"error": str(exc)}
+        try:
+            self.finished_result.emit(result)
+        except RuntimeError:
+            pass
+
+
 class LibraryGridWidget(QWidget):
     """A scrollable grid of MediaCard items with live filtering and loading state."""
 
@@ -635,6 +682,8 @@ class OcioTab(QWidget):
         self._media_manager = MediaManager()
         self._scan_thread: MediaScanThread | None = None
         self._poster_thread: PosterDownloaderThread | None = None
+        self._redownload_thread: _SinglePosterThread | None = None
+        self._redownload_item: dict[str, Any] | None = None
         self._is_scanning = False
         # Fase 1 (F2): último resultado conocido para mantener un resumen
         # visible y ofrecer reintento tras un fallo. `error` es el mensaje
@@ -3548,12 +3597,12 @@ class OcioTab(QWidget):
     def _on_redownload_poster(self, item: dict[str, Any]) -> None:
         """Re-descarga el póster de un único elemento desde la ficha de detalle.
 
-        Fase 2C: síncrono en el hilo GUI (decisión de alcance), protegido
-        por las mismas puertas que el lote. Sin clave disponible no hay
-        red ni escrituras.
+        Asíncrono: la descarga (TMDB + escritura) corre en
+        ``_SinglePosterThread`` con las mismas puertas que el lote; el
+        resultado se aplica en el hilo GUI vía
+        ``_on_redownload_finished``. Sin clave disponible no hay red
+        ni escrituras. Una sola re-descarga a la vez.
         """
-        from core.poster_downloader import PosterDownloader
-
         tmdb, status = self._tmdb_context_or_none()
         if tmdb is None:
             QMessageBox.information(
@@ -3561,13 +3610,72 @@ class OcioTab(QWidget):
             )
             return
 
-        if "seasons" in item:
-            result = PosterDownloader._download_show_poster(
-                str(item.get("show_key") or ""),
-                str(item.get("title") or ""),
-                tmdb.snapshot,
-                tmdb.store,
+        existing = getattr(self, "_redownload_thread", None)
+        try:
+            already_running = existing is not None and existing.isRunning()
+        except RuntimeError:
+            already_running = False
+        if already_running:
+            QMessageBox.information(
+                self,
+                "Re-descargar póster",
+                "Ya hay una re-descarga de póster en curso.",
             )
+            return
+
+        thread = _SinglePosterThread(item, tmdb.snapshot, tmdb.store, parent=self)
+        registry = getattr(self, "_worker_registry", None)
+        if registry is not None:
+            try:
+                accepted = registry.track(thread)
+            except RuntimeError:
+                accepted = False
+            if not accepted:
+                QMessageBox.information(
+                    self,
+                    "Re-descargar póster",
+                    "La aplicación se está cerrando: no se inicia la descarga.",
+                )
+                return
+        self._redownload_thread = thread
+        self._redownload_item = item
+        # El item se captura en la conexión: aunque `finished` limpie
+        # los atributos antes de entregar `finished_result`, el
+        # resultado se aplica siempre al elemento correcto.
+        thread.finished_result.connect(
+            lambda result, _item=item: self._on_redownload_finished(result, _item)
+        )
+        thread.finished.connect(self._on_redownload_thread_finished)
+        try:
+            self._set_scan_spinning(True, tip="Descargando póster…")
+        except Exception:
+            pass
+        thread.start()
+
+    def _on_redownload_finished(
+        self, result: Any, item: dict[str, Any] | None = None
+    ) -> None:
+        """Aplica el resultado de la re-descarga (hilo GUI)."""
+        if item is None:
+            item = getattr(self, "_redownload_item", None) or {}
+        self._apply_redownload_result(
+            item,
+            result if isinstance(result, dict) else {"error": "Resultado no válido."},
+        )
+
+    def _on_redownload_thread_finished(self) -> None:
+        self._redownload_thread = None
+        self._redownload_item = None
+        try:
+            self._set_scan_spinning(False)
+        except Exception:
+            pass
+
+    def _apply_redownload_result(
+        self, item: dict[str, Any], result: dict[str, Any]
+    ) -> None:
+        """Efectos de UI de una re-descarga terminada (antes inline síncrono)."""
+        if "seasons" in item:
             if result.get("error"):
                 if result.get("stale"):
                     QMessageBox.information(
@@ -3618,9 +3726,6 @@ class OcioTab(QWidget):
                 QMessageBox.information(self, "Re-descargar póster", "Póster actualizado correctamente.")
             return
 
-        result = PosterDownloader._download_single_poster(
-            item, tmdb.snapshot, tmdb.store
-        )
         if result.get("error"):
             if result.get("stale"):
                 QMessageBox.information(
@@ -5471,6 +5576,7 @@ class OcioTab(QWidget):
             "_copy_series_thread",
             "_stats_loader",
             "_poster_thread",
+            "_redownload_thread",
             "_novedades_thread",
         ):
             try:
@@ -5543,6 +5649,7 @@ class OcioTab(QWidget):
             "_copy_series_thread",
             "_stats_loader",
             "_poster_thread",
+            "_redownload_thread",
             "_novedades_thread",
         ):
             try:

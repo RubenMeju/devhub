@@ -703,6 +703,56 @@ class DownloadImageThreadSafetyTests(unittest.TestCase):
         self.assertIsNone(result)
 
 
+class SinglePosterThreadTests(unittest.TestCase):
+    """La re-descarga individual corre en QThread, no en el hilo GUI."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        from PySide6.QtWidgets import QApplication
+
+        cls._app = QApplication.instance() or QApplication([])
+
+    def test_emits_result_from_background_thread(self) -> None:
+        from core.poster_downloader import PosterDownloader
+        from ui.ocio_tab import _SinglePosterThread
+
+        got: list = []
+        item = {"id": "k", "title": "T", "kind": "movie", "path": "/x"}
+        thread = _SinglePosterThread(item, snapshot=None, store=None)
+        thread.finished_result.connect(got.append)
+        with mock.patch.object(
+            PosterDownloader,
+            "_download_single_poster",
+            return_value={"downloaded": True},
+        ) as downloader:
+            thread.start()
+            self.assertTrue(thread.wait(10000))
+            downloader.assert_called_once()
+        for _ in range(5):
+            self._app.processEvents()
+        self.assertEqual(got, [{"downloaded": True}])
+
+    def test_downloader_exception_becomes_error_result(self) -> None:
+        from core.poster_downloader import PosterDownloader
+        from ui.ocio_tab import _SinglePosterThread
+
+        got: list = []
+        item = {"id": "k", "title": "T", "kind": "movie", "path": "/x", "seasons": {}}
+        thread = _SinglePosterThread(item, snapshot=None, store=None)
+        thread.finished_result.connect(got.append)
+        with mock.patch.object(
+            PosterDownloader,
+            "_download_show_poster",
+            side_effect=RuntimeError("boom"),
+        ):
+            thread.start()
+            self.assertTrue(thread.wait(10000))
+        for _ in range(5):
+            self._app.processEvents()
+        self.assertEqual(len(got), 1)
+        self.assertIn("boom", str(got[0].get("error")))
+
+
 class RegistryShutdownTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
