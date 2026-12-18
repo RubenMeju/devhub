@@ -621,6 +621,88 @@ class DialogLifecycleTests(unittest.TestCase):
             self.assertEqual(got.get("kind"), "stale")
 
 
+class DownloadImageThreadSafetyTests(unittest.TestCase):
+    """El worker decodifica QImage (no QPixmap: solo-hilo-GUI)."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        from PySide6.QtWidgets import QApplication
+
+        cls._app = QApplication.instance() or QApplication([])
+
+    def _png_bytes(self) -> bytes:
+        from PySide6.QtCore import QBuffer, QIODevice
+        from PySide6.QtGui import QColor, QImage
+
+        image = QImage(20, 20, QImage.Format.Format_RGB32)
+        image.fill(QColor(10, 20, 30))
+        buffer = QBuffer()
+        buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+        image.save(buffer, "PNG")
+        return bytes(buffer.data())
+
+    def test_download_image_returns_qimage_not_qpixmap(self) -> None:
+        from PySide6.QtGui import QImage, QPixmap
+
+        from ui.media_detail_dialog import MediaDetailFetchThread
+
+        payload = self._png_bytes()
+
+        class _Resp:
+            status = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self, n=-1):
+                return payload if n < 0 else payload[:n]
+
+        thread = MediaDetailFetchThread(None, "movie", "T", 2020)
+        with mock.patch(
+            "ui.media_detail_dialog.urllib.request.urlopen",
+            return_value=_Resp(),
+        ):
+            result = thread._download_image(
+                "https://image.tmdb.org/t/p/w500/x.jpg", (300, 450)
+            )
+        self.assertIsInstance(result, QImage)
+        self.assertNotIsInstance(result, QPixmap)
+        self.assertFalse(result.isNull())
+
+    def test_download_image_oversize_returns_none(self) -> None:
+        from ui import media_detail_dialog as mdd
+
+        payload = self._png_bytes()
+
+        class _Resp:
+            status = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self, n=-1):
+                data = payload * 100
+                return data if n < 0 else data[:n]
+
+        thread = mdd.MediaDetailFetchThread(None, "movie", "T", 2020)
+        with mock.patch.object(
+            mdd, "MAX_IMAGE_BYTES", 1024
+        ), mock.patch(
+            "ui.media_detail_dialog.urllib.request.urlopen",
+            return_value=_Resp(),
+        ):
+            result = thread._download_image(
+                "https://image.tmdb.org/t/p/w500/x.jpg", (300, 450)
+            )
+        self.assertIsNone(result)
+
+
 class RegistryShutdownTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:

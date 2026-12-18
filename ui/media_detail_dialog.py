@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import Qt, QThread, Signal, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QPixmap
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QImage, QPixmap
 from PySide6.QtWidgets import (
     QDialog,
     QFrame,
@@ -26,10 +26,18 @@ from core.tmdb_provider import TmdbContext, make_tmdb_guard
 from ui.theme import ACCENT, ACCENT_HOVER, BG, BORDER, BORDER_LIGHT, SURFACE, SURFACE_ALT, SURFACE_HOVER, TEXT, TEXT_MUTED
 
 
-class MediaDetailFetchThread(QThread):
-    """Worker to fetch TMDB details and download images in background."""
+MAX_IMAGE_BYTES = 10 * 1024 * 1024
 
-    ready = Signal(object, object, object)  # details dict, poster pixmap, backdrop pixmap
+
+class MediaDetailFetchThread(QThread):
+    """Worker to fetch TMDB details and download images in background.
+
+    Las imágenes viajan como ``QImage`` (seguro entre hilos); los
+    diálogos las convierten a ``QPixmap`` en el hilo GUI, porque
+    ``QPixmap`` es solo-hilo-GUI (ver ``core/image_pipeline.py``).
+    """
+
+    ready = Signal(object, object, object)  # details dict, poster QImage, backdrop QImage
     error = Signal(str)
     stale = Signal(str)  # abort reason: "interrupted" | "locked" | "stale"
 
@@ -94,11 +102,11 @@ class MediaDetailFetchThread(QThread):
             return
 
         try:
-            poster_pix = self._download_image(details.get("poster_url"), (300, 450), guard)
+            poster_img = self._download_image(details.get("poster_url"), (300, 450), guard)
             if self._aborted or not tmdb.store.is_fresh(tmdb.snapshot.generation):
                 self.stale.emit(self._abort_reason())
                 return
-            backdrop_pix = self._download_image(details.get("backdrop_url"), (640, 360), guard)
+            backdrop_img = self._download_image(details.get("backdrop_url"), (640, 360), guard)
         except TMDBRequestAbortedError as exc:
             self.stale.emit(exc.reason)
             return
@@ -109,18 +117,20 @@ class MediaDetailFetchThread(QThread):
             self.stale.emit(self._abort_reason())
             return
 
-        self.ready.emit(details, poster_pix, backdrop_pix)
+        self.ready.emit(details, poster_img, backdrop_img)
 
     def _download_image(
         self,
         url: str | None,
         max_size: tuple[int, int],
         on_request=None,
-    ) -> QPixmap | None:
+    ) -> QImage | None:
         """Descarga una imagen con guarda cooperativa (Fase 2C, H3).
 
         ``on_request`` se ejecuta antes de la petición y puede lanzar
-        ``TMDBRequestAbortedError`` (se propaga al llamante).
+        ``TMDBRequestAbortedError`` (se propaga al llamante). Devuelve
+        ``QImage`` (nunca ``QPixmap``: esto corre en un QThread) con
+        lectura acotada a ``MAX_IMAGE_BYTES``.
         """
         if not url:
             return None
@@ -131,12 +141,14 @@ class MediaDetailFetchThread(QThread):
             with urllib.request.urlopen(req, timeout=10) as resp:
                 if resp.status != 200:
                     return None
-                data = resp.read()
-            pix = QPixmap()
-            pix.loadFromData(data)
-            if pix.isNull():
+                data = resp.read(MAX_IMAGE_BYTES + 1)
+            if len(data) > MAX_IMAGE_BYTES:
                 return None
-            return pix.scaled(max_size[0], max_size[1], Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            image = QImage()
+            image.loadFromData(data)
+            if image.isNull():
+                return None
+            return image.scaled(max_size[0], max_size[1], Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
         except Exception:
             return None
 
@@ -577,10 +589,21 @@ class MediaDetailDialog(QDialog):
             except RuntimeError:
                 pass
 
-    def _on_details_ready(self, details: dict[str, Any], poster: QPixmap | None, backdrop: QPixmap | None) -> None:
+    def _on_details_ready(self, details: dict[str, Any], poster: QImage | None, backdrop: QImage | None) -> None:
         if details.get("error"):
             self.overview_label.setText(f"No se pudo obtener información: {details['error']}")
             return
+        # QImage (worker) -> QPixmap (hilo GUI, este método).
+        poster_pix = (
+            QPixmap.fromImage(poster)
+            if poster is not None and not poster.isNull()
+            else None
+        )
+        backdrop_pix = (
+            QPixmap.fromImage(backdrop)
+            if backdrop is not None and not backdrop.isNull()
+            else None
+        )
 
         # Update title
         title = details.get("title", self._title)
@@ -618,12 +641,12 @@ class MediaDetailDialog(QDialog):
         self.overview_label.setText(overview if overview else "Sin sinopsis disponible.")
 
         # Poster
-        if poster:
-            self.poster_label.setPixmap(poster)
+        if poster_pix is not None and not poster_pix.isNull():
+            self.poster_label.setPixmap(poster_pix)
 
         # Backdrop
-        if backdrop:
-            self.backdrop_label.setPixmap(backdrop)
+        if backdrop_pix is not None and not backdrop_pix.isNull():
+            self.backdrop_label.setPixmap(backdrop_pix)
 
         # Trailer button state
         if details.get("trailer_url"):

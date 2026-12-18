@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import Qt, Signal, QUrl
-from PySide6.QtGui import QDesktopServices, QPixmap
+from PySide6.QtGui import QDesktopServices, QImage, QPixmap
 from PySide6.QtWidgets import (
     QDialog,
     QFrame,
@@ -784,10 +784,18 @@ class SeriesDetailDialog(QDialog):
         self._abort_fetch()
         super().reject()
 
-    def _on_details_ready(self, details: dict[str, Any], poster: QPixmap | None, backdrop: QPixmap | None) -> None:
+    def _on_details_ready(self, details: dict[str, Any], poster: QImage | None, backdrop: QImage | None) -> None:
         if details.get("error"):
             self.overview_label.setText(f"No se pudo obtener información: {details['error']}")
             return
+        # QImage (worker) -> QPixmap (hilo GUI, este método). El
+        # backdrop no se pinta en esta ficha; se convierte igual para
+        # dejar un contrato único con MediaDetailFetchThread.
+        poster_pix = (
+            QPixmap.fromImage(poster)
+            if poster is not None and not poster.isNull()
+            else None
+        )
 
         title = details.get("title", self._title)
         self.title_label.setText(title)
@@ -817,8 +825,8 @@ class SeriesDetailDialog(QDialog):
         overview = details.get("overview", "")
         self.overview_label.setText(overview if overview else "Sin sinopsis disponible.")
 
-        if poster and not self._local_poster:
-            self.poster_label.setPixmap(poster)
+        if poster_pix is not None and not poster_pix.isNull() and not self._local_poster:
+            self.poster_label.setPixmap(poster_pix)
 
     def _on_details_error(self, msg: str) -> None:
         self.overview_label.setText(f"Error al cargar detalles: {msg}")
