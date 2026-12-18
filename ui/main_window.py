@@ -805,6 +805,7 @@ class MainWindow(QMainWindow):
                 ocio_tab=getattr(self, "ocio_tab", None),
                 on_config_fresh=self._on_ocio_config_fresh,
             )
+            dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
             target = initial_tab or ("Mantenimiento" if show_maintenance else None)
             if target:
                 try:

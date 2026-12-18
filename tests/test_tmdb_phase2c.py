@@ -1210,6 +1210,10 @@ class DrainGuardTests(unittest.TestCase):
                     created.update(kwargs)
                     self.play_requested = mock.Mock()
                     self.poster_redownload_requested = mock.Mock()
+                    self.attributes: list = []
+
+                def setAttribute(self, attr) -> None:
+                    self.attributes.append(attr)
 
                 def exec(self):
                     return 0

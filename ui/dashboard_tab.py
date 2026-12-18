@@ -1825,6 +1825,7 @@ class DashboardTab(QWidget):
             from ui.docker_logs_dialog import DockerLogsDialog
 
             dialog = DockerLogsDialog(name, parent=self)
+            dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
             dialog.set_known(set(self._docker_names))
             dialog.refresh_logs()
             dialog.exec()

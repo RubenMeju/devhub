@@ -2150,6 +2150,7 @@ class OcioTab(QWidget):
                 ocio_tab=self,
                 on_config_fresh=self._notify_config_fresh,
             )
+            dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
             dlg.exec()
             try:
                 self._restore_folders()
@@ -3095,6 +3096,7 @@ class OcioTab(QWidget):
                 parent=self,
                 worker_registry=getattr(self, "_worker_registry", None),
             )
+            dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
             dialog.play_requested.connect(self._on_card_double_clicked)
             dialog.poster_redownload_requested.connect(self._on_redownload_poster)
             try:
@@ -3106,6 +3108,7 @@ class OcioTab(QWidget):
                 )
             except (AttributeError, RuntimeError):
                 pass
+            dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
             self._open_detail_dialogs.append(dialog)
             try:
                 dialog.exec()
@@ -3147,6 +3150,7 @@ class OcioTab(QWidget):
                 worker_registry=getattr(self, "_worker_registry", None),
                 external_details=details,
             )
+            dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
             self._open_detail_dialogs.append(dialog)
             try:
                 dialog.exec()
@@ -3178,6 +3182,7 @@ class OcioTab(QWidget):
                 parent=self,
                 worker_registry=getattr(self, "_worker_registry", None),
             )
+            dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
             dialog.play_requested.connect(self._on_series_dialog_play)
             dialog.poster_redownload_requested.connect(self._on_redownload_poster)
             try:
