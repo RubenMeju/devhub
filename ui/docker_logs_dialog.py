@@ -23,6 +23,11 @@ from PySide6.QtWidgets import (
 
 from ui.theme import BORDER, SURFACE, TEXT, TEXT_MUTED
 
+# Workers desvinculados al cerrar con la descarga aún en curso: la
+# referencia fuerte evita que Qt destruya un QThread en marcha cuando
+# el diálogo se borra vía WA_DeleteOnClose; se liberan en `finished`.
+_DETACHED_WORKERS: set = set()
+
 
 class DockerLogsDialog(QDialog):
     """Muestra logs puntuales (``--tail N``, sin ``-f``)."""
@@ -144,6 +149,35 @@ class DockerLogsDialog(QDialog):
                 self.status_label.setText(str(data.get("message") or "Error."))
             except RuntimeError:
                 pass
+
+    def closeEvent(self, event) -> None:  # noqa: N802 - Qt API
+        worker = self._worker
+        if worker is not None:
+            try:
+                if worker.isRunning():
+                    _DETACHED_WORKERS.add(worker)
+                    try:
+                        worker.action_finished.disconnect()
+                    except (RuntimeError, TypeError):
+                        pass
+
+                    def _release(
+                        _ref=worker,
+                    ) -> None:
+                        _DETACHED_WORKERS.discard(_ref)
+                        try:
+                            _ref.deleteLater()
+                        except RuntimeError:
+                            pass
+
+                    try:
+                        worker.finished.connect(_release)
+                    except (RuntimeError, TypeError):
+                        pass
+                    worker.setParent(None)
+            except RuntimeError:
+                pass
+        super().closeEvent(event)
 
     def _copy_to_clipboard(self) -> None:
         try:

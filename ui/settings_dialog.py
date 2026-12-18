@@ -91,6 +91,64 @@ class _PlaceSearchThread(QThread):
             pass
 
 
+# Hilos desvinculados al cerrar Ajustes con trabajo en curso: con
+# WA_DeleteOnClose el diálogo se destruye al cerrar y no debe arrastrar
+# a un QThread hijo todavía en marcha («Destroyed while running»).
+# La referencia fuerte los conserva hasta `finished`.
+_DETACHED_THREADS: set[QThread] = set()
+
+
+def _detach_running_thread(thread: QThread, *signals: Any) -> None:
+    """Desconecta resultados, desparenta y libera al terminar."""
+    _DETACHED_THREADS.add(thread)
+    for signal in signals:
+        try:
+            signal.disconnect()
+        except (RuntimeError, TypeError):
+            pass
+
+    def _release(_ref: QThread = thread) -> None:
+        _DETACHED_THREADS.discard(_ref)
+        try:
+            _ref.deleteLater()
+        except RuntimeError:
+            pass
+
+    try:
+        thread.finished.connect(_release)
+    except (RuntimeError, TypeError):
+        pass
+    try:
+        thread.setParent(None)
+    except RuntimeError:
+        pass
+
+
+class _StorageInfoThread(QThread):
+    """Mide el almacenamiento en segundo plano (puede recorrer 100k ficheros)."""
+
+    done = Signal(object)  # dict de collect_storage_info
+
+    def __init__(self, config_dir: Any, data_dir: Any, parent: QWidget | None = None):
+        super().__init__(parent)
+        self._config_dir = config_dir
+        self._data_dir = data_dir
+
+    def run(self) -> None:  # noqa: D401 - QThread entry point
+        try:
+            from core import storage_info
+
+            info = storage_info.collect_storage_info(
+                self._config_dir, self._data_dir
+            )
+        except Exception:
+            info = {}
+        try:
+            self.done.emit(info)
+        except RuntimeError:
+            pass
+
+
 class SettingsDialog(QDialog):
     """Ajustes globales organizados por pestañas temáticas.
 
@@ -895,6 +953,7 @@ class SettingsDialog(QDialog):
 
         self._weather_results_data: list[dict] = []
         self._weather_search_thread: _PlaceSearchThread | None = None
+        self._storage_thread: _StorageInfoThread | None = None
         return box
 
     # ------------------------------------------------------------------
@@ -2314,6 +2373,29 @@ class SettingsDialog(QDialog):
         except Exception:
             pass
 
+    def closeEvent(self, event) -> None:  # noqa: N802 - Qt API
+        # Con WA_DeleteOnClose, cerrar destruye el diálogo: ningún
+        # QThread hijo en marcha puede quedar colgando de él.
+        search_thread = getattr(self, "_weather_search_thread", None)
+        if search_thread is not None:
+            try:
+                if search_thread.isRunning():
+                    _detach_running_thread(
+                        search_thread,
+                        search_thread.search_ok,
+                        search_thread.search_failed,
+                    )
+            except RuntimeError:
+                pass
+        storage_thread = getattr(self, "_storage_thread", None)
+        if storage_thread is not None:
+            try:
+                if storage_thread.isRunning():
+                    _detach_running_thread(storage_thread, storage_thread.done)
+            except RuntimeError:
+                pass
+        super().closeEvent(event)
+
     def _on_weather_pick(self, *args: Any) -> None:
         try:
             row = self.weather_results.currentRow()
@@ -2382,10 +2464,36 @@ class SettingsDialog(QDialog):
         # En pruebas, la config vive junto a los datos sintéticos.
         if data_dir is not None and config_dir is None:
             config_dir = data_dir
+        # La medición puede recorrer hasta 100k ficheros: en segundo
+        # plano (antes bloqueaba el hilo GUI al abrir Ajustes/guardar).
+        existing = getattr(self, "_storage_thread", None)
         try:
-            info = storage_info.collect_storage_info(config_dir, data_dir)
+            if existing is not None and existing.isRunning():
+                return
+        except RuntimeError:
+            pass
+        thread = _StorageInfoThread(config_dir, data_dir, parent=self)
+        thread.done.connect(self._apply_storage_info)
+        thread.finished.connect(self._on_storage_thread_finished)
+        self._storage_thread = thread
+        thread.start()
+
+    def _on_storage_thread_finished(self) -> None:
+        thread, self._storage_thread = self._storage_thread, None
+        if thread is not None:
+            try:
+                thread.deleteLater()
+            except RuntimeError:
+                pass
+
+    def _apply_storage_info(self, info: Any) -> None:
+        """Pinta la tabla/total medidos (hilo GUI)."""
+        try:
+            from core import storage_info
         except Exception:
             return
+        if not isinstance(info, dict):
+            info = {}
         entries = info.get("entries") or []
         try:
             self.storage_table.setRowCount(len(entries))
