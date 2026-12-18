@@ -288,5 +288,79 @@ class InstallBackupFailureTests(unittest.TestCase):
             self.assertTrue(new.exists())
 
 
+class VerifyInstallWorkerTests(unittest.TestCase):
+    """El worker verifica en segundo plano y descarta lo inválido."""
+
+    def _run_worker(self, dest: Path):
+        worker = up.VerifyInstallWorker(
+            dest, dest.name, "https://github.com/x/SHA256.txt",
+            "https://github.com/x/app.sig",
+        )
+        ok: list = []
+        bad: list = []
+        worker.verified.connect(ok.append)
+        worker.failed.connect(bad.append)
+        return worker, ok, bad
+
+    def test_success_installs_and_emits_verified(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "nuevo.AppImage"
+            dest.write_bytes(b"nuevo")
+            target = Path(tmp) / "DevHub.AppImage"
+            target.write_bytes(b"viejo")
+            digest = hashlib.sha256(b"nuevo").hexdigest()
+            worker, ok, bad = self._run_worker(dest)
+            with (
+                mock.patch.object(
+                    up, "fetch_text",
+                    side_effect=[f"{digest}  nuevo.AppImage", "AAAA"],
+                ),
+                mock.patch.object(up, "parse_signature", return_value=b"s" * 64),
+                mock.patch.object(up, "verify_signature", return_value=True),
+                mock.patch.object(up, "get_appimage_path", return_value=target),
+            ):
+                worker.run()
+            self.assertEqual(bad, [])
+            self.assertEqual(ok, [str(dest)])
+            self.assertEqual(target.read_bytes(), b"nuevo")
+
+    def test_bad_signature_discards_download(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "nuevo.AppImage"
+            dest.write_bytes(b"nuevo")
+            digest = hashlib.sha256(b"nuevo").hexdigest()
+            worker, ok, bad = self._run_worker(dest)
+            with (
+                mock.patch.object(
+                    up, "fetch_text",
+                    side_effect=[f"{digest}  nuevo.AppImage", "AAAA"],
+                ),
+                mock.patch.object(up, "parse_signature", return_value=b"s" * 64),
+                mock.patch.object(up, "verify_signature", return_value=False),
+            ):
+                worker.run()
+            self.assertEqual(ok, [])
+            self.assertEqual(len(bad), 1)
+            self.assertIn("firma", bad[0])
+            self.assertFalse(dest.exists())
+
+    def test_missing_hash_aborts(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "nuevo.AppImage"
+            dest.write_bytes(b"nuevo")
+            worker, ok, bad = self._run_worker(dest)
+            with mock.patch.object(up, "fetch_text", return_value="sin hashes"):
+                worker.run()
+            self.assertEqual(ok, [])
+            self.assertEqual(len(bad), 1)
+            self.assertIn("hash", bad[0])
+
+
 if __name__ == "__main__":
     unittest.main()

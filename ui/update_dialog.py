@@ -257,79 +257,40 @@ class UpdateDialog(QDialog):
             self._update_btn.setEnabled(True)
 
     def _on_downloaded(self, dest_str: str) -> None:
+        """Lanza la verificación+instalación en segundo plano.
+
+        SHA256, firma e instalación (lectura/disco) corren en
+        ``VerifyInstallWorker``: antes todo eso bloqueaba el hilo GUI
+        tras la descarga.
+        """
         from core import updater as _up
 
         info = self._info
         dest = Path(dest_str)
         self._progress.setValue(100)
-        self._set_status("Verificando integridad (SHA256)…")
-        QApplication.processEvents()
-        try:
-            expected = None
-            if info.hash_asset_url and info.asset_name:
-                text = _up.fetch_text(info.hash_asset_url)
-                expected = _up.parse_sha256_file(text, info.asset_name)
-        except Exception as exc:  # noqa: BLE001
-            self._set_status(f"No se pudo verificar el SHA256: {exc}")
-            if self._update_btn is not None:
-                self._update_btn.setEnabled(True)
-            return
-        if not expected:
-            self._set_status(
-                "No se encontró el hash de este asset en el SHA256 publicado: "
-                "no se instala por seguridad."
-            )
-            if self._update_btn is not None:
-                self._update_btn.setEnabled(True)
-            return
-        if not _up.verify_file(dest, expected):
-            try:
-                dest.unlink(missing_ok=True)
-            except OSError:
-                pass
-            self._set_status("El SHA256 no coincide: descarga descartada.")
-            if self._update_btn is not None:
-                self._update_btn.setEnabled(True)
-            return
-        # Firma Ed25519 obligatoria (fail-closed): un SHA256 coincidente
-        # no basta si la Release está comprometida; la firma ata el
-        # digest a la clave privada del firmante.
-        self._set_status("Verificando firma (Ed25519)…")
-        QApplication.processEvents()
-        try:
-            if not info.signature_asset_url:
-                raise OSError("la release no publica el asset de firma")
-            sig_text = _up.fetch_text(
-                info.signature_asset_url,
-                max_bytes=_up.MAX_SIGNATURE_FILE_BYTES,
-            )
-            signature = _up.parse_signature(sig_text)
-        except Exception as exc:  # noqa: BLE001
-            self._set_status(f"No se pudo obtener la firma: {exc}")
-            if self._update_btn is not None:
-                self._update_btn.setEnabled(True)
-            return
-        if not _up.verify_signature(dest, signature):
-            try:
-                dest.unlink(missing_ok=True)
-            except OSError:
-                pass
-            self._set_status(
-                "La firma Ed25519 no es válida: descarga descartada por seguridad."
-            )
-            if self._update_btn is not None:
-                self._update_btn.setEnabled(True)
-            return
+        self._set_status("Verificando integridad (SHA256 + firma)…")
+        worker = _up.VerifyInstallWorker(
+            dest,
+            info.asset_name or "",
+            info.hash_asset_url or "",
+            info.signature_asset_url or "",
+        )
+        worker.verified.connect(self._on_verified)
+        worker.failed.connect(self._on_verify_failed)
+        _up.start_verify_thread(self, worker, self._worker_holder)
+
+    def _on_verify_failed(self, message: str) -> None:
+        self._set_status(message)
+        if self._update_btn is not None:
+            self._update_btn.setEnabled(True)
+
+    def _on_verified(self, _dest_str: str) -> None:
+        from core import updater as _up
+
+        info = self._info
         target = _up.get_appimage_path()
         if target is None:
             self._set_status("No se localizó el AppImage en ejecución.")
-            return
-        try:
-            _up.install_appimage(dest, target)
-        except Exception as exc:  # noqa: BLE001
-            self._set_status(f"No se pudo instalar: {exc}")
-            if self._update_btn is not None:
-                self._update_btn.setEnabled(True)
             return
         self._set_status("Actualización instalada. Reinicia para usarla.")
         answer = QMessageBox.question(

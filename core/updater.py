@@ -383,6 +383,114 @@ class DownloadWorker(QObject):
             pass
 
 
+class VerifyInstallWorker(QObject):
+    """Verifica SHA256 + firma e instala el AppImage fuera del hilo GUI.
+
+    Antes esto corría en el handler del diálogo: ``fetch_text`` (30 s),
+    el hash del AppImage completo y la copia de la instalación
+    congelaban la ventana. Emite el mensaje listo para mostrar; en
+    fallo de hash/firma la descarga se borra (descartada).
+    """
+
+    verified = Signal(str)  # ruta destino ya instalada
+    failed = Signal(str)  # mensaje para el usuario
+
+    def __init__(
+        self,
+        dest: Path,
+        asset_name: str,
+        hash_url: str,
+        signature_url: str,
+    ) -> None:
+        super().__init__()
+        self._dest = dest
+        self._asset_name = asset_name
+        self._hash_url = hash_url
+        self._signature_url = signature_url
+
+    def _discard(self) -> None:
+        try:
+            self._dest.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    @Slot()
+    def run(self) -> None:
+        try:
+            try:
+                text = fetch_text(self._hash_url)
+                expected = parse_sha256_file(text, self._asset_name)
+            except Exception as exc:  # noqa: BLE001 - mensaje al usuario
+                self.failed.emit(f"No se pudo verificar el SHA256: {exc}")
+                return
+            if not expected:
+                self.failed.emit(
+                    "No se encontró el hash de este asset en el SHA256 "
+                    "publicado: no se instala por seguridad."
+                )
+                return
+            if not verify_file(self._dest, expected):
+                self._discard()
+                self.failed.emit("El SHA256 no coincide: descarga descartada.")
+                return
+            # Firma Ed25519 obligatoria (fail-closed): un SHA256
+            # coincidente no basta si la Release está comprometida.
+            try:
+                if not self._signature_url:
+                    raise OSError("la release no publica el asset de firma")
+                sig_text = fetch_text(
+                    self._signature_url,
+                    max_bytes=MAX_SIGNATURE_FILE_BYTES,
+                )
+                signature = parse_signature(sig_text)
+            except Exception as exc:  # noqa: BLE001 - mensaje al usuario
+                self.failed.emit(f"No se pudo obtener la firma: {exc}")
+                return
+            if not verify_signature(self._dest, signature):
+                self._discard()
+                self.failed.emit(
+                    "La firma Ed25519 no es válida: descarga descartada "
+                    "por seguridad."
+                )
+                return
+            target = get_appimage_path()
+            if target is None:
+                self.failed.emit("No se localizó el AppImage en ejecución.")
+                return
+            try:
+                install_appimage(self._dest, target)
+            except Exception as exc:  # noqa: BLE001 - mensaje al usuario
+                self.failed.emit(f"No se pudo instalar: {exc}")
+                return
+        except Exception as exc:  # noqa: BLE001 - red de seguridad final
+            try:
+                self.failed.emit(str(exc) or "verificación fallida")
+            except RuntimeError:
+                pass
+            return
+        try:
+            self.verified.emit(str(self._dest))
+        except RuntimeError:
+            pass
+
+
+def start_verify_thread(
+    parent: QObject, worker: VerifyInstallWorker, worker_holder: dict
+) -> QThread:
+    """Mueve ``worker`` a un QThread nuevo y lo arranca (patrón download)."""
+    thread = QThread(parent)
+    worker.moveToThread(thread)
+    thread.started.connect(worker.run)
+    worker.verified.connect(thread.quit)
+    worker.failed.connect(thread.quit)
+    thread.finished.connect(worker.deleteLater)
+    thread.finished.connect(thread.deleteLater)
+    worker_holder["verify_thread"] = thread
+    worker_holder["verify_worker"] = worker
+    thread.start()
+    return thread
+
+
 def start_download_thread(
     parent: QObject, url: str, dest: Path, worker_holder: dict
 ) -> tuple[QThread, DownloadWorker]:
