@@ -13,7 +13,7 @@ dependencies = [
     "PySide6_Essentials>=6.5,<6.12",
     "PySide6_Addons>=6.5,<6.12",
     "psutil>=5.9",
-    "cryptography>=41.0",
+    "cryptography>=51.0.1",
 ]
 
 # Sin [project.scripts]: los CLI viven en bin/ (scripts standalone sin
