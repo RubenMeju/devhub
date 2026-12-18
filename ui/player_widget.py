@@ -3691,6 +3691,46 @@ class PlayerWidget(QWidget):
         except Exception:
             pass
 
+    def _player_screen(self):
+        """Pantalla donde está la ventana principal (para fullscreen).
+
+        Prioridad: pantalla en el centro de la ventana (geometrías de
+        monitores adyacentes), su ``screen()``, la del propio widget y
+        por último la primaria del sistema. Nunca lanza.
+        """
+        try:
+            from PySide6.QtGui import QGuiApplication
+        except Exception:
+            return None
+        try:
+            _win = self.window()
+        except Exception:
+            _win = None
+        try:
+            if _win is not None:
+                _screen = QGuiApplication.screenAt(_win.frameGeometry().center())
+                if _screen is not None:
+                    return _screen
+        except Exception:
+            pass
+        try:
+            if _win is not None:
+                _screen = _win.screen()
+                if _screen is not None:
+                    return _screen
+        except Exception:
+            pass
+        try:
+            _screen = self.screen()
+            if _screen is not None:
+                return _screen
+        except Exception:
+            pass
+        try:
+            return QGuiApplication.primaryScreen()
+        except Exception:
+            return None
+
     def _enter_fullscreen(self) -> None:
         if self._video is None or self._player is None:
             return
@@ -3720,6 +3760,26 @@ class PlayerWidget(QWidget):
             import time as _time
 
             self._fs_flash_suppress_until = _time.monotonic() + 1.0
+        except Exception:
+            pass
+        # Abrir en el monitor de la ventana principal: la ventana FS es
+        # top-level reutilizable y nunca se ha movido; sin fijar pantalla
+        # ni geometría, showFullScreen() caía en la primaria aunque la
+        # app estuviera en otro monitor. Se recalcula en cada entrada
+        # porque la ventana principal puede cambiar de monitor.
+        try:
+            _screen = self._player_screen()
+            if _screen is not None:
+                try:
+                    _set_screen = getattr(self._fs_window, "setScreen", None)
+                    if callable(_set_screen):
+                        _set_screen(_screen)
+                except Exception:
+                    pass
+                try:
+                    self._fs_window.setGeometry(_screen.geometry())
+                except Exception:
+                    pass
         except Exception:
             pass
         try:
@@ -4482,7 +4542,15 @@ class PlayerWidget(QWidget):
                             ):
                                 # No interferir con el menú contextual
                                 # (clic derecho) ni con la OSD.
+                                # Consumir el evento: este filtro vive en
+                                # la app, el hijo interno, el vídeo y la
+                                # ventana. Sin consumir, la propagación
+                                # re-dispara toggle_play() en cada nivel
+                                # (4 veces por clic: pausa+play, neto
+                                # nulo) y el clic parecía no hacer nada.
                                 self.toggle_play()
+                                self._on_fs_activity()
+                                return True
                 except Exception:
                     pass
                 self._on_fs_activity()
@@ -4559,7 +4627,13 @@ class PlayerWidget(QWidget):
                         candidates = {_container, _video} | set(_kids) | set(_kids2)
                         candidates.discard(None)
                         if watched in candidates:
+                            # Consumir: mismo filtro que en fullscreen,
+                            # instalado en app/contenedor/vídeo/hijo
+                            # interno. Sin consumir, cada nivel de la
+                            # propagación volvía a alternar play/pausa
+                            # (4 toggles por clic, efecto neto nulo).
                             self.toggle_play()
+                            return True
                 except Exception:
                     pass
         except Exception:

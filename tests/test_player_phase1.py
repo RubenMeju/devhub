@@ -419,5 +419,126 @@ class PersistentStopTests(unittest.TestCase):
         self.assertIn("/ficticia/p4.mkv", paths)
 
 
+class VideoClickToggleTests(unittest.TestCase):
+    """Regresión: clic en el vídeo = UN toggle (embebido y fullscreen).
+
+    El filtro del reproductor está en la app, el contenedor, el vídeo
+    y su hijo interno. Sin consumir el evento, la propagación lo
+    re-disparaba en cada nivel (4 toggles por clic: pausa+play, neto
+    nulo) y el clic parecía no hacer nada en ambos modos. Se usa
+    entrega real (QTest), que es la que propaga como el usuario.
+    """
+
+    def setUp(self) -> None:
+        _app()
+
+    def _shown_widget(self, clip: str) -> PlayerWidget:
+        from ui import player_widget as pw
+
+        if not pw.has_multimedia():
+            self.skipTest("Qt Multimedia unavailable")
+        w = PlayerWidget()
+        _fake_item(w, clip)
+        w.show()
+        _app().processEvents()
+        return w
+
+    def test_embedded_video_click_toggles_once(self) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        with tempfile.TemporaryDirectory() as tmp:
+            clip = Path(tmp) / "x.mp4"
+            clip.write_bytes(b"\x00" * 16)
+            w = self._shown_widget(str(clip))
+            try:
+                with mock.patch.object(w, "toggle_play") as toggle:
+                    QTest.mouseClick(
+                        w._video, Qt.MouseButton.LeftButton,
+                        Qt.KeyboardModifier.NoModifier, w._video.rect().center(),
+                    )
+                    _app().processEvents()
+                    toggle.assert_called_once_with()
+                    QTest.mouseClick(
+                        w._video, Qt.MouseButton.LeftButton,
+                        Qt.KeyboardModifier.NoModifier, w._video.rect().center(),
+                    )
+                    _app().processEvents()
+                    self.assertEqual(toggle.call_count, 2)
+                    # Clic derecho: menú de pistas, nunca toggle.
+                    toggle.reset_mock()
+                    QTest.mouseClick(
+                        w._video, Qt.MouseButton.RightButton,
+                        Qt.KeyboardModifier.NoModifier, w._video.rect().center(),
+                    )
+                    _app().processEvents()
+                    toggle.assert_not_called()
+            finally:
+                _teardown(w)
+
+    def test_fs_video_click_toggles_once_and_dblclick_exits(self) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        with tempfile.TemporaryDirectory() as tmp:
+            clip = Path(tmp) / "x.mp4"
+            clip.write_bytes(b"\x00" * 16)
+            w = self._shown_widget(str(clip))
+            try:
+                w.toggle_fullscreen()
+                _app().processEvents()
+                self.assertTrue(w._is_fullscreen)
+                video = w._fs_window.video_widget
+                with mock.patch.object(w, "toggle_play") as toggle:
+                    QTest.mouseClick(
+                        video, Qt.MouseButton.LeftButton,
+                        Qt.KeyboardModifier.NoModifier, video.rect().center(),
+                    )
+                    _app().processEvents()
+                    toggle.assert_called_once_with()
+                    self.assertTrue(w._is_fullscreen)
+                    # Doble clic: sigue saliendo de fullscreen.
+                    QTest.mouseDClick(
+                        video, Qt.MouseButton.LeftButton,
+                        Qt.KeyboardModifier.NoModifier, video.rect().center(),
+                    )
+                    _app().processEvents()
+                    self.assertFalse(w._is_fullscreen)
+            finally:
+                if w._is_fullscreen:
+                    w.toggle_fullscreen()
+                    _app().processEvents()
+                _teardown(w)
+
+    def test_fullscreen_opens_on_player_screen(self) -> None:
+        from PySide6.QtGui import QGuiApplication
+
+        with tempfile.TemporaryDirectory() as tmp:
+            clip = Path(tmp) / "x.mp4"
+            clip.write_bytes(b"\x00" * 16)
+            w = self._shown_widget(str(clip))
+            try:
+                primary = QGuiApplication.primaryScreen()
+                if primary is None:
+                    self.skipTest("sin pantalla primaria")
+                screen = w._player_screen()
+                self.assertIsNotNone(screen)
+                self.assertEqual(screen.geometry(), primary.geometry())
+                w.toggle_fullscreen()
+                _app().processEvents()
+                self.assertTrue(w._is_fullscreen)
+                self.assertEqual(
+                    w._fs_window.geometry(), primary.geometry()
+                )
+                self.assertEqual(
+                    w._fs_window.screen().geometry(), primary.geometry()
+                )
+            finally:
+                if w._is_fullscreen:
+                    w.toggle_fullscreen()
+                    _app().processEvents()
+                _teardown(w)
+
+
 if __name__ == "__main__":
     unittest.main()

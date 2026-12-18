@@ -8,12 +8,6 @@
 Monitor del sistema · Gestor de tareas · Bóveda cifrada · Centro multimedia
  
 <br>
-[![Licencia: MIT](https://img.shields.io/badge/Licencia-MIT-green.svg?style=for-the-badge)](LICENSE)
-[![Python](https://img.shields.io/badge/Python-3.10+-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
-[![PySide6](https://img.shields.io/badge/UI-PySide6%20(Qt6)-41CD52?style=for-the-badge&logo=qt&logoColor=white)](https://doc.qt.io/qtforpython-6/)
-[![Linux](https://img.shields.io/badge/Linux-probado-FCC624?style=for-the-badge&logo=linux&logoColor=black)](#-sistemas-operativos)
-[![Windows](https://img.shields.io/badge/Windows-experimental-0078D6?style=for-the-badge&logo=windows&logoColor=white)](#-sistemas-operativos)
-[![PRs welcome](https://img.shields.io/badge/PRs-bienvenidos-brightgreen?style=for-the-badge)](#-cómo-contribuir)
  
 [**Características**](#-características) ·
 [**Instalación**](#-instalación) ·
