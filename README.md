@@ -267,7 +267,7 @@ devhub/
 │   ├── notifications.py
 │   ├── platform_utils.py # rutas/terminal/shell por SO
 │   ├── autostart.py singleinstance.py filelock.py
-│   ├── migration.py update_check.py update_worker.py updater.py version.py  # versión actual: 0.3.0
+│   ├── migration.py update_check.py update_worker.py updater.py version.py  # versión actual: 0.3.1
 │   ├── history_progress.py
 ├── ui/                  # MainWindow + 4 pestañas: Dashboard (dashboard_tab + drives_widget + weather_widget),
 │                        # Actividad (opencode_tab), Bóveda (vault_tab + vault_dialogs), Ocio

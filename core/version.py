@@ -7,6 +7,6 @@ Inno Setup). No duplicar el número en ningún otro fichero.
 
 from __future__ import annotations
 
-__version__ = "0.3.0"
+__version__ = "0.3.1"
 APP_SLUG = "devhub"
 GITHUB_REPO = "RubenMeju/devhub"

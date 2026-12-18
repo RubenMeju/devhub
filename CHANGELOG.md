@@ -3,7 +3,7 @@
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/).
 La versión actual vive en `core/version.py`.
 
-## [No publicado]
+## [0.3.1] — 2026-12-18
 
 - **Dashboard (rediseño UI/UX completo, solo presentación):** fila KPI a
   ancho completo con minigráfica de tendencia (CPU/RAM/GPU) o barra
@@ -23,6 +23,14 @@ La versión actual vive en `core/version.py`.
   duplicados por fases; se rescata la lógica pura que había dentro de
   los ficheros eliminados (`sanitize_ui_settings`, `storage_info`,
   helpers de audio y formato de título FS). Sin cambios de producto.
+- **Windows (build):** por fin se genera el instalador `DevHub-Setup`
+  en CI. El frozen se colgaba al validar (`--version` importaba toda
+  la GUI antes de responder) y el script de Inno usaba una página de
+  desinstalación inexistente; ahora el CLI sale sin cargar Qt, la
+  validación está acotada con timeout y el borrado de datos al
+  desinstalar se pregunta con confirmación (No por defecto). El
+  instalador Windows sigue siendo **experimental**, sin validar aún
+  en una máquina Windows real (ver `docs/VALIDACION-WINDOWS.md`).
 
 ## [0.3.0] — 2026-12-17
 
