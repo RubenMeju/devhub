@@ -1,7 +1,9 @@
 """Tests de core/idle_inhibit.py + cableado en PlayerWidget.
 
-Sin D-Bus ni systemd reales: se simulan which/Popen/run y el estado
-del reproductor con dobles. Todo offscreen.
+Sin D-Bus ni systemd reales: se simulan which/Popen/run, la interfaz
+QDBus (fakes con la misma forma que QDBusMessage) y el estado del
+reproductor con dobles. Todo offscreen. El seam QDBus viene parcheado
+a None por defecto en estos tests para no tocar nunca el bus real.
 """
 
 from __future__ import annotations
@@ -45,46 +47,144 @@ class FakeProc:
         self.killed = True
 
 
+class FakeQDBusReply:
+    """Reply con la forma que consume _qdbus_call_cookie/_void."""
+
+    def __init__(self, cookie: int = 42, error: bool = False) -> None:
+        self._cookie = cookie
+        self._error = error
+
+    def type(self):  # noqa: A003 - nombre de la API Qt
+        try:
+            from PySide6.QtDBus import QDBusMessage
+
+            if self._error:
+                return QDBusMessage.MessageType.ErrorMessage
+            return QDBusMessage.MessageType.NormalMessage
+        except Exception:
+            return 1 if self._error else 0
+
+    def arguments(self):
+        return [] if self._error else [self._cookie]
+
+
+class FakeQDBusInterface:
+    def __init__(self, cookie: int = 42, error: bool = False) -> None:
+        self._cookie = cookie
+        self._error = error
+        self.calls: list = []
+        self.timeout = None
+
+    def setTimeout(self, ms) -> None:  # noqa: N802 - API Qt
+        self.timeout = ms
+
+    def call(self, method, *args):
+        self.calls.append((method, args))
+        return FakeQDBusReply(cookie=self._cookie, error=self._error)
+
+
+def _fake_qdbus_factory(fakes: dict):
+    """side_effect para _qdbus_interface según el servicio pedido."""
+
+    def _make(service, path, iface):
+        return fakes.get(service)
+
+    return _make
+
+
 class InhibitorUnitTests(unittest.TestCase):
     def setUp(self) -> None:
         os.environ.pop("DEVHUB_NO_IDLE_INHIBIT", None)
+        # Por defecto: sin QtDBus (fallback dbus-send); ningún test
+        # toca el bus de sesión real de la máquina.
+        patcher = mock.patch(
+            "core.idle_inhibit._qdbus_interface", return_value=None
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def tearDown(self) -> None:
         os.environ.pop("DEVHUB_NO_IDLE_INHIBIT", None)
 
-    def test_systemd_acquire_release(self) -> None:
+    def test_systemd_acquire_release_qdbus(self) -> None:
         inh = IdleInhibitor()
         proc = FakeProc()
-        run_out = mock.Mock()
-        run_out.stdout = b"method return time=1.0 sender=:1.0\n   uint32 42\n"
-        with mock.patch("shutil.which", return_value="/usr/bin/x"), mock.patch(
+        ss = FakeQDBusInterface(cookie=42)
+        gnome = FakeQDBusInterface(cookie=7)
+        fakes = {
+            "org.freedesktop.ScreenSaver": ss,
+            "org.gnome.SessionManager": gnome,
+        }
+        with mock.patch(
+            "core.idle_inhibit._qdbus_interface",
+            side_effect=_fake_qdbus_factory(fakes),
+        ), mock.patch("shutil.which", return_value="/usr/bin/x"), mock.patch(
             "subprocess.Popen", return_value=proc
-        ), mock.patch("subprocess.run", return_value=run_out):
+        ), mock.patch("subprocess.run") as run:
             self.assertTrue(inh.acquire("test"))
             self.assertTrue(inh.is_active)
-            # systemd + ScreenSaver + GNOME adquiridos a la vez.
+            # systemd + ScreenSaver + GNOME adquiridos a la vez, por QDBus.
             self.assertIs(inh._proc, proc)
             self.assertEqual(inh._dbus_cookie, 42)
-            self.assertEqual(inh._gnome_cookie, 42)
+            self.assertEqual(inh._gnome_cookie, 7)
+            self.assertTrue(inh._dbus_via_qdbus)
+            self.assertTrue(inh._gnome_via_qdbus)
+            run.assert_not_called()
+            self.assertEqual(ss.calls[0][0], "Inhibit")
+            self.assertEqual(ss.calls[0][1][0], "DevHub")
+            self.assertEqual(gnome.calls[0][0], "Inhibit")
+            self.assertEqual(gnome.calls[0][1][3], 12)  # flags suspend|idle
             # Idempotente: no crea otro proceso ni re-inhibe por D-Bus.
-            with mock.patch("subprocess.Popen") as popen2, mock.patch(
-                "subprocess.run"
-            ) as run2:
+            with mock.patch("subprocess.Popen") as popen2:
                 self.assertTrue(inh.acquire("test"))
                 popen2.assert_not_called()
-                run2.assert_not_called()
+            self.assertEqual(len(ss.calls), 1)
+            self.assertEqual(len(gnome.calls), 1)
             inh.release()
             self.assertFalse(inh.is_active)
             self.assertTrue(proc.terminated)
             self.assertIsNone(inh._dbus_cookie)
             self.assertIsNone(inh._gnome_cookie)
+            self.assertFalse(inh._dbus_via_qdbus)
+            self.assertFalse(inh._gnome_via_qdbus)
+            # UnInhibit por la misma conexión QDBus y con su cookie.
+            self.assertIn(("UnInhibit", (42,)), ss.calls)
+            self.assertIn(("UnInhibit", (7,)), gnome.calls)
+            run.assert_not_called()
 
     def test_release_without_acquire_never_raises(self) -> None:
         inh = IdleInhibitor()
         inh.release()
         self.assertFalse(inh.is_active)
 
-    def test_systemd_missing_falls_back_to_dbus(self) -> None:
+    def test_systemd_missing_falls_back_to_qdbus(self) -> None:
+        inh = IdleInhibitor()
+        ss = FakeQDBusInterface(cookie=42)
+        gnome = FakeQDBusInterface(cookie=7)
+        fakes = {
+            "org.freedesktop.ScreenSaver": ss,
+            "org.gnome.SessionManager": gnome,
+        }
+        with mock.patch(
+            "core.idle_inhibit._qdbus_interface",
+            side_effect=_fake_qdbus_factory(fakes),
+        ), mock.patch("shutil.which") as which, mock.patch(
+            "subprocess.Popen"
+        ) as popen, mock.patch("subprocess.run") as run:
+            which.side_effect = (
+                lambda name: None if name == "systemd-inhibit" else "/usr/bin/x"
+            )
+            self.assertTrue(inh.acquire("serie"))
+            self.assertTrue(inh.is_active)
+            self.assertEqual(inh._dbus_cookie, 42)
+            self.assertEqual(inh._gnome_cookie, 7)
+            self.assertIsNone(inh._proc)
+            popen.assert_not_called()
+            run.assert_not_called()
+            inh.release()
+            self.assertFalse(inh.is_active)
+
+    def test_qdbus_unavailable_falls_back_to_dbus_send(self) -> None:
         inh = IdleInhibitor()
         run_out = mock.Mock()
         run_out.stdout = b"method return time=1.0 sender=:1.0 -> destination=:1.1\n   uint32 42\n"
@@ -97,14 +197,43 @@ class InhibitorUnitTests(unittest.TestCase):
             which.side_effect = _which
             self.assertTrue(inh.acquire("serie"))
             self.assertTrue(inh.is_active)
-            # ScreenSaver + GNOME (2 Inhibit).
+            # ScreenSaver + GNOME (2 Inhibit) por el fallback.
             self.assertEqual(inh._dbus_cookie, 42)
             self.assertEqual(inh._gnome_cookie, 42)
+            self.assertFalse(inh._dbus_via_qdbus)
+            self.assertFalse(inh._gnome_via_qdbus)
             self.assertIsNone(inh._proc)
             inh.release()
             self.assertFalse(inh.is_active)
             # 2 acquire (Inhibit x2) + 2 release (UnInhibit x2).
             self.assertEqual(run.call_count, 4)
+
+    def test_qdbus_error_falls_back_to_dbus_send(self) -> None:
+        inh = IdleInhibitor()
+        ss = FakeQDBusInterface(error=True)
+        gnome = FakeQDBusInterface(error=True)
+        fakes = {
+            "org.freedesktop.ScreenSaver": ss,
+            "org.gnome.SessionManager": gnome,
+        }
+        run_out = mock.Mock()
+        run_out.stdout = b"method return time=1.0 sender=:1.0\n   uint32 42\n"
+        with mock.patch(
+            "core.idle_inhibit._qdbus_interface",
+            side_effect=_fake_qdbus_factory(fakes),
+        ), mock.patch("shutil.which") as which, mock.patch(
+            "subprocess.run", return_value=run_out
+        ):
+            which.side_effect = (
+                lambda name: None if name == "systemd-inhibit" else "/usr/bin/dbus-send"
+            )
+            self.assertTrue(inh.acquire("serie"))
+            self.assertEqual(inh._dbus_cookie, 42)
+            self.assertEqual(inh._gnome_cookie, 42)
+            self.assertFalse(inh._dbus_via_qdbus)
+            self.assertFalse(inh._gnome_via_qdbus)
+            inh.release()
+            self.assertFalse(inh.is_active)
 
     def test_no_mechanism_is_noop(self) -> None:
         inh = IdleInhibitor()
