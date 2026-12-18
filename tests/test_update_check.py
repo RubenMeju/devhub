@@ -152,6 +152,27 @@ class ReleasePayloadTests(unittest.TestCase):
         self.assertEqual(info.published_at, "2026-11-01T10:00:00Z")
         self.assertEqual(info.notes, "Novedades")
         self.assertEqual(info.hash_asset_url, "https://example.invalid/dl/SHA256.txt")
+        # Sin asset .sig en esta release: firma ausente (el updater
+        # exigirá firma y caerá al flujo manual, fail-closed).
+        self.assertIsNone(info.signature_asset_url)
+
+    def test_signature_asset_extracted(self) -> None:
+        payload = self._release()
+        payload["assets"] = list(payload["assets"]) + [
+            {
+                "name": "DevHub-0.2.0-x86_64.AppImage.sig",
+                "browser_download_url": "https://example.invalid/dl/AppImage.sig",
+                "size": 90,
+            },
+        ]
+        opener = _fake_opener(payload)
+        info = uc.check_for_updates(current="0.1.0", opener=opener)
+        self.assertEqual(
+            info.signature_asset_name, "DevHub-0.2.0-x86_64.AppImage.sig"
+        )
+        self.assertEqual(
+            info.signature_asset_url, "https://example.invalid/dl/AppImage.sig"
+        )
 
     def test_windows_asset_selected(self) -> None:
         opener = _fake_opener(self._release())

@@ -189,6 +189,19 @@ def _pick_hash_asset(assets: object) -> dict | None:
     return None
 
 
+def _pick_signature_asset(assets: object, appimage_name: str | None) -> dict | None:
+    """Asset ``<AppImage>.sig`` (firma Ed25519) del AppImage elegido."""
+    if not isinstance(assets, list) or not appimage_name:
+        return None
+    wanted = f"{appimage_name}.sig"
+    for asset in assets:
+        if not isinstance(asset, dict):
+            continue
+        if str(asset.get("name") or "") == wanted:
+            return asset
+    return None
+
+
 @dataclass(frozen=True)
 class UpdateInfo:
     current: str
@@ -203,6 +216,8 @@ class UpdateInfo:
     notes: str | None = None
     hash_asset_name: str | None = None
     hash_asset_url: str | None = None
+    signature_asset_name: str | None = None
+    signature_asset_url: str | None = None
     prerelease_only: bool = False
 
 
@@ -256,6 +271,8 @@ def _info_from_release(
     assets = payload.get("assets")
     asset = _pick_platform_asset(assets, platform)
     hash_asset = _pick_hash_asset(assets)
+    asset_name = str(asset.get("name")) if asset else None
+    signature_asset = _pick_signature_asset(assets, asset_name)
     notes = payload.get("body")
     if isinstance(notes, str) and len(notes) > NOTES_MAX_CHARS:
         notes = notes[:NOTES_MAX_CHARS] + "…"
@@ -276,6 +293,13 @@ def _info_from_release(
         hash_asset_name=str(hash_asset.get("name")) if hash_asset else None,
         hash_asset_url=str(hash_asset.get("browser_download_url") or "") or None
         if hash_asset
+        else None,
+        signature_asset_name=str(signature_asset.get("name"))
+        if signature_asset
+        else None,
+        signature_asset_url=str(signature_asset.get("browser_download_url") or "")
+        or None
+        if signature_asset
         else None,
     )
 

@@ -113,8 +113,8 @@ class UpdateDialog(QDialog):
 
         if info.hash_asset_url:
             hint = QLabel(
-                "La release publica un SHA256: el actualizador lo verifica "
-                "automáticamente antes de instalar."
+                "La release publica SHA256 y firma Ed25519: el actualizador "
+                "los verifica automáticamente antes de instalar."
             )
             hint.setWordWrap(True)
             layout.addWidget(hint)
@@ -169,6 +169,10 @@ class UpdateDialog(QDialog):
             return False
         if not info.asset_url or not info.asset_name:
             return False
+        if not info.signature_asset_url:
+            # Sin firma Ed25519 no hay auto-update (fail-closed):
+            # el diálogo ofrecerá la descarga manual en el navegador.
+            return False
         if "appimage" not in info.asset_name.lower():
             return False
         ok, _reason = _up.can_self_update()
@@ -207,6 +211,18 @@ class UpdateDialog(QDialog):
                 "automáticamente. Descárgala manualmente desde GitHub."
             )
             return
+        if not info.signature_asset_url:
+            self._set_status(
+                "La release no publica firma (.sig): por seguridad no se "
+                "instala automáticamente. Descárgala manualmente desde GitHub."
+            )
+            return
+        safe_name = _up.safe_release_basename(info.asset_name)
+        if safe_name is None:
+            self._set_status(
+                "Nombre de asset no válido en la release: se aborta por seguridad."
+            )
+            return
         if self._update_btn is not None:
             self._update_btn.setEnabled(False)
         self._progress.setVisible(True)
@@ -214,7 +230,7 @@ class UpdateDialog(QDialog):
         self._set_status("Descargando actualización…")
 
         try:
-            dest = _up.get_updates_dir() / info.asset_name
+            dest = _up.get_updates_dir() / safe_name
         except Exception as exc:  # noqa: BLE001
             self._set_status(f"No se pudo preparar la descarga: {exc}")
             return
@@ -272,6 +288,35 @@ class UpdateDialog(QDialog):
             except OSError:
                 pass
             self._set_status("El SHA256 no coincide: descarga descartada.")
+            if self._update_btn is not None:
+                self._update_btn.setEnabled(True)
+            return
+        # Firma Ed25519 obligatoria (fail-closed): un SHA256 coincidente
+        # no basta si la Release está comprometida; la firma ata el
+        # digest a la clave privada del firmante.
+        self._set_status("Verificando firma (Ed25519)…")
+        QApplication.processEvents()
+        try:
+            if not info.signature_asset_url:
+                raise OSError("la release no publica el asset de firma")
+            sig_text = _up.fetch_text(
+                info.signature_asset_url,
+                max_bytes=_up.MAX_SIGNATURE_FILE_BYTES,
+            )
+            signature = _up.parse_signature(sig_text)
+        except Exception as exc:  # noqa: BLE001
+            self._set_status(f"No se pudo obtener la firma: {exc}")
+            if self._update_btn is not None:
+                self._update_btn.setEnabled(True)
+            return
+        if not _up.verify_signature(dest, signature):
+            try:
+                dest.unlink(missing_ok=True)
+            except OSError:
+                pass
+            self._set_status(
+                "La firma Ed25519 no es válida: descarga descartada por seguridad."
+            )
             if self._update_btn is not None:
                 self._update_btn.setEnabled(True)
             return

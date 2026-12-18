@@ -1,24 +1,33 @@
-"""Auto-actualización 1-clic para Linux AppImage (MVP con SHA256).
+"""Auto-actualización 1-clic para Linux AppImage (SHA256 + firma Ed25519).
 
 Flujo:
-  1. Descarga el asset ``.AppImage`` a ``DATA_DIR/updates/`` con progreso.
+  1. Descarga el asset ``.AppImage`` a ``DATA_DIR/updates/`` con progreso
+     (tope de bytes y deadline total; el ``.part`` se limpia si falla).
   2. Verifica SHA256 contra el ``SHA256.txt`` publicado en la Release.
-  3. Sustituye el AppImage en ejecución de forma atómica y relanza.
+  3. Verifica la firma detached Ed25519 (``<AppImage>.sig``, base64 sobre
+     el digest SHA256 binario) contra la clave pública fijada en este
+     módulo. La clave privada vive solo como secret de GitHub Actions
+     (``DEVHUB_UPDATE_PRIVATE_KEY_B64``); ver ``.github/workflows``.
+  4. Sustituye el AppImage en ejecución de forma atómica y relanza.
 
-Seguridad (MVP): solo HTTPS a GitHub, hash obligatorio antes de
-``chmod +x``/ejecutar. Sin firma criptográfica todavía (ver
-``docs/ACTUALIZAR.md``); si la Release no publica SHA256 se aborta.
+Seguridad: solo HTTPS hacia hosts de GitHub, hash y firma obligatorios
+antes de ``chmod +x``/ejecutar (fail-closed: sin firma, sin pubkey o con
+firma inválida se aborta). Si la copia ``.bak`` de seguridad falla, la
+instalación se aborta en vez de sustituir sin red de seguridad.
 
-Windows queda fuera de este MVP: el diálogo mantiene el flujo manual
+Windows queda fuera de este flujo: el diálogo mantiene el manual
 (descargar .exe desde el navegador).
 """
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import os
 import stat
 import sys
+import time
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Callable
@@ -29,6 +38,19 @@ USER_AGENT = "devhub-updater"
 TIMEOUT_S = 30
 CHUNK_BYTES = 1024 * 1024
 MAX_HASH_FILE_BYTES = 1024 * 1024
+MAX_SIGNATURE_FILE_BYTES = 64 * 1024
+MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024
+MAX_DOWNLOAD_SECONDS = 600
+
+# Clave pública Ed25519 (32 bytes crudos, base64) del firmante de
+# releases. La privada vive SOLO en el secret de Actions
+# DEVHUB_UPDATE_PRIVATE_KEY_B64, nunca en el repo. Generación e
+# instrucciones: docs/ACTUALIZAR.md. Vacía = fail-closed: ninguna
+# actualización se instala hasta fijar una clave pública válida.
+UPDATE_SIGNING_PUBLIC_KEY_B64 = ""
+
+_ALLOWED_EXACT_HOSTS = {"github.com"}
+_ALLOWED_HOST_SUFFIXES = (".githubusercontent.com",)
 
 
 def get_appimage_path() -> Path | None:
@@ -93,13 +115,73 @@ def parse_sha256_file(text: str, wanted_name: str) -> str | None:
     return None
 
 
-def fetch_text(url: str, timeout: int = TIMEOUT_S) -> str:
-    """GET de texto pequeño (SHA256.txt). Lanza OSError en fallo."""
+def is_allowed_download_url(url: str) -> bool:
+    """True si ``url`` es HTTPS hacia GitHub o su CDN de assets.
+
+    Los ``browser_download_url`` de la API redirigen a
+    ``objects.githubusercontent.com``; el host exacto ``github.com``
+    cubre la descarga directa. Nada de http (downgrade) ni otros hosts.
+    """
+    try:
+        parsed = urllib.parse.urlparse(url)
+    except (TypeError, ValueError):
+        return False
+    if parsed.scheme != "https":
+        return False
+    host = (parsed.hostname or "").lower()
+    if host in _ALLOWED_EXACT_HOSTS:
+        return True
+    return any(host.endswith(suffix) for suffix in _ALLOWED_HOST_SUFFIXES)
+
+
+def validate_download_url(url: str, *, allow_file_url: bool = False) -> str:
+    """Devuelve el esquema o lanza OSError si la URL no es descargable.
+
+    ``file://`` solo con ``allow_file_url`` (tests locales); en
+    producción el updater exige HTTPS+allowlist siempre.
+    """
+    try:
+        scheme = urllib.parse.urlparse(url).scheme.lower()
+    except (TypeError, ValueError) as exc:
+        raise OSError(f"URL inválida: {url!r}") from exc
+    if scheme == "file":
+        if allow_file_url:
+            return scheme
+        raise OSError("Esquema file:// no permitido en el updater")
+    if scheme != "https" or not is_allowed_download_url(url):
+        raise OSError(f"URL no permitida para descarga: {url!r}")
+    return scheme
+
+
+def safe_release_basename(name: str) -> str | None:
+    """``name`` si es un basename de asset seguro (sin rutas), si no None."""
+    cleaned = (name or "").strip()
+    if not cleaned or cleaned in {".", ".."}:
+        return None
+    if "/" in cleaned or "\\" in cleaned or "\x00" in cleaned:
+        return None
+    if Path(cleaned).name != cleaned:
+        return None
+    return cleaned
+
+
+def signature_asset_name(appimage_name: str) -> str:
+    """Nombre del asset de firma detached para un AppImage."""
+    return f"{appimage_name}.sig"
+
+
+def fetch_text(
+    url: str,
+    timeout: int = TIMEOUT_S,
+    max_bytes: int = MAX_HASH_FILE_BYTES,
+) -> str:
+    """GET de texto pequeño (SHA256.txt / .sig). Lanza OSError en fallo."""
+    validate_download_url(url)
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(request, timeout=timeout) as response:
-        raw = response.read(MAX_HASH_FILE_BYTES + 1)
-    if len(raw) > MAX_HASH_FILE_BYTES:
-        raise OSError("SHA256 demasiado grande")
+        raw = response.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        raise OSError("respuesta demasiado grande")
     return bytes(raw).decode("utf-8", errors="replace")
 
 
@@ -108,35 +190,63 @@ def download_asset(
     dest: Path,
     progress_cb: Callable[[int, int], None] | None = None,
     timeout: int = TIMEOUT_S,
+    max_bytes: int = MAX_DOWNLOAD_BYTES,
+    max_seconds: float = MAX_DOWNLOAD_SECONDS,
+    *,
+    allow_file_url: bool = False,
 ) -> Path:
-    """Descarga ``url`` a ``dest`` (sobrescribe). Lanza OSError en fallo."""
+    """Descarga ``url`` a ``dest`` (sobrescribe). Lanza OSError en fallo.
+
+    Topes duros: ``max_bytes`` totales y ``max_seconds`` de reloj total
+    (un servidor que gotea bytes eternamente no puede llenar el disco
+    ni retener el hilo). Si algo falla, el ``.part`` se borra siempre.
+    """
+    validate_download_url(url, allow_file_url=allow_file_url)
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_suffix(dest.suffix + ".part")
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=timeout) as response:
+    deadline = time.monotonic() + max_seconds
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            try:
+                total = int(response.info().get("Content-Length") or 0)
+            except Exception:
+                total = 0
+            if total > max_bytes:
+                raise OSError("la descarga supera el tamaño máximo permitido")
+            done = 0
+            with open(tmp, "wb") as fh:
+                while True:
+                    chunk = response.read(CHUNK_BYTES)
+                    if not chunk:
+                        break
+                    done += len(chunk)
+                    if done > max_bytes:
+                        raise OSError(
+                            "la descarga supera el tamaño máximo permitido"
+                        )
+                    if time.monotonic() > deadline:
+                        raise OSError("la descarga excedió el tiempo máximo")
+                    fh.write(chunk)
+                    if progress_cb is not None:
+                        try:
+                            progress_cb(done, total)
+                        except Exception:
+                            pass
+                fh.flush()
+                os.fsync(fh.fileno())
+    except BaseException:
         try:
-            total = int(response.info().get("Content-Length") or 0)
-        except Exception:
-            total = 0
-        done = 0
-        with open(tmp, "wb") as fh:
-            while True:
-                chunk = response.read(CHUNK_BYTES)
-                if not chunk:
-                    break
-                fh.write(chunk)
-                done += len(chunk)
-                if progress_cb is not None:
-                    try:
-                        progress_cb(done, total)
-                    except Exception:
-                        pass
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
     os.replace(tmp, dest)
     return dest
 
 
-def sha256_of(path: Path) -> str:
-    """SHA256 hex de un fichero (lectura por bloques)."""
+def _sha256_digest(path: Path) -> bytes:
+    """Digest SHA256 binario de un fichero (lectura por bloques)."""
     digest = hashlib.sha256()
     with open(path, "rb") as fh:
         while True:
@@ -144,7 +254,12 @@ def sha256_of(path: Path) -> str:
             if not chunk:
                 break
             digest.update(chunk)
-    return digest.hexdigest()
+    return digest.digest()
+
+
+def sha256_of(path: Path) -> str:
+    """SHA256 hex de un fichero (lectura por bloques)."""
+    return _sha256_digest(path).hex()
 
 
 def verify_file(path: Path, expected_hex: str) -> bool:
@@ -155,11 +270,51 @@ def verify_file(path: Path, expected_hex: str) -> bool:
         return False
 
 
+def parse_signature(text: str) -> bytes | None:
+    """Firma Ed25519 (64 bytes) desde el ``.sig`` base64 de una línea."""
+    try:
+        raw = base64.b64decode((text or "").strip(), validate=True)
+    except Exception:
+        return None
+    return raw if len(raw) == 64 else None
+
+
+def verify_signature(
+    path: Path,
+    signature: bytes | None,
+    public_key_b64: str = UPDATE_SIGNING_PUBLIC_KEY_B64,
+) -> bool:
+    """True si la firma Ed25519 cubre el digest SHA256 de ``path``.
+
+    Fail-closed: sin firma, sin clave pública fijada/válida o con
+    cualquier error de lectura/verificación devuelve False (nunca
+    lanza): el caller debe abortar la instalación.
+    """
+    if not signature or not public_key_b64:
+        return False
+    try:
+        from cryptography.exceptions import InvalidSignature
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+            Ed25519PublicKey,
+        )
+
+        pub_raw = base64.b64decode(public_key_b64.strip(), validate=True)
+        public_key = Ed25519PublicKey.from_public_bytes(pub_raw)
+        public_key.verify(signature, _sha256_digest(path))
+        return True
+    except InvalidSignature:
+        return False
+    except Exception:
+        return False
+
+
 def install_appimage(downloaded: Path, target: Path) -> Path:
     """Sustituye ``target`` por ``downloaded`` de forma atómica.
 
     - Hace ``downloaded`` ejecutable.
     - Guarda copia del anterior como ``target.bak`` (solo si existe).
+      Si esa copia falla se ABORTA (OSError): nunca se sustituye el
+      binario en ejecución sin la red de seguridad prometida al usuario.
     - ``os.replace`` es atómico dentro del mismo filesystem.
     """
     st = os.stat(downloaded)
@@ -171,13 +326,11 @@ def install_appimage(downloaded: Path, target: Path) -> Path:
                 backup.unlink()
         except OSError:
             pass
-        try:
-            # Conserva el anterior por si el nuevo fallara al arrancar.
-            import shutil
+        # Conserva el anterior por si el nuevo fallara al arrancar.
+        # Sin .bak verificado no se instala (propaga OSError).
+        import shutil
 
-            shutil.copy2(str(target), str(backup))
-        except OSError:
-            pass
+        shutil.copy2(str(target), str(backup))
     os.replace(str(downloaded), str(target))
     # Asegura ejecutable tras el rename (algunos FS lo conservan, otros no).
     try:

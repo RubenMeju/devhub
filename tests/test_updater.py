@@ -93,10 +93,181 @@ class DownloadTests(unittest.TestCase):
             dest = Path(tmp) / "dest.bin"
             seen: list = []
             up.download_asset(
-                src.as_uri(), dest, lambda d, t: seen.append((d, t))
+                src.as_uri(),
+                dest,
+                lambda d, t: seen.append((d, t)),
+                allow_file_url=True,
             )
             self.assertEqual(dest.read_bytes(), b"A" * 100)
             self.assertTrue(seen)
+
+    def test_file_url_rejected_by_default(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src.bin"
+            src.write_bytes(b"A" * 10)
+            dest = Path(tmp) / "dest.bin"
+            with self.assertRaises(OSError):
+                up.download_asset(src.as_uri(), dest)
+            self.assertFalse(dest.exists())
+
+    def test_oversize_download_aborts_and_cleans_part(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src.bin"
+            src.write_bytes(b"A" * 1000)
+            dest = Path(tmp) / "dest.bin"
+            with self.assertRaises(OSError):
+                up.download_asset(
+                    src.as_uri(),
+                    dest,
+                    max_bytes=100,
+                    allow_file_url=True,
+                )
+            self.assertFalse(dest.exists())
+            self.assertFalse(Path(str(dest) + ".part").exists())
+
+    def test_expired_deadline_aborts_and_cleans_part(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src.bin"
+            src.write_bytes(b"A" * 10)
+            dest = Path(tmp) / "dest.bin"
+            with self.assertRaises(OSError):
+                up.download_asset(
+                    src.as_uri(),
+                    dest,
+                    max_seconds=0.0,
+                    allow_file_url=True,
+                )
+            self.assertFalse(dest.exists())
+            self.assertFalse(Path(str(dest) + ".part").exists())
+
+
+class UrlValidationTests(unittest.TestCase):
+    def test_allowed_github_hosts(self) -> None:
+        self.assertTrue(
+            up.is_allowed_download_url(
+                "https://github.com/RubenMeju/devhub/releases/download/v1/x"
+            )
+        )
+        self.assertTrue(
+            up.is_allowed_download_url(
+                "https://objects.githubusercontent.com/ghfw/abc"
+            )
+        )
+        self.assertTrue(
+            up.is_allowed_download_url(
+                "https://release-assets.githubusercontent.com/x"
+            )
+        )
+
+    def test_rejected_urls(self) -> None:
+        for url in (
+            "http://github.com/x",
+            "https://evil.example.com/x",
+            "https://github.com.evil.example.com/x",
+            "https://notgithub.com/x",
+            "file:///etc/passwd",
+            "",
+        ):
+            self.assertFalse(up.is_allowed_download_url(url), url)
+            with self.assertRaises(OSError, msg=url):
+                up.validate_download_url(url)
+
+    def test_safe_release_basename(self) -> None:
+        self.assertEqual(
+            up.safe_release_basename("DevHub-0.4.0-x86_64.AppImage"),
+            "DevHub-0.4.0-x86_64.AppImage",
+        )
+        for bad in ("../evil", "a/b", "a\\b", "..", "", "x\x00y"):
+            self.assertIsNone(up.safe_release_basename(bad), bad)
+
+
+class SignatureTests(unittest.TestCase):
+    def _keypair(self):
+        import base64
+
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+            Ed25519PrivateKey,
+        )
+
+        priv = Ed25519PrivateKey.generate()
+        pub_b64 = base64.b64encode(
+            priv.public_key().public_bytes_raw()
+        ).decode("ascii")
+        return priv, pub_b64
+
+    def test_valid_signature_verifies(self) -> None:
+        import tempfile
+
+        priv, pub_b64 = self._keypair()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "DevHub.AppImage"
+            path.write_bytes(b"contenido")
+            digest = hashlib.sha256(path.read_bytes()).digest()
+            signature = priv.sign(digest)
+            self.assertTrue(up.verify_signature(path, signature, pub_b64))
+            # parse_signature acepta el formato base64 del .sig
+            import base64
+
+            text = base64.b64encode(signature).decode("ascii") + "\n"
+            self.assertEqual(up.parse_signature(text), signature)
+            self.assertTrue(
+                up.verify_signature(path, up.parse_signature(text), pub_b64)
+            )
+
+    def test_tampered_file_fails(self) -> None:
+        import tempfile
+
+        priv, pub_b64 = self._keypair()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "DevHub.AppImage"
+            path.write_bytes(b"original")
+            signature = priv.sign(hashlib.sha256(path.read_bytes()).digest())
+            path.write_bytes(b"manipulado")
+            self.assertFalse(up.verify_signature(path, signature, pub_b64))
+
+    def test_wrong_key_missing_sig_and_bad_inputs_fail_closed(self) -> None:
+        import tempfile
+
+        priv, pub_b64 = self._keypair()
+        _other_priv, other_pub = self._keypair()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "DevHub.AppImage"
+            path.write_bytes(b"contenido")
+            signature = priv.sign(hashlib.sha256(path.read_bytes()).digest())
+            self.assertFalse(up.verify_signature(path, signature, other_pub))
+            self.assertFalse(up.verify_signature(path, None, pub_b64))
+            self.assertFalse(up.verify_signature(path, signature, ""))
+            self.assertFalse(up.verify_signature(path, signature, "¡basura!"))
+            self.assertFalse(
+                up.verify_signature(path, b"\x00" * 64, pub_b64)
+            )
+        self.assertIsNone(up.parse_signature("no-base64!!"))
+        self.assertIsNone(up.parse_signature(""))
+
+
+class InstallBackupFailureTests(unittest.TestCase):
+    def test_backup_failure_aborts_install(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "DevHub.AppImage"
+            target.write_bytes(b"viejo")
+            new = Path(tmp) / "nuevo.AppImage"
+            new.write_bytes(b"nuevo")
+            with mock.patch(
+                "shutil.copy2", side_effect=OSError("disco lleno")
+            ):
+                with self.assertRaises(OSError):
+                    up.install_appimage(new, target)
+            # No se sustituyó nada y el descargado sigue intacto.
+            self.assertEqual(target.read_bytes(), b"viejo")
+            self.assertTrue(new.exists())
 
 
 if __name__ == "__main__":

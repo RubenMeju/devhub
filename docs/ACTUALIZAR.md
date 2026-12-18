@@ -25,12 +25,24 @@ versión estable nueva
   de una versión ya vista u omitida.
 
 En Linux AppImage el diálogo ofrece **Actualizar ahora**: descarga el
-`.AppImage` a `~/.local/share/devhub/updates/`, verifica su SHA256 contra
-el `SHA256.txt` publicado, sustituye el AppImage en ejecución (guardando
-`.bak` del anterior) y propone reiniciar. Sin SHA256 publicado o sin
-permiso de escritura se aborta y se indica el motivo: nunca se ejecuta
-nada sin hash válido. Solo HTTPS a GitHub; sin firma criptográfica
-todavía (pendiente).
+`.AppImage` a `~/.local/share/devhub/updates/` (con tope de tamaño de
+512 MiB y deadline total de 10 min), verifica su SHA256 contra el
+`SHA256.txt` publicado **y** su firma detached Ed25519
+(`<AppImage>.sig`, sobre el digest SHA256) contra la clave pública
+fijada en `core/updater.py`, sustituye el AppImage en ejecución
+(guardando `.bak` del anterior; si la copia `.bak` falla, aborta) y
+propone reiniciar. Sin SHA256 o sin firma válida se aborta y se indica
+el motivo: nunca se ejecuta nada sin hash y firma válidos
+(fail-closed), y solo se descarga por HTTPS desde hosts de GitHub. La
+clave privada de firma vive únicamente como secret de GitHub Actions
+(`DEVHUB_UPDATE_PRIVATE_KEY_B64`, base64 de los 32 bytes crudos Ed25519)
+durante la publicación manual; rota la clave una vez al año o ante
+sospecha de compromiso (la nueva pública hay que publicarla en una
+release posterior firmada con la antigua o asumir descarga manual).
+
+> **Nota:** las releases anteriores a la introducción de la firma no
+> publican `.sig`; un DevHub con verificador de firma no se
+> auto-actualizará desde ellas (cae al flujo manual), por diseño.
 
 En Windows (y si el AppImage no es escribible) se mantiene el flujo
 manual: abrir la Release en el navegador e instalar a mano.
@@ -39,7 +51,7 @@ Cuando hay novedad verás un diálogo con versión instalada y nueva, fecha
 de publicación y resumen de novedades, y acciones:
 
 - **Actualizar ahora** (Linux AppImage escribible): 1-clic con
-  progreso + verificación SHA256 + reinicio opcional.
+  progreso + verificación SHA256 + firma Ed25519 + reinicio opcional.
 - **Descargar actualización** (Windows o AppImage no escribible): abre
   en tu navegador la URL oficial del asset. Si la Release no publica
   asset para tu plataforma, abre la página general de la Release.
@@ -48,7 +60,9 @@ de publicación y resumen de novedades, y acciones:
 - **Cerrar**: posponer el aviso (no vuelve a aparecer en la sesión).
 
 En flujo manual, si la Release publica un SHA256 verifícalo con
-`sha256sum` (Linux) o `Get-FileHash` (Windows) tras descargar.
+`sha256sum` (Linux) o `Get-FileHash` (Windows) tras descargar. El
+auto-update 1-clic además exige la firma Ed25519 descrita arriba; un
+SHA256 coincidente por sí solo no basta para instalar automáticamente.
 
 Comprobación manual: bandeja → *Buscar actualizaciones…* o
 *Acerca de DevHub* → *Buscar actualizaciones*. El resultado siempre se

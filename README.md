@@ -224,7 +224,7 @@ Los pósters se descargan de [TMDB](https://www.themoviedb.org/) **solo si tú l
 ## 🔄 Actualización y desinstalación
  
 - 🔔 **Comprobación de versiones:** DevHub puede consultar el último Release estable en GitHub (`core/update_check.py` + `core/update_worker.py`) y mostrarte un diálogo con la novedad, fecha y notas. Incluye caché, omisión de versiones y comprobación manual (bandeja → *Buscar actualizaciones…*, o desde *Acerca de*). Ver [`docs/ACTUALIZAR.md`](docs/ACTUALIZAR.md).
-- 🐧 **Actualización en un clic (solo Linux/AppImage):** el botón *Actualizar ahora* descarga la nueva versión, verifica su **SHA256** contra el publicado en la Release, sustituye el AppImage (conserva una copia `.bak` del anterior) y ofrece reiniciar. Sin SHA256 publicado o sin permiso de escritura no instala nada.
+- 🐧 **Actualización en un clic (solo Linux/AppImage):** el botón *Actualizar ahora* descarga la nueva versión, verifica su **SHA256** y su **firma Ed25519** contra los publicados en la Release, sustituye el AppImage (conserva una copia `.bak` del anterior) y ofrece reiniciar. Sin SHA256 o firma válidos, o sin permiso de escritura, no instala nada (fail-closed).
 - 🪟 **En Windows el flujo sigue siendo manual:** descarga el instalador `DevHub-Setup-<versión>.exe` desde la Release y ejecútalo.
 - 🗑️ **Desinstalación:** conserva tus datos por defecto en ambos sistemas. Bórralos a mano solo si quieres eliminarlos definitivamente. Ver [`docs/DESINSTALAR.md`](docs/DESINSTALAR.md).
 
