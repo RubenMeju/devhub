@@ -651,6 +651,10 @@ class OcioTab(QWidget):
     data store during the strangler migration and are not user-visible.
     """
 
+    # (activo, texto de estado): la ventana principal lo usa para
+    # señalizar el escaneo en la pestaña Ocio sin visitarla.
+    scan_state_changed = Signal(bool, str)
+
     def __init__(
         self,
         config: dict[str, Any] | None = None,
@@ -2206,10 +2210,10 @@ class OcioTab(QWidget):
         except Exception:
             pass
 
-        # Auto-scan if folders exist (respeta scan_on_startup)
-        scan_on_startup = media_config.get("scan_on_startup", True)
-        if (movies_folder or series_folder or music_folder or download_folders) and scan_on_startup:
-            self._start_scan()
+        # Sin auto-scan aquí: el escaneo de arranque es explícito y
+        # diferido (MainWindow lo programa tras mostrar la ventana vía
+        # maybe_start_scan_on_startup), para no competir con la
+        # construcción de la ventana ni depender del orden de __init__.
 
     def _select_movies_folder(self) -> None:
         current = self.movies_folder_label.text().replace("Películas: ", "").replace("—", "")
@@ -2316,6 +2320,61 @@ class OcioTab(QWidget):
     # ------------------------------------------------------------------
     # Scanning
     # ------------------------------------------------------------------
+    def maybe_start_scan_on_startup(self) -> bool:
+        """Escaneo de arranque diferido (lo programa MainWindow tras
+        mostrar la ventana). Respeta ``scan_on_startup`` y la presencia
+        de carpetas; idempotente (no-op si ya hay un escaneo en curso,
+        en cierre o sin nada que escanear). Nunca lanza."""
+        try:
+            if self._is_closing() or self._is_scanning:
+                return False
+            from core.config import sanitize_download_folders
+
+            media_config = self.config.get("media", {})
+            if not isinstance(media_config, dict):
+                media_config = {}
+            if not media_config.get("scan_on_startup", True):
+                return False
+            try:
+                download_folders = sanitize_download_folders(
+                    media_config.get("download_folders", [])
+                )
+            except Exception:
+                download_folders = []
+            if not (
+                media_config.get("movies_folder", "")
+                or media_config.get("series_folder", "")
+                or media_config.get("music_folder", "")
+                or download_folders
+            ):
+                return False
+            return bool(self._start_scan())
+        except Exception:
+            return False
+
+    def _emit_scan_state(self) -> None:
+        """Avisa a la ventana si hay escaneo (vídeo o música) en curso.
+        Best-effort: nunca lanza ni toca la UI de Ocio."""
+        try:
+            active = bool(getattr(self, "_is_scanning", False))
+            if not active:
+                thread = getattr(self, "_music_thread", None)
+                if thread is not None:
+                    try:
+                        active = bool(thread.isRunning())
+                    except (RuntimeError, AttributeError):
+                        active = False
+            text = ""
+            label = getattr(self, "scan_label", None)
+            if label is not None:
+                try:
+                    text = str(label.text() or "")
+                except (RuntimeError, AttributeError):
+                    text = ""
+            self.scan_state_changed.emit(active, text)
+        except (RuntimeError, AttributeError, TypeError):
+            pass
+
     def _start_scan(self) -> bool:
         """Inicia el escaneo si no hay otro en curso (Fase 1, F2).
 
@@ -2394,6 +2453,7 @@ class OcioTab(QWidget):
             self.progress_bar.setVisible(False)
             if not started_music:
                 self._set_scan_spinning(False)
+            self._emit_scan_state()
             return started_music
 
         # H6: no se limpia la biblioteca anterior al iniciar. Los grids
@@ -2417,6 +2477,7 @@ class OcioTab(QWidget):
             self._start_music_scan(music_folder)
         except Exception:
             pass
+        self._emit_scan_state()
         return True
 
     def _scan_one(self, folder: Path, mode: str) -> None:
@@ -2457,6 +2518,7 @@ class OcioTab(QWidget):
                 self.btn_scan.setText("🔄 Escanear bibliotecas")
             except RuntimeError:
                 pass
+            self._emit_scan_state()
             return
         self._scan_thread = thread
         self._scan_current_mode = mode
@@ -2538,6 +2600,7 @@ class OcioTab(QWidget):
                 self.scan_label.setText(f"No se pudo escanear música: {error}")
             except RuntimeError:
                 pass
+            self._emit_scan_state()
             return
         tracks = [dict(t) for t in (results or []) if isinstance(t, dict)]
         self._music_items = tracks
@@ -2583,6 +2646,7 @@ class OcioTab(QWidget):
                     self.scan_label.setToolTip(extra)
         except RuntimeError:
             pass
+        self._emit_scan_state()
 
     def _refresh_home_music(self) -> None:
         """Refresca solo el modelo musical del Home (sin rebuild completo)."""
@@ -2776,6 +2840,7 @@ class OcioTab(QWidget):
                 self._is_scanning = False
             except Exception:
                 pass
+            self._emit_scan_state()
             return
         thread = self._scan_thread
         results = getattr(thread, "results", None) if thread is not None else None
@@ -2833,6 +2898,7 @@ class OcioTab(QWidget):
                 "partial": False,
                 "note": "",
             }
+            self._emit_scan_state()
             return
 
         movies: list[dict[str, Any]] = results[0] if results else []
@@ -2910,6 +2976,17 @@ class OcioTab(QWidget):
                     self._set_scan_spinning(True, tip="Escaneando series…")
             except RuntimeError:
                 pass
+            # Refresh incremental: el Inicio/«Continuar viendo» refleja
+            # esta fase ya, sin esperar al final de la cadena (antes
+            # todo aparecía de golpe al terminar la última fase). Lo
+            # no escaneado aún conserva lo anterior (H6): películas ya
+            # están en movies_grid y las series anteriores siguen en
+            # _series_episodes hasta que llegue su fase.
+            try:
+                self._refresh_home()
+            except Exception:
+                pass
+            self._emit_scan_state()
             self._scan_one(next_folder, next_mode)
             return
         try:
@@ -2978,6 +3055,7 @@ class OcioTab(QWidget):
             self._load_history()
         except Exception:
             pass
+        self._emit_scan_state()
 
     # ------------------------------------------------------------------
     # Search

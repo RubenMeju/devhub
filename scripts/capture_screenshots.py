@@ -525,6 +525,12 @@ def main(argv: list[str] | None = None) -> int:
 
             if "ocio" in wanted:
                 show_tab(window.ocio_tab, SIZES["ocio"])
+                # El escaneo de arranque ahora es diferido (MainWindow):
+                # dispararlo explícitamente antes de esperar a que acabe.
+                try:
+                    window.ocio_tab.maybe_start_scan_on_startup()
+                except Exception:
+                    pass
                 scanned = _pump_until(
                     app, lambda: not getattr(window.ocio_tab, "_is_scanning", True),
                     timeout_s=30.0,

@@ -95,6 +95,40 @@ class ScanErrorTests(unittest.TestCase):
             for message in report["errors"]:
                 self.assertNotIn(str(tmp), message)
 
+    def test_scan_ids_posters_and_symlink_match_legacy(self) -> None:
+        """Memoización por carpeta del escáner: ids idénticos a
+        _stable_id (incluido un episodio symlink) y mismo póster de
+        carpeta para todos los episodios del directorio."""
+        from core.media_manager import _stable_id
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "series"
+            season_dir = root / "Show" / "Season 1"
+            season_dir.mkdir(parents=True)
+            (season_dir / "folder.jpg").write_bytes(b"\xff\xd8\xff")
+            ep1 = season_dir / "Show S01E01.mkv"
+            ep2 = season_dir / "Show S01E02.mkv"
+            ep1.write_bytes(b"\x00")
+            ep2.write_bytes(b"\x00")
+            link = season_dir / "Show S01E03.mkv"
+            try:
+                link.symlink_to(ep1)
+            except OSError:
+                link = ep2  # sin symlinks: equivalencia básica
+            manager = self._manager(tmp)
+            _movies, series, report = manager.scan_folder_with_report(
+                root, kind="series"
+            )
+            self.assertFalse(report["partial"])
+            self.assertEqual(len(series), 3)
+            by_path = {item["path"]: item for item in series}
+            for path, item in by_path.items():
+                self.assertEqual(item["id"], _stable_id(Path(path)))
+                self.assertEqual(item["poster"], str(season_dir / "folder.jpg"))
+                self.assertEqual(item["season"], 1)
+            episodes = sorted(item["episode"] for item in series)
+            self.assertEqual(episodes, [1, 2, 3])
+
     def test_thread_reports_fatal_without_lists_in_signal(self) -> None:
         from PySide6.QtWidgets import QApplication
 
@@ -429,6 +463,206 @@ class ScanUiTests(unittest.TestCase):
                 tab.cleanup()
                 tab.deleteLater()
                 self._pump()
+
+
+class StartupScanTests(unittest.TestCase):
+    """Arranque diferido + indicador + refresh por fases + bind diferido
+    (mejora de arranque de Ocio: sin auto-scan en el constructor y sin
+    aparición en bloque del Inicio al terminar la última fase)."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        from PySide6.QtWidgets import QApplication
+
+        cls._app = QApplication.instance() or QApplication([])
+
+    def _pump(self) -> None:
+        for _ in range(3):
+            self._app.processEvents()
+
+    def _make_tab(self, tmp: str, *, scan_on_startup: bool = True):
+        from core.media_manager import MediaManager
+        from ui.ocio_tab import OcioTab
+
+        pelis = Path(tmp) / "pelis"
+        pelis.mkdir(exist_ok=True)
+        config = {
+            "media": {
+                "movies_folder": str(pelis),
+                "series_folder": "",
+                "scan_on_startup": scan_on_startup,
+            }
+        }
+        tab = OcioTab(config=config)
+        tab._media_manager = MediaManager(str(Path(tmp) / "history.json"))
+        return tab
+
+    def _close(self, tab) -> None:
+        try:
+            tab.cleanup()
+            tab.deleteLater()
+            self._pump()
+        except Exception:
+            pass
+
+    def test_constructor_does_not_scan_startup_is_explicit(self) -> None:
+        from unittest import mock
+
+        from ui.ocio_tab import OcioTab
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(
+                OcioTab, "_start_scan", return_value=True
+            ) as start:
+                tab = self._make_tab(tmp, scan_on_startup=True)
+                try:
+                    start.assert_not_called()
+                    self.assertTrue(tab.maybe_start_scan_on_startup())
+                    start.assert_called_once_with()
+                    # Guardia de ocupado: segunda llamada no toca _start_scan.
+                    tab._is_scanning = True
+                    self.assertFalse(tab.maybe_start_scan_on_startup())
+                    start.assert_called_once_with()
+                finally:
+                    tab._is_scanning = False
+                    self._close(tab)
+
+    def test_startup_scan_respects_disabled_flag(self) -> None:
+        from unittest import mock
+
+        from ui.ocio_tab import OcioTab
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(
+                OcioTab, "_start_scan", return_value=True
+            ) as start:
+                tab = self._make_tab(tmp, scan_on_startup=False)
+                try:
+                    self.assertFalse(tab.maybe_start_scan_on_startup())
+                    start.assert_not_called()
+                finally:
+                    self._close(tab)
+
+    def test_scan_state_signal(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tab = self._make_tab(tmp)
+            try:
+                states: list[bool] = []
+                tab.scan_state_changed.connect(lambda a, _t: states.append(a))
+                tab._is_scanning = True
+                tab._emit_scan_state()
+                tab._is_scanning = False
+                tab._music_thread = None
+                tab._emit_scan_state()
+                self.assertEqual(states, [True, False])
+            finally:
+                self._close(tab)
+
+    def test_mainwindow_tab_indicator(self) -> None:
+        from ui.main_window import MainWindow
+
+        class _FakeTabs:
+            def __init__(self) -> None:
+                self.texts: list[tuple[int, str]] = []
+
+            def indexOf(self, _w) -> int:  # noqa: N802 - Qt API
+                return 3
+
+            def setTabText(self, index: int, text: str) -> None:  # noqa: N802
+                self.texts.append((index, text))
+
+        import types
+
+        # self duck-typed: el handler solo usa tabs/ocio_tab.
+        fake = types.SimpleNamespace(tabs=_FakeTabs(), ocio_tab=object())
+        MainWindow._on_ocio_scan_state(fake, True)  # type: ignore[arg-type]
+        MainWindow._on_ocio_scan_state(fake, False)  # type: ignore[arg-type]
+        self.assertEqual(fake.tabs.texts, [(3, "Ocio ⟳"), (3, "Ocio")])
+
+    def test_completed_phase_refreshes_home_before_chain_ends(self) -> None:
+        """Al terminar películas (quedando series en cola) el Inicio ya
+        muestra «Continuar viendo» con la película en progreso, sin
+        esperar al final de la cadena."""
+
+        class _StubThread:
+            results = None
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pelis = root / "pelis"
+            pelis.mkdir(exist_ok=True)
+            series_dir = root / "series"
+            series_dir.mkdir(exist_ok=True)
+            movie_path = pelis / "En Curso 2020.mp4"
+            movie_path.write_bytes(b"\x00")
+            tab = self._make_tab(tmp)
+            try:
+                tab._media_manager.mark_watched(
+                    str(movie_path),
+                    "En Curso",
+                    "movie",
+                    progress_ms=1800000,
+                    duration_ms=3600000,
+                )
+                movies, _series, _report = tab._media_manager.scan_folder_with_report(
+                    pelis, kind="movie"
+                )
+                self.assertEqual(len(movies), 1)
+                stub = _StubThread()
+                stub.results = (movies, [], None)
+                tab._scan_thread = stub  # type: ignore[attr-defined]
+                tab._is_scanning = True
+                tab._scan_queue = [(series_dir, "series")]
+                tab._scan_current_mode = "movies"
+                tab._on_scan_completed(None, "movies")
+                # La cadena sigue (fase series en curso)…
+                self.assertTrue(tab._is_scanning)
+                # …pero el Inicio ya refleja la fase terminada.
+                rails = tab._home_stack.home._rails
+                self.assertIn("continue", rails)
+                ids = [it.get("id") for it in rails["continue"]._model]
+                self.assertIn(movies[0]["id"], ids)
+                # Drenar la fase encadenada para cerrar limpio.
+                thread = tab._scan_thread
+                if thread is not None and hasattr(thread, "wait"):
+                    self.assertTrue(thread.wait(10000))
+                self._pump()
+            finally:
+                self._close(tab)
+
+    def test_rail_and_grid_defer_binding_when_hidden(self) -> None:
+        from ui.rail_widget import RailWidget, VirtualCardGrid
+
+        items = [
+            {"id": f"i{i}", "title": f"T{i}", "kind": "movie", "poster": None}
+            for i in range(6)
+        ]
+        rail = RailWidget(title="Fila")
+        try:
+            rail.resize(900, 420)
+            rail.set_model(items)
+            self.assertEqual(rail.visible_count(), 0)
+            self.assertEqual(len(rail._pool), 0)
+            rail.show()
+            self._pump()
+            self.assertGreater(rail.visible_count(), 0)
+        finally:
+            rail.close()
+            rail.deleteLater()
+            self._pump()
+
+        grid = VirtualCardGrid()
+        try:
+            grid.resize(900, 600)
+            grid.set_model(items)
+            self.assertEqual(grid.visible_count(), 0)
+            grid.show()
+            self._pump()
+            self.assertGreater(grid.visible_count(), 0)
+        finally:
+            grid.close()
+            grid.deleteLater()
+            self._pump()
 
 
 if __name__ == "__main__":

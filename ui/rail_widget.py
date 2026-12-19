@@ -355,6 +355,9 @@ class RailWidget(QFrame):
             pass
         self._fit_height()
         self._pending_layout = False
+        # Layout diferido mientras la fila está oculta (pestaña/página
+        # no visible): al mostrarse se aplica con el ancho real.
+        self._deferred_layout = False
 
     # ------------------------------------------------------------------
     # API pública
@@ -458,6 +461,14 @@ class RailWidget(QFrame):
     def _layout_window(self) -> None:
         if self._pending_layout:
             return
+        if not self.isVisible():
+            # Oculta (p. ej. escaneo terminado en Dashboard): no vincular
+            # tarjetas ni pedir pósters con un ancho no fiable; showEvent
+            # reaplica la ventana ya visible. Mismo criterio que
+            # LibraryGridWidget en ui/ocio_tab.py.
+            self._deferred_layout = True
+            return
+        self._deferred_layout = False
         self._pending_layout = True
         try:
             self._apply_window()
@@ -610,6 +621,13 @@ class RailWidget(QFrame):
         super().resizeEvent(event)
         self._layout_window()
 
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().showEvent(event)
+        # Aplicar la ventana diferida (oculta al llegar el modelo) ya
+        # con el ancho real del viewport.
+        if getattr(self, "_deferred_layout", False):
+            self._layout_window()
+
     # ------------------------------------------------------------------
     # Reenvío de señales con el dict vigente (no el id obsoleto)
     # ------------------------------------------------------------------
@@ -671,6 +689,9 @@ class VirtualCardGrid(QWidget):
         self._model: list[dict[str, Any]] = []
         self._bound_items: list[dict[str, Any]] = []
         self._pending = False
+        # Ventana diferida mientras la página está oculta en el stack:
+        # showEvent reaplica con columnas ya reales (isVisible verdadero).
+        self._deferred_layout = False
         self._last_start = -1
         self._last_end = -1
         self._last_n = -1
@@ -825,6 +846,14 @@ class VirtualCardGrid(QWidget):
             self._pending = False
 
     def _layout_window(self) -> None:
+        if not self.isVisible():
+            # Página oculta del stack: guardar el modelo sin vincular
+            # tarjetas ni pedir pósters; showEvent/refresh al abrir la
+            # página reaplica la ventana con el ancho real (el viewport
+            # oculto mide ~640px y daba columnas falsas).
+            self._deferred_layout = True
+            return
+        self._deferred_layout = False
         n = len(self._model)
         if n == 0:
             for card in self._pool._cards:

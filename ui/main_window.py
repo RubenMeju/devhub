@@ -149,6 +149,15 @@ class MainWindow(QMainWindow):
         self.tasks_tab.unread_changed.connect(self._update_tasks_badge)
         self._previous_tab_index = self.tabs.currentIndex()
         self.tabs.currentChanged.connect(self._on_tab_changed)
+        # Indicador de escaneo en la pestaña Ocio (sin visitarla): la
+        # señal la emite OcioTab en inicio/fin de cada escaneo.
+        try:
+            self.ocio_tab.scan_state_changed.connect(
+                self._on_ocio_scan_state,
+                Qt.ConnectionType.UniqueConnection,
+            )
+        except (TypeError, RuntimeError, AttributeError):
+            pass
         try:
             self.vault_tab.vaultStateChanged.connect(
                 self.ocio_tab.on_vault_state_changed,
@@ -297,6 +306,10 @@ class MainWindow(QMainWindow):
 
         self._center_on_screen()
         self.setup_tray()
+        # Escaneo de Ocio al arrancar: diferido al primer turno del
+        # event loop (la ventana ya existe; no compite con su
+        # construcción). Respeta scan_on_startup en OcioTab.
+        self.start_ocio_scan()
 
     # ------------------------------------------------------------------
     # Comprobación de actualizaciones (informativa, manual)
@@ -316,6 +329,30 @@ class MainWindow(QMainWindow):
             self.setup_update_checker()
             checker = self.update_checker
         checker.start_delayed()
+
+    def start_ocio_scan(self) -> None:
+        """Programa el escaneo de arranque de Ocio (no bloquea)."""
+        try:
+            QTimer.singleShot(0, self._deferred_ocio_scan)
+        except Exception:
+            pass
+
+    def _deferred_ocio_scan(self) -> None:
+        if getattr(self, "_shutting_down", False):
+            return
+        try:
+            self.ocio_tab.maybe_start_scan_on_startup()
+        except Exception:
+            pass
+
+    def _on_ocio_scan_state(self, active: bool, _text: str = "") -> None:
+        """Marca/desmarca la pestaña Ocio mientras escanea. Nunca lanza."""
+        try:
+            index = self.tabs.indexOf(self.ocio_tab)
+            if index >= 0:
+                self.tabs.setTabText(index, "Ocio ⟳" if active else "Ocio")
+        except Exception:
+            pass
 
     def check_updates_manual(self) -> None:
         """Comprobación bajo demanda (bandeja / Acerca de)."""

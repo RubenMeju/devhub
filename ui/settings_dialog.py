@@ -1779,6 +1779,14 @@ class SettingsDialog(QDialog):
     def _on_scan_startup_toggled(self, checked: bool) -> None:
         if not self._save_media(scan_on_startup=bool(checked)):
             self.refresh()
+            return
+        # Feedback inmediato al activar: escanear ahora (el escaneo de
+        # arranque propiamente dicho lo programa MainWindow al abrir).
+        if checked and self._ocio is not None:
+            try:
+                self._ocio._start_scan()
+            except Exception:
+                pass
 
     def _on_download_posters_toggled(self, checked: bool) -> None:
         if not self._save_media(download_posters=bool(checked)):

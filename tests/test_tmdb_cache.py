@@ -86,6 +86,24 @@ class TmdbMemoryCacheTests(unittest.TestCase):
         self.assertEqual(mm.get_tmdb_record("abc123")["title"], "Peli Uno")
         self.assertEqual(self._read_count, 1)
 
+    def test_snapshot_single_load_and_copies(self) -> None:
+        """La foto para recorridos masivos carga una vez y devuelve
+        copias: mutarla no afecta a la caché compartida."""
+        self._write_cache({"abc123": _record("Peli Uno"), "def456": _record("Otra")})
+        snap = mm._tmdb_cache_snapshot()
+        self.assertEqual(snap["abc123"]["title"], "Peli Uno")
+        self.assertEqual(snap["def456"]["title"], "Otra")
+        self.assertIsNone(snap.get("missing-key"))
+        snap["abc123"]["title"] = "MUTADO"
+        snap["nuevo"] = _record("X")
+        self.assertEqual(mm.get_tmdb_record("abc123")["title"], "Peli Uno")
+        self.assertIsNone(mm.get_tmdb_record("nuevo"))
+        # Una sola lectura de disco para foto + consultas posteriores.
+        self.assertEqual(self._read_count, 1)
+        snap2 = mm._tmdb_cache_snapshot()
+        self.assertEqual(snap2["abc123"]["title"], "Peli Uno")
+        self.assertEqual(self._read_count, 1)
+
     # -- 4. save visible immediately ----------------------------------
     def test_save_reflected_immediately(self) -> None:
         self._write_cache({"abc123": _record("Peli Uno")})

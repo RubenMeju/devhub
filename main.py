@@ -148,6 +148,7 @@ def main() -> int:
     else:
         window.start_maximized()
     window.start_update_checks()
+    window.start_ocio_scan()
     code = app.exec()
     # Salida forzada del proceso: el intérprete empaquetado (PySide6 cp310,
     # Python 3.10 de Jammy) puede abortar con heap corrupto durante la

@@ -925,7 +925,13 @@ def _season_from_folder(name: str) -> int | None:
     return None
 
 
-def parse_episode(path: str | Path, root: str | Path | None = None) -> dict[str, Any]:
+def parse_episode(
+    path: str | Path,
+    root: str | Path | None = None,
+    *,
+    _resolved_root: Path | None = None,
+    _resolved_parent: Path | None = None,
+) -> dict[str, Any]:
     """Split a series file path into show/season/episode/episode-title.
 
     Returns {"show", "show_key", "season" (int|None), "episode" (int|None),
@@ -1013,13 +1019,16 @@ def parse_episode(path: str | Path, root: str | Path | None = None) -> dict[str,
 
     # Season from the folder chain (innermost season-labelled folder wins).
     if root is not None:
-        stop = Path(str(root)).resolve()
+        # _resolved_root/_resolved_parent: el escáner los pasa ya
+        # resueltos (una vez por carpeta) para no re-resolver por
+        # episodio; el resultado es idéntico al resolve() por fichero.
+        stop = _resolved_root if _resolved_root is not None else Path(str(root)).resolve()
     else:
         stop = None
     folder_season: int | None = None
     folder_cap: tuple[int, int] | None = None
     folder_names: list[str] = []
-    current = video_path.parent.resolve()
+    current = _resolved_parent if _resolved_parent is not None else video_path.parent.resolve()
     while True:
         # The library root itself is never a show/season candidate.
         if stop is not None and current == stop:
@@ -1598,6 +1607,28 @@ def get_tmdb_record(item_id: str) -> dict[str, Any] | None:
     return dict(record) if isinstance(record, dict) else None
 
 
+def _tmdb_cache_snapshot() -> dict[str, dict[str, Any]]:
+    """Foto completa de la caché TMDB bajo una sola sección crítica.
+
+    Para recorridos masivos (escaneo de biblioteca, historial): una
+    adquisición de locks por recorrido en vez de una por registro
+    (``get_tmdb_record`` adquiere hilo+proceso en cada llamada).
+    Devuelve copias superficiales de los registros, igual que
+    ``get_tmdb_record``. Ante cualquier fallo devuelve ``{}``: el
+    llamante degrada a metadatos locales sin romper el recorrido.
+    """
+    try:
+        with _tmdb_locked():
+            data = _get_tmdb_cache_shared()
+            return {
+                str(key): dict(record)
+                for key, record in list(data.items())
+                if isinstance(record, dict)
+            }
+    except Exception:  # pragma: no cover - degradación defensiva
+        return {}
+
+
 def save_tmdb_record(item_id: str, record: dict[str, Any]) -> bool:
     """Persist a TMDB record for a library item (atomic write).
 
@@ -1929,6 +1960,15 @@ class MediaManager:
             for record in self._history_records()
         }
 
+        # Recorrido masivo: una sola foto de la caché TMDB y memos por
+        # carpeta/serie (los episodios comparten directorio y registro
+        # de serie; antes eran ~2 locks + ~10 stat por capítulo).
+        tmdb_snapshot = _tmdb_cache_snapshot()
+        _root_resolved = root.resolve()
+        _show_record_memo: dict[str, dict[str, Any] | None] = {}
+        _folder_poster_cache: dict[str, str | None] = {}
+        _resolved_dir_cache: dict[str, str] = {}
+
         movies: list[dict[str, Any]] = []
         series: list[dict[str, Any]] = []
         files_seen = 0
@@ -1970,8 +2010,43 @@ class MediaManager:
                     except Exception:
                         pass
 
-                    poster = _find_poster(video_path)
-                    item_id = _stable_id(video_path)
+                    # Póster e id con memo por carpeta. El id resultante
+                    # es idéntico a _stable_id (mismo hash de la ruta
+                    # resuelta): los ficheros que *son* symlink usan la
+                    # ruta completa; el resto reutiliza el resolve() del
+                    # directorio. El fallback a póster descargado reusa
+                    # el id ya calculado (antes se resolvía dos veces).
+                    _dir_key = str(directory)
+                    if _dir_key not in _folder_poster_cache:
+                        _folder_poster_found: str | None = None
+                        for _pname in POSTER_NAMES:
+                            _candidate = Path(directory) / _pname
+                            if _candidate.is_file():
+                                _folder_poster_found = str(_candidate)
+                                break
+                        _folder_poster_cache[_dir_key] = _folder_poster_found
+                    poster = _folder_poster_cache[_dir_key]
+                    if poster is None:
+                        for _suffix in (".jpg", ".jpeg", ".png"):
+                            _candidate = video_path.with_suffix(_suffix)
+                            if _candidate.is_file():
+                                poster = str(_candidate)
+                                break
+                    if video_path.is_symlink():
+                        item_id = _stable_id(video_path)
+                    else:
+                        if _dir_key not in _resolved_dir_cache:
+                            _resolved_dir_cache[_dir_key] = str(
+                                Path(directory).resolve()
+                            )
+                        _resolved_path = str(
+                            Path(_resolved_dir_cache[_dir_key]) / name
+                        )
+                        item_id = hashlib.sha1(
+                            _resolved_path.lower().encode("utf-8")
+                        ).hexdigest()[:ID_LENGTH]
+                    if poster is None:
+                        poster = downloaded_poster(item_id)
                     record = history_by_path.get(str(video_path))
 
                     # Solo "movie"/"series" fuerzan el tipo; cualquier otro
@@ -2000,7 +2075,16 @@ class MediaManager:
                     }
 
                     if detected_kind == "series":
-                        parsed = parse_episode(video_path, root)
+                        if _dir_key not in _resolved_dir_cache:
+                            _resolved_dir_cache[_dir_key] = str(
+                                Path(directory).resolve()
+                            )
+                        parsed = parse_episode(
+                            video_path,
+                            root,
+                            _resolved_root=_root_resolved,
+                            _resolved_parent=Path(_resolved_dir_cache[_dir_key]),
+                        )
                         item["show"] = parsed["show"] or clean_name
                         item["show_key"] = parsed["show_key"] or show_key(clean_name)
                         item["season"] = parsed["season"]
@@ -2010,11 +2094,16 @@ class MediaManager:
 
                     # Si TMDB ya resolvió este archivo (o su serie), mostrar
                     # el título oficial y sus datos sin consultar la red.
-                    cached = get_tmdb_record(item_id)
+                    cached = tmdb_snapshot.get(item_id)
                     if cached:
                         apply_tmdb_record(item, cached)
                     elif detected_kind == "series" and item.get("show_key"):
-                        show_cached = get_tmdb_record(show_cache_key(str(item["show_key"])))
+                        _show_key_str = str(item["show_key"])
+                        if _show_key_str not in _show_record_memo:
+                            _show_record_memo[_show_key_str] = tmdb_snapshot.get(
+                                show_cache_key(_show_key_str)
+                            )
+                        show_cached = _show_record_memo[_show_key_str]
                         if show_cached:
                             apply_tmdb_record(item, show_cached)
                             if not item.get("poster"):
@@ -2085,12 +2174,14 @@ class MediaManager:
         the official name once posters/details have been downloaded.
         """
         records = self._history_records()
+        # Una foto TMDB para todo el historial (antes: un lock por registro).
+        _tmdb_snapshot = _tmdb_cache_snapshot()
         for record in records:
             path = record.get("path")
             if not path:
                 continue
             try:
-                cached = get_tmdb_record(_stable_id(Path(str(path))))
+                cached = _tmdb_snapshot.get(_stable_id(Path(str(path))))
             except OSError:
                 cached = None
             if cached:
