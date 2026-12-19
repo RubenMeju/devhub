@@ -31,6 +31,9 @@ ICON_DIR = Path(__file__).resolve().parent.parent / "assets" / "icons" / "player
 SETTINGS_ICON_DIR = (
     Path(__file__).resolve().parent.parent / "assets" / "icons" / "settings"
 )
+VAULT_ICON_DIR = (
+    Path(__file__).resolve().parent.parent / "assets" / "icons" / "vault"
+)
 
 DEFAULT_COLOR = "#ffffff"
 DEFAULT_DISABLED_COLOR = TEXT_FAINT
@@ -147,6 +150,50 @@ def settings_icon(
         disabled_color=disabled_color,
         size_px=int(size_px),
     )
+
+
+def vault_icon(
+    name: str,
+    *,
+    color: str = DEFAULT_COLOR,
+    disabled_color: str = DEFAULT_DISABLED_COLOR,
+    size_px: int = 18,
+) -> QIcon | None:
+    """QIcon teñido para la Bóveda (``assets/icons/vault``)."""
+    return _render_icon(
+        VAULT_ICON_DIR / f"{name}.svg",
+        (f"vault/{name}", str(color), str(disabled_color), int(size_px)),
+        color=color,
+        disabled_color=disabled_color,
+        size_px=int(size_px),
+    )
+
+
+def set_vault_button_icon(
+    button: QPushButton,
+    name: str,
+    *,
+    color: str = DEFAULT_COLOR,
+    disabled_color: str = DEFAULT_DISABLED_COLOR,
+    size_px: int = 18,
+) -> bool:
+    """Aplica un icono de la Bóveda al botón; True si se aplicó."""
+    try:
+        icon = vault_icon(
+            name, color=color, disabled_color=disabled_color, size_px=size_px
+        )
+    except Exception:
+        icon = None
+    if icon is None or icon.isNull():
+        return False
+    try:
+        button.setIcon(icon)
+        from PySide6.QtCore import QSize
+
+        button.setIconSize(QSize(int(size_px), int(size_px)))
+        return True
+    except Exception:
+        return False
 
 
 def set_button_icon(

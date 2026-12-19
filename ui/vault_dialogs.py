@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QProgressBar,
     QPushButton,
     QSpinBox,
     QVBoxLayout,
@@ -24,8 +25,7 @@ from core.vault_manager import MIN_MASTER_PASSWORD_LENGTH, generate_password
 from ui.theme import DANGER, SUCCESS, TEXT_MUTED
 
 
-def password_strength(password: str) -> tuple[str, str]:
-    """Return a human-readable strength label and its colour."""
+def _strength_score(password: str) -> int:
     length = len(password)
     classes = sum(
         bool(any(char in group for char in password))
@@ -36,7 +36,6 @@ def password_strength(password: str) -> tuple[str, str]:
             string.punctuation,
         )
     )
-
     score = 0
     if length >= 8:
         score += 1
@@ -45,16 +44,53 @@ def password_strength(password: str) -> tuple[str, str]:
     if length >= 16:
         score += 1
     score += max(0, classes - 1)
+    return score
 
+
+#: Puntuación máxima de ``_strength_score`` (3 por longitud + 3 por clases).
+STRENGTH_MAX_SCORE = 6
+
+
+def password_strength_state(password: str) -> tuple[str, str, int]:
+    """(etiqueta, estado QSS, puntuación) para etiqueta + barra de fuerza.
+
+    ``estado`` es ``empty``/``weak``/``fair``/``strong`` y lo consume
+    ``QLabel#vaultStrength`` / ``QProgressBar#vaultStrengthBar`` en
+    ``ui.theme`` vía propiedad dinámica ``state``/``strength``.
+    """
     if not password:
-        return "Sin contraseña", TEXT_MUTED
+        return "Sin contraseña", "empty", 0
+    score = _strength_score(password)
     if score <= 2:
-        return "Débil", DANGER
+        return "Débil", "weak", score
     if score <= 4:
-        return "Aceptable", "#ffb020"
+        return "Aceptable", "fair", score
     if score <= 5:
-        return "Fuerte", SUCCESS
-    return "Muy fuerte", SUCCESS
+        return "Fuerte", "strong", score
+    return "Muy fuerte", "strong", score
+
+
+def password_strength(password: str) -> tuple[str, str]:
+    """Return a human-readable strength label and its colour."""
+    label, state, _score = password_strength_state(password)
+    color = {
+        "empty": TEXT_MUTED,
+        "weak": DANGER,
+        "fair": "#ffb020",
+        "strong": SUCCESS,
+    }.get(state, TEXT_MUTED)
+    return label, color
+
+
+def _set_dyn_state(widget: QWidget, prop: str, value: str) -> None:
+    """Fija una propiedad dinámica QSS y repule el widget."""
+    try:
+        widget.setProperty(prop, value)
+        widget.style().unpolish(widget)
+        widget.style().polish(widget)
+        widget.update()
+    except RuntimeError:
+        pass
 
 
 class MasterPasswordDialog(QDialog):
@@ -119,15 +155,24 @@ class MasterPasswordDialog(QDialog):
         layout.addWidget(self.show_check)
 
         self.strength_label: QLabel | None = None
+        self.strength_bar: QProgressBar | None = None
         if is_create:
             self.strength_label = QLabel("Sin contraseña")
-            self.strength_label.setObjectName("muted")
+            self.strength_label.setObjectName("vaultStrength")
+            _set_dyn_state(self.strength_label, "state", "empty")
             layout.addWidget(self.strength_label)
+            self.strength_bar = QProgressBar()
+            self.strength_bar.setObjectName("vaultStrengthBar")
+            self.strength_bar.setRange(0, STRENGTH_MAX_SCORE)
+            self.strength_bar.setValue(0)
+            self.strength_bar.setTextVisible(False)
+            _set_dyn_state(self.strength_bar, "strength", "empty")
+            layout.addWidget(self.strength_bar)
             self.password_edit.textChanged.connect(self._update_strength)
 
         self.error_label = QLabel("")
         self.error_label.setWordWrap(True)
-        self.error_label.setStyleSheet(f"color: {DANGER}; font-size: 12px;")
+        self.error_label.setObjectName("vaultDialogError")
         self.error_label.setVisible(False)
         layout.addWidget(self.error_label)
 
@@ -171,9 +216,12 @@ class MasterPasswordDialog(QDialog):
     def _update_strength(self, text: str) -> None:
         if self.strength_label is None:
             return
-        label, color = password_strength(text)
+        label, state, score = password_strength_state(text)
         self.strength_label.setText(f"Seguridad: {label}")
-        self.strength_label.setStyleSheet(f"color: {color}; font-size: 12px;")
+        _set_dyn_state(self.strength_label, "state", state)
+        if self.strength_bar is not None:
+            self.strength_bar.setValue(score)
+            _set_dyn_state(self.strength_bar, "strength", state)
 
     def _show_error(self, message: str) -> None:
         self.error_label.setText(message)
@@ -269,6 +317,19 @@ class CredentialDialog(QDialog):
         self.show_check.toggled.connect(self._toggle_visibility)
         layout.addWidget(self.show_check)
 
+        self.strength_label = QLabel("Sin contraseña")
+        self.strength_label.setObjectName("vaultStrength")
+        _set_dyn_state(self.strength_label, "state", "empty")
+        layout.addWidget(self.strength_label)
+        self.strength_bar = QProgressBar()
+        self.strength_bar.setObjectName("vaultStrengthBar")
+        self.strength_bar.setRange(0, STRENGTH_MAX_SCORE)
+        self.strength_bar.setValue(0)
+        self.strength_bar.setTextVisible(False)
+        _set_dyn_state(self.strength_bar, "strength", "empty")
+        layout.addWidget(self.strength_bar)
+        self.password_edit.textChanged.connect(self._update_strength)
+
         generator = QFrame()
         generator.setObjectName("panel")
         generator_layout = QHBoxLayout(generator)
@@ -295,12 +356,13 @@ class CredentialDialog(QDialog):
 
         self.error_label = QLabel("")
         self.error_label.setWordWrap(True)
-        self.error_label.setStyleSheet(f"color: {DANGER}; font-size: 12px;")
+        self.error_label.setObjectName("vaultDialogError")
         self.error_label.setVisible(False)
         layout.addWidget(self.error_label)
 
         self.service_edit.textChanged.connect(self._clear_error)
         self.password_edit.textChanged.connect(self._clear_error)
+        self._update_strength(self._entry.get("password", ""))
 
         self.buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save
@@ -321,6 +383,13 @@ class CredentialDialog(QDialog):
         self.password_edit.setEchoMode(
             QLineEdit.EchoMode.Normal if visible else QLineEdit.EchoMode.Password
         )
+
+    def _update_strength(self, text: str) -> None:
+        label, state, score = password_strength_state(text)
+        self.strength_label.setText(f"Seguridad: {label}")
+        _set_dyn_state(self.strength_label, "state", state)
+        self.strength_bar.setValue(score)
+        _set_dyn_state(self.strength_bar, "strength", state)
 
     def _generate_password(self) -> None:
         password = generate_password(
@@ -354,3 +423,104 @@ class CredentialDialog(QDialog):
             "username": self.username_edit.text().strip(),
             "password": self.password_edit.text(),
         }
+
+
+class TmdbKeyInputDialog(QDialog):
+    """Diálogo de entrada oculta para la clave TMDB (Fase 2D.2-b).
+
+    Texto siempre oculto por defecto (``QLineEdit.Password``) con opción
+    de mostrar temporalmente. Valida que la entrada no esté vacía ni
+    contenga solo espacios. Nunca muestra una clave preexistente.
+    Vive aquí (antes en ``ui.vault_tab``) para poder abrirse desde
+    Ajustes sin arrastrar la pestaña Bóveda.
+    """
+
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        title: str = "Configurar clave TMDB",
+    ):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.setModal(True)
+        self.setMinimumWidth(440)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 22, 24, 18)
+        layout.setSpacing(12)
+
+        heading = QLabel(title)
+        heading.setObjectName("heading")
+        layout.addWidget(heading)
+
+        info = QLabel(
+            "La clave se guarda solo en la bóveda cifrada. "
+            "No se muestra ni se envía a ningún servicio."
+        )
+        info.setWordWrap(True)
+        info.setObjectName("subheading")
+        layout.addWidget(info)
+
+        form = QFormLayout()
+        form.setSpacing(9)
+        self.key_edit = QLineEdit()
+        self.key_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.key_edit.setPlaceholderText("Pega aquí la clave TMDB")
+        self.key_edit.setClearButtonEnabled(True)
+        self.key_edit.setMaxLength(512)
+        form.addRow("Clave TMDB", self.key_edit)
+        layout.addLayout(form)
+
+        self.show_check = QCheckBox("Mostrar temporalmente")
+        self.show_check.toggled.connect(self._toggle_visibility)
+        layout.addWidget(self.show_check)
+
+        self.error_label = QLabel("")
+        self.error_label.setWordWrap(True)
+        self.error_label.setObjectName("vaultDialogError")
+        self.error_label.setVisible(False)
+        layout.addWidget(self.error_label)
+
+        self.key_edit.textChanged.connect(self._clear_error)
+
+        self.buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Save
+            | QDialogButtonBox.StandardButton.Cancel
+        )
+        save_button = self.buttons.button(QDialogButtonBox.StandardButton.Save)
+        save_button.setText("Guardar")
+        save_button.setObjectName("primaryButton")
+        save_button.setDefault(True)
+        self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(
+            "Cancelar"
+        )
+        self.buttons.accepted.connect(self._validate)
+        self.buttons.rejected.connect(self.reject)
+        layout.addWidget(self.buttons)
+
+        self.key_edit.setFocus()
+
+    def _toggle_visibility(self, visible: bool) -> None:
+        self.key_edit.setEchoMode(
+            QLineEdit.EchoMode.Normal if visible else QLineEdit.EchoMode.Password
+        )
+
+    def _clear_error(self) -> None:
+        if self.error_label.isVisible():
+            self.error_label.clear()
+            self.error_label.setVisible(False)
+
+    def _show_error(self, message: str) -> None:
+        self.error_label.setText(message)
+        self.error_label.setVisible(True)
+
+    def _validate(self) -> None:
+        if not self.key_edit.text().strip():
+            self._show_error("La clave no puede estar vacía.")
+            self.key_edit.setFocus()
+            return
+        self.accept()
+
+    def key(self) -> str:
+        """Devuelve la entrada saneada (sin espacios extremos)."""
+        return self.key_edit.text().strip()

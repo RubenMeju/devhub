@@ -899,7 +899,7 @@ def apply_theme(
         QColor(TEXT_FAINT if theme == "dark" else muted),
     )
     app.setPalette(palette)
-    stylesheet = APP_QSS + WEATHER_QSS + DASH_QSS
+    stylesheet = APP_QSS + WEATHER_QSS + DASH_QSS + VAULT_QSS
     if theme == "dark-high-contrast":
         stylesheet += HIGH_CONTRAST_QSS + WEATHER_HC_QSS
     if density == "compact":
@@ -1504,6 +1504,39 @@ QPushButton#settingsNavButton[active="true"] {
     border-left: 3px solid #66b3ff;
     color: #ffffff;
 }
+QFrame#vaultLockedCard, QFrame#vaultBackupStrip {
+    background-color: #0a0a0c;
+    border-color: #8e8e99;
+}
+QLabel#vaultStatePill, QLabel#vaultAutolockChip {
+    color: #ffffff;
+    border-color: #8e8e99;
+}
+QLabel#vaultStatePill[state="open"] {
+    color: #ffffff;
+    background-color: #1c1c22;
+    border-color: #66b3ff;
+}
+QLabel#vaultStatus[state="ok"] { color: #ffffff; }
+QLabel#vaultStatus[state="warn"] { color: #ffd479; }
+QLabel#vaultStatus[state="error"] { color: #ff9d97; }
+QLabel#vaultStatus[state="neutral"] { color: #d0d0d8; }
+QLabel#vaultBanner {
+    background-color: #141416;
+    color: #ffd479;
+    border-color: #ffd479;
+}
+QLabel#vaultDialogError { color: #ff9d97; }
+QLabel#vaultStrength { color: #d0d0d8; }
+QLabel#vaultStrength[state="weak"] { color: #ff9d97; }
+QLabel#vaultStrength[state="fair"] { color: #ffd479; }
+QLabel#vaultStrength[state="strong"] { color: #ffffff; }
+QTableWidget#vaultTable::item:selected {
+    background-color: #2d4a6b;
+    border-left: 3px solid #66b3ff;
+}
+QPushButton#vaultRowButton { color: #d0d0d8; }
+QPushButton#vaultRowButton:hover { color: #ffffff; border-color: #8e8e99; }
 """
 
 COMPACT_QSS = """
@@ -1524,7 +1557,7 @@ QTableWidget::item {
     padding: 3px 6px;
 }
 QTableWidget#taskTable::item, QTableWidget#opencodeTable::item,
-QTableWidget#opencodeSessions::item {
+QTableWidget#opencodeSessions::item, QTableWidget#vaultTable::item {
     padding: 4px 7px;
 }
 QLabel#settingsNavCaption {
@@ -1982,6 +2015,133 @@ QGroupBox#weatherCard QLabel#weatherStatus {
 QGroupBox#weatherCard QFrame#weatherSeparator {
     background-color: #8e8e99;
 }
+"""
+
+# ---------- Bóveda rediseñada: componentes scoped por objectName ----------
+# Solo los consumen ui/vault_tab.py y ui/vault_dialogs.py (prefijo
+# ``vault``). No altera la base ni el resto de pestañas; las capas de
+# alto contraste/compacto de arriba siguen aplicando por orden.
+VAULT_QSS = f"""
+QFrame#vaultLockedCard {{
+    background-color: {SURFACE};
+    border: 1px solid {BORDER_LIGHT};
+    border-radius: 14px;
+}}
+QLabel#vaultStatePill {{
+    font-size: 11px;
+    font-weight: 700;
+    border-radius: 8px;
+    padding: 2px 8px;
+    color: {TEXT_MUTED};
+    background-color: {SURFACE_ALT};
+    border: 1px solid {BORDER_LIGHT};
+}}
+QLabel#vaultStatePill[state="open"] {{
+    color: {SUCCESS};
+    background-color: {SUCCESS_BG};
+    border: 1px solid {SUCCESS_BORDER};
+}}
+QLabel#vaultStatePill[state="closed"] {{
+    color: {TEXT_MUTED};
+    background-color: {SURFACE_ALT};
+    border: 1px solid {BORDER_LIGHT};
+}}
+QLabel#vaultAutolockChip {{
+    font-size: 11px;
+    font-weight: 600;
+    border-radius: 8px;
+    padding: 2px 8px;
+    color: {TEXT_MUTED};
+    background-color: transparent;
+    border: 1px solid {BORDER};
+}}
+QLabel#vaultStatus {{
+    color: {TEXT_MUTED};
+    font-size: 12px;
+}}
+QLabel#vaultStatus[state="ok"] {{ color: {SUCCESS}; }}
+QLabel#vaultStatus[state="warn"] {{ color: {WARNING}; }}
+QLabel#vaultStatus[state="error"] {{ color: #ff7a72; }}
+QLabel#vaultStatus[state="neutral"] {{ color: {TEXT_MUTED}; }}
+QLabel#vaultBanner {{
+    background-color: {WARNING_BG};
+    color: #ffd479;
+    font-size: 12px;
+    padding: 8px 10px;
+    border: 1px solid {WARNING_BORDER};
+    border-radius: 8px;
+}}
+QLabel#vaultDialogError {{
+    color: {DANGER};
+    font-size: 12px;
+}}
+QLabel#vaultStrength {{
+    color: {TEXT_MUTED};
+    font-size: 12px;
+}}
+QLabel#vaultStrength[state="weak"] {{ color: {DANGER}; }}
+QLabel#vaultStrength[state="fair"] {{ color: {WARNING}; }}
+QLabel#vaultStrength[state="strong"] {{ color: {SUCCESS}; }}
+QProgressBar#vaultStrengthBar {{
+    background-color: {SURFACE_ALT};
+    border: 1px solid {BORDER};
+    border-radius: 4px;
+    min-height: 6px;
+    max-height: 6px;
+    text-align: center;
+}}
+QProgressBar#vaultStrengthBar::chunk {{ background-color: {BORDER_LIGHT}; border-radius: 3px; }}
+QProgressBar#vaultStrengthBar[strength="weak"]::chunk {{ background-color: {DANGER}; }}
+QProgressBar#vaultStrengthBar[strength="fair"]::chunk {{ background-color: {WARNING}; }}
+QProgressBar#vaultStrengthBar[strength="strong"]::chunk {{ background-color: {SUCCESS}; }}
+QTableWidget#vaultTable {{
+    alternate-background-color: {SURFACE};
+}}
+QTableWidget#vaultTable::item {{
+    padding: 7px 10px;
+    border: none;
+}}
+QTableWidget#vaultTable::item:hover {{
+    background-color: {ROW_HOVER};
+}}
+QTableWidget#vaultTable::item:selected {{
+    background-color: {INFO_BG};
+    color: #ffffff;
+    border-left: 3px solid {ACCENT};
+}}
+QTableWidget#vaultTable::item:selected:!active {{
+    background-color: {INFO_BG};
+    color: #ffffff;
+    border-left: 3px solid {BORDER_LIGHT};
+}}
+QTableWidget#vaultTable::item:selected:hover {{
+    background-color: {INFO_BG};
+}}
+QPushButton#vaultRowButton {{
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    padding: 0px;
+    color: {TEXT_MUTED};
+}}
+QPushButton#vaultRowButton:hover {{
+    background-color: {SURFACE_HOVER};
+    color: {TEXT};
+    border: 1px solid {BORDER_LIGHT};
+}}
+QPushButton#vaultRowButton:pressed {{
+    background-color: {SURFACE_ALT};
+}}
+QFrame#vaultBackupStrip {{
+    background-color: {SURFACE};
+    border: 1px solid {BORDER};
+    border-radius: 10px;
+}}
+QLabel#vaultBackupTitle {{
+    color: {TEXT};
+    font-size: 12px;
+    font-weight: 700;
+}}
 """
 
 # Densidad compacta: reduce tamaños y relleno sin perder jerarquía.

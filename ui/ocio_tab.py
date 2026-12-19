@@ -2148,12 +2148,21 @@ class OcioTab(QWidget):
         try:
             from ui.settings_dialog import SettingsDialog
 
+            _store = getattr(self, "_tmdb_store", None)
             dlg = SettingsDialog(
                 parent=self,
                 config=self.config,
                 ocio_tab=self,
                 on_config_fresh=self._notify_config_fresh,
+                vault=getattr(_store, "vault", None),
+                tmdb_store=_store,
             )
+            try:
+                dlg.tmdbKeyStateChanged.connect(
+                    self.on_tmdb_key_state_changed
+                )
+            except Exception:
+                pass
             dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
             dlg.exec()
             try:

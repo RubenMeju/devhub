@@ -5,6 +5,14 @@ La versión actual vive en `core/version.py`.
 
 ## [No publicado]
 
+- **Bóveda rediseñada:** tema scoped propio (`VAULT_QSS`), página
+  desbloqueada con pill de estado, fila compacta de copias, tabla
+  con acciones por fila (mostrar/ocultar y copiar), edición de
+  credenciales (botón, Enter/F2, doble clic y menú contextual),
+  borrado con Supr, auto-ocultado del revelado y caducidad del
+  portapapeles. La gestión de la clave TMDB sale de esta pestaña y
+  pasa a **Ajustes → Biblioteca → Clave TMDB** (sigue cifrada en la
+  bóveda; la migración de claves antiguas se ofrece desde ahí).
 - **LED del ratón G203 en pantalla completa (corregido):** el
   protocolo HID directo enviado hasta ahora era ignorado por el
   firmware Lightsync (`c092`/`c09d`) y el LED nunca se apagaba en

@@ -215,7 +215,7 @@ DevHub separa estrictamente **programa** y **datos personales**. Los instaladore
 Los pósters se descargan de [TMDB](https://www.themoviedb.org/) **solo si tú lo activas**:
  
 1. Consigue una API key gratuita en [TMDB API settings](https://www.themoviedb.org/settings/api).
-2. En DevHub ve a **Ocio → ajustes**, pega la key y activa la descarga.
+2. En DevHub ve a **Ajustes → Biblioteca → Clave TMDB**, pega la key (con la bóveda desbloqueada) y activa la descarga de portadas.
 3. La key se guarda **cifrada dentro de tu bóveda** (`vault.enc`, sección privada `app_data.tmdb.api_key`) y solo se envía a `api.themoviedb.org`. Nunca se incluye en el repositorio ni se guarda en `config.json` (las versiones antiguas que la guardaban ahí se migran automáticamente).
 <sub>Este producto utiliza la API de TMDB pero no está respaldado ni certificado por TMDB. Los pósters y metadatos pertenecen a sus respectivos propietarios.</sub>
  

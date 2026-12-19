@@ -114,8 +114,8 @@ class MainWindow(QMainWindow):
         self._image_pipeline_drained = True
         self._tmdb_drained = True
         # Fase 2D.2-a: misma instancia compartida de TmdbKeyStore en
-        # Bóveda y Ocio (sin crear otra dentro de VaultTab).
-        self.vault_tab = VaultTab(vault=self.vault, tmdb_store=self.tmdb_store)
+        # Ocio y Ajustes (sin crear otra dentro de VaultTab).
+        self.vault_tab = VaultTab(vault=self.vault)
         self.ocio_tab = OcioTab(
             config=self.config,
             tmdb_store=self.tmdb_store,
@@ -167,17 +167,9 @@ class MainWindow(QMainWindow):
             self.vault_tab.vaultStateChanged.connect(
                 self.ocio_tab.on_vault_state_changed
             )
-        # Fase 2D.2-c: guardar/sustituir/eliminar clave refresca Ocio de
-        # inmediato (solo bool de existencia; UniqueConnection sin duplicados).
-        try:
-            self.vault_tab.tmdbKeyStateChanged.connect(
-                self.ocio_tab.on_tmdb_key_state_changed,
-                Qt.ConnectionType.UniqueConnection,
-            )
-        except (TypeError, RuntimeError):
-            self.vault_tab.tmdbKeyStateChanged.connect(
-                self.ocio_tab.on_tmdb_key_state_changed
-            )
+        # Fase 2D.2-c: la clave TMDB se gestiona en Ajustes; al abrir el
+        # diálogo se conecta su señal (solo bool) al refresco de Ocio.
+        # La conexión vive lo que vive el diálogo (WA_DeleteOnClose).
         try:
             self.tmdb_workers.drained.connect(
                 self._on_tmdb_drained,
@@ -841,7 +833,21 @@ class MainWindow(QMainWindow):
                 config=self.config,
                 ocio_tab=getattr(self, "ocio_tab", None),
                 on_config_fresh=self._on_ocio_config_fresh,
+                vault=getattr(self, "vault", None),
+                tmdb_store=getattr(self, "tmdb_store", None),
             )
+            try:
+                dlg.tmdbKeyStateChanged.connect(
+                    self.ocio_tab.on_tmdb_key_state_changed,
+                    Qt.ConnectionType.UniqueConnection,
+                )
+            except Exception:
+                try:
+                    dlg.tmdbKeyStateChanged.connect(
+                        self.ocio_tab.on_tmdb_key_state_changed
+                    )
+                except Exception:
+                    pass
             dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
             target = initial_tab or ("Mantenimiento" if show_maintenance else None)
             if target:
