@@ -71,9 +71,13 @@ app funciona igual sin mostrar ningún error.
 - **Linux Mint:** la primera vez que pongas una película en
   pantalla completa, la app instala sola su regla de acceso al
   ratón (te pedirá tu contraseña una vez, diálogo del sistema).
-  A partir de ahí todo es automático, incluso tras reiniciar. Si
-  tienes `ratbagctl` instalado, DevHub lo usa para restaurar tu
-  color exacto; si no, restaura el ciclo de fábrica.
+  El LED empezará a apagarse en esa misma sesión en cuanto el
+  reintento (≤30 s) encuentre la regla aplicada; si cancelas el
+  diálogo, se volverá a pedir en la próxima sesión de pantalla
+  completa. A partir de ahí todo es automático, incluso tras
+  reiniciar. Si tienes `ratbagctl` instalado, DevHub lo usa
+  para restaurar tu color exacto; si no, restaura el ciclo de
+  fábrica.
 - **Windows 10/11:** no hay que hacer nada (el instalador no pide
   permisos de administrador por esto). Si tienes OpenRGB instalado,
   DevHub lo usa como respaldo con los perfiles `devhub-off` /

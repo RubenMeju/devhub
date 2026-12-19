@@ -3,6 +3,23 @@
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/).
 La versión actual vive en `core/version.py`.
 
+## [No publicado]
+
+- **LED del ratón G203 en pantalla completa (corregido):** el
+  protocolo HID directo enviado hasta ahora era ignorado por el
+  firmware Lightsync (`c092`/`c09d`) y el LED nunca se apagaba en
+  el reproductor (la escritura parecía tener éxito en silencio).
+  Ahora se usa la secuencia upstream verificada en hardware:
+  prólogo «desactivar memoria onboard» (`10ff0e5b010305`),
+  apagado como sólido negro (este protocolo no tiene modo
+  «off») y restauración con ciclo `0x1B`, con una pausa de 0,3 s
+  tras el prólogo sin la cual la restauración se ignora. Además:
+  la caché negativa de HID expira a los 30 s (la regla udev
+  instalada en la primera sesión surte efecto sin salir de
+  pantalla completa), el intento de instalarla se rearme entre
+  sesiones de cine, el vigía de FS reintenta también en pausa y
+  un fallo de apagado deja un único aviso en el log.
+
 ## [0.4.0] — 2026-12-18
 
 - **Seguridad (bóveda):** KDF elevado a PBKDF2-HMAC-SHA256 con 600 000

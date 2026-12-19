@@ -433,6 +433,76 @@ class PlayerWiringTests(unittest.TestCase):
         finally:
             self._teardown(w)
 
+    def test_fs_poll_retries_led_while_paused(self) -> None:
+        """El vigía de FS reintentaba el LED solo en Playing; la
+        condición de hold incluye Paused, así que en pausa también
+        debe reintentarlo (p. ej. primer intento fallido al entrar
+        en FS pausado)."""
+        w = self._widget()
+        try:
+            _playing, _paused = self._playback_states()
+            if _paused is None:
+                self.skipTest("Sin QtMultimedia no se puede simular Paused")
+            from PySide6.QtGui import QCursor
+
+            inh = mock.Mock()
+            inh.is_active = True
+            w._idle_inhibitor = inh
+            led = mock.Mock()
+            led.is_active = False
+            w._mouse_led = led
+            w._player = mock.Mock()
+            w._is_fullscreen = True
+            w._fs_window = mock.Mock()
+            w._fs_last_cursor_pos = QCursor.pos()
+            with mock.patch.object(w, "_sync_mouse_led") as sync_led:
+                # Paused: reintenta el LED aunque no «reproduzca».
+                w._player.playbackState.return_value = _paused
+                w._on_fs_poll()
+                sync_led.assert_called_once_with()
+                sync_led.reset_mock()
+                # Stopped: sin hold, no reintenta.
+                from PySide6.QtMultimedia import QMediaPlayer as _P
+
+                w._player.playbackState.return_value = _P.PlaybackState.StoppedState
+                w._on_fs_poll()
+                sync_led.assert_not_called()
+        finally:
+            self._teardown(w)
+
+    def test_led_failure_warns_once_per_fs_session(self) -> None:
+        """Si apagar el LED falla en FS se avisa UNA vez por log
+        (nunca en cada poll); al adquirir bien se rearme."""
+        w = self._widget()
+        try:
+            _playing, _paused = self._playback_states()
+            if _playing is None:
+                self.skipTest("Sin QtMultimedia no se puede simular Playing")
+            gov = mock.Mock()
+            gov.is_active = False
+            gov.acquire.return_value = False
+            w._mouse_led = gov
+            w._player = mock.Mock()
+            w._player.playbackState.return_value = _playing
+            w._is_fullscreen = True
+            w._led_retry_at_ms = 0.0
+            with self.assertLogs("ui.player_widget", level="WARNING") as logs:
+                w._sync_mouse_led()
+            self.assertEqual(len(logs.records), 1)
+            self.assertTrue(bool(getattr(w, "_led_fail_warned", False)))
+            # Backoff agotado a mano: sigue fallando pero SIN repetir
+            # el aviso en la misma sesión de FS.
+            w._led_retry_at_ms = 0.0
+            with self.assertNoLogs("ui.player_widget", level="WARNING"):
+                w._sync_mouse_led()
+            # Al adquirir bien, el aviso se rearme.
+            gov.acquire.return_value = True
+            w._led_retry_at_ms = 0.0
+            w._sync_mouse_led()
+            self.assertFalse(bool(getattr(w, "_led_fail_warned", False)))
+        finally:
+            self._teardown(w)
+
 
 class ReapTests(unittest.TestCase):
     """_reap cosecha al hijo también cuando hay que matarlo (sin zombies)."""

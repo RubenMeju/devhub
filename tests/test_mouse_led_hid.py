@@ -24,6 +24,7 @@ from core.mouse_led_hid import (  # noqa: E402
     REPORT_LEN,
     build_cycle_packet,
     build_off_packet,
+    build_prologue_packet,
     bundled_rules_path,
     find_g203_hidraw,
     hid_iocg_feature,
@@ -41,18 +42,22 @@ from core.mouse_led_hid import (  # noqa: E402
 
 
 class PacketTests(unittest.TestCase):
-    def test_enable_packet_matches_openrgb(self) -> None:
-        # OpenRGB lo envía al abrir el dispositivo (control por software).
-        from core.mouse_led_hid import build_enable_packet
+    def test_prologue_packet_matches_upstream(self) -> None:
+        # Prólogo «desactivar memoria onboard» de g203-led/gdevd
+        # (10ff0e5b010305), acolchado a 20 bytes para hidraw.
+        # Verificado en hardware (c092): sin prólogo el firmware
+        # ignora el cambio de modo y el LED nunca se apagaba.
+        self.assertEqual(
+            build_prologue_packet().hex(), "10ff0e5b010305" + "00" * 13
+        )
 
-        self.assertEqual(build_enable_packet().hex(), "11ff0e50010307" + "00" * 13)
-
-    def test_off_lightsync_probed_on_hardware(self) -> None:
-        # Formato 0x1b de g203-led: probado en un G203 Lightsync real
-        # (paso 2 de la sonda), cuyo firmware ignora el 0x10 de OpenRGB.
+    def test_off_lightsync_is_solid_black(self) -> None:
+        # Lightsync no tiene modo «off» (0x00 lo ignora el firmware):
+        # apagar = sólido negro (modo 01, color 000000, byte16=01),
+        # cabecera 0x1b de g203-led. Verificado en un c092 real.
         self.assertEqual(
             build_off_packet(0xC092).hex(),
-            "11ff0e1b00" + "00" * 15,
+            "11ff0e1b0001" + "00" * 10 + "01" + "00" * 3,
         )
         # Segunda revisión del Lightsync: mismo formato.
         self.assertEqual(build_off_packet(0xC09D), build_off_packet(0xC092))
@@ -70,7 +75,11 @@ class PacketTests(unittest.TestCase):
         pkt = build_cycle_packet(0xC092)
         self.assertEqual(len(pkt), REPORT_LEN)
         self.assertEqual(pkt[0], REPORT_ID)
+        # Cabecera Lightsync 0x1B (antes 0x10: el firmware la ignora
+        # y el LED no volvía al salir de pantalla completa).
+        self.assertEqual(pkt[3], 0x1B)
         self.assertEqual((pkt[5], pkt[11], pkt[12], pkt[13]), (0x02, 0x13, 0x88, 0x64))
+        self.assertEqual(pkt[16], 0x01)
 
     def test_cycle_custom_and_clamped(self) -> None:
         pkt = build_cycle_packet(0xC092, speed_ms=1000, brightness_pct=1)
@@ -182,8 +191,8 @@ class DiscoveryTests(unittest.TestCase):
 
 
 class LinuxModeTests(unittest.TestCase):
-    def test_mode_sends_enable_first_on_lightsync(self) -> None:
-        from core.mouse_led_hid import build_enable_packet, linux_write_mode
+    def test_mode_sends_prologue_first_on_lightsync(self) -> None:
+        from core.mouse_led_hid import build_prologue_packet, linux_write_mode
 
         seen: list[bytes] = []
         with mock.patch(
@@ -191,10 +200,10 @@ class LinuxModeTests(unittest.TestCase):
             side_effect=lambda node, pkt: bool(seen.append(bytes(pkt))) or True,
         ):
             self.assertTrue(linux_write_mode("/dev/hidraw8", 0xC092, bytes(20)))
-            self.assertEqual(seen[0], build_enable_packet())
+            self.assertEqual(seen[0], build_prologue_packet())
             self.assertEqual(len(seen), 2)
 
-    def test_mode_skips_enable_on_prodigy(self) -> None:
+    def test_mode_skips_prologue_on_prodigy(self) -> None:
         from core.mouse_led_hid import linux_write_mode
 
         seen: list[bytes] = []
@@ -205,8 +214,8 @@ class LinuxModeTests(unittest.TestCase):
             self.assertTrue(linux_write_mode("/dev/hidraw8", 0xC084, bytes(20)))
             self.assertEqual(len(seen), 1)
 
-    def test_windows_mode_sends_enable_first(self) -> None:
-        from core.mouse_led_hid import build_enable_packet, windows_write_mode
+    def test_windows_mode_sends_prologue_first(self) -> None:
+        from core.mouse_led_hid import build_prologue_packet, windows_write_mode
 
         seen: list[bytes] = []
         with mock.patch(
@@ -214,7 +223,7 @@ class LinuxModeTests(unittest.TestCase):
             side_effect=lambda pkt: bool(seen.append(bytes(pkt))) or True,
         ):
             self.assertTrue(windows_write_mode(0xC092, bytes(20)))
-            self.assertEqual(seen[0], build_enable_packet())
+            self.assertEqual(seen[0], build_prologue_packet())
 
 
 class LinuxIoTests(unittest.TestCase):
@@ -335,8 +344,8 @@ class GovernorHidTests(unittest.TestCase):
         from core.mouse_led import MouseLedGovernor
         from core.mouse_led_hid import (
             build_cycle_packet,
-            build_enable_packet,
             build_off_packet,
+            build_prologue_packet,
         )
 
         gov = MouseLedGovernor()
@@ -358,8 +367,8 @@ class GovernorHidTests(unittest.TestCase):
             self.assertTrue(gov.acquire())
             self.assertTrue(gov.is_active)
             self.assertEqual(gov._backend, "hid")
-            # Preámbulo + apagado.
-            self.assertEqual(written[0], build_enable_packet())
+            # Prólogo + apagado.
+            self.assertEqual(written[0], build_prologue_packet())
             self.assertEqual(written[1], build_off_packet(0xC092))
             n_calls = len(written)
             self.assertTrue(gov.acquire())
@@ -418,14 +427,78 @@ class GovernorHidTests(unittest.TestCase):
             install.assert_called_once_with()
             gov.release()
 
+    def test_hid_unavailable_cache_expires_within_session(self) -> None:
+        """La caché negativa HID expira a los HID_UNAVAILABLE_TTL_S:
+        tras instalarse la regla udev, el reintento adquiere en la
+        misma sesión de FS sin pasar por release()."""
+        from core.mouse_led import MouseLedGovernor
+
+        gov = MouseLedGovernor()
+        writable = {"ok": False}
+        with mock.patch(
+            "core.platform_utils.is_windows", return_value=False
+        ), mock.patch(
+            "core.mouse_led_hid.find_g203_hidraw",
+            return_value=("/dev/hidraw8", 0xC092),
+        ) as find, mock.patch(
+            "core.mouse_led_hid.hidraw_writable",
+            side_effect=lambda node: writable["ok"],
+        ), mock.patch(
+            "core.mouse_led_hid.install_udev_rules"
+        ) as install, mock.patch(
+            "core.mouse_led_hid.linux_get_report", return_value=None
+        ), mock.patch(
+            "core.mouse_led_hid.linux_write_mode", return_value=True
+        ), mock.patch(
+            "shutil.which", return_value=None
+        ):
+            # Sin permiso: instala la regla y cachea el fallo.
+            self.assertFalse(gov.acquire())
+            install.assert_called_once_with()
+            self.assertEqual(find.call_count, 1)
+            # El trigger de udev ya dio permiso, pero el TTL sigue
+            # activo: no reescanea todavía.
+            writable["ok"] = True
+            self.assertFalse(gov.acquire())
+            self.assertEqual(find.call_count, 1)
+            # TTL expirado: reescanea y adquiere sin release().
+            gov._hid_unavailable_until = 0.0
+            self.assertTrue(gov.acquire())
+            self.assertTrue(gov.is_active)
+            self.assertEqual(find.call_count, 2)
+
+    def test_udev_attempt_reset_by_release(self) -> None:
+        """release() rearme el intento de regla udev: si el usuario
+        canceló el pkexec, el próximo FS vuelve a preguntar en vez
+        de no intentarlo nunca más en la vida de la app."""
+        from core.mouse_led import MouseLedGovernor
+
+        gov = MouseLedGovernor()
+        with mock.patch(
+            "core.platform_utils.is_windows", return_value=False
+        ), mock.patch(
+            "core.mouse_led_hid.find_g203_hidraw",
+            return_value=("/dev/hidraw8", 0xC092),
+        ), mock.patch(
+            "core.mouse_led_hid.hidraw_writable", return_value=False
+        ), mock.patch(
+            "core.mouse_led_hid.install_udev_rules"
+        ) as install, mock.patch(
+            "shutil.which", return_value=None
+        ):
+            self.assertFalse(gov.acquire())
+            install.assert_called_once_with()
+            gov.release()
+            self.assertFalse(gov.acquire())
+            self.assertEqual(install.call_count, 2)
+
     def test_windows_hid_first(self) -> None:
         from core.mouse_led import MouseLedGovernor
         from core.mouse_led_hid import (
             build_cycle_packet,
-            build_enable_packet,
             build_off_packet,
+            build_prologue_packet,
         )
-
         gov = MouseLedGovernor()
         written: list[bytes] = []
         with mock.patch(
@@ -440,7 +513,7 @@ class GovernorHidTests(unittest.TestCase):
         ):
             self.assertTrue(gov.acquire())
             self.assertEqual(gov._backend, "hid")
-            self.assertEqual(written[0], build_enable_packet())
+            self.assertEqual(written[0], build_prologue_packet())
             self.assertEqual(written[1], build_off_packet(0xC092))
             gov.release()
             self.assertEqual(written[-1], build_cycle_packet(0xC092))

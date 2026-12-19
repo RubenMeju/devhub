@@ -14,10 +14,23 @@ Protocolo (OpenRGB/g203-led + probado en un G203 Lightsync real):
 report de SALIDA de 20 bytes con ID ``0x11`` dirigido al interfaz
 USB 1 (``wIndex=0x01``). Cabeceras:
 
-- Lightsync (``c092``/``c09d``): apagado con ``11 FF 0E 1B``
-  (formato g203-led; el ``0x10`` de OpenRGB lo ignoran algunos
-  firmwares), restauración con ciclo ``11 FF 0E 10``. Modo en
-  byte 5 (``0x00`` = apagado).
+- Lightsync (``c092``/``c09d``): cada comando va precedido del
+  prólogo ``10 FF 0E 5B 01 03 05`` («desactivar memoria
+  onboard» de g203-led/gdevd; vía hidraw se envía acolchado a
+  20 bytes). No hay modo «off» en este protocolo: apagar es
+  sólido negro (``11 FF 0E 1B``, modo ``01`` en byte 5, color
+  000000, byte 16 = ``01``); restaurar, ciclo (modo ``02``).
+  Verificado en hardware real (G203 Lightsync c092): la
+  secuencia anterior (modo ``00`` sin prólogo) era ignorada
+  por el firmware y el LED nunca se apagaba en pantalla
+  completa, mientras la escritura parecía tener éxito.
+  Además hace falta una pausa de 0,3 s entre el prólogo y el
+  paquete (``PROLOGUE_SETTLE_S``): sin ella la restauración
+  con ciclo se ignora y el LED se queda apagado al salir.
+  Y la respuesta se drena tras cada escritura
+  (``_drain_hidraw``), como en g203-led/OpenRGB: sin drenar el
+  firmware puede ignorar el cambio de forma intermitente pese
+  a una escritura correcta (observado en la app).
 - Prodigy (``c084``): ``11 FF 0E 3C``, modo en byte 5.
 
 El ratón no persiste el estado (siempre arranca en ciclo) y no ofrece
@@ -29,9 +42,11 @@ lanzar excepciones nunca.
 from __future__ import annotations
 
 import os
+import select
 import shlex
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 
@@ -64,19 +79,17 @@ _KNOWN_HEADERS = (
 
 
 # -- Paquetes ------------------------------------------------------
-def build_enable_packet() -> bytes:
-    """Activa el control por software (OpenRGB lo envía al abrir).
+def build_prologue_packet() -> bytes:
+    """Prólogo «desactivar memoria onboard» (g203-led/gdevd).
 
-    Sin este paquete previo el ratón ignora los cambios de modo.
+    7 bytes útiles (``10 FF 0E 5B 01 03 05``) acolchados a 20
+    para hidraw (reporte ``0x10``). Sin este prólogo el firmware
+    puede seguir aplicando el efecto de la memoria onboard e
+    ignorar el cambio de modo que lo sigue. Verificado en
+    hardware (G203 Lightsync c092) junto al sólido negro.
     """
     buf = bytearray(REPORT_LEN)
-    buf[0] = REPORT_ID
-    buf[1] = 0xFF
-    buf[2] = 0x0E
-    buf[3] = 0x50
-    buf[4] = 0x01
-    buf[5] = 0x03
-    buf[6] = 0x07
+    buf[:7] = bytes.fromhex("10ff0e5b010305")
     return bytes(buf)
 
 
@@ -91,10 +104,13 @@ def build_off_packet(pid: int) -> bytes:
         buf[3] = 0x3C
         # Modo 0x00 en byte 5, resto a cero (documentado en la wiki).
     else:
-        # Lightsync: formato 0x1b de g203-led, probado en hardware real
-        # (el 0x10 de OpenRGB lo ignoran algunos firmwares). Modo 0x00
-        # en byte 5, resto a cero.
+        # Lightsync: sólido negro. Este protocolo no tiene modo
+        # «off» (0x00 lo ignora el firmware): modo 01 (sólido) con
+        # color 000000 en bytes 6-8 y byte 16 = 0x01, como en
+        # g203-led/gdevd. Verificado en un c092 real.
         buf[3] = 0x1B
+        buf[5] = 0x01
+        buf[16] = 0x01
     return bytes(buf)
 
 
@@ -122,7 +138,7 @@ def build_cycle_packet(
         buf[12] = speed & 0xFF
         buf[13] = brightness
     else:
-        buf[3] = 0x10
+        buf[3] = 0x1B
         buf[5] = 0x02
         buf[11] = (speed >> 8) & 0xFF
         buf[12] = speed & 0xFF
@@ -249,32 +265,80 @@ def hid_iocg_feature(length: int = REPORT_LEN) -> int:
     return _hid_ioc(2, 0x07, length)
 
 
-def _needs_enable(pid: int) -> bool:
+def _needs_prologue(pid: int) -> bool:
     try:
         return G203_PIDS.get(int(pid)) == "lightsync"
     except Exception:
         return True
 
 
+# Pausa tras el prólogo antes del paquete de iluminación.
+# Verificado en hardware (c092): sin ella el ciclo de
+# restauración se ignora y el LED se queda apagado al salir de
+# pantalla completa; con 0,3 s la restauración surte efecto.
+PROLOGUE_SETTLE_S = 0.3
+
+
 def linux_write_mode(node: str, pid: int, packet: bytes) -> bool:
-    """Escribe un cambio de modo (con preámbulo si toca). Nunca lanza."""
+    """Escribe un cambio de modo (con prólogo si toca). Nunca lanza."""
     try:
-        if _needs_enable(pid):
-            # El resultado del preámbulo no decide: es best-effort.
-            linux_write_report(node, build_enable_packet())
+        if _needs_prologue(pid):
+            # El resultado del prólogo no decide: es best-effort.
+            linux_write_report(node, build_prologue_packet())
+            time.sleep(PROLOGUE_SETTLE_S)
         return linux_write_report(node, packet)
     except Exception:
         return False
 
 
+# Último errno de una escritura fallida en linux_write_report (None si
+# la última fue bien o no hubo). Lo lee el governor para el log de
+# diagnóstico: sin él, un EPIPE/EINVAL se tragaba en silencio y el
+# «no se apaga nunca» era indistinguible de un paquete ignorado.
+last_write_errno: int | None = None
+
+
+def _drain_hidraw(fd: int, timeout_s: float = 0.2) -> None:
+    """Drena la respuesta (eco) del dispositivo tras una escritura.
+
+    Los drivers upstream (g203-led/OpenRGB) leen la respuesta tras
+    cada comando. Sin drenar, el firmware puede ignorar el cambio
+    de iluminación pese a que la escritura USB tuvo éxito
+    (observado en hardware: «apagado OK» en el log, LED encendido
+    en pantalla completa). Best-effort y acotado; nunca lanza.
+    """
+    try:
+        deadline = time.monotonic() + timeout_s
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            ready, _, _ = select.select([fd], [], [], remaining)
+            if not ready:
+                return
+            try:
+                chunk = os.read(fd, 64)
+            except OSError:
+                return
+            if not chunk:
+                return
+    except Exception:
+        return
+
+
 def linux_write_report(node: str, packet: bytes) -> bool:
     """Escribe un report de salida de 20 bytes. Nunca lanza."""
+    global last_write_errno
+    last_write_errno = None
     fd = None
     try:
         raw = bytes(packet or b"")
-        if len(raw) != REPORT_LEN or raw[0] != REPORT_ID:
+        # 0x11 = iluminación; 0x10 = prólogo (build_prologue_packet).
+        if len(raw) != REPORT_LEN or raw[0] not in (REPORT_ID, 0x10):
             return False
-        fd = os.open(node, os.O_WRONLY)
+        # RDWR: hace falta leer para drenar la respuesta (ver
+        # _drain_hidraw). El nodo es escribible según la regla udev.
+        fd = os.open(node, os.O_RDWR)
         try:
             view = memoryview(raw)
             total = 0
@@ -283,6 +347,7 @@ def linux_write_report(node: str, packet: bytes) -> bool:
                 if not written:
                     return False
                 total += written
+            _drain_hidraw(fd)
         finally:
             try:
                 os.close(fd)
@@ -290,7 +355,8 @@ def linux_write_report(node: str, packet: bytes) -> bool:
                 pass
             fd = None
         return True
-    except OSError:
+    except OSError as exc:
+        last_write_errno = exc.errno
         return False
     except Exception:
         return False
@@ -428,11 +494,14 @@ def windows_find_g203() -> int | None:
 
 
 def windows_write_mode(pid: int, packet: bytes) -> bool:
-    """Envía un cambio de modo (con preámbulo si toca). Nunca lanza."""
+    """Envía un cambio de modo (con prólogo si toca). Nunca lanza."""
     try:
-        if _needs_enable(pid):
-            # El resultado del preámbulo no decide: es best-effort.
-            windows_write_report(build_enable_packet())
+        if _needs_prologue(pid):
+            # El resultado del prólogo no decide: es best-effort.
+            windows_write_report(build_prologue_packet())
+            # Misma pausa de asentamiento que en Linux (ver
+            # PROLOGUE_SETTLE_S); sin verificar en hardware Windows.
+            time.sleep(PROLOGUE_SETTLE_S)
         return windows_write_report(packet)
     except Exception:
         return False
@@ -447,7 +516,8 @@ def windows_write_report(packet: bytes) -> bool:
     """
     try:
         raw = bytes(packet or b"")
-        if len(raw) != REPORT_LEN or raw[0] != REPORT_ID:
+        # 0x11 = iluminación; 0x10 = prólogo (build_prologue_packet).
+        if len(raw) != REPORT_LEN or raw[0] not in (REPORT_ID, 0x10):
             return False
         if os.name != "nt":
             return False

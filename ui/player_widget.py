@@ -3237,13 +3237,27 @@ class PlayerWidget(QWidget):
                 if hold:
                     if bool(gov.acquire()):
                         self._led_retry_at_ms = 0.0
+                        self._led_fail_warned = False
                     else:
                         self._led_retry_at_ms = (
                             time.monotonic() * 1000.0 + FS_WATCHDOG_RETRY_MS
                         )
+                        # Un solo aviso por sesión de FS (solo log, sin
+                        # diálogos): que el LED no se apague nunca más
+                        # sea invisible. El detalle fino va al log de
+                        # diagnóstico con DEVHUB_MOUSE_LED_DEBUG=1.
+                        if not bool(getattr(self, "_led_fail_warned", False)):
+                            self._led_fail_warned = True
+                            logger.warning(
+                                "player: no se pudo apagar el LED del "
+                                "G203 en pantalla completa; se reintenta "
+                                "en 30 s. Detalle con "
+                                "DEVHUB_MOUSE_LED_DEBUG=1"
+                            )
                 else:
                     # Sin hold: el próximo FS reintenta de inmediato.
                     self._led_retry_at_ms = 0.0
+                    self._led_fail_warned = False
                     gov.release()
             except Exception:
                 pass
@@ -4368,14 +4382,18 @@ class PlayerWidget(QWidget):
         if not self._is_fullscreen or self._fs_window is None:
             return
         try:
+            # Mismo criterio que la condición de hold (FS + Playing/
+            # Paused): en pausa el LED también debe estar apagado, y
+            # si el primer intento falló hay que reintentarlo igual.
             playing = False
+            paused = False
             if HAS_MULTIMEDIA and self._player is not None:
                 from PySide6.QtMultimedia import QMediaPlayer as _P
 
-                playing = (
-                    self._player.playbackState() == _P.PlaybackState.PlayingState
-                )
-            if playing:
+                _state = self._player.playbackState()
+                playing = _state == _P.PlaybackState.PlayingState
+                paused = _state == _P.PlaybackState.PausedState
+            if playing or paused:
                 inh = getattr(self, "_idle_inhibitor", None)
                 if inh is not None:
                     try:
@@ -4383,8 +4401,8 @@ class PlayerWidget(QWidget):
                             self._sync_idle_inhibit()
                     except Exception:
                         pass
-                # Vigilante del LED: si seguimos en FS + playing pero el
-                # governor perdió el estado, readquirir sin molestar.
+                # Vigilante del LED: si seguimos en FS (playing o
+                # paused) pero el governor perdió el estado, readquirir.
                 try:
                     led = getattr(self, "_mouse_led", None)
                     if led is not None and not bool(led.is_active):

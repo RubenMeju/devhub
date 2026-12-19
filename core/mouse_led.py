@@ -33,6 +33,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 
@@ -51,6 +52,14 @@ G203_IDS = ("046d:c084", "046d:c092", "046d:c09d")
 
 _SUBPROCESS_TIMEOUT_S = 5
 _OPENRGB_TIMEOUT_S = 30
+
+# TTL de la caché negativa HID (sin ratón en hidraw o sin permiso):
+# pasado este tiempo el próximo acquire() reescanea en vez de
+# recordar el fallo para siempre. Espejo del backoff de 30 s del
+# player (FS_WATCHDOG_RETRY_MS) para que ambos reintentos queden
+# alineados: la regla udev instalada a mitad de sesión (con su
+# `udevadm trigger`) surte efecto sin tener que salir de FS.
+HID_UNAVAILABLE_TTL_S = 30.0
 
 
 def _env_disabled() -> bool:
@@ -262,12 +271,14 @@ class MouseLedGovernor:
         self._hid_saved: bytes | None = None
         self._hid_get_tried: bool = False
         self._udev_attempted: bool = False
-        # Caché negativa HID: sin G203 en hidraw o sin permiso de
-        # escritura no repetir el escaneo en cada acquire() (el poll
-        # de FS llama cada 200 ms). Se limpia en release(), así cada
-        # entrada en FS reintenta una vez (p. ej. tras instalar la
-        # regla udev o enchufar el ratón entre sesiones de cine).
-        self._hid_unavailable: bool = False
+        # Caché negativa HID con TTL: sin G203 en hidraw o sin permiso
+        # de escritura no repetir el escaneo en cada acquire() (el poll
+        # de FS llama cada 200 ms), pero expira a los
+        # HID_UNAVAILABLE_TTL_S para reintentar dentro de la misma
+        # sesión de FS (p. ej. tras instalar la regla udev, que ya
+        # lleva su propio `udevadm trigger`). release() también la
+        # limpia, así cada entrada en FS reintenta al instante.
+        self._hid_unavailable_until: float = 0.0
 
     @property
     def is_active(self) -> bool:
@@ -315,7 +326,11 @@ class MouseLedGovernor:
                 # Nunca se adquirió (p. ej. sin G203): aun así la caché
                 # negativa HID expira aquí, así el próximo FS reintenta
                 # el escaneo una vez en vez de recordarlo para siempre.
-                self._hid_unavailable = False
+                # Y el intento de regla udev se rearme: si el usuario
+                # canceló el pkexec una vez, el próximo FS vuelve a
+                # preguntar en vez de no intentarlo nunca más.
+                self._hid_unavailable_until = 0.0
+                self._udev_attempted = False
                 return
             from core.platform_utils import is_windows
 
@@ -331,8 +346,9 @@ class MouseLedGovernor:
                 self._hid_saved = None
                 self._hid_get_tried = False
                 # La caché negativa HID no sobrevive a una sesión de
-                # cine: el próximo FS reintenta el escaneo una vez.
-                self._hid_unavailable = False
+                # cine: el próximo FS reintenta el escaneo al instante.
+                self._hid_unavailable_until = 0.0
+                self._udev_attempted = False
         except Exception:
             try:
                 self._led_off = False
@@ -340,7 +356,8 @@ class MouseLedGovernor:
                 self._linux_saved = None
                 self._hid_saved = None
                 self._hid_get_tried = False
-                self._hid_unavailable = False
+                self._hid_unavailable_until = 0.0
+                self._udev_attempted = False
             except Exception:
                 pass
 
@@ -362,11 +379,13 @@ class MouseLedGovernor:
                     self._hid_saved = None
                     return True
                 return False
-            if self._hid_unavailable:
+            if time.monotonic() < self._hid_unavailable_until:
                 return False
             found = _hid.find_g203_hidraw()
             if found is None:
-                self._hid_unavailable = True
+                self._hid_unavailable_until = (
+                    time.monotonic() + HID_UNAVAILABLE_TTL_S
+                )
                 dlog("hid: raton no encontrado en hidraw")
                 return False
             node, pid = found
@@ -374,8 +393,12 @@ class MouseLedGovernor:
             self._hid_pid = int(pid)
             if not _hid.hidraw_writable(node):
                 # Sin permiso: la app instala su regla udev (pkexec, una
-                # vez por sesión) y el siguiente sync lo reintenta.
-                self._hid_unavailable = True
+                # vez por sesión) y el siguiente reintento (al expirar
+                # el TTL o al salir/entrar en FS) lo reintenta ya con
+                # el nodo escribible por el trigger de udev.
+                self._hid_unavailable_until = (
+                    time.monotonic() + HID_UNAVAILABLE_TTL_S
+                )
                 if not self._udev_attempted:
                     self._udev_attempted = True
                     try:
@@ -396,7 +419,10 @@ class MouseLedGovernor:
                 self._backend = "hid"
                 dlog("hid: apagado OK")
                 return True
-            dlog("hid: escritura FALLO")
+            dlog(
+                "hid: escritura FALLO "
+                f"errno={getattr(_hid, 'last_write_errno', None)}"
+            )
             return False
         except Exception:
             return False
@@ -423,12 +449,15 @@ class MouseLedGovernor:
             node = self._hid_node
             pid = self._hid_pid
             if not node or pid is None:
+                dlog("hid: release sin nodo/pid cacheados; no escribe")
                 return
             saved = self._hid_saved
             if saved and _hid.valid_saved_packet(saved):
-                _hid.linux_write_mode(node, int(pid), bytes(saved))
+                restore_pkt = bytes(saved)
             else:
-                _hid.linux_write_mode(node, int(pid), _hid.build_cycle_packet(int(pid)))
+                restore_pkt = _hid.build_cycle_packet(int(pid))
+            dlog(f"hid: release escribe nodo={node} pkt={restore_pkt.hex()}")
+            _hid.linux_write_mode(node, int(pid), restore_pkt)
         except Exception:
             pass
 
