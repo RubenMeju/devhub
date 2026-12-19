@@ -1,9 +1,8 @@
-"""Home de Ocio: fondo negro, destacado compacto, categorías y stack.
+"""Home de Ocio: fondo negro, destacado compacto y stack.
 
 - ``OcioHomeView``: fondo negro sólido, tarjeta compacta de destacado y
-  una barra de chips que filtra las filas de Inicio (Todas, Continuar
-  viendo, Novedades, Descargadas, Películas, Series). Los rails se
-  reutilizan por ``row_id`` y conservan su orden canónico.
+  las filas de Inicio siempre visibles. Los rails se reutilizan por
+  ``row_id`` y conservan su orden canónico.
 - ``OcioStack``: páginas persistentes Inicio | Películas | Series |
   Música | Historial | Buscar | Estadísticas | Novedades | Descargadas.
   Cambiar de vista no reconstruye nada: conserva modelos, widgets y
@@ -519,143 +518,14 @@ class _SpotlightHeader(QFrame):
             pass
 
 
-class _CategoryChip(QPushButton):
-    """Botón de categoría con navegación por flechas dentro de la barra."""
-
-    def __init__(self, category: str, label: str, parent: QWidget | None = None) -> None:
-        super().__init__(label, parent)
-        self.category = category
-        self.setObjectName("ocioCategoryChip")
-        self.setCheckable(False)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-
-    def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt API
-        key = event.key()
-        if key in (Qt.Key.Key_Left, Qt.Key.Key_Right):
-            bar = self.parent()
-            if isinstance(bar, _CategoryBar):
-                bar.focus_neighbor(self.category, 1 if key == Qt.Key.Key_Right else -1)
-                event.accept()
-                return
-        super().keyPressEvent(event)
-
-
-class _CategoryBar(QFrame):
-    """Chips de categorías de Inicio: filtran filas y muestran contadores."""
-
-    category_changed = Signal(str)
-    CATEGORIES = (
-        ("all", "Todas"),
-        ("continue", "Continuar viendo"),
-        ("novedades", "Novedades"),
-        ("downloads", "Descargadas"),
-        ("movies", "Películas"),
-        ("series", "Series"),
-    )
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setObjectName("ocioCategoryBar")
-        self.setStyleSheet(OCIO_HOME_QSS)
-        self._current = "all"
-        self._counts: dict[str, int] = {}
-        self._buttons: dict[str, _CategoryChip] = {}
-
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(16, 4, 16, 6)
-        layout.setSpacing(8)
-        for category, label in self.CATEGORIES:
-            chip = _CategoryChip(category, label, parent=self)
-            chip.clicked.connect(
-                lambda _checked=False, c=category: self._on_chip_clicked(c)
-            )
-            layout.addWidget(chip)
-            self._buttons[category] = chip
-        layout.addStretch(1)
-        self.set_counts({}, "all")
-
-    def _on_chip_clicked(self, category: str) -> None:
-        if self.set_category(category):
-            self.category_changed.emit(self._current)
-
-    def set_category(self, category: str) -> bool:
-        if category not in self._buttons:
-            return False
-        if category != "all" and int(self._counts.get(category, 0) or 0) <= 0:
-            category = "all"
-        changed = category != self._current
-        self._current = category
-        self._refresh()
-        return changed
-
-    def current_category(self) -> str:
-        return self._current
-
-    def set_counts(self, counts: dict[str, int], current: str | None = None) -> bool:
-        self._counts = {
-            str(k): max(0, int(v or 0))
-            for k, v in (counts or {}).items()
-            if str(k) != "all"
-        }
-        if current is not None and current in self._buttons:
-            self._current = current
-        fallback = False
-        if self._current != "all" and int(self._counts.get(self._current, 0) or 0) <= 0:
-            self._current = "all"
-            fallback = True
-        self._refresh()
-        return fallback
-
-    def _refresh(self) -> None:
-        total = sum(self._counts.values())
-        labels = dict(self.CATEGORIES)
-        for category, chip in self._buttons.items():
-            count = total if category == "all" else int(self._counts.get(category, 0) or 0)
-            label = labels.get(category, category)
-            if category == "all":
-                chip.setText(f"{label} · {count}" if count else label)
-                chip.setVisible(True)
-            else:
-                chip.setText(f"{label} · {count}" if count else label)
-                chip.setVisible(count > 0)
-            active = category == self._current
-            chip.setProperty("active", "true" if active else "false")
-            try:
-                chip.setAccessibleName(
-                    f"{label}" + (f", {count} elementos" if count else "")
-                )
-            except (RuntimeError, AttributeError):
-                pass
-            try:
-                chip.style().unpolish(chip)
-                chip.style().polish(chip)
-            except (RuntimeError, AttributeError):
-                pass
-
-    def focus_neighbor(self, category: str, delta: int) -> None:
-        visible = [
-            cat for cat, _label in self.CATEGORIES
-            if cat in self._buttons and self._buttons[cat].isVisible()
-        ]
-        if category not in visible or not visible:
-            return
-        idx = (visible.index(category) + delta) % len(visible)
-        try:
-            self._buttons[visible[idx]].setFocus(Qt.FocusReason.TabFocusReason)
-        except (RuntimeError, AttributeError):
-            pass
-
-
 class OcioHomeView(QWidget):
-    """Página Inicio: fondo negro, destacado compacto, chips y rails."""
+    """Página Inicio: fondo negro, destacado compacto y rails."""
 
     card_clicked = Signal(dict)
     card_double_clicked = Signal(dict)
     hero_play_requested = Signal(dict)
     hero_info_requested = Signal(dict)
     more_requested = Signal(str)
-    category_changed = Signal(str)
 
     def __init__(
         self,
@@ -672,17 +542,9 @@ class OcioHomeView(QWidget):
         self._hero_poster: str | None = None
         self._hero_token: str | None = None
         self._hero_box: dict[str, Any] | None = None
-        self._has_hero = False
-        self._category = "all"
-        self._row_counts: dict[str, int] = {}
-
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
-
-        self.categories = _CategoryBar(parent=self)
-        self.categories.category_changed.connect(self._on_category_changed)
-        outer.addWidget(self.categories)
 
         self.scroll = QScrollArea()
         self.scroll.setObjectName("ocioHomeScroll")
@@ -732,13 +594,11 @@ class OcioHomeView(QWidget):
         layout.addWidget(self.rows_container, 1)
 
         self.scroll.setWidget(self.container)
-        self._apply_category()
 
     # ------------------------------------------------------------------
     # API pública
     # ------------------------------------------------------------------
     def set_hero(self, item: dict[str, Any] | None, meta_line: str = "") -> None:
-        self._has_hero = bool(isinstance(item, dict) and item)
         try:
             self.hero.set_candidate(item, meta_line)
         except RuntimeError:
@@ -748,7 +608,6 @@ class OcioHomeView(QWidget):
             self._hero_item_id = None
             self._hero_poster = None
             self.hero.set_artwork(None)
-            self._apply_category()
             return
         try:
             item_id = _row_item_id(item)
@@ -760,7 +619,6 @@ class OcioHomeView(QWidget):
             self._hero_item_id = item_id
             self._hero_poster = poster if isinstance(poster, str) else None
             self.hero.set_artwork(None)
-            self._apply_category()
             return
         try:
             current = self.hero._artwork
@@ -768,13 +626,11 @@ class OcioHomeView(QWidget):
         except (RuntimeError, AttributeError):
             has_art = False
         if item_id == self._hero_item_id and poster == self._hero_poster and has_art:
-            self._apply_category()
             return
         self._cancel_hero_request()
         self._hero_item_id = item_id
         self._hero_poster = str(poster)
         self.hero.set_artwork(None)
-        self._apply_category()
         box: dict[str, Any] = {"token": None}
         self._hero_box = box
         try:
@@ -863,54 +719,6 @@ class OcioHomeView(QWidget):
                 self.rows_layout.insertWidget(index, rail)
         except RuntimeError:
             pass
-        self._row_counts = {row.row_id: len(row.items) for row in rows if len(row.items) > 0}
-        fallback = self.categories.set_counts(self._row_counts, self._category)
-        if fallback:
-            self._category = "all"
-            self.category_changed.emit("all")
-        self._apply_category()
-
-    def current_category(self) -> str:
-        return self._category
-
-    def set_category(self, category: str) -> None:
-        if not self.categories.set_category(category):
-            return
-        self._category = self.categories.current_category()
-        self._apply_category()
-        try:
-            self.scroll.verticalScrollBar().setValue(0)
-        except (RuntimeError, AttributeError):
-            pass
-
-    def _on_category_changed(self, category: str) -> None:
-        self._category = category if category in self.categories._buttons else "all"
-        self._apply_category()
-        try:
-            self.scroll.verticalScrollBar().setValue(0)
-        except (RuntimeError, AttributeError):
-            pass
-        self.category_changed.emit(self._category)
-
-    def _apply_category(self) -> None:
-        try:
-            rail_ids = list(self._rails.keys())
-        except (RuntimeError, AttributeError):
-            rail_ids = []
-        selected = self._category
-        for row_id in rail_ids:
-            rail = self._rails.get(row_id)
-            if rail is None:
-                continue
-            try:
-                rail.setVisible(selected == "all" or row_id == selected)
-            except RuntimeError:
-                pass
-        try:
-            self.hero.setVisible(bool(self._has_hero and selected == "all"))
-        except RuntimeError:
-            pass
-
     def rail_count(self) -> int:
         return len(self._rails)
 

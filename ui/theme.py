@@ -1261,33 +1261,6 @@ QFrame#heroBanner {{
     border: 1px solid {BORDER};
     border-radius: 14px;
 }}
-QFrame#ocioCategoryBar {{
-    background-color: {OCIO_BG};
-    border: none;
-}}
-QPushButton#ocioCategoryChip {{
-    background-color: transparent;
-    border: 1px solid {BORDER};
-    border-radius: 14px;
-    color: {TEXT_MUTED};
-    font-size: 12px;
-    font-weight: 600;
-    padding: 5px 12px;
-}}
-QPushButton#ocioCategoryChip:hover {{
-    color: {TEXT};
-    background-color: {SURFACE_HOVER};
-    border-color: {ACCENT};
-}}
-QPushButton#ocioCategoryChip:focus {{
-    color: {TEXT};
-    border: 1px solid {ACCENT};
-}}
-QPushButton#ocioCategoryChip[active="true"] {{
-    color: {TEXT};
-    background-color: {SURFACE_ALT};
-    border-color: {ACCENT};
-}}
 QFrame#railWidget {{
     background-color: {OCIO_SECTION_BG};
     border: 1px solid {BORDER_LIGHT};
