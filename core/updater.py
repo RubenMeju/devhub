@@ -27,6 +27,7 @@ import os
 import stat
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -154,6 +155,41 @@ def validate_download_url(url: str, *, allow_file_url: bool = False) -> str:
     return scheme
 
 
+class _AllowlistRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Revalida la allowlist de descarga en CADA salto de redirect.
+
+    ``validate_download_url`` solo cubre la URL inicial; sin este
+    handler, un 302 de github.com podría llevar la descarga (y el
+    texto del hash/firma) a cualquier host HTTPS. Cada ``newurl``
+    (ya resuelta a absoluta por urllib) pasa la misma validación
+    antes de seguir; un salto no permitido aborta con URLError
+    (subclase de OSError, como el resto de fallos de descarga).
+    """
+
+    def __init__(self, *, allow_file_url: bool = False) -> None:
+        super().__init__()
+        self._allow_file_url = allow_file_url
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        try:
+            validate_download_url(
+                newurl, allow_file_url=self._allow_file_url
+            )
+        except OSError as exc:
+            raise urllib.error.URLError(
+                f"redirect no permitido: {exc}"
+            ) from exc
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _open_validated(request, timeout, *, allow_file_url: bool = False):
+    """``urlopen`` con el handler de redirects de allowlist instalado."""
+    opener = urllib.request.build_opener(
+        _AllowlistRedirectHandler(allow_file_url=allow_file_url)
+    )
+    return opener.open(request, timeout=timeout)
+
+
 def safe_release_basename(name: str) -> str | None:
     """``name`` si es un basename de asset seguro (sin rutas), si no None."""
     cleaned = (name or "").strip()
@@ -179,8 +215,10 @@ def fetch_text(
     """GET de texto pequeño (SHA256.txt / .sig). Lanza OSError en fallo."""
     validate_download_url(url)
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        raw = response.read(max_bytes + 1)
+    with _open_validated(request, timeout) as response:
+        from core.http_body import read_body_bounded
+
+        raw = read_body_bounded(response, max_bytes)
     if len(raw) > max_bytes:
         raise OSError("respuesta demasiado grande")
     return bytes(raw).decode("utf-8", errors="replace")
@@ -215,7 +253,9 @@ def download_asset(
         # seguidas y un > no llegaría a dispararse nunca.
         if time.monotonic() >= deadline:
             raise OSError("la descarga excedió el tiempo máximo")
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with _open_validated(
+            request, timeout, allow_file_url=allow_file_url
+        ) as response:
             try:
                 total = int(response.info().get("Content-Length") or 0)
             except Exception:

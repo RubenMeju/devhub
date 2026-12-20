@@ -161,7 +161,7 @@ No entran en el AppImage ni en la carpeta onedir de Windows:
 - PyInstaller (construcción Windows, `pip install pyinstaller`).
 - appimage-builder / appimagetool (construcción AppImage).
 - Inno Setup 6 (instalador Windows).
-- pytest / unittest (batería `tests/`, ~1.029 métodos de test; excluidos del spec).
+- pytest / unittest (batería `tests/`, ~1.048 métodos de test; excluidos del spec).
 - tkinter (excluido del spec).
 
 ## 7. TMDB (sin licencia de código; atribución de datos)

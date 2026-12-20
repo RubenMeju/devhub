@@ -17,6 +17,13 @@ La versión actual vive en `core/version.py`.
   en memoria) y lo usan también weather, update-check y la descarga
   de imágenes (antes duplicaban el patrón con fallback `read()` sin
   límite); corregido el off-by-one que dejaba pasar 10 MiB + 1 byte.
+- **Red (Fase 2b):** la clave TMDB viaja solo en el header
+  `Authorization: Bearer` (fuera de la URL: ya no puede aparecer en
+  logs ni en mensajes de error, que dejan de interpolar la excepción);
+  el updater revalida su allowlist HTTPS/GitHub en **cada** salto de
+  redirect (antes solo la URL inicial) en `fetch_text` y
+  `download_asset`; y las descargas de imágenes exigen HTTPS hacia
+  `image.tmdb.org` en `tmdb_client.download_image` y en poster_downloader.
 - **Bóveda rediseñada:** tema scoped propio (`VAULT_QSS`), página
   desbloqueada con pill de estado, fila compacta de copias, tabla
   con acciones por fila (mostrar/ocultar y copiar), edición de

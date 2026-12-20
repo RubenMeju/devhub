@@ -56,6 +56,7 @@ class TMDBRequestAbortedError(TMDBError):
 BASE_URL = "https://api.themoviedb.org/3"
 MAX_JSON_BYTES = 2 * 1024 * 1024
 IMAGE_BASE_URL = "https://image.tmdb.org/t/p"
+IMAGE_HOST = "image.tmdb.org"
 DEFAULT_LANGUAGE = "es-ES"
 DEFAULT_POSTER_SIZE = "w500"  # 500px wide, good for thumbnails
 DEFAULT_BACKDROP_SIZE = "w1280"  # 1280px wide, good for detail backgrounds
@@ -69,6 +70,26 @@ def _extract_year(text: str) -> int | None:
     if 1900 <= year <= 2100:
         return year
     return None
+
+
+def is_allowed_image_url(url: str) -> bool:
+    """True si ``url`` es HTTPS hacia el CDN de imágenes de TMDB.
+
+    Las URLs de póster salen de registros cacheados (``poster_url``);
+    sin esta allowlist un registro envenenado podría apuntar a la LAN
+    o a metadatos cloud (SSRF). Solo ``IMAGE_HOST`` exacto y HTTPS:
+    ``urlparse().hostname`` ya descarta trucos tipo
+    ``https://image.tmdb.org@evil.com/`` (hostname = evil.com).
+    """
+    if not isinstance(url, str) or not url:
+        return False
+    try:
+        parsed = urllib.parse.urlparse(url)
+    except (TypeError, ValueError):
+        return False
+    if parsed.scheme != "https":
+        return False
+    return (parsed.hostname or "").lower() == IMAGE_HOST
 
 
 class TMDBClient:
@@ -94,7 +115,9 @@ class TMDBClient:
     def _build_url(self, endpoint: str, params: dict[str, Any] | None = None) -> str:
         if params is None:
             params = {}
-        params.setdefault("api_key", self._api_key)
+        # La clave NUNCA va en la URL (query): viaja solo en el header
+        # Authorization Bearer de _request, para que no pueda acabar
+        # en logs, mensajes de error ni historiales de proxy.
         params.setdefault("language", self._language)
         query = urllib.parse.urlencode(params)
         return f"{BASE_URL}{endpoint}?{query}"
@@ -104,7 +127,10 @@ class TMDBClient:
             self._on_request()
         req = urllib.request.Request(
             url,
-            headers={"User-Agent": "devhub/1.0"},
+            headers={
+                "User-Agent": "devhub/1.0",
+                "Authorization": f"Bearer {self._api_key}",
+            },
         )
         try:
             with urllib.request.urlopen(req, timeout=self._timeout) as resp:
@@ -123,7 +149,10 @@ class TMDBClient:
         except urllib.error.URLError as exc:
             raise TMDBError(f"Error de red: {exc.reason}") from exc
         except Exception as exc:
-            raise TMDBError(f"Error inesperado: {exc}") from exc
+            # Sin interpolar exc: su texto puede contener la URL (y en
+            # logs ajenos, cualquier secreto). La causa queda encadenada
+            # para depuracion local sin filtrarla al mensaje.
+            raise TMDBError("Error inesperado durante la petición") from exc
 
         try:
             return json.loads(raw)
@@ -422,10 +451,17 @@ class TMDBClient:
 
 
 def download_image(url: str, dest_path: Path, timeout: float = 15.0) -> bool:
-    """Download an image from URL to dest_path. Returns True on success."""
+    """Download an image from URL to dest_path. Returns True on success.
+
+    Solo se aceptan URLs HTTPS de ``IMAGE_HOST`` (ver
+    ``is_allowed_image_url``): la URL viene de registros cacheados y
+    una manipulada no debe poder apuntar a la red local.
+    """
     import os as _os
     import tempfile as _tempfile
 
+    if not is_allowed_image_url(url):
+        return False
     _MAX_IMAGE_BYTES = 10 * 1024 * 1024
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "devhub/1.0"})

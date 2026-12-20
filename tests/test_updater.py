@@ -6,6 +6,8 @@ import hashlib
 import os
 import sys
 import unittest
+import urllib.error
+import urllib.request
 from pathlib import Path
 from unittest import mock
 
@@ -185,6 +187,55 @@ class UrlValidationTests(unittest.TestCase):
         )
         for bad in ("../evil", "a/b", "a\\b", "..", "", "x\x00y"):
             self.assertIsNone(up.safe_release_basename(bad), bad)
+
+
+class RedirectHandlerTests(unittest.TestCase):
+    """Cada salto de redirect se revalida contra la allowlist."""
+
+    def _req(self):
+        return urllib.request.Request(
+            "https://github.com/RubenMeju/devhub/releases/download/v1/x"
+        )
+
+    def test_redirect_to_disallowed_host_raises(self) -> None:
+        handler = up._AllowlistRedirectHandler()
+        with self.assertRaises(urllib.error.URLError):
+            handler.redirect_request(
+                self._req(), None, 302, "Found", {},
+                "https://evil.example.com/x",
+            )
+
+    def test_redirect_downgrade_http_raises(self) -> None:
+        handler = up._AllowlistRedirectHandler()
+        with self.assertRaises(urllib.error.URLError):
+            handler.redirect_request(
+                self._req(), None, 302, "Found", {},
+                "http://github.com/x",
+            )
+
+    def test_redirect_to_allowed_cdn_returns_request(self) -> None:
+        handler = up._AllowlistRedirectHandler()
+        nueva = handler.redirect_request(
+            self._req(), None, 302, "Found", {},
+            "https://objects.githubusercontent.com/ghfw/abc",
+        )
+        self.assertIsNotNone(nueva)
+        self.assertEqual(
+            nueva.full_url,
+            "https://objects.githubusercontent.com/ghfw/abc",
+        )
+
+    def test_redirect_file_url_rejected_by_default(self) -> None:
+        handler = up._AllowlistRedirectHandler()
+        with self.assertRaises(urllib.error.URLError):
+            handler.redirect_request(
+                self._req(), None, 302, "Found", {}, "file:///etc/passwd"
+            )
+        permisivo = up._AllowlistRedirectHandler(allow_file_url=True)
+        nueva = permisivo.redirect_request(
+            self._req(), None, 302, "Found", {}, "file:///etc/passwd"
+        )
+        self.assertIsNotNone(nueva)
 
 
 class SignatureTests(unittest.TestCase):

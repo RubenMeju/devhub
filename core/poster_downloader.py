@@ -31,6 +31,7 @@ from core.tmdb_client import (
     TMDBRateLimitError,
     TMDBNoResultsError,
     TMDBRequestAbortedError,
+    is_allowed_image_url,
 )
 from core.tmdb_key_store import TmdbKeyStore, TmdbSnapshot
 from core.tmdb_provider import make_tmdb_guard
@@ -54,6 +55,12 @@ def _fetch_image_bytes(
     """
     if on_request is not None:
         on_request()
+    # Allowlist de imagen antes de tocar la red: la URL sale de
+    # registros cacheados (poster_url) y no debe poder apuntar a la
+    # LAN/metadatos. La guarda de arriba va primero a proposito: si
+    # aborta, su excepcion debe propagarse sin peticion alguna.
+    if not is_allowed_image_url(url):
+        return None
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "devhub/1.0"})
         with urllib.request.urlopen(req, timeout=timeout) as resp:
