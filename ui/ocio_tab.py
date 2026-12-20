@@ -1195,8 +1195,6 @@ class OcioTab(QWidget):
             self._home_stack = OcioStack(image_service=self._image_service)
             self._home_stack.card_clicked.connect(self._on_card_clicked)
             self._home_stack.card_double_clicked.connect(self._on_card_double_clicked)
-            self._home_stack.hero_play_requested.connect(self._on_card_double_clicked)
-            self._home_stack.hero_info_requested.connect(self._on_card_clicked)
             try:
                 self._home_stack.history_play_requested.connect(self._on_play_requested)
                 self._home_stack.history_next_requested.connect(self._on_next_requested)
@@ -1759,40 +1757,6 @@ class OcioTab(QWidget):
         except RuntimeError:
             pass
 
-    def _hero_meta_line(self, item: dict[str, Any]) -> str:
-        parts: list[str] = []
-        try:
-            # Estreno TMDB: fecha de estreno primero (formato local).
-            if isinstance(item, dict) and item.get("external"):
-                release = str(item.get("release_date") or "")
-                if len(release) >= 10 and release[4] == "-" and release[7] == "-":
-                    parts.append(
-                        f"Estreno {release[8:10]}/{release[5:7]}/{release[0:4]}"
-                    )
-                elif item.get("year"):
-                    parts.append(f"Estreno {item.get('year')}")
-            year = item.get("year")
-            if isinstance(year, int) and not isinstance(year, bool):
-                parts.append(str(year))
-            rating = item.get("rating")
-            if isinstance(rating, (int, float)) and not isinstance(rating, bool):
-                parts.append(f"★ {float(rating):.1f}")
-            genres = item.get("genres")
-            if isinstance(genres, list):
-                names = [str(g).strip() for g in genres[:3] if str(g).strip()]
-                if names:
-                    parts.append(" · ".join(names))
-            if "seasons" in item:
-                try:
-                    seasons = item.get("seasons") or {}
-                    episodes = sum(len(v) for v in seasons.values() if isinstance(v, list))
-                    parts.append(f"{episodes} episodios · {len(seasons)} temp.")
-                except (AttributeError, TypeError):
-                    pass
-        except AttributeError:
-            pass
-        return "  ·  ".join(parts)
-
     def _refresh_home(self, history: list[dict[str, Any]] | None = None) -> None:
         """Reconstruye el Home y programa los estrenos TMDB en fondo.
 
@@ -1816,7 +1780,7 @@ class OcioTab(QWidget):
         if stack is None:
             return
         try:
-            from core.row_model import build_rows, select_hero
+            from core.row_model import build_rows
 
             movies = [
                 m for m in (getattr(self.movies_grid, "_all_items", None) or [])
@@ -1942,29 +1906,6 @@ class OcioTab(QWidget):
                     continue
             self._home_downloads = downloads
             rows = build_rows(movies, shows, list(self._home_novedades), downloads)
-            # Hero (Fase 2): biblioteca local primero (en progreso →
-            # reciente → mejor valorada, con imagen); Novedades TMDB solo
-            # cuando no hay héroe local aprovechable.
-            try:
-                from core.row_model import pick_hero as _pick_hero
-            except Exception:
-                _pick_hero = None
-            if _pick_hero is not None:
-                hero = _pick_hero(movies, shows, list(self._home_novedades))
-            else:  # pragma: no cover - compat si el import falla
-                hero = select_hero(movies, shows)
-                if hero is None:
-                    try:
-                        fresh = [n for n in self._home_novedades if isinstance(n, dict)]
-                        fresh.sort(
-                            key=lambda n: (str(n.get("release_date") or ""),
-                                           str(n.get("id") or "")),
-                            reverse=True,
-                        )
-                        hero = fresh[0] if fresh else None
-                    except (AttributeError, TypeError, IndexError):
-                        hero = None
-            stack.home.set_hero(hero, self._hero_meta_line(hero) if hero else "")
             stack.home.set_rows(rows)
             try:
                 from core.row_model import norm_title

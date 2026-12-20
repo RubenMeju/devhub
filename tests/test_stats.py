@@ -253,6 +253,16 @@ class StatsUiTests(unittest.TestCase):
         self.assertEqual(stack.currentIndex(), OcioStack.HISTORY)
         stack.show_search()
 
+    def test_home_has_no_featured_card(self) -> None:
+        from ui.ocio_home import OcioStack
+
+        stack = OcioStack(image_service=None)
+        self.assertFalse(hasattr(stack.home, "set_hero"))
+        self.assertFalse(hasattr(stack.home, "hero"))
+        self.assertFalse(hasattr(stack.home, "spotlight"))
+        self.assertFalse(hasattr(stack, "hero_play_requested"))
+        self.assertFalse(hasattr(stack, "hero_info_requested"))
+
     def test_stats_view_renders_data(self) -> None:
         from ui.stats_view import StatsView
 

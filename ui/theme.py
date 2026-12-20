@@ -1251,16 +1251,6 @@ QPushButton#topBarButton[active="true"] {{
     background-color: {SURFACE_ALT};
     border-bottom: 2px solid {ACCENT};
 }}
-QFrame#ocioFeaturedCard {{
-    background-color: {SURFACE};
-    border: 1px solid {BORDER};
-    border-radius: 14px;
-}}
-QFrame#heroBanner {{
-    background-color: {SURFACE};
-    border: 1px solid {BORDER};
-    border-radius: 14px;
-}}
 QFrame#railWidget {{
     background-color: {OCIO_SECTION_BG};
     border: 1px solid {BORDER_LIGHT};

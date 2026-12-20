@@ -1,4 +1,4 @@
-"""Modelo puro de filas y héroe para el Inicio de Ocio.
+"""Modelo puro de filas para el Inicio de Ocio.
 
 Sin Qt ni E/S: opera sobre los dicts que ya produce ``MediaManager``
 (``scan_folder`` + ``build_series_groups``) y los estrenos de
@@ -14,13 +14,11 @@ Inicio sencillo: solo cinco filas posibles, en este orden:
 
 Sin "Vistos recientemente" (ocupaba demasiado), sin filas por género y
 sin filas por década. Filas solo si tienen contenido (``len > 0``).
-Héroe determinista en 5 niveles con ``item_id`` como desempate final.
 """
 
 from __future__ import annotations
 
 import math
-import os
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
@@ -29,6 +27,7 @@ from typing import Any
 # ----------------------------------------------------------------------
 # Utilidades
 # ----------------------------------------------------------------------
+
 
 def norm_title(title: Any) -> str:
     """Título normalizado para ordenación estable (nunca falla)."""
@@ -69,33 +68,6 @@ def watched_ts(value: Any) -> float:
         except (OverflowError, OSError, ValueError):
             return float("-inf")
     return float("-inf")
-
-
-def valid_rating(value: Any) -> float | None:
-    """Valoración numérica válida o ``None`` (NaN/inf/cadenas → None)."""
-    if isinstance(value, bool):
-        return None
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return None
-    if math.isnan(number) or math.isinf(number):
-        return None
-    return number
-
-
-def has_image(item: dict[str, Any]) -> bool:
-    """True si el ítem declara un póster que existe en disco."""
-    try:
-        poster = item.get("poster")
-    except AttributeError:
-        return False
-    if not poster or not isinstance(poster, str):
-        return False
-    try:
-        return os.path.isfile(poster)
-    except (OSError, ValueError):
-        return False
 
 
 def item_id_of(item: dict[str, Any]) -> str:
@@ -163,6 +135,7 @@ def show_watched_ts(show: dict[str, Any]) -> float:
 # ----------------------------------------------------------------------
 # Filas
 # ----------------------------------------------------------------------
+
 
 @dataclass
 class Row:
@@ -294,129 +267,3 @@ def build_rows(
         rows.append(Row("series", "Series", _sorted_by_title(shows)))
 
     return [row for row in rows if len(row) > 0]
-
-
-# ----------------------------------------------------------------------
-# Héroe determinista
-# ----------------------------------------------------------------------
-
-@dataclass
-class HeroCandidate:
-    """Vista normalizada de un candidato al Hero (película o serie)."""
-
-    item: dict[str, Any]
-    item_id: str
-    title_key: str
-    watched: float
-    rating: float | None
-    in_progress: bool
-    image: bool
-
-
-def _candidates(
-    movies: list[dict[str, Any]] | None,
-    shows: list[dict[str, Any]] | None,
-) -> list[HeroCandidate]:
-    candidates: list[HeroCandidate] = []
-    for movie in movies or []:
-        if not isinstance(movie, dict):
-            continue
-        candidates.append(
-            HeroCandidate(
-                item=movie,
-                item_id=item_id_of(movie),
-                title_key=norm_title(movie.get("title")),
-                watched=watched_ts(movie.get("watched_at")),
-                rating=valid_rating(movie.get("rating")),
-                in_progress=_movie_in_progress(movie),
-                image=has_image(movie),
-            )
-        )
-    for show in shows or []:
-        if not isinstance(show, dict):
-            continue
-        candidates.append(
-            HeroCandidate(
-                item=show,
-                item_id=item_id_of(show),
-                title_key=norm_title(show.get("title")),
-                watched=show_watched_ts(show),
-                rating=valid_rating(show.get("rating")),
-                in_progress=show_in_progress(show),
-                image=has_image(show),
-            )
-        )
-    return [c for c in candidates if c.image]
-
-
-def select_hero(
-    movies: list[dict[str, Any]] | None,
-    shows: list[dict[str, Any]] | None,
-) -> dict[str, Any] | None:
-    """Héroe determinista. Mismo conjunto (cualquier orden) → mismo héroe.
-
-    1. En progreso con imagen (actividad más reciente, desempate item_id).
-    2. Visto recientemente con imagen (watched_at desc, desempate item_id).
-    3. Mejor valoración válida con imagen (rating desc, watched desc con
-       ausente al final, desempate item_id y título).
-    4. Primero con imagen (título asc, desempate item_id).
-    5. Sin imágenes → None (la UI muestra el estado alternativo).
-    """
-    imaged = _candidates(movies, shows)
-    if not imaged:
-        return None
-
-    in_progress = [c for c in imaged if c.in_progress]
-    if in_progress:
-        best = min(in_progress, key=lambda c: (-c.watched, c.item_id))
-        return best.item
-
-    watched = [c for c in imaged if c.watched != float("-inf")]
-    if watched:
-        best = min(watched, key=lambda c: (-c.watched, c.item_id))
-        return best.item
-
-    rated = [c for c in imaged if c.rating is not None]
-    if rated:
-        best = min(
-            rated,
-            key=lambda c: (
-                -c.rating,  # type: ignore[operator]
-                -c.watched if c.watched != float("-inf") else float("inf"),
-                c.item_id,
-                c.title_key,
-            ),
-        )
-        return best.item
-
-    best = min(imaged, key=lambda c: (c.title_key, c.item_id))
-    return best.item
-
-
-def pick_hero(
-    movies: list[dict[str, Any]] | None,
-    shows: list[dict[str, Any]] | None,
-    novedades: list[dict[str, Any]] | None,
-) -> dict[str, Any] | None:
-    """Héroe de Inicio (Fase 2): biblioteca local primero.
-
-    1. ``select_hero(movies, shows)`` (en progreso → reciente → mejor
-       valorada → alfabético, siempre con imagen local aprovechable).
-    2. Solo sin héroe local: la novedad TMDB más reciente
-       (``release_date`` desc, desempate ``id`` desc).
-    3. Sin nada: None (la UI muestra el estado alternativo diseñado).
-    """
-    hero = select_hero(movies, shows)
-    if hero is not None:
-        return hero
-    try:
-        fresh = [n for n in (novedades or []) if isinstance(n, dict)]
-        if not fresh:
-            return None
-        fresh.sort(
-            key=lambda n: (str(n.get("release_date") or ""), str(n.get("id") or "")),
-            reverse=True,
-        )
-        return fresh[0]
-    except (AttributeError, TypeError):
-        return None

@@ -1,7 +1,7 @@
-"""Home de Ocio: fondo negro, destacado compacto y stack.
+"""Home de Ocio: fondo negro y stack.
 
-- ``OcioHomeView``: fondo negro sólido, tarjeta compacta de destacado y
-  las filas de Inicio siempre visibles. Los rails se reutilizan por
+- ``OcioHomeView``: fondo negro sólido y las filas de Inicio
+  siempre visibles. Los rails se reutilizan por
   ``row_id`` y conservan su orden canónico.
 - ``OcioStack``: páginas persistentes Inicio | Películas | Series |
   Música | Historial | Buscar | Estadísticas | Novedades | Descargadas.
@@ -14,38 +14,32 @@ from __future__ import annotations
 from typing import Any
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPixmap
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
-    QPushButton,
     QScrollArea,
-    QSizePolicy,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
 
-from core.row_model import item_id_of as _row_item_id
 from ui.ocio_empty import OcioEmptyState
 from ui.rail_widget import RailWidget, VirtualCardGrid
 from ui.theme import (
-    ACCENT,
     OCIO_BG,
     OCIO_HOME_QSS,
     RAIL_CARD_WIDTH,
     TEXT,
     TEXT_MUTED,
-    placeholder_font,
-    placeholder_gradient,
 )
 
 
 def cancel_stack_subscriptions(stack: Any, service: Any) -> int:
     """Cancela las suscripciones propias del stack de Ocio (Fase 1.1, P6).
 
-    Recorre héroe, rails del Home y parrillas de Películas/Series/Buscar
+    Recorre los rails del Home y parrillas de Películas/Series/Buscar
     y cancela por receptor (``cancel_for_receivers``). Idempotente: una
     segunda llamada es no-op. No drena ni destruye el servicio compartido;
     las cargas compartidas continúan si otro receptor sigue suscrito.
@@ -81,8 +75,6 @@ def cancel_stack_subscriptions(stack: Any, service: Any) -> int:
     except (RuntimeError, AttributeError):
         home = None
     if home is not None:
-        hero = getattr(home, "hero", None)
-        visited += _cancel([hero] if hero is not None else [])
         try:
             rails = list(getattr(home, "_rails", {}).values())
         except (RuntimeError, AttributeError, TypeError):
@@ -201,330 +193,11 @@ def progress_percent(item: dict[str, Any]) -> int | None:
     return None
 
 
-def _format_remaining(progress_ms: Any, duration_ms: Any) -> str:
-    """Texto humano del tiempo restante ("te quedan 42 min")."""
-    try:
-        progress = int(progress_ms or 0)
-        duration = int(duration_ms or 0)
-    except (TypeError, ValueError):
-        return ""
-    if progress <= 0 or duration <= 0 or progress >= duration:
-        return ""
-    remaining_min = max(1, (duration - progress) // 60000)
-    if remaining_min >= 60:
-        hours = remaining_min // 60
-        minutes = remaining_min % 60
-        if minutes:
-            return f"te quedan {hours} h {minutes:02d} min"
-        return f"te quedan {hours} h"
-    return f"te quedan {remaining_min} min"
-
-
-def _hero_resume(item: dict[str, Any]) -> tuple[bool, int | None]:
-    """(reanudar, porcentaje 0-100) con umbral del 95% como las tarjetas."""
-    try:
-        progress = item.get("progress_ms")
-        duration = item.get("duration_ms")
-        if not progress or not duration:
-            return False, None
-        progress_i = int(progress)
-        duration_i = int(duration)
-        if progress_i <= 0 or duration_i <= 0:
-            return False, None
-        percent = int(progress_i * 100 / duration_i)
-        if percent >= 95:
-            return False, None
-        return True, max(0, min(100, percent))
-    except (TypeError, ValueError, AttributeError):
-        return False, None
-
-
-class _SpotlightHeader(QFrame):
-    """Tarjeta compacta del destacado de Inicio.
-
-    Sustituye al antiguo héroe a pantalla completa: póster pequeño a la
-    izquierda, texto y acciones a la derecha, sobre una superficie sólida.
-    Mantiene la API histórica (``hero``/``spotlight``, ``set_candidate``,
-    ``set_artwork``, ``_artwork`` y ``art_label``) para no romper
-    llamantes existentes.
-    """
-
-    play_requested = Signal(dict)
-    info_requested = Signal(dict)
-
-    POSTER_WIDTH = 120
-    POSTER_HEIGHT = 180
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setObjectName("ocioFeaturedCard")
-        self.setStyleSheet(OCIO_HOME_QSS)
-        self._item: dict[str, Any] | None = None
-        self._artwork: QPixmap | None = None
-        self._poster_path: str | None = None
-        self._backdrop_path: str | None = None
-
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(14, 12, 14, 12)
-        layout.setSpacing(16)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-
-        self.art_label = QLabel()
-        self.art_label.setObjectName("ocioFeaturedArt")
-        self.art_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.art_label.setFixedSize(self.POSTER_WIDTH, self.POSTER_HEIGHT)
-        layout.addWidget(self.art_label, 0, Qt.AlignmentFlag.AlignTop)
-
-        text_col = QVBoxLayout()
-        text_col.setContentsMargins(0, 0, 0, 0)
-        text_col.setSpacing(4)
-        layout.addLayout(text_col, 1)
-
-        self.kicker_label = QLabel("")
-        self.kicker_label.setStyleSheet(
-            f"color: {TEXT_MUTED}; font-size: 11px; font-weight: 700;"
-            " letter-spacing: 2px; background: transparent;"
-        )
-        text_col.addWidget(self.kicker_label)
-
-        self.title_label = QLabel("")
-        self.title_label.setWordWrap(True)
-        self.title_label.setStyleSheet(
-            f"color: {TEXT}; font-size: 22px; font-weight: 800;"
-            " background: transparent;"
-        )
-        try:
-            metrics = self.title_label.fontMetrics()
-            self.title_label.setMaximumHeight(int(metrics.lineSpacing() * 2.4))
-        except (RuntimeError, AttributeError):
-            pass
-        text_col.addWidget(self.title_label)
-
-        self.meta_label = QLabel("")
-        self.meta_label.setWordWrap(True)
-        self.meta_label.setStyleSheet(
-            f"color: {TEXT_MUTED}; font-size: 13px; background: transparent;"
-        )
-        text_col.addWidget(self.meta_label)
-
-        self.overview_label = QLabel("")
-        self.overview_label.setWordWrap(True)
-        self.overview_label.setStyleSheet(
-            f"color: {TEXT}; font-size: 13px; background: transparent;"
-        )
-        try:
-            metrics = self.overview_label.fontMetrics()
-            self.overview_label.setMaximumHeight(int(metrics.lineSpacing() * 2.6))
-        except (RuntimeError, AttributeError):
-            pass
-        self.overview_label.setVisible(False)
-        text_col.addWidget(self.overview_label)
-
-        progress_row = QHBoxLayout()
-        progress_row.setContentsMargins(0, 0, 0, 0)
-        progress_row.setSpacing(8)
-        from PySide6.QtWidgets import QProgressBar as _QProgressBar
-
-        self.progress_bar = _QProgressBar()
-        self.progress_bar.setFixedHeight(4)
-        self.progress_bar.setFixedWidth(160)
-        self.progress_bar.setTextVisible(False)
-        self.progress_bar.setMinimum(0)
-        self.progress_bar.setMaximum(100)
-        self.progress_bar.setVisible(False)
-        self.progress_bar.setStyleSheet(
-            "QProgressBar { background-color: rgba(255, 255, 255, 60);"
-            " border: none; border-radius: 2px; }"
-            f"QProgressBar::chunk {{ background-color: {ACCENT}; border-radius: 2px; }}"
-        )
-        progress_row.addWidget(self.progress_bar)
-        self.progress_label = QLabel("")
-        self.progress_label.setStyleSheet(
-            f"color: {TEXT_MUTED}; font-size: 12px; background: transparent;"
-        )
-        self.progress_label.setVisible(False)
-        progress_row.addWidget(self.progress_label)
-        progress_row.addStretch(1)
-        text_col.addLayout(progress_row)
-
-        buttons = QHBoxLayout()
-        buttons.setSpacing(10)
-        self.btn_play = QPushButton("▶ Reproducir")
-        self.btn_play.setObjectName("primaryButton")
-        self.btn_play.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_play.setToolTip("Reproducir (Enter con el foco en el destacado)")
-        try:
-            self.btn_play.setAccessibleName("Reproducir destacado")
-            self.btn_play.setDefault(True)
-        except (RuntimeError, AttributeError):
-            pass
-        self.btn_play.clicked.connect(self._on_play)
-        buttons.addWidget(self.btn_play)
-        self.btn_info = QPushButton("ⓘ Más información")
-        self.btn_info.setObjectName("ghostButton")
-        self.btn_info.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_info.setToolTip("Abrir la ficha del destacado")
-        try:
-            self.btn_info.setAccessibleName("Más información del destacado")
-        except (RuntimeError, AttributeError):
-            pass
-        self.btn_info.clicked.connect(self._on_info)
-        buttons.addWidget(self.btn_info)
-        buttons.addStretch(1)
-        text_col.addLayout(buttons)
-        self._repaint_artwork()
-
-    def set_candidate(self, item: dict[str, Any] | None, meta_line: str = "") -> None:
-        """Refresca textos, sinopsis, progreso y botones del destacado."""
-        self._item = dict(item) if isinstance(item, dict) else None
-        self.setVisible(bool(self._item))
-        if not self._item:
-            self.kicker_label.setText("")
-            self.title_label.setText("")
-            self.meta_label.setText("")
-            self.overview_label.setText("")
-            self.overview_label.setVisible(False)
-            self.progress_bar.setVisible(False)
-            self.progress_label.setVisible(False)
-            self.btn_play.setVisible(False)
-            self.btn_info.setVisible(False)
-            self._artwork = None
-            self._repaint_artwork()
-            return
-        self.btn_info.setVisible(True)
-        title = str(self._item.get("title") or "Sin título")
-        self.title_label.setText(title)
-        try:
-            self.title_label.setToolTip(title)
-        except (RuntimeError, AttributeError):
-            pass
-        self.meta_label.setText(meta_line)
-        overview = str(self._item.get("overview") or "").strip()
-        if len(overview) > 220:
-            overview = overview[:217].rstrip() + "…"
-        self.overview_label.setText(overview)
-        self.overview_label.setVisible(bool(overview))
-        if self._item.get("external"):
-            self.kicker_label.setText("ESTRENO DE CINE · TMDB")
-            self.btn_play.setVisible(False)
-            self.progress_bar.setVisible(False)
-            self.progress_label.setVisible(False)
-            self._repaint_artwork()
-            return
-        is_series = "seasons" in self._item
-        self.kicker_label.setText(
-            "SERIE DESTACADA" if is_series else "PELÍCULA DESTACADA"
-        )
-        resume, percent = _hero_resume(self._item)
-        self.btn_play.setText("▶ Reanudar" if resume else "▶ Reproducir")
-        try:
-            self.btn_play.setAccessibleName(
-                "Reanudar destacado" if resume else "Reproducir destacado"
-            )
-        except (RuntimeError, AttributeError):
-            pass
-        self.btn_play.setVisible(True)
-        if resume and percent is not None:
-            remaining = _format_remaining(
-                self._item.get("progress_ms"), self._item.get("duration_ms")
-            )
-            label = f"{percent}%"
-            if remaining:
-                label += f" · {remaining}"
-            self.progress_bar.setValue(percent)
-            self.progress_bar.setVisible(True)
-            self.progress_label.setText(label)
-            self.progress_label.setVisible(True)
-        else:
-            self.progress_bar.setVisible(False)
-            self.progress_label.setVisible(False)
-        self._repaint_artwork()
-
-    def set_artwork(self, pixmap: QPixmap | None) -> None:
-        """Fija el póster ya resuelto por el pipeline de imágenes."""
-        self._artwork = pixmap if pixmap is not None and not pixmap.isNull() else None
-        self._repaint_artwork()
-
-    def set_artwork_paths(
-        self, poster_path: str | None, backdrop_path: str | None = None
-    ) -> None:
-        self._poster_path = poster_path
-        self._backdrop_path = backdrop_path
-
-    def current_item(self) -> dict[str, Any] | None:
-        return dict(self._item) if self._item is not None else None
-
-    def _on_play(self) -> None:
-        if self._item is not None:
-            self.play_requested.emit(dict(self._item))
-
-    def _on_info(self) -> None:
-        if self._item is not None:
-            self.info_requested.emit(dict(self._item))
-
-    def _repaint_artwork(self) -> None:
-        width = int(self.art_label.width() or self.POSTER_WIDTH)
-        height = int(self.art_label.height() or self.POSTER_HEIGHT)
-        if width < 16 or height < 16:
-            width, height = self.POSTER_WIDTH, self.POSTER_HEIGHT
-        canvas = QPixmap(width, height)
-        canvas.fill(QColor(OCIO_BG))
-        if self._artwork is None or self._artwork.isNull():
-            self._paint_fallback(canvas, width, height)
-        else:
-            try:
-                scaled = self._artwork.scaled(
-                    width,
-                    height,
-                    Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                    Qt.TransformationMode.SmoothTransformation,
-                )
-                painter = QPainter(canvas)
-                x = max(0, (scaled.width() - width) // 2)
-                y = max(0, (scaled.height() - height) // 2)
-                painter.drawPixmap(0, 0, width, height, scaled, x, y, width, height)
-                painter.end()
-            except (RuntimeError, ValueError, TypeError):
-                pass
-        try:
-            self.art_label.setPixmap(canvas)
-        except RuntimeError:
-            pass
-
-    def _paint_fallback(self, canvas: QPixmap, width: int, height: int) -> None:
-        """Miniatura provisional: degradado + inicial del título."""
-        try:
-            from PySide6.QtCore import QRectF
-
-            title = ""
-            try:
-                if isinstance(self._item, dict):
-                    title = str(self._item.get("title") or "").strip()
-            except (RuntimeError, AttributeError):
-                title = ""
-            initial = title[:1].upper() if title else "D"
-            painter = QPainter(canvas)
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-            painter.fillRect(QRectF(0, 0, width, height), placeholder_gradient(height, 46))
-            painter.setFont(placeholder_font(min(88, max(40, height // 3)), True))
-            painter.setPen(QColor(TEXT))
-            painter.drawText(
-                QRectF(width * 0.45, 0, width * 0.5, height),
-                Qt.AlignmentFlag.AlignCenter,
-                initial,
-            )
-            painter.end()
-        except (RuntimeError, ValueError, TypeError, AttributeError):
-            pass
-
-
 class OcioHomeView(QWidget):
-    """Página Inicio: fondo negro, destacado compacto y rails."""
+    """Página Inicio: fondo negro y rails."""
 
     card_clicked = Signal(dict)
     card_double_clicked = Signal(dict)
-    hero_play_requested = Signal(dict)
-    hero_info_requested = Signal(dict)
     more_requested = Signal(str)
 
     def __init__(
@@ -538,10 +211,6 @@ class OcioHomeView(QWidget):
         self.setStyleSheet(OCIO_HOME_QSS)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self._rails: dict[str, RailWidget] = {}
-        self._hero_item_id: str | None = None
-        self._hero_poster: str | None = None
-        self._hero_token: str | None = None
-        self._hero_box: dict[str, Any] | None = None
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
@@ -574,15 +243,6 @@ class OcioHomeView(QWidget):
         layout.setContentsMargins(16, 10, 16, 16)
         layout.setSpacing(14)
 
-        # Tarjeta compacta de destacado (también receptora del servicio de
-        # imágenes y de la cancelación por receptor).
-        self.hero = _SpotlightHeader(parent=self.container)
-        self.hero.play_requested.connect(self.hero_play_requested.emit)
-        self.hero.info_requested.connect(self.hero_info_requested.emit)
-        self.spotlight = self.hero
-        self.hero.setVisible(False)
-        layout.addWidget(self.hero)
-
         self.rows_container = QWidget()
         self.rows_container.setObjectName("ocioRowsContainer")
         self.rows_container.setStyleSheet(OCIO_HOME_QSS)
@@ -598,78 +258,6 @@ class OcioHomeView(QWidget):
     # ------------------------------------------------------------------
     # API pública
     # ------------------------------------------------------------------
-    def set_hero(self, item: dict[str, Any] | None, meta_line: str = "") -> None:
-        try:
-            self.hero.set_candidate(item, meta_line)
-        except RuntimeError:
-            pass
-        if not item:
-            self._cancel_hero_request()
-            self._hero_item_id = None
-            self._hero_poster = None
-            self.hero.set_artwork(None)
-            return
-        try:
-            item_id = _row_item_id(item)
-        except Exception:
-            item_id = ""
-        poster = item.get("poster") if isinstance(item, dict) else None
-        if not poster or self._image_service is None:
-            self._cancel_hero_request()
-            self._hero_item_id = item_id
-            self._hero_poster = poster if isinstance(poster, str) else None
-            self.hero.set_artwork(None)
-            return
-        try:
-            current = self.hero._artwork
-            has_art = current is not None and not current.isNull()
-        except (RuntimeError, AttributeError):
-            has_art = False
-        if item_id == self._hero_item_id and poster == self._hero_poster and has_art:
-            return
-        self._cancel_hero_request()
-        self._hero_item_id = item_id
-        self._hero_poster = str(poster)
-        self.hero.set_artwork(None)
-        box: dict[str, Any] = {"token": None}
-        self._hero_box = box
-        try:
-            from functools import partial
-
-            req_w, req_h, req_dpr = self._hero_target_size()
-            token = self._image_service.request(
-                str(poster),
-                req_w,
-                req_h,
-                dpr=req_dpr,
-                item_id=item_id,
-                generation=0,
-                receiver=self.hero,
-                callback=partial(self._on_hero_artwork, box, item_id),
-            )
-        except (RuntimeError, TypeError, ValueError, OSError):
-            token = None
-        box["token"] = token
-        self._hero_token = token
-        if not token:
-            self._hero_box = None
-            self._hero_token = None
-
-    def _hero_target_size(self) -> tuple[int, int, float]:
-        """Tamaño de la miniatura del destacado (no del viewport)."""
-        try:
-            dpr = float(self.devicePixelRatioF())
-        except (RuntimeError, AttributeError):
-            dpr = 1.0
-        if not dpr or dpr <= 0:
-            dpr = 1.0
-        dpr = min(3.0, max(1.0, dpr))
-        return (
-            _SpotlightHeader.POSTER_WIDTH,
-            _SpotlightHeader.POSTER_HEIGHT,
-            dpr,
-        )
-
     def set_rows(self, rows: list) -> None:
         """Sincroniza rails por row_id: reutiliza, añade, retira y ordena."""
         wanted = [row.row_id for row in rows if len(row.items) > 0]
@@ -730,34 +318,6 @@ class OcioHomeView(QWidget):
             except RuntimeError:
                 pass
         return total
-
-    # ------------------------------------------------------------------
-    # Destacado asíncrono
-    # ------------------------------------------------------------------
-    def _cancel_hero_request(self) -> None:
-        service = self._image_service
-        token = self._hero_token
-        self._hero_token = None
-        self._hero_box = None
-        if service is not None and token:
-            try:
-                service.cancel(token)
-            except (RuntimeError, TypeError, ValueError):
-                pass
-
-    def _on_hero_artwork(self, box: dict[str, Any], item_id: str, pixmap, key: str) -> None:
-        try:
-            if box is not self._hero_box:
-                return
-            if box.get("token") != self._hero_token:
-                return
-            if item_id != self._hero_item_id:
-                return
-            if pixmap is None or pixmap.isNull():
-                return
-            self.hero.set_artwork(pixmap)
-        except RuntimeError:
-            pass
 
 
 class _GridPage(QWidget):
@@ -868,8 +428,6 @@ class OcioStack(QStackedWidget):
 
     card_clicked = Signal(dict)
     card_double_clicked = Signal(dict)
-    hero_play_requested = Signal(dict)
-    hero_info_requested = Signal(dict)
     home_more_requested = Signal(str)
     history_play_requested = Signal(dict)
     history_next_requested = Signal(dict)
@@ -891,8 +449,6 @@ class OcioStack(QStackedWidget):
         self.home = OcioHomeView(image_service=image_service, parent=self)
         self.home.card_clicked.connect(self.card_clicked.emit)
         self.home.card_double_clicked.connect(self.card_double_clicked.emit)
-        self.home.hero_play_requested.connect(self.hero_play_requested.emit)
-        self.home.hero_info_requested.connect(self.hero_info_requested.emit)
         self.home.more_requested.connect(self.home_more_requested.emit)
         self.movies_page = _GridPage(
             "No hay películas en la biblioteca.",

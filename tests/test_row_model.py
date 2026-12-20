@@ -1,4 +1,4 @@
-"""Tests del modelo puro de filas y héroe (Fase 1 Ocio Home). Sin Qt ni E/S."""
+"""Tests del modelo puro de filas (Fase 1 Ocio Home). Sin Qt ni E/S."""
 
 from __future__ import annotations
 
@@ -14,10 +14,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from core.row_model import (
     build_rows,
-    has_image,
     norm_title,
-    select_hero,
-    valid_rating,
     watched_ts,
 )
 
@@ -82,13 +79,6 @@ class WatchedTsTests(unittest.TestCase):
     def test_iso_and_epoch(self) -> None:
         self.assertGreater(watched_ts("2026-11-20T11:54:53+00:00"), 0)
         self.assertEqual(watched_ts(1700000000), 1700000000.0)
-
-    def test_valid_rating(self) -> None:
-        self.assertIsNone(valid_rating(None))
-        self.assertIsNone(valid_rating(float("nan")))
-        self.assertIsNone(valid_rating("alta"))
-        self.assertIsNone(valid_rating(True))
-        self.assertEqual(valid_rating(7.5), 7.5)
 
     def test_norm_title_never_fails(self) -> None:
         self.assertEqual(norm_title(None), "")
@@ -181,66 +171,6 @@ class BuildRowsTests(unittest.TestCase):
             rows = build_rows([], [show], [])
             by_id = {r.row_id: r for r in rows}
             self.assertEqual(len(by_id["continue"].items), 1)
-
-
-class SelectHeroTests(unittest.TestCase):
-    def test_no_images_returns_none(self) -> None:
-        rows_m = [_movie(1), _movie(2)]
-        self.assertIsNone(select_hero(rows_m, []))
-
-    def test_priority_in_progress_over_rating(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            rated = _movie(1, tmp, rating=9.9,
-                           watched_at="2026-11-20T10:00:00+00:00")
-            prog = _movie(2, tmp, rating=5.0, progress_ms=60000,
-                           duration_ms=3600000,
-                           watched_at="2026-11-18T10:00:00+00:00")
-            self.assertEqual(select_hero([rated, prog], [])["id"], "m002")
-
-    def test_recent_over_rating(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            rated = _movie(1, tmp, rating=9.9)
-            seen = _movie(2, tmp, rating=5.0,
-                          progress_ms=3600000, duration_ms=3600000,
-                          watched_at="2026-11-20T10:00:00+00:00")
-            self.assertEqual(select_hero([rated, seen], [])["id"], "m002")
-
-    def test_rating_level(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            low = _movie(1, tmp, rating=6.0)
-            high = _movie(2, tmp, rating=8.5)
-            self.assertEqual(select_hero([low, high], [])["id"], "m002")
-
-    def test_ties_by_item_id_and_order_stable(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            a = _movie(1, tmp, rating=7.0, watched_at="2026-11-20T10:00:00+00:00")
-            b = _movie(2, tmp, rating=7.0, watched_at="2026-11-20T10:00:00+00:00")
-            a["id"], b["id"] = "zzz", "aaa"
-            # Mismo conjunto en distinto orden → mismo héroe (item_id menor).
-            self.assertEqual(select_hero([a, b], [])["id"], "aaa")
-            self.assertEqual(select_hero([b, a], [])["id"], "aaa")
-
-    def test_title_fallback(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            b = _movie(1, tmp, title="Zulu")
-            a = _movie(2, tmp, title="Alfa")
-            self.assertEqual(select_hero([b, a], [])["id"], "m002")
-
-    def test_show_hero(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            movie = _movie(1, tmp, rating=9.0)
-            show = _show(1, tmp, seasons={1: [
-                _ep("/tmp/e.mkv", 1, 1, progress_ms=1000, duration_ms=1800000,
-                    watched_at="2026-11-20T12:00:00+00:00")]})
-            self.assertEqual(select_hero([movie], [show])["id"], "show:001")
-
-    def test_history_record_without_poster_never_wins_over_imaged(self) -> None:
-        # Sin imagen no es candidato aunque tenga mejor valoración.
-        with tempfile.TemporaryDirectory() as tmp:
-            ghost = _movie(1, rating=10.0)
-            real = _movie(2, tmp, rating=5.0)
-            self.assertFalse(has_image(ghost))
-            self.assertEqual(select_hero([ghost, real], [])["id"], "m002")
 
 
 if __name__ == "__main__":

@@ -5,6 +5,10 @@ La versión actual vive en `core/version.py`.
 
 ## [No publicado]
 
+- **Ocio:** retirada la tarjeta de destacado (serie/película destacada) del
+  Inicio; la vista abre directamente en las filas. Se eliminan el widget
+  `_SpotlightHeader`, las señales `hero_*`, el cálculo `pick_hero`/
+  `select_hero` de `core/row_model.py` y el QSS `ocioFeaturedCard`.
 - **CI (Fase 1):** `persist-credentials: false` en los 6 checkout del
   workflow de release (el token ya no queda persistido en disco durante
   los jobs) y firma Ed25519 del AppImage **bloqueante** en `publish`:

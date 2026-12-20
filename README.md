@@ -65,7 +65,7 @@ Lo comparto públicamente por si le resulta útil a alguien más. Eres libre de 
 
 </td>
 <td width="50%" valign="top">
-<img src="docs/screenshots/ocio.png" alt="Ocio: biblioteca local con película destacada y fila de películas" width="100%" />
+<img src="docs/screenshots/ocio.png" alt="Ocio: biblioteca local con filas de películas y series" width="100%" />
 
 ### 🎬 Ocio
 - Biblioteca visual de películas, series y música: escaneo en segundo plano, pósters y búsqueda.
