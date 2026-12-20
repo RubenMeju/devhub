@@ -75,11 +75,11 @@ class RefcountCase(unittest.TestCase):
         from core.image_pipeline import ImagePipelineService
 
         self._tmp = tempfile.TemporaryDirectory(prefix="devhub-refcount-reg-")
+        # LIFO: el temporal se borra el último, tras drenar el servicio
+        # (en Windows un lector en vuelo impide borrar sus ficheros).
+        self.addCleanup(self._tmp.cleanup)
         self.service = ImagePipelineService(parent=self._app)
         self.addCleanup(self._pump_service)
-
-    def tearDown(self) -> None:
-        self._tmp.cleanup()
 
     def _pump_service(self) -> None:
         try:
@@ -92,6 +92,10 @@ class RefcountCase(unittest.TestCase):
             self.service.deleteLater()
         except Exception:
             pass
+        self._app.processEvents()
+        import gc
+
+        gc.collect()
         self._app.processEvents()
 
     def _pump(self, rounds: int = 20) -> None:

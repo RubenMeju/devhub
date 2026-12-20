@@ -624,6 +624,8 @@ def _atomic_write_config(path: Path, data: dict[str, Any]) -> WriteResult:
         except OSError:
             pass
         flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
+        # O_BINARY: sin él Windows escribiría \r\n (traducción de texto).
+        flags |= getattr(os, "O_BINARY", 0)
         nofollow = getattr(os, "O_NOFOLLOW", 0)
         if nofollow:
             flags |= nofollow

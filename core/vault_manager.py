@@ -19,6 +19,7 @@ import secrets
 import string
 import tempfile
 import threading
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -79,6 +80,19 @@ def generate_password(length: int = 20, use_symbols: bool = True) -> str:
     password = required + [secrets.choice(alphabet) for _ in range(remaining)]
     secrets.SystemRandom().shuffle(password)
     return "".join(password)
+
+
+def _replace_with_retry(source: Path, destination: Path) -> None:
+    """`os.replace` con reintentos ante bloqueos transitorios de Windows
+    (AV o lectores con el destino abierto → WinError 5 momentáneo)."""
+    for attempt in range(10):
+        try:
+            os.replace(source, destination)
+            return
+        except PermissionError:
+            if attempt == 9:
+                raise
+            time.sleep(0.05)
 
 
 class VaultManager:
@@ -383,15 +397,30 @@ class VaultManager:
         fsync_parent_dir(path)
 
     def _read_envelope(self) -> tuple[bytes, int, bytes]:
-        try:
-            text = self.vault_path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as exc:
-            # UnicodeDecodeError (subclase de ValueError, no de OSError):
-            # un vault.enc con bytes no UTF-8 debe tratarse como bóveda
-            # dañada con feedback visual, nunca como excepción silenciosa
-            # en el slot de desbloqueo. Captura precisa: no oculta otros
-            # errores de programación.
-            raise VaultCorruptedError(f"No se pudo leer la bóveda: {exc}") from exc
+        # En Windows, abrir vault.enc mientras otro proceso lo reemplaza
+        # puede denegarse transitoriamente (WinError 13/5): se reintenta
+        # unas veces antes de declarar la bóveda ilegible. Solo se
+        # reintenta PermissionError; el resto conserva su semántica.
+        text: str | None = None
+        last_exc: PermissionError | None = None
+        for attempt in range(10):
+            try:
+                text = self.vault_path.read_text(encoding="utf-8")
+                break
+            except PermissionError as exc:
+                last_exc = exc
+                if attempt == 9:
+                    raise VaultCorruptedError(
+                        f"No se pudo leer la bóveda: {exc}") from exc
+                time.sleep(0.05)
+            except (OSError, UnicodeDecodeError) as exc:
+                # UnicodeDecodeError (subclase de ValueError, no de OSError):
+                # un vault.enc con bytes no UTF-8 debe tratarse como bóveda
+                # dañada con feedback visual, nunca como excepción silenciosa
+                # en el slot de desbloqueo. Captura precisa: no oculta otros
+                # errores de programación.
+                raise VaultCorruptedError(
+                    f"No se pudo leer la bóveda: {exc}") from exc
 
         try:
             envelope = json.loads(text)
@@ -478,7 +507,7 @@ class VaultManager:
                     os.chmod(temp_path, 0o600)
             except OSError:
                 pass
-            os.replace(temp_path, self.vault_path)
+            _replace_with_retry(temp_path, self.vault_path)
             self._fsync_parent_dir(parent)
         except OSError as exc:
             if temp_path is not None:
@@ -873,7 +902,7 @@ class VaultManager:
                     os.chmod(temp_path, 0o600)
                 except OSError:
                     pass
-            os.replace(temp_path, self.vault_path)
+            _replace_with_retry(temp_path, self.vault_path)
             self._fsync_parent_dir(self.vault_path)
         except OSError as exc:
             if temp_path is not None:

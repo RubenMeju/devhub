@@ -686,7 +686,11 @@ def create_config_backup(config_path: Path | str) -> Path:
     fd = None
     while fd is None:
         try:
-            fd = os.open(str(candidate), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            # O_BINARY: sin él Windows traduce \n a \r\n al escribir y la
+            # copia deja de ser byte-idéntica al original (verificación).
+            fd = os.open(str(candidate),
+                         os.O_CREAT | os.O_EXCL | os.O_WRONLY
+                         | getattr(os, "O_BINARY", 0), 0o600)
         except FileExistsError:
             # Carrera con el mismo segundo: siguiente sufijo, sin sobrescribir.
             attempts += 1
@@ -789,7 +793,9 @@ def _atomic_rewrite_without_legacy(
         except OSError:
             pass
         try:
-            fd = os.open(str(tmp_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            fd = os.open(str(tmp_path),
+                         os.O_CREAT | os.O_EXCL | os.O_WRONLY
+                         | getattr(os, "O_BINARY", 0), 0o600)
         except OSError as exc:
             raise ConfigWriteError("No se pudo actualizar la configuración.") from exc
         try:
