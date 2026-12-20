@@ -1,32 +1,38 @@
-"""Horizontal history cards for the "Últimos vistos" section (Fase 8).
+"""Tarjetas y lista del Historial de Ocio (rediseño).
 
-Replaces the previous flat :class:`QTableWidget` with compact audiovisual
-cards (poster ~84x126, total height ~132-140px):
+- :class:`HistoryCard`: tarjeta horizontal por *entrada* (película,
+  pista o serie agrupada). ``display`` puede ser una entrada de
+  ``core.history_progress.build_history_entries`` o un display suelto
+  legado de ``OcioTab._history_display`` (se envuelve como entrada de
+  un solo episodio). Póster asíncrono vía ``ImagePipelineService``
+  cuando hay servicio (mismo patrón bind/generación que
+  ``MediaCard``); sin servicio, caché síncrona acotada.
+- Acciones: botón primario único (Continuar / Siguiente / Ver de
+  nuevo / Reproducir) + menú «⋯» (Marcar como visto, Reiniciar,
+  Quitar del historial) con emisión de señales hacia ``OcioTab``,
+  que confirma/deshace. Series: expansor con subfilas por episodio.
+- :class:`HistoryListWidget`: lista vertical desplazable de tarjetas
+  (página actual; la paginación vive en ``ui.history_view``).
 
-- Left: poster from the existing on-disk caches, or a generated
-  placeholder when no image is available.
-- Center: highlighted title, kind chip (movie/series), watch-state chip,
-  season/episode info for series, and a progress bar only when real
-  ``progress_ms``/``duration_ms`` data exists.
-- Right: record date plus the ``Reproducir`` action and, for series with
-  an identified next episode, a highlighted ``Siguiente episodio`` button.
-
-No network access happens here: posters arrive as already-resolved local
-paths inside each display dict. Pixmaps are cached per path so repeated
-titles/series load their image only once.
+Sin acceso a red: los pósters llegan como rutas locales ya resueltas.
+Los placeholders usan un solo ``fillRect`` con degradado cacheado
+(cientos de ``drawLine`` abortan el wheel PySide6 cp310).
 """
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from datetime import datetime
+from functools import partial
 from typing import Any
 
-from PySide6.QtCore import QRectF, Qt, Signal
+from PySide6.QtCore import QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QMenu,
     QProgressBar,
     QPushButton,
     QScrollArea,
@@ -34,14 +40,19 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from core.history_progress import (
+    format_duration_ms,
+    format_relative_date,
+    remaining_text,
+)
 from ui.theme import (
     ACCENT,
     ACCENT_HOVER,
     BG,
     BORDER,
-    SUCCESS,
     SURFACE,
     SURFACE_ALT,
+    SUCCESS,
     TEXT,
     TEXT_MUTED,
     WARNING,
@@ -55,7 +66,8 @@ CARD_MIN_HEIGHT = 132
 
 PLACEHOLDER = "—"
 
-_PIXMAP_CACHE: dict[str, QPixmap] = {}
+_PIXMAP_CACHE: OrderedDict[str, QPixmap] = OrderedDict()
+_PIXMAP_CACHE_MAX = 256
 
 
 def format_history_date(value: str | None) -> str:
@@ -70,15 +82,12 @@ def format_history_date(value: str | None) -> str:
 
 
 def _poster_pixmap(poster_path: str | None) -> QPixmap | None:
-    """Return a cached, scaled pixmap for a local poster path.
-
-    ``None`` when the path is missing, unreadable or corrupt — the card
-    then shows the generated placeholder.
-    """
+    """Pixmap cacheado y acotado (LRU simple) o ``None`` si no hay imagen."""
     if not poster_path:
         return None
     cached = _PIXMAP_CACHE.get(poster_path)
     if cached is not None:
+        _PIXMAP_CACHE.move_to_end(poster_path)
         return cached
     try:
         pixmap = QPixmap(poster_path)
@@ -93,6 +102,8 @@ def _poster_pixmap(poster_path: str | None) -> QPixmap | None:
         Qt.TransformationMode.SmoothTransformation,
     )
     _PIXMAP_CACHE[poster_path] = scaled
+    while len(_PIXMAP_CACHE) > _PIXMAP_CACHE_MAX:
+        _PIXMAP_CACHE.popitem(last=False)
     return scaled
 
 
@@ -103,8 +114,6 @@ def _placeholder_pixmap(title: str, kind: str) -> QPixmap:
 
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    # Un solo fillRect con degradado cacheado: cientos de drawLine por
-    # tarjeta abortan el wheel PySide6 cp310 (none_dealloc).
     painter.fillRect(
         QRectF(0, 0, POSTER_WIDTH, POSTER_HEIGHT),
         placeholder_gradient(POSTER_HEIGHT, 46),
@@ -133,31 +142,71 @@ def _pill(text: str, background: str, foreground: str) -> QLabel:
         f"background-color: {background}; color: {foreground};"
         " border-radius: 8px; padding: 2px 8px; font-size: 11px; font-weight: 600;"
     )
+    label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
     return label
 
 
 _STATE_COLORS: dict[str, tuple[str, str]] = {
     "vista": (SUCCESS, "#08111c"),
     "en_progreso": (ACCENT, "#08111c"),
-    "abierta": (WARNING, "#08111c"),
-    "al_dia": (SUCCESS, "#08111c"),
     "en_curso": (ACCENT, "#08111c"),
+    "al_día": (SUCCESS, "#08111c"),
+    "al_dia": (SUCCESS, "#08111c"),
+    "abierta": (WARNING, "#08111c"),
 }
 
+# Estados que merecen pill visible; el resto (pendiente/neutral/
+# desconocido) se omite a propósito: no aporta información accionable.
+_PILL_STATES = {"vista", "al_dia", "en_progreso", "en_curso", "abierta"}
 
-def _state_pill(label: str, state: str) -> QLabel:
-    background, foreground = _STATE_COLORS.get(state, (SURFACE_ALT, TEXT_MUTED))
-    return _pill(label, background, foreground)
+
+def _as_entry(display: dict[str, Any]) -> dict[str, Any]:
+    """Normaliza un display suelto a formato entrada (1 episodio)."""
+    if isinstance(display, dict) and "entry_id" in display and "episodes" in display:
+        return display
+    try:
+        from core.history_progress import build_history_entries
+
+        built = build_history_entries([display])
+        if built:
+            return built[0]
+    except Exception:
+        pass
+    item = display.get("item") or {} if isinstance(display, dict) else {}
+    return {
+        "entry_id": str(item.get("path") or ""),
+        "kind": str(display.get("kind") or item.get("kind") or "movie"),
+        "title": str(display.get("title") or "Sin título"),
+        "year": display.get("year") or item.get("year"),
+        "poster": display.get("poster"),
+        "date_text": display.get("date_text") or "",
+        "watched_at": item.get("watched_at") or display.get("watched_at"),
+        "progress": display.get("progress") or {},
+        "state_key": str((display.get("progress") or {}).get("state") or ""),
+        "state_label": str((display.get("progress") or {}).get("label") or ""),
+        "series": display.get("series"),
+        "next_item": display.get("next_item"),
+        "item": item,
+        "display": display,
+        "episodes": [display],
+        "episode_count": 1,
+        "primary_action": "play",
+        "primary_text": "",
+        "primary_item": item,
+        "file_exists": display.get("file_exists", True),
+    }
 
 
 def action_text_for(display: dict[str, Any]) -> str:
     """Texto de acción según el estado real de progreso (fuente única).
 
-    Reutiliza ``core.history_progress.movie_progress``: solo el estado
-    ``en_progreso`` (progreso guardado y no completado, <95 %) muestra
-    «Continuar viendo». El resto (pendiente, abierta, vista >=95 %,
-    neutral) conserva «Reproducir», incluido el contenido completado.
+    Las entradas del rediseño traen ``primary_text`` ya calculado por el
+    modelo puro; los displays legados reutilizan
+    ``core.history_progress.movie_progress``: solo «Continuar viendo»
+    con progreso guardado no completado (<95 %).
     """
+    if isinstance(display, dict) and display.get("primary_text"):
+        return str(display["primary_text"])
     progress = display.get("progress") if isinstance(display, dict) else None
     state = progress.get("state") if isinstance(progress, dict) else None
     if state is None:
@@ -177,26 +226,83 @@ def action_text_for(display: dict[str, Any]) -> str:
     return "▶ Continuar viendo" if state == "en_progreso" else "▶ Reproducir"
 
 
-class HistoryCard(QFrame):
-    """A single compact horizontal history entry.
+def _primary_button_qss() -> str:
+    return f"""
+        QPushButton {{
+            background-color: {ACCENT};
+            color: #08111c;
+            border: none;
+            border-radius: 6px;
+            padding: 7px 12px;
+            font-weight: 700;
+            font-size: 12px;
+        }}
+        QPushButton:hover {{
+            background-color: {ACCENT_HOVER};
+        }}
+        QPushButton:disabled {{
+            background-color: {SURFACE_ALT};
+            color: {TEXT_MUTED};
+        }}
+    """
 
-    ``display`` keys: ``item`` (original record), ``title``, ``kind``,
-    ``year``, ``date_text``, ``poster``, ``progress`` (``{state, label,
-    percent}``), ``series`` (optional, ``{line, episode_title, next_text,
-    tracking}``), ``next_item`` (optional next-episode dict).
+
+def _ghost_qss() -> str:
+    return f"""
+            QPushButton {{
+                background-color: transparent;
+                color: {TEXT_MUTED};
+                border: 1px solid {BORDER};
+                border-radius: 6px;
+                padding: 6px 10px;
+                font-size: 11px;
+            }}
+            QPushButton:hover {{
+                color: {TEXT};
+                border-color: {ACCENT};
+                background-color: {SURFACE_ALT};
+            }}
+            QPushButton:disabled {{
+                color: {TEXT_MUTED};
+                border-color: {BORDER};
+            }}
+        """
+
+
+class HistoryCard(QFrame):
+    """Tarjeta de entrada del Historial (película, pista o serie).
+
+    ``display`` es una entrada de ``build_history_entries`` o un
+    display legado. Señales: ``play_requested`` (ítem del botón
+    primario, salvo «Siguiente» que emite ``next_requested``),
+    ``restart_requested`` y ``mark_seen_requested`` con el registro,
+    y ``delete_requested`` con la lista de registros a quitar.
     """
 
     play_requested = Signal(dict)
     next_requested = Signal(dict)
-    # Fase 3: gestión explícita del progreso (Ocio confirma y persiste).
     restart_requested = Signal(dict)
     mark_seen_requested = Signal(dict)
+    delete_requested = Signal(list)
+    expanded_toggled = Signal(str, bool)
 
-    def __init__(self, display: dict[str, Any], parent: QWidget | None = None):
+    def __init__(
+        self,
+        display: dict[str, Any],
+        parent: QWidget | None = None,
+        image_service: Any | None = None,
+    ):
         super().__init__(parent)
-        self._display = display
+        self._entry = _as_entry(display)
+        self._display = self._entry.get("display") or display
+        self._image_service = image_service
+        self._image_token: str | None = None
+        self._image_box: dict[str, Any] | None = None
+        self._poster_generation = 0
+        self._expanded = False
         self.setMinimumHeight(CARD_MIN_HEIGHT)
         self.setObjectName("historyCard")
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setStyleSheet(f"""
             QFrame#historyCard {{
                 background-color: {SURFACE};
@@ -206,74 +312,208 @@ class HistoryCard(QFrame):
             QFrame#historyCard:hover {{
                 border-color: {ACCENT};
             }}
+            QFrame#historyCard:focus {{
+                border: 2px solid {ACCENT};
+            }}
         """)
         self._build_ui()
+        self._bind_poster()
 
+    # -- imagen -------------------------------------------------------
+    def set_image_service(self, service: Any | None) -> None:
+        self._image_service = service
+        self._bind_poster()
+
+    def unbind(self) -> None:
+        """Cancela la carga de póster vigente (reciclado/limpieza)."""
+        self._poster_generation += 1
+        self._cancel_image_request()
+        self._image_box = None
+        self._image_token = None
+
+    def _cancel_image_request(self) -> None:
+        service = self._image_service
+        token = self._image_token
+        self._image_token = None
+        if service is not None and token:
+            try:
+                service.cancel(token)
+            except Exception:
+                pass
+
+    def _bind_poster(self) -> None:
+        label = getattr(self, "_poster_label", None)
+        if label is None:
+            return
+        entry = self._entry
+        poster_path = entry.get("poster")
+        title = str(entry.get("title") or "Sin título")
+        kind = str(entry.get("kind") or "movie")
+        self._cancel_image_request()
+        self._poster_generation += 1
+        generation = self._poster_generation
+        item_id = str(entry.get("entry_id") or "")
+        if self._image_service is None or not poster_path:
+            self._image_box = None
+            pixmap = _poster_pixmap(str(poster_path)) if poster_path else None
+            label.setPixmap(pixmap or _placeholder_pixmap(title, kind))
+            return
+        # Placeholder inmediato mientras llega la imagen real.
+        label.setPixmap(_placeholder_pixmap(title, kind))
+        box: dict[str, Any] = {"token": None}
+        self._image_box = box
+        try:
+            dpr = float(self.devicePixelRatioF())
+        except Exception:
+            dpr = 1.0
+        try:
+            token = self._image_service.request(
+                str(poster_path),
+                POSTER_WIDTH,
+                POSTER_HEIGHT,
+                dpr=dpr,
+                item_id=item_id,
+                generation=generation,
+                receiver=self,
+                callback=partial(self._on_pipeline_image, box, item_id, generation),
+            )
+        except Exception:
+            token = None
+        box["token"] = token
+        self._image_token = token
+        if token is None:
+            self._image_box = None
+            pixmap = _poster_pixmap(str(poster_path))
+            if pixmap is not None:
+                label.setPixmap(pixmap)
+
+    def _on_pipeline_image(self, box, item_id, generation, pixmap, _key) -> None:
+        try:
+            if box is not self._image_box:
+                return
+            if box.get("token") != self._image_token:
+                return
+            if generation != self._poster_generation:
+                return
+            if pixmap is None or pixmap.isNull():
+                return
+            label = getattr(self, "_poster_label", None)
+            if label is not None:
+                label.setPixmap(pixmap)
+        except RuntimeError:
+            pass
+
+    def closeEvent(self, event) -> None:  # noqa: N802 - Qt API
+        self.unbind()
+        super().closeEvent(event)
+
+    # -- construcción -------------------------------------------------
     def _build_ui(self) -> None:
-        display = self._display
-        item = display.get("item") or {}
-        kind = str(display.get("kind") or item.get("kind") or "movie")
-        title = str(display.get("title") or "Sin título")
+        entry = self._entry
+        item = entry.get("item") or {}
+        kind = str(entry.get("kind") or item.get("kind") or "movie")
+        title = str(entry.get("title") or "Sin título")
+        episodes = entry.get("episodes") or []
+        is_group = len(episodes) > 1
+
+        try:
+            self.setAccessibleName(
+                f"{title}, {entry.get('state_label') or kind}"
+            )
+            self.setToolTip(f"{title}\nDoble clic para reproducir")
+        except Exception:
+            pass
 
         outer = QHBoxLayout(self)
         outer.setContentsMargins(10, 8, 10, 8)
         outer.setSpacing(12)
 
-        # Poster ------------------------------------------------------
-        poster_label = QLabel()
-        poster_label.setFixedSize(POSTER_WIDTH, POSTER_HEIGHT)
-        poster_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        poster_label.setStyleSheet(f"background-color: {SURFACE_ALT}; border-radius: 8px;")
-        pixmap = _poster_pixmap(display.get("poster"))
-        if pixmap is None:
-            pixmap = _placeholder_pixmap(title, kind)
-        poster_label.setPixmap(pixmap)
-        poster_label.setScaledContents(False)
-        outer.addWidget(poster_label, 0)
+        # Póster ------------------------------------------------------
+        poster_wrap = QWidget()
+        poster_wrap.setFixedSize(POSTER_WIDTH, POSTER_HEIGHT)
+        poster_wrap.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+        )
+        poster_layout = QVBoxLayout(poster_wrap)
+        poster_layout.setContentsMargins(0, 0, 0, 0)
+        poster_layout.setSpacing(0)
+        self._poster_label = QLabel()
+        self._poster_label.setFixedSize(POSTER_WIDTH, POSTER_HEIGHT)
+        self._poster_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._poster_label.setStyleSheet(
+            f"background-color: {SURFACE_ALT}; border-radius: 8px;"
+        )
+        self._poster_label.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+        )
+        poster_layout.addWidget(self._poster_label)
+        outer.addWidget(poster_wrap, 0)
 
-        # Center ------------------------------------------------------
+        # Centro ------------------------------------------------------
         center = QVBoxLayout()
         center.setContentsMargins(0, 0, 0, 0)
         center.setSpacing(4)
 
         title_label = QLabel(title)
         title_label.setWordWrap(True)
-        title_label.setStyleSheet(f"color: {TEXT}; font-size: 14px; font-weight: 700;")
+        title_label.setMaximumHeight(
+            int(title_label.fontMetrics().lineSpacing() * 2.3)
+        )
+        title_label.setStyleSheet(
+            f"color: {TEXT}; font-size: 14px; font-weight: 700;"
+        )
         title_label.setToolTip(title)
+        title_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         center.addWidget(title_label)
 
-        chips = QHBoxLayout()
-        chips.setContentsMargins(0, 0, 0, 0)
-        chips.setSpacing(6)
+        progress = entry.get("progress") or {}
+        state_key = str(entry.get("state_key") or progress.get("state") or "")
+        meta_row = QHBoxLayout()
+        meta_row.setContentsMargins(0, 0, 0, 0)
+        meta_row.setSpacing(6)
         kind_text = (
-            "🎬 Película" if kind == "movie" else ("🎵 Música" if kind == "music" else "📺 Serie")
+            "Película" if kind == "movie" else ("Música" if kind == "music" else "Serie")
         )
-        chips.addWidget(_pill(kind_text, SURFACE_ALT, TEXT))
-        progress = display.get("progress") or {}
-        if progress.get("label"):
-            chips.addWidget(_state_pill(str(progress["label"]), str(progress.get("state", ""))))
-        series = display.get("series") if kind == "series" else None
-        if series and series.get("tracking"):
-            tracking = series["tracking"]
-            chips.addWidget(_state_pill(str(tracking.get("label", "")), str(tracking.get("state", ""))))
-        chips.addStretch(1)
-        center.addLayout(chips)
+        kind_label = QLabel(kind_text)
+        kind_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11px;")
+        kind_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        meta_row.addWidget(kind_label)
+        state_label_text = str(entry.get("state_label") or progress.get("label") or "")
+        if state_key in _PILL_STATES and state_label_text:
+            background, foreground = _STATE_COLORS.get(
+                state_key, (SURFACE_ALT, TEXT_MUTED)
+            )
+            meta_row.addWidget(_pill(state_label_text, background, foreground))
+        if entry.get("file_exists") is False:
+            meta_row.addWidget(_pill("No disponible", "#3a2425", "#ff9d97"))
+        meta_row.addStretch(1)
+        center.addLayout(meta_row)
 
-        info_text = self._info_text(display, kind)
+        info_text = self._info_text(entry, kind)
         if info_text:
             info_label = QLabel(info_text)
             info_label.setWordWrap(True)
             info_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
+            info_label.setAttribute(
+                Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+            )
             center.addWidget(info_label)
 
-        if series and series.get("next_text"):
-            next_label = QLabel(str(series["next_text"]))
+        if entry.get("next_item") is not None and str(
+            entry.get("primary_action") or ""
+        ) == "next":
+            next_label = QLabel(self._next_text(entry))
             next_label.setWordWrap(True)
-            next_label.setStyleSheet(f"color: {ACCENT}; font-size: 12px; font-weight: 600;")
+            next_label.setStyleSheet(
+                f"color: {ACCENT}; font-size: 12px; font-weight: 600;"
+            )
+            next_label.setAttribute(
+                Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+            )
             center.addWidget(next_label)
 
         percent = progress.get("percent")
-        if isinstance(percent, (int, float)) and percent is not None:
+        if isinstance(percent, (int, float)):
             bar_row = QHBoxLayout()
             bar_row.setContentsMargins(0, 0, 0, 0)
             bar_row.setSpacing(8)
@@ -298,140 +538,341 @@ class HistoryCard(QFrame):
             bar_row.addWidget(bar, 0)
             pct_label = QLabel(f"{max(0, min(100, int(percent)))}%")
             pct_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11px;")
+            pct_label.setAttribute(
+                Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+            )
             bar_row.addWidget(pct_label, 0)
             bar_row.addStretch(1)
             center.addLayout(bar_row)
 
+        # Expansor de episodios (series agrupadas) -------------------
+        self._expand_wrap = QWidget()
+        expand_layout = QVBoxLayout(self._expand_wrap)
+        expand_layout.setContentsMargins(0, 4, 0, 0)
+        expand_layout.setSpacing(4)
+        for ep_display in episodes:
+            expand_layout.addWidget(self._episode_row(ep_display))
+        self._expand_wrap.setVisible(False)
+        center.addWidget(self._expand_wrap)
         center.addStretch(1)
         outer.addLayout(center, 1)
 
-        # Right: date + actions ---------------------------------------
+        # Derecha: fecha + acción primaria + menú --------------------
         right = QVBoxLayout()
         right.setContentsMargins(0, 0, 0, 0)
         right.setSpacing(8)
 
-        date_label = QLabel(str(display.get("date_text") or PLACEHOLDER))
-        date_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        watched_at = item.get("watched_at") or entry.get("watched_at")
+        date_label = QLabel(format_relative_date(watched_at))
+        date_label.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
         date_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11px;")
+        date_label.setToolTip(
+            format_history_date(str(watched_at)) if watched_at else PLACEHOLDER
+        )
+        date_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         right.addWidget(date_label)
         right.addStretch(1)
 
-        btn_play = QPushButton(action_text_for(display))
-        btn_play.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_play.setStyleSheet(f"""
-            QPushButton {{
-                background-color: {ACCENT};
-                color: #08111c;
-                border: none;
-                border-radius: 6px;
-                padding: 7px 12px;
-                font-weight: 700;
-                font-size: 12px;
-            }}
-            QPushButton:hover {{
-                background-color: {ACCENT_HOVER};
-            }}
-        """)
-        btn_play.clicked.connect(lambda _checked=False, it=item: self.play_requested.emit(dict(it)))
-        right.addWidget(btn_play)
+        primary_text = str(entry.get("primary_text") or "") or action_text_for(
+            entry
+        )
+        if entry.get("file_exists") is False and str(
+            entry.get("primary_action") or ""
+        ) != "next":
+            primary_text = "No disponible"
+        self._btn_primary = QPushButton(primary_text)
+        self._btn_primary.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn_primary.setStyleSheet(_primary_button_qss())
+        self._btn_primary.setEnabled(entry.get("file_exists") is not False)
+        self._btn_primary.setToolTip(title)
+        self._btn_primary.clicked.connect(lambda _c=False: self._activate_primary())
+        right.addWidget(self._btn_primary)
 
-        # Fase 3: gestión explícita del progreso. «Reiniciar» borra el
-        # registro (con confirmación en Ocio); «Visto» solo aparece
-        # cuando el estado real no es ya «vista».
-        manage_row = QHBoxLayout()
-        manage_row.setContentsMargins(0, 0, 0, 0)
-        manage_row.setSpacing(6)
-        ghost_style = f"""
-            QPushButton {{
-                background-color: transparent;
-                color: {TEXT_MUTED};
-                border: 1px solid {BORDER};
-                border-radius: 6px;
-                padding: 6px 10px;
-                font-size: 11px;
-            }}
-            QPushButton:hover {{
-                color: {TEXT};
-                border-color: {ACCENT};
-                background-color: {SURFACE_ALT};
-            }}
-        """
-        btn_restart = QPushButton("↺ Reiniciar")
-        btn_restart.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_restart.setToolTip(
-            "Borra el progreso guardado (confirmación). "
-            "La próxima vez empezará desde el principio."
-        )
-        btn_restart.setStyleSheet(ghost_style)
-        btn_restart.clicked.connect(
-            lambda _checked=False, it=item: self.restart_requested.emit(dict(it))
-        )
-        manage_row.addWidget(btn_restart, 1)
+        actions_row = QHBoxLayout()
+        actions_row.setContentsMargins(0, 0, 0, 0)
+        actions_row.setSpacing(6)
+        self._btn_expand = QPushButton("▸ Episodios")
+        self._btn_expand.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn_expand.setStyleSheet(_ghost_qss())
+        self._btn_expand.setVisible(is_group)
+        self._btn_expand.setToolTip("Mostrar/ocultar los episodios vistos")
+        self._btn_expand.clicked.connect(self._toggle_expanded)
+        actions_row.addWidget(self._btn_expand, 1)
+
+        self._btn_menu = QPushButton("⋯")
+        self._btn_menu.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn_menu.setStyleSheet(_ghost_qss())
+        self._btn_menu.setFixedWidth(38)
+        self._btn_menu.setToolTip("Más acciones")
         try:
-            _state = str((display.get("progress") or {}).get("state") or "")
+            self._btn_menu.setAccessibleName(f"Más acciones para {title}")
         except Exception:
-            _state = ""
-        if _state != "vista":
-            btn_seen = QPushButton("✓ Visto")
-            btn_seen.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn_seen.setToolTip(
-                "Marca como visto usando la duración conocida. "
-                "Sin duración conocida no se aplica."
-            )
-            btn_seen.setStyleSheet(ghost_style)
-            btn_seen.clicked.connect(
-                lambda _checked=False, it=item: self.mark_seen_requested.emit(
-                    dict(it)
-                )
-            )
-            manage_row.addWidget(btn_seen, 1)
-        manage_wrap = QWidget()
-        manage_wrap.setLayout(manage_row)
-        right.addWidget(manage_wrap)
-
-        next_item = display.get("next_item")
-        if next_item is not None:
-            btn_next = QPushButton("▶ Siguiente episodio")
-            btn_next.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn_next.setToolTip(str((display.get("series") or {}).get("next_text") or "Abrir el siguiente episodio"))
-            btn_next.setStyleSheet(f"""
-                QPushButton {{
-                    background-color: transparent;
-                    color: {ACCENT};
-                    border: 1px solid {ACCENT};
-                    border-radius: 6px;
-                    padding: 7px 12px;
-                    font-weight: 700;
-                    font-size: 12px;
-                }}
-                QPushButton:hover {{
-                    background-color: {ACCENT};
-                    color: #08111c;
-                }}
-            """)
-            btn_next.clicked.connect(lambda _checked=False, it=next_item: self.next_requested.emit(dict(it)))
-            right.addWidget(btn_next)
+            pass
+        self._btn_menu.clicked.connect(
+            lambda _c=False: self._show_menu(self._btn_menu, self._entry)
+        )
+        actions_row.addWidget(self._btn_menu, 0)
+        right.addLayout(actions_row)
 
         outer.addLayout(right, 0)
 
-    @staticmethod
-    def _info_text(display: dict[str, Any], kind: str) -> str:
-        if kind == "series":
-            series = display.get("series") or {}
-            if series.get("line"):
-                line = str(series["line"])
-                ep_title = str(series.get("episode_title") or "").strip()
-                if ep_title:
-                    return f"{line} · {ep_title}"
-                return line
-            # No episode info: the tracking chip already shows the neutral
-            # state, so no redundant info line is needed.
-            return ""
+    def _next_text(self, entry: dict[str, Any]) -> str:
+        series = entry.get("series") if isinstance(entry.get("series"), dict) else {}
+        if series.get("next_text"):
+            return str(series["next_text"])
+        rep = entry.get("display") or {}
+        rep_series = rep.get("series") if isinstance(rep.get("series"), dict) else {}
+        return str(rep_series.get("next_text") or "")
+
+    def _info_text(self, entry: dict[str, Any], kind: str) -> str:
         parts: list[str] = []
-        year = display.get("year")
+        if kind == "series":
+            series = entry.get("series") if isinstance(entry.get("series"), dict) else {}
+            rep = entry.get("display") or {}
+            if not series.get("line") and isinstance(rep.get("series"), dict):
+                series = rep["series"]
+            line = str(series.get("line") or "").strip()
+            ep_title = str(series.get("episode_title") or "").strip()
+            watched_count = int(entry.get("watched_episode_count") or 0)
+            total_count = int(entry.get("episode_count") or 0)
+            count_text = ""
+            if total_count > 1:
+                count_text = (
+                    f"{watched_count} de {total_count} episodios en el historial"
+                )
+            if line:
+                parts.append(f"{line} · {ep_title}" if ep_title else line)
+            if count_text:
+                parts.append(count_text)
+            return " · ".join(parts)
+        year = entry.get("year")
         if year:
             parts.append(str(year))
+        meta_item = self._meta_item(entry)
+        duration_text = format_duration_ms(meta_item.get("duration_ms"))
+        if duration_text:
+            parts.append(duration_text)
+        remaining = remaining_text(
+            meta_item.get("progress_ms"), meta_item.get("duration_ms")
+        )
+        if remaining:
+            parts.append(remaining)
         return " · ".join(parts)
+
+    def _meta_item(self, entry: dict[str, Any]) -> dict[str, Any]:
+        primary_display = entry.get("primary_display")
+        if isinstance(primary_display, dict) and isinstance(
+            primary_display.get("item"), dict
+        ):
+            return dict(primary_display["item"])
+        return dict(entry.get("item") or {})
+
+    # -- episodios ----------------------------------------------------
+    def _episode_row(self, ep_display: dict[str, Any]) -> QWidget:
+        row = QWidget()
+        row.setObjectName("historyEpisodeRow")
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(6, 3, 6, 3)
+        layout.setSpacing(8)
+
+        ep_entry = _as_entry(ep_display)
+        item = ep_entry.get("item") or {}
+        series = ep_entry.get("series") if isinstance(ep_entry.get("series"), dict) else {}
+        line = str(series.get("line") or "").strip()
+        ep_title = str(series.get("episode_title") or "").strip()
+        label_text = f"{line} · {ep_title}" if ep_title else (line or str(ep_entry.get("title") or ""))
+        progress = ep_entry.get("progress") or {}
+        percent = progress.get("percent")
+        if isinstance(percent, (int, float)):
+            label_text = f"{label_text} · {int(percent)}%"
+        label = QLabel(label_text)
+        label.setWordWrap(True)
+        label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
+        label.setToolTip(
+            format_history_date(str(item.get("watched_at") or ""))
+        )
+        layout.addWidget(label, 1)
+
+        date_label = QLabel(
+            format_relative_date(item.get("watched_at"))
+        )
+        date_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11px;")
+        layout.addWidget(date_label, 0)
+
+        btn_play = QPushButton("▶")
+        btn_play.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_play.setStyleSheet(_ghost_qss())
+        btn_play.setFixedWidth(34)
+        btn_play.setToolTip("Reproducir este episodio")
+        btn_play.setEnabled(ep_entry.get("file_exists") is not False)
+        btn_play.clicked.connect(
+            lambda _c=False, it=dict(item): self.play_requested.emit(dict(it))
+        )
+        layout.addWidget(btn_play, 0)
+
+        btn_menu = QPushButton("⋯")
+        btn_menu.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_menu.setStyleSheet(_ghost_qss())
+        btn_menu.setFixedWidth(34)
+        btn_menu.setToolTip("Acciones del episodio")
+        btn_menu.clicked.connect(
+            lambda _c=False, e=ep_entry, b=btn_menu: self._show_menu(b, e)
+        )
+        layout.addWidget(btn_menu, 0)
+        return row
+
+    def _toggle_expanded(self) -> None:
+        self._expanded = not self._expanded
+        wrap = getattr(self, "_expand_wrap", None)
+        if wrap is not None:
+            wrap.setVisible(self._expanded)
+        btn = getattr(self, "_btn_expand", None)
+        if btn is not None:
+            btn.setText("▾ Episodios" if self._expanded else "▸ Episodios")
+        try:
+            self.expanded_toggled.emit(
+                str(self._entry.get("entry_id") or ""), bool(self._expanded)
+            )
+        except Exception:
+            pass
+
+    def set_expanded(self, expanded: bool) -> None:
+        if bool(expanded) != self._expanded:
+            self._toggle_expanded()
+
+    def is_expanded(self) -> bool:
+        return bool(self._expanded)
+
+    # -- acciones -----------------------------------------------------
+    def _activate_primary(self) -> None:
+        entry = self._entry
+        if entry.get("file_exists") is False and str(
+            entry.get("primary_action") or ""
+        ) != "next":
+            return
+        if str(entry.get("primary_action") or "") == "next" and isinstance(
+            entry.get("next_item"), dict
+        ):
+            self.next_requested.emit(dict(entry["next_item"]))
+            return
+        primary_item = entry.get("primary_item") or entry.get("item") or {}
+        if primary_item:
+            self.play_requested.emit(dict(primary_item))
+
+    def _show_menu(self, anchor: QWidget, entry: dict[str, Any]) -> None:
+        item = dict(entry.get("item") or {})
+        if not item:
+            return
+        menu = QMenu(self)
+        progress = entry.get("progress") or {}
+        state_key = str(entry.get("state_key") or progress.get("state") or "")
+        duration = item.get("duration_ms")
+        try:
+            duration_n = int(duration) if duration is not None else None
+        except (TypeError, ValueError):
+            duration_n = None
+        can_mark = state_key != "vista" and duration_n is not None and duration_n > 0
+
+        act_seen = menu.addAction("✓ Marcar como visto")
+        act_seen.setEnabled(can_mark)
+        act_seen.setToolTip(
+            "Usa la duración conocida. Sin duración no se puede marcar."
+            if not can_mark
+            else "Marca como visto usando la duración conocida."
+        )
+        act_seen.triggered.connect(
+            lambda _c=False, it=dict(item): self.mark_seen_requested.emit(dict(it))
+        )
+
+        episodes = entry.get("episodes") or []
+        if len(episodes) > 1:
+            sub = menu.addMenu("Reiniciar progreso")
+            act_ep = sub.addAction("Este episodio")
+            act_ep.triggered.connect(
+                lambda _c=False, it=dict(item): self.restart_requested.emit(dict(it))
+            )
+            act_all = sub.addAction("Toda la serie (historial)")
+            all_items = [
+                dict((ep.get("item") or {}))
+                for ep in episodes
+                if isinstance(ep, dict) and isinstance(ep.get("item"), dict)
+            ]
+            act_all.triggered.connect(
+                lambda _c=False, its=list(all_items): self.delete_requested.emit(
+                    [dict(i) for i in its]
+                )
+            )
+        else:
+            act_restart = menu.addAction("↺ Reiniciar progreso")
+            act_restart.setToolTip(
+                "Borra el progreso guardado. La próxima vez empezará desde el principio."
+            )
+            act_restart.triggered.connect(
+                lambda _c=False, it=dict(item): self.restart_requested.emit(dict(it))
+            )
+
+        act_remove = menu.addAction("Quitar del historial")
+        if len(episodes) > 1:
+            all_items = [
+                dict((ep.get("item") or {}))
+                for ep in episodes
+                if isinstance(ep, dict) and isinstance(ep.get("item"), dict)
+            ]
+            act_remove.triggered.connect(
+                lambda _c=False, its=list(all_items): self.delete_requested.emit(
+                    [dict(i) for i in its]
+                )
+            )
+        else:
+            act_remove.triggered.connect(
+                lambda _c=False, it=dict(item): self.delete_requested.emit([dict(it)])
+            )
+
+        if len(episodes) > 1:
+            act_expand = menu.addAction(
+                "Ocultar episodios" if self._expanded else "Ver episodios"
+            )
+            act_expand.triggered.connect(lambda _c=False: self._toggle_expanded())
+
+        try:
+            anchor_pos = anchor.mapToGlobal(anchor.rect().bottomRight())
+        except Exception:
+            anchor_pos = self.mapToGlobal(self.rect().topRight())
+        menu.exec(anchor_pos)
+
+    # -- teclado / ratón ---------------------------------------------
+    def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt API
+        try:
+            if event.key() in (
+                Qt.Key.Key_Return,
+                Qt.Key.Key_Enter,
+                Qt.Key.Key_Space,
+            ):
+                self._activate_primary()
+                event.accept()
+                return
+        except Exception:
+            pass
+        super().keyPressEvent(event)
+
+    def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802 - Qt API
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._activate_primary()
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802 - Qt API
+        if event.button() == Qt.MouseButton.LeftButton:
+            try:
+                self.setFocus(Qt.FocusReason.MouseFocusReason)
+            except Exception:
+                pass
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
 
 
 class HistoryListWidget(QScrollArea):
@@ -439,13 +880,18 @@ class HistoryListWidget(QScrollArea):
 
     play_requested = Signal(dict)
     next_requested = Signal(dict)
-    # Fase 3: re-emisión de las acciones de gestión del progreso.
     restart_requested = Signal(dict)
     mark_seen_requested = Signal(dict)
+    delete_requested = Signal(list)
+    entry_expanded = Signal(str, bool)
 
-    def __init__(self, parent: QWidget | None = None):
+    def __init__(self, parent: QWidget | None = None, image_service: Any | None = None):
         super().__init__(parent)
         self._cards: list[HistoryCard] = []
+        self._headings: list[QWidget] = []
+        self._expanded_ids: set[str] = set()
+        self._date_headings = False
+        self._image_service = image_service
         self.setWidgetResizable(True)
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -458,31 +904,183 @@ class HistoryListWidget(QScrollArea):
         self.layout.setAlignment(Qt.AlignmentFlag.AlignTop)
         self.setWidget(self.container)
 
-    def set_items(self, displays: list[dict[str, Any]]) -> None:
+    def set_image_service(self, service: Any | None) -> None:
+        self._image_service = service
+        for card in self._cards:
+            try:
+                card.set_image_service(service)
+            except Exception:
+                continue
+
+    def set_date_headings(self, enabled: bool) -> None:
+        self._date_headings = bool(enabled)
+
+    def focus_entry(self, entry_id: str) -> bool:
+        """Lleva el foco a la tarjeta de ``entry_id`` si está renderizada."""
+        for card in self._cards:
+            if not isinstance(card, HistoryCard):
+                continue
+            try:
+                if str(card._entry.get("entry_id") or "") == str(entry_id or ""):
+                    card.setFocus(Qt.FocusReason.OtherFocusReason)
+                    try:
+                        card.set_expanded(True)
+                    except Exception:
+                        pass
+                    return True
+            except Exception:
+                continue
+        return False
+
+    def card_for_entry(self, entry_id: str) -> HistoryCard | None:
+        for card in self._cards:
+            if isinstance(card, HistoryCard):
+                try:
+                    if str(card._entry.get("entry_id") or "") == str(entry_id or ""):
+                        return card
+                except Exception:
+                    continue
+        return None
+
+    def set_items(
+        self, displays: list[dict[str, Any]], *, preserve_scroll: bool = False
+    ) -> None:
+        saved = 0
+        if preserve_scroll:
+            try:
+                saved = int(self.verticalScrollBar().value())
+            except Exception:
+                saved = 0
         self._clear()
         if not displays:
             empty = QLabel("Sin visionados todavía")
             empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            empty.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 14px; padding: 40px;")
+            empty.setStyleSheet(
+                f"color: {TEXT_MUTED}; font-size: 14px; padding: 40px;"
+            )
             self._cards.append(empty)  # type: ignore[arg-type]
             self.layout.addWidget(empty)
             return
+        last_bucket = ""
         for display in displays:
-            card = HistoryCard(display, parent=self.container)
+            if self._date_headings:
+                entry_probe = _as_entry(display)
+                bucket = _date_bucket(entry_probe.get("watched_at"))
+                if bucket and bucket != last_bucket:
+                    last_bucket = bucket
+                    heading = QLabel(bucket)
+                    heading.setObjectName("ocioHistoryDateHeading")
+                    heading.setStyleSheet(
+                        f"color: {TEXT_MUTED}; font-size: 12px; font-weight: 700;"
+                        " padding: 10px 2px 2px 2px;"
+                    )
+                    heading.setAttribute(
+                        Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+                    )
+                    self._headings.append(heading)
+                    self.layout.addWidget(heading)
+            card = HistoryCard(display, parent=self.container, image_service=self._image_service)
             card.play_requested.connect(self.play_requested.emit)
             card.next_requested.connect(self.next_requested.emit)
             card.restart_requested.connect(self.restart_requested.emit)
             card.mark_seen_requested.connect(self.mark_seen_requested.emit)
+            card.delete_requested.connect(self.delete_requested.emit)
+            card.expanded_toggled.connect(self._on_card_expanded)
             self._cards.append(card)
             self.layout.addWidget(card)
+            try:
+                if str(card._entry.get("entry_id") or "") in self._expanded_ids:
+                    card.set_expanded(True)
+            except Exception:
+                pass
         self.layout.addStretch(1)
+        if preserve_scroll and saved:
+            def _restore(value=saved) -> None:
+                try:
+                    self.verticalScrollBar().setValue(value)
+                except Exception:
+                    pass
+
+            QTimer.singleShot(0, _restore)
+
+    def alive_widgets(self) -> int:
+        return len([c for c in self._cards if isinstance(c, HistoryCard)])
+
+    def cancel_image_requests(self) -> None:
+        service = self._image_service
+        for card in list(self._cards):
+            if not isinstance(card, HistoryCard):
+                continue
+            try:
+                card.unbind()
+            except Exception:
+                continue
+            if service is not None:
+                try:
+                    cancel = getattr(service, "cancel_for_receiver", None)
+                    if callable(cancel):
+                        cancel(card)
+                except Exception:
+                    continue
 
     def _clear(self) -> None:
         for widget in self._cards:
-            self.layout.removeWidget(widget)
-            widget.deleteLater()
+            try:
+                self.layout.removeWidget(widget)
+            except Exception:
+                pass
+            if isinstance(widget, HistoryCard):
+                try:
+                    widget.unbind()
+                except Exception:
+                    pass
+            try:
+                widget.deleteLater()
+            except Exception:
+                pass
         self._cards.clear()
+        self._headings.clear()
         while self.layout.count():
             child = self.layout.takeAt(0)
             if child is not None and child.widget() is not None:
-                child.widget().deleteLater()
+                try:
+                    child.widget().deleteLater()
+                except Exception:
+                    pass
+
+    def _on_card_expanded(self, entry_id: str, expanded: bool) -> None:
+        if expanded:
+            self._expanded_ids.add(str(entry_id or ""))
+        else:
+            self._expanded_ids.discard(str(entry_id or ""))
+        try:
+            self.entry_expanded.emit(str(entry_id or ""), bool(expanded))
+        except Exception:
+            pass
+
+
+def _date_bucket(value: Any) -> str:
+    """Bucket de fecha para separadores: Hoy/Ayer/Esta semana/Anteriores."""
+    try:
+        from core.history_progress import _parse_dt
+
+        dt = _parse_dt(value)
+    except Exception:
+        dt = None
+    if dt is None:
+        return ""
+    try:
+        local = dt.astimezone()
+    except Exception:
+        local = dt
+    today = datetime.now().astimezone().date()
+    delta = (today - local.date()).days
+    if delta <= 0:
+        return "Hoy"
+    if delta == 1:
+        return "Ayer"
+    if delta < 7:
+        return "Esta semana"
+    if delta < 31:
+        return "Este mes"
+    return "Anteriores"

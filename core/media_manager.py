@@ -2306,6 +2306,72 @@ class MediaManager:
 
         return self._mutate(mutation)
 
+    def delete_history_entries(self, paths: Any) -> int:
+        """Borra varias entradas por ``path`` en una sola escritura atómica.
+
+        Pensado para «quitar del historial» de una serie completa y para
+        la limpieza por ámbitos de la vista de Historial. Devuelve el
+        número de entradas realmente eliminadas.
+        """
+        try:
+            wanted = {str(p) for p in (paths or []) if p}
+        except Exception:
+            return 0
+        if not wanted:
+            return 0
+
+        def mutation(items: list[dict[str, Any]]) -> int:
+            kept = [it for it in items if str(it.get("path") or "") not in wanted]
+            removed = len(items) - len(kept)
+            items[:] = kept
+            return removed
+
+        return int(self._mutate(mutation) or 0)
+
+    def restore_history_entries(self, records: Any) -> int:
+        """Restaura registros (snapshot de Deshacer) preservando sus datos.
+
+        Cada registro válido (con ``path``) se inserta o sustituye por su
+        ``path`` conservando ``watched_at``, progreso y duración tal cual
+        venían en el snapshot: deshacer no mueve el título al presente
+        ni inventa progreso. Aplica la misma poda dura de disco
+        (``HISTORY_MAX_ENTRIES``) que ``mark_watched``. Devuelve cuántos
+        registros se aplicaron.
+        """
+        try:
+            incoming = [
+                dict(r) for r in (records or []) if isinstance(r, dict) and r.get("path")
+            ]
+        except Exception:
+            return 0
+        if not incoming:
+            return 0
+
+        def mutation(items: list[dict[str, Any]]) -> int:
+            applied = 0
+            for record in incoming:
+                path = str(record.get("path") or "")
+                for index, existing in enumerate(items):
+                    if str(existing.get("path") or "") == path:
+                        items[index] = dict(record)
+                        applied += 1
+                        break
+                else:
+                    items.insert(0, dict(record))
+                    applied += 1
+            try:
+                if len(items) > HISTORY_MAX_ENTRIES:
+                    items.sort(
+                        key=lambda r: str(r.get("watched_at") or ""),
+                        reverse=True,
+                    )
+                    del items[HISTORY_MAX_ENTRIES:]
+            except Exception:
+                pass
+            return applied
+
+        return int(self._mutate(mutation) or 0)
+
 
 class MediaScanThread(QThread):
     """Background thread that scans a media folder without blocking the GUI.

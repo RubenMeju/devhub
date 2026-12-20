@@ -46,6 +46,7 @@ from PySide6.QtWidgets import (
 from core import media_manager as _media_manager_module
 from core.config import load_config, update_media_preferences
 from core.history_progress import (
+    build_history_entries,
     find_next_episode,
     movie_progress,
     next_label,
@@ -1134,6 +1135,10 @@ class OcioTab(QWidget):
         # Fase 3: gestión explícita del progreso (reiniciar/marcar).
         self.history_list.restart_requested.connect(self._on_history_restart)
         self.history_list.mark_seen_requested.connect(self._on_history_mark_seen)
+        try:
+            self.history_list.delete_requested.connect(self._on_history_delete)
+        except Exception:
+            pass
         history_layout.addWidget(self.history_list, 1)
 
         history_toolbar = QHBoxLayout()
@@ -1200,6 +1205,10 @@ class OcioTab(QWidget):
                 self._home_stack.history_next_requested.connect(self._on_next_requested)
                 self._home_stack.history_restart_requested.connect(self._on_history_restart)
                 self._home_stack.history_mark_seen_requested.connect(self._on_history_mark_seen)
+                self._home_stack.history_delete_requested.connect(self._on_history_delete)
+                self._home_stack.history_restore_requested.connect(self._on_history_restore)
+                self._home_stack.history_clear_requested.connect(self._clear_history)
+                self._home_stack.history_home_requested.connect(self._show_home_view)
                 self._home_stack.empty_action_requested.connect(self._on_stack_empty_action)
                 self._home_stack.home_more_requested.connect(self._on_rail_more)
             except (RuntimeError, AttributeError):
@@ -1356,8 +1365,15 @@ class OcioTab(QWidget):
             except RuntimeError:
                 pass
 
-    def _show_history_view(self) -> None:
-        """Muestra el Historial como página visible del stack (Fase 1)."""
+    def _show_history_view(self, intent: str = "") -> None:
+        """Muestra el Historial como página visible del stack (Fase 1).
+
+        ``intent="continue"`` (desde «Ver historial ›» de la fila
+        Continuar del Home) aterriza con el filtro En curso aplicado;
+        el acceso normal desde la TopBar conserva los filtros previos.
+        Al entrar se refrescan los datos (antes la página podía quedar
+        desactualizada tras reproducir desde otra vista).
+        """
         stack = getattr(self, "_home_stack", None)
         bar = getattr(self, "_home_topbar", None)
         if bar is not None:
@@ -1370,6 +1386,17 @@ class OcioTab(QWidget):
             try:
                 stack.show_history()
             except (RuntimeError, AttributeError):
+                pass
+        try:
+            self._load_history()
+        except Exception:
+            pass
+        if str(intent or "") == "continue":
+            try:
+                page = getattr(stack, "history_page", None) if stack is not None else None
+                if page is not None and hasattr(page, "set_state_filter"):
+                    page.set_state_filter("continue")
+            except Exception:
                 pass
 
     def _persist_ocio_section(self, section: str) -> None:
@@ -1572,6 +1599,17 @@ class OcioTab(QWidget):
 
     def _on_home_search(self, _text: str) -> None:
         bar = getattr(self, "_home_topbar", None)
+        # Estando en Historial, la búsqueda global filtra el propia
+        # historial en local (rediseño) en vez de saltar a Buscar.
+        try:
+            if bar is not None and bar.current_section() == "history":
+                stack = getattr(self, "_home_stack", None)
+                page = getattr(stack, "history_page", None) if stack is not None else None
+                if page is not None and hasattr(page, "set_search_text"):
+                    page.set_search_text(str(_text or bar.search_text() or ""))
+                return
+        except Exception:
+            pass
         if bar is not None:
             try:
                 if bar.current_section() != "search":
@@ -1594,6 +1632,15 @@ class OcioTab(QWidget):
     def _on_search_escaped(self) -> None:
         """Esc con búsqueda vacía: volver a la sección anterior."""
         bar = getattr(self, "_home_topbar", None)
+        try:
+            if bar is not None and bar.current_section() == "history":
+                stack = getattr(self, "_home_stack", None)
+                page = getattr(stack, "history_page", None) if stack is not None else None
+                if page is not None and hasattr(page, "set_search_text"):
+                    page.set_search_text("")
+                return
+        except Exception:
+            pass
         if bar is not None:
             try:
                 if bar.search_text():
@@ -1625,7 +1672,7 @@ class OcioTab(QWidget):
         elif target == "series":
             self._show_series_view()
         elif target == "continue":
-            self._show_history_view()
+            self._show_history_view(intent="continue")
         elif target in ("novedades", "downloads"):
             stack = getattr(self, "_home_stack", None)
             bar = getattr(self, "_home_topbar", None)
@@ -4875,28 +4922,50 @@ class OcioTab(QWidget):
         except Exception:
             pass
 
+    def _snapshot_history_records(self, paths: Any) -> list[dict[str, Any]]:
+        """Copia exacta de los registros para poder deshacer."""
+        snapshot: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for raw in paths or []:
+            path = str(raw or "")
+            if not path or path in seen:
+                continue
+            seen.add(path)
+            record = None
+            try:
+                record = self._history_record_for(path)
+            except Exception:
+                record = None
+            if record is not None:
+                snapshot.append(dict(record))
+        return snapshot
+
+    def _show_history_undo(self, records: list[dict[str, Any]], message: str) -> None:
+        try:
+            stack = getattr(self, "_home_stack", None)
+            page = getattr(stack, "history_page", None) if stack is not None else None
+            if page is not None and hasattr(page, "show_undo"):
+                page.show_undo([dict(r) for r in records], str(message))
+                return
+        except Exception:
+            pass
+        try:
+            self.show_toast(str(message))
+        except Exception:
+            pass
+
     def _on_history_restart(self, item: dict[str, Any]) -> None:
-        """«Reiniciar progreso»: borra el registro con confirmación.
+        """«Reiniciar progreso»: borra el registro (con Deshacer).
 
         Acción explícita del usuario: la próxima reproducción de ese
-        contenido empieza desde cero. No toca ningún otro registro.
+        contenido empieza desde cero. Sin modal: la barra de
+        Deshacer de la página permite recuperar el snapshot exacto.
+        No toca ningún otro registro.
         """
         path = self._history_item_path(item)
         if not path:
             return
-        try:
-            answer = QMessageBox.question(
-                self,
-                "Reiniciar progreso",
-                "¿Borrar el progreso guardado de este contenido?\n"
-                "La próxima vez empezará desde el principio.",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
-            )
-        except Exception:
-            return
-        if answer != QMessageBox.StandardButton.Yes:
-            return
+        snapshot = self._snapshot_history_records([path])
         try:
             removed = bool(self._media_manager.delete_history_entry(path))
         except Exception:
@@ -4907,6 +4976,68 @@ class OcioTab(QWidget):
             except Exception:
                 pass
             self._reload_history_views()
+            if snapshot:
+                self._show_history_undo(snapshot, "Progreso reiniciado")
+
+    def _on_history_delete(self, records: Any) -> None:
+        """«Quitar del historial»: borra registros en lote (con Deshacer)."""
+        try:
+            items = [dict(r) for r in (records or []) if isinstance(r, dict)]
+        except Exception:
+            return
+        # Las tarjetas emiten registros o ítems con ``path``; forma
+        # tolerante si llega un único dict.
+        if isinstance(records, dict):
+            items = [dict(records)]
+        paths = [str(it.get("path") or "") for it in items if it.get("path")]
+        if not paths:
+            return
+        snapshot = self._snapshot_history_records(paths)
+        if not snapshot:
+            snapshot = [dict(it) for it in items if it.get("path")]
+        try:
+            removed = int(self._media_manager.delete_history_entries(paths) or 0)
+        except Exception:
+            # Fallback por si un manager antiguo no tiene el lote.
+            removed = 0
+            for path in paths:
+                try:
+                    if self._media_manager.delete_history_entry(path):
+                        removed += 1
+                except Exception:
+                    continue
+        if not removed:
+            return
+        for path in paths:
+            try:
+                self._restart_paths.discard(path)
+            except Exception:
+                pass
+        self._reload_history_views()
+        message = (
+            "Serie quitada del historial" if removed > 1 else "Quitado del historial"
+        )
+        if snapshot:
+            self._show_history_undo(snapshot, message)
+
+    def _on_history_restore(self, records: Any) -> None:
+        """Deshacer: restaura el snapshot conservando fecha/progreso."""
+        try:
+            items = [dict(r) for r in (records or []) if isinstance(r, dict) and r.get("path")]
+        except Exception:
+            return
+        if not items:
+            return
+        try:
+            self._media_manager.restore_history_entries(items)
+        except Exception:
+            return
+        for it in items:
+            try:
+                self._restart_paths.discard(str(it.get("path") or ""))
+            except Exception:
+                pass
+        self._reload_history_views()
 
     def _on_history_mark_seen(self, item: dict[str, Any]) -> None:
         """«Marcar como visto»: fija el progreso a la duración conocida.
@@ -4936,6 +5067,7 @@ class OcioTab(QWidget):
             except Exception:
                 pass
             return
+        snapshot = [dict(record)] if record is not None else []
         try:
             self._media_manager.mark_watched(
                 path=path,
@@ -4951,6 +5083,8 @@ class OcioTab(QWidget):
         except Exception:
             return
         self._reload_history_views()
+        if snapshot:
+            self._show_history_undo(snapshot, "Marcado como visto")
 
     def _hide_player(self) -> None:
         """Detiene, guarda y vuelve a la vista de biblioteca/historial."""
@@ -5138,12 +5272,17 @@ class OcioTab(QWidget):
         """Enrich a raw history record for :class:`HistoryCard` rendering."""
         kind = str(record.get("kind") or "movie")
         title = str(record.get("title") or "Sin título")
+        try:
+            _exists = bool(record.get("path")) and Path(str(record.get("path"))).is_file()
+        except Exception:
+            _exists = False
         display: dict[str, Any] = {
             "item": record,
             "title": title,
             "kind": kind,
             "year": record.get("year"),
             "date_text": format_history_date(record.get("watched_at")),
+            "file_exists": _exists,
             "poster": self._resolve_history_poster(record),
             "progress": movie_progress(
                 record.get("progress_ms"),
@@ -5174,23 +5313,40 @@ class OcioTab(QWidget):
         return display
 
     def _load_history(self) -> None:
-        media_config = self.config.get("media", {})
-        if not isinstance(media_config, dict):
-            media_config = {}
-        limit = int(media_config.get("history_limit", 200))
-        history = self._media_manager.get_history(limit=limit)
+        # Rediseño: se cargan las entradas conservadas (tope de disco
+        # 5000) y la vista pagina 50 a la vez; ya no se recorta en
+        # silencio a ``history_limit`` (ese ajuste queda como
+        # compatibilidad de Ajustes). Una sola renderización: la
+        # página visible del stack; la lista legacy oculta solo se
+        # alimenta si el stack no está listo (fallback pre-Fase 1).
+        try:
+            history = self._media_manager.get_history(limit=5000)
+        except Exception:
+            history = []
         self._rebuild_history_library_index()
         displays = [self._history_display(record) for record in history]
-        self.history_list.set_items(displays)
-        # Fase 1: la página visible de Historial comparte los mismos datos
-        # que la lista heredada (que sigue como almacén compatible).
+        try:
+            entries = build_history_entries(displays)
+        except Exception:
+            entries = []
+        self._history_entries = entries
+        rendered = False
         try:
             stack = getattr(self, "_home_stack", None)
             page = getattr(stack, "history_page", None) if stack is not None else None
             if page is not None:
-                page.set_items(displays)
+                if hasattr(page, "set_entries"):
+                    page.set_entries(entries)
+                else:
+                    page.set_items(displays)
+                rendered = True
         except (RuntimeError, AttributeError):
-            pass
+            rendered = False
+        if not rendered:
+            try:
+                self.history_list.set_items(displays)
+            except Exception:
+                pass
         # El Home ya no consume el historial (sin "Vistos recientemente"):
         # solo re-renderiza sus filas (biblioteca + Novedades).
         # Con vídeo abierto se omite ese re-render: es el tramo más caro
@@ -5215,13 +5371,46 @@ class OcioTab(QWidget):
         except Exception:
             pass
 
-    def _clear_history(self) -> None:
-        # Fase 1: limpiar el historial pide confirmación (acción destructiva).
+    def _clear_history(self, scope: Any = "all") -> None:
+        """Limpiar por ámbitos desde el menú ⋯ de Historial (con Deshacer).
+
+        ``scope="seen"`` borra solo los registros en estado «vista»
+        (>=95 % con duración real); cualquier otro valor borra todo.
+        El botón legacy de la pestaña oculta pasa ``checked`` (bool)
+        como argumento: se trata como «all», comportamiento anterior.
+        """
+        try:
+            all_records = list(self._media_manager.get_history(limit=5000) or [])
+        except Exception:
+            all_records = []
+        if str(scope or "") == "seen":
+            selected = [
+                r
+                for r in all_records
+                if movie_progress(
+                    r.get("progress_ms"), r.get("duration_ms"), r.get("watched_at")
+                ).get("state")
+                == "vista"
+            ]
+            title = "Limpiar vistos"
+            noun = "entradas ya vistas"
+        else:
+            selected = list(all_records)
+            title = "Limpiar historial"
+            noun = "todo el historial de visionado"
+        if not selected:
+            try:
+                self.show_toast("No hay nada que limpiar.")
+            except Exception:
+                pass
+            return
+        count = len(selected)
         try:
             answer = QMessageBox.question(
                 self,
-                "Limpiar historial",
-                "¿Borrar todo el historial de visionado? Esta acción no se puede deshacer.",
+                title,
+                f"¿Borrar {count} {'entrada' if count == 1 else 'entradas'} "
+                f"({noun})?\nPodrás deshacerlo durante unos segundos.",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
@@ -5229,17 +5418,28 @@ class OcioTab(QWidget):
                 return
         except (RuntimeError, AttributeError, TypeError):
             pass
-        removed = self._media_manager.clear_history()
-        if removed:
-            self._load_history()
+        snapshot = [dict(r) for r in selected]
+        paths = [str(r.get("path") or "") for r in selected if r.get("path")]
+        try:
+            if str(scope or "") == "seen":
+                removed = int(self._media_manager.delete_history_entries(paths) or 0)
+            else:
+                removed = int(self._media_manager.clear_history() or 0)
+        except Exception:
+            return
+        if not removed:
+            return
+        for path in paths:
             try:
-                self._refresh_home()
+                self._restart_paths.discard(path)
             except Exception:
                 pass
-            try:
-                self.show_toast("Historial borrado.")
-            except Exception:
-                pass
+        self._load_history()
+        try:
+            self._refresh_home()
+        except Exception:
+            pass
+        self._show_history_undo(snapshot, "Historial borrado")
 
     # ------------------------------------------------------------------
     # Poster downloads

@@ -100,6 +100,14 @@ def cancel_stack_subscriptions(stack: Any, service: Any) -> int:
         except (RuntimeError, AttributeError, TypeError):
             continue
         visited += _cancel(cards)
+    try:
+        history_page = getattr(stack, "history_page", None)
+        cancel_images = getattr(history_page, "cancel_image_requests", None)
+        if history_page is not None and callable(cancel_images):
+            cancel_images()
+            visited += 1
+    except (RuntimeError, AttributeError, TypeError):
+        pass
     return visited
 
 
@@ -433,6 +441,10 @@ class OcioStack(QStackedWidget):
     history_next_requested = Signal(dict)
     history_restart_requested = Signal(dict)
     history_mark_seen_requested = Signal(dict)
+    history_delete_requested = Signal(list)
+    history_restore_requested = Signal(list)
+    history_clear_requested = Signal(str)
+    history_home_requested = Signal()
     empty_action_requested = Signal(str)
 
     HOME, MOVIES, SERIES, MUSIC, HISTORY, SEARCH, STATS = 0, 1, 2, 3, 4, 5, 6
@@ -529,14 +541,18 @@ class OcioStack(QStackedWidget):
         self.downloads_page.empty_action_requested.connect(
             self.empty_action_requested.emit
         )
-        from ui.history_card import HistoryListWidget
+        from ui.history_view import HistoryView
         from ui.stats_view import StatsView
 
-        self.history_page = HistoryListWidget(self)
+        self.history_page = HistoryView(image_service=image_service, parent=self)
         self.history_page.play_requested.connect(self.history_play_requested.emit)
         self.history_page.next_requested.connect(self.history_next_requested.emit)
         self.history_page.restart_requested.connect(self.history_restart_requested.emit)
         self.history_page.mark_seen_requested.connect(self.history_mark_seen_requested.emit)
+        self.history_page.delete_requested.connect(self.history_delete_requested.emit)
+        self.history_page.restore_requested.connect(self.history_restore_requested.emit)
+        self.history_page.clear_requested.connect(self.history_clear_requested.emit)
+        self.history_page.home_requested.connect(self.history_home_requested.emit)
         self.stats_page = StatsView(self)
         self.addWidget(self.home)
         self.addWidget(self.movies_page)
@@ -620,9 +636,12 @@ class OcioStack(QStackedWidget):
             self.novedades_page,
             self.downloads_page,
         ):
-            # HistoryListWidget no usa pool virtualizado: se ignora aquí.
             try:
                 total += page.alive_widgets()
             except RuntimeError:
                 pass
+        try:
+            total += int(self.history_page.alive_widgets())
+        except Exception:
+            pass
         return total

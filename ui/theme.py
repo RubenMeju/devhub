@@ -1401,6 +1401,80 @@ QFrame#ocioStatsEmptyCard {{
 }}
 """
 
+# Historial de Ocio (rediseño). QSS scoped por objectName, mismo patrón
+# que OCIO_STATS_QSS: se aplica solo sobre HistoryView.
+OCIO_HISTORY_QSS = f"""
+QWidget#ocioHistoryView {{
+    background-color: {OCIO_BG};
+}}
+QLabel#ocioHistoryTitle {{
+    color: {TEXT};
+    font-size: 22px;
+    font-weight: 700;
+}}
+QLabel#ocioHistorySubtitle {{
+    color: {TEXT_MUTED};
+    font-size: 12px;
+}}
+QLabel#ocioHistoryCount {{
+    color: {TEXT_MUTED};
+    font-size: 12px;
+}}
+QLabel#ocioHistoryDateHeading {{
+    color: {TEXT_MUTED};
+    font-size: 12px;
+    font-weight: 700;
+}}
+QLineEdit#ocioHistorySearch {{
+    background-color: {SURFACE_ALT};
+    color: {TEXT};
+    border: 1px solid {BORDER_LIGHT};
+    border-radius: 8px;
+    padding: 7px 9px;
+}}
+QLineEdit#ocioHistorySearch:focus {{
+    border-color: {ACCENT};
+}}
+QFrame#ocioHistoryUndoBar {{
+    background-color: {INFO_BG};
+    border: 1px solid {INFO_BORDER};
+    border-radius: 10px;
+}}
+QLabel#ocioHistoryUndoText {{
+    color: {TEXT};
+    font-size: 12px;
+}}
+QPushButton#ocioHistoryUndoButton {{
+    background-color: {ACCENT};
+    color: #08111c;
+    border: none;
+    border-radius: 6px;
+    padding: 6px 12px;
+    font-weight: 700;
+}}
+QFrame#ocioHistoryContinueCard {{
+    background-color: {SURFACE};
+    border: 1px solid {BORDER};
+    border-radius: 10px;
+}}
+QFrame#ocioHistoryContinueCard:hover {{
+    border-color: {ACCENT};
+}}
+QLabel#ocioHistoryContinueTitle {{
+    color: {TEXT};
+    font-size: 13px;
+    font-weight: 700;
+}}
+QLabel#ocioHistoryContinueSub {{
+    color: {TEXT_MUTED};
+    font-size: 11px;
+}}
+QLabel#ocioHistoryPageLabel {{
+    color: {TEXT_MUTED};
+    font-size: 12px;
+}}
+"""
+
 # Fase 4: capas aditivas de apariencia. Se concatenan DESPUÉS de
 # APP_QSS para que, a igual especificidad, prevalezcan. No alteran la
 # base ni introducen QSS fuera de este módulo.

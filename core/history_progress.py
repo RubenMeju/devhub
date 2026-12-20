@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import math
 import re
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping
@@ -345,3 +346,430 @@ def select_resume_episode(
         # Todos vistos y ninguno a medias: re-ver desde el inicio.
         return dict(ordered[0])
     return dict(ordered[0])
+
+
+# ----------------------------------------------------------------------
+# Modelo de entradas del Historial (rediseño): agrupación de series,
+# filtros, ordenación y paginación. Puro: sin Qt, sin E/S, sin red.
+# Opera sobre los "display" de ``OcioTab._history_display`` y conserva
+# los registros originales intactos (la agrupación es solo de vista).
+# ----------------------------------------------------------------------
+
+HISTORY_PAGE_SIZE = 50
+
+
+def normalize_search_text(value: Any) -> str:
+    """Texto de búsqueda: minúsculas, sin acentos, espacios colapsados."""
+    text = str(value or "")
+    folded = "".join(
+        ch for ch in unicodedata.normalize("NFKD", text) if not unicodedata.combining(ch)
+    ).lower()
+    return re.sub(r"\s+", " ", folded).strip()
+
+
+def _canonical_show_key(title: Any) -> str:
+    """Clave canónica de serie (misma normalización que la biblioteca)."""
+    try:
+        from core.media_manager import show_key
+
+        return str(show_key(str(title or "")) or "")
+    except Exception:
+        return re.sub(r"[^a-z0-9]+", "", normalize_search_text(title))
+
+
+def _parse_dt(value: Any) -> datetime | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        dt = value
+    elif isinstance(value, (int, float)) and not isinstance(value, bool):
+        try:
+            return datetime.fromtimestamp(float(value), tz=timezone.utc)
+        except (OverflowError, OSError, ValueError):
+            return None
+    else:
+        text = str(value).strip()
+        if not text:
+            return None
+        try:
+            dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
+def format_relative_date(value: Any, now: datetime | None = None) -> str:
+    """Fecha relativa en español: «Hoy 21:14», «Ayer 09:02», «hace 3 días».
+
+    Fechas más viejas (≥7 días) o inválidas caen a ``dd/mm/aaaa`` / «—»:
+    nunca se inventa una fecha.
+    """
+    dt = _parse_dt(value)
+    if dt is None:
+        return "—"
+    try:
+        local = dt.astimezone()
+    except Exception:
+        local = dt
+    ref = now or datetime.now().astimezone()
+    if ref.tzinfo is None:
+        ref_local = ref
+    else:
+        try:
+            ref_local = ref.astimezone()
+        except Exception:
+            ref_local = ref
+    delta_days = (ref_local.date() - local.date()).days
+    time_text = local.strftime("%H:%M")
+    if delta_days == 0:
+        return f"Hoy {time_text}"
+    if delta_days == 1:
+        return f"Ayer {time_text}"
+    if 2 <= delta_days < 7 and delta_days >= 0:
+        return f"hace {delta_days} días"
+    if delta_days < 0:
+        return local.strftime("%d/%m/%Y")
+    return local.strftime("%d/%m/%Y")
+
+
+def format_duration_ms(duration_ms: Any) -> str:
+    """«1 h 42 min» / «45 min» desde ms; vacío si no hay duración válida."""
+    try:
+        ms = _to_int(duration_ms)
+    except ValueError:
+        return ""
+    if ms is None or ms <= 0:
+        return ""
+    total_min = int(round(ms / 60000.0))
+    if total_min < 60:
+        return f"{total_min} min"
+    hours, minutes = divmod(total_min, 60)
+    return f"{hours} h {minutes:02d} min"
+
+
+def remaining_text(progress_ms: Any, duration_ms: Any) -> str:
+    """«Quedan 18 min» solo con progreso+duración reales y en curso."""
+    try:
+        progress = _to_int(progress_ms)
+        duration = _to_int(duration_ms)
+    except ValueError:
+        return ""
+    if progress is None or duration is None or duration <= 0 or progress <= 0:
+        return ""
+    if progress / duration >= COMPLETION_THRESHOLD:
+        return ""
+    return f"Quedan {format_duration_ms(duration - progress)}"
+
+
+def _display_watched_ts(display: Mapping[str, Any]) -> float:
+    item = display.get("item") if isinstance(display.get("item"), Mapping) else {}
+    return _watched_ts(item.get("watched_at") or display.get("watched_at"))
+
+
+def _display_progress(display: Mapping[str, Any]) -> dict[str, Any]:
+    progress = display.get("progress")
+    if isinstance(progress, dict):
+        return dict(progress)
+    item = display.get("item") if isinstance(display.get("item"), Mapping) else {}
+    return movie_progress(
+        item.get("progress_ms"), item.get("duration_ms"), item.get("watched_at")
+    )
+
+
+def _display_episode_sort_key(display: Mapping[str, Any]) -> tuple[int, int, float]:
+    series = display.get("series") if isinstance(display.get("series"), Mapping) else {}
+    season = series.get("season")
+    episode = series.get("episode")
+    item = display.get("item") if isinstance(display.get("item"), Mapping) else {}
+
+    def _num(value: Any, fallback: int) -> int:
+        try:
+            number = int(value)  # type: ignore[arg-type]
+            return number if number >= 0 else fallback
+        except (TypeError, ValueError):
+            return fallback
+
+    return (
+        _num(season, 10**6) if season is not None else 10**6,
+        _num(episode, 10**6) if episode is not None else 10**6,
+        _display_watched_ts(display) if item else 0.0,
+    )
+
+
+def _entry_search_text(title: str, episodes: list[dict[str, Any]]) -> str:
+    parts: list[str] = [title]
+    for ep in episodes:
+        item = ep.get("item") if isinstance(ep.get("item"), Mapping) else {}
+        series = ep.get("series") if isinstance(ep.get("series"), Mapping) else {}
+        parts.append(str(ep.get("title") or ""))
+        parts.append(str(series.get("episode_title") or ""))
+        parts.append(str(series.get("line") or ""))
+        parts.append(str(item.get("path") or ""))
+    return normalize_search_text(" ".join(parts))
+
+
+def build_history_entries(
+    displays: Iterable[Mapping[str, Any]] | None,
+) -> list[dict[str, Any]]:
+    """Agrupa displays en entradas de vista (1 por película/pista, 1 por serie).
+
+    Cada entrada conserva ``display`` (representante), ``episodes`` (los
+    displays del grupo, ordenados S/E), ``item``/``next_item`` listos para
+    reproducir, estado agregado y textos de acción principal derivados
+    solo de datos reales. Sin E/S: la disponibilidad del fichero llega ya
+    calculada en ``file_exists`` cuando el llamante la conoce.
+    """
+    try:
+        all_displays = [dict(d) for d in (displays or []) if isinstance(d, Mapping)]
+    except Exception:
+        return []
+
+    groups: dict[str, list[dict[str, Any]]] = {}
+    order: list[str] = []
+    singles: list[dict[str, Any]] = []
+    for display in all_displays:
+        kind = str(display.get("kind") or "movie")
+        if kind == "series":
+            key = _canonical_show_key(display.get("title"))
+            item = display.get("item") if isinstance(display.get("item"), Mapping) else {}
+            if not key:
+                key = f"__path__:{item.get('path') or display.get('title')}"
+            if key not in groups:
+                groups[key] = []
+                order.append(key)
+            groups[key].append(display)
+        else:
+            singles.append(display)
+
+    entries: list[dict[str, Any]] = []
+    for display in singles:
+        entries.append(_single_entry(display))
+    for key in order:
+        episodes_raw = groups[key]
+        if len(episodes_raw) == 1:
+            entries.append(_series_entry(episodes_raw[0], list(episodes_raw), key))
+        else:
+            entries.append(_series_entry(episodes_raw[0], episodes_raw, key))
+
+    entries.sort(key=lambda e: (-_watched_ts(e.get("watched_at")), str(e.get("title") or "").lower()))
+    return entries
+
+
+def _single_entry(display: dict[str, Any]) -> dict[str, Any]:
+    item = dict(display.get("item") or {}) if isinstance(display.get("item"), Mapping) else {}
+    progress = _display_progress(display)
+    state = str(progress.get("state") or "neutral")
+    if state == "en_progreso":
+        primary_action, primary_text = "continue", "▶ Continuar viendo"
+    elif state == "vista":
+        primary_action, primary_text = "replay", "▶ Ver de nuevo"
+    else:
+        primary_action, primary_text = "play", "▶ Reproducir"
+    return {
+        "entry_id": str(item.get("path") or display.get("title") or ""),
+        "kind": str(display.get("kind") or item.get("kind") or "movie"),
+        "title": str(display.get("title") or item.get("title") or "Sin título"),
+        "year": display.get("year") or item.get("year"),
+        "poster": display.get("poster"),
+        "date_text": display.get("date_text") or "",
+        "watched_at": item.get("watched_at") or display.get("watched_at"),
+        "progress": progress,
+        "state_key": state,
+        "state_label": str(progress.get("label") or ""),
+        "series": display.get("series"),
+        "next_item": display.get("next_item"),
+        "item": item,
+        "display": display,
+        "episodes": [display],
+        "episode_count": 1,
+        "watched_episode_count": 1 if (item.get("progress_ms") or 0) else 0,
+        "primary_action": primary_action,
+        "primary_text": primary_text,
+        "primary_item": item,
+        "file_exists": display.get("file_exists", True),
+        "search_text": _entry_search_text(str(display.get("title") or ""), [display]),
+    }
+
+
+def _series_entry(
+    _first: dict[str, Any], episodes_raw: list[dict[str, Any]], key: str
+) -> dict[str, Any]:
+    ordered = sorted(episodes_raw, key=_display_episode_sort_key)
+    # Representante: episodio visto más recientemente.
+    rep = max(episodes_raw, key=_display_watched_ts)
+    rep_item = dict(rep.get("item") or {}) if isinstance(rep.get("item"), Mapping) else {}
+    rep_progress = _display_progress(rep)
+    rep_series = rep.get("series") if isinstance(rep.get("series"), Mapping) else {}
+
+    # Episodio a medias más reciente (prioridad de reanudación, como
+    # ``select_resume_episode``): manda sobre el representativo.
+    in_progress = [
+        ep for ep in episodes_raw if _display_progress(ep).get("state") == "en_progreso"
+    ]
+    resume_ep = (
+        max(in_progress, key=_display_watched_ts) if in_progress else None
+    )
+    next_item = rep.get("next_item") if isinstance(rep.get("next_item"), dict) else None
+    # Si no hay resume a medias, el siguiente real del representative.
+    if resume_ep is not None:
+        primary_ep = resume_ep
+        primary_action, primary_text = "continue", "▶ Continuar viendo"
+        progress = _display_progress(resume_ep)
+        state_key, state_label = "en_progreso", "En curso"
+    elif next_item is not None:
+        primary_ep = rep
+        primary_action, primary_text = "next", "▶ Siguiente episodio"
+        progress = rep_progress
+        state_key, state_label = "en_curso", "En curso"
+    elif str(rep_progress.get("state")) == "vista" or str(
+        (rep_series.get("tracking") or {}).get("state") or ""
+    ) == "al_dia":
+        primary_ep = ordered[0] if ordered else rep
+        primary_action, primary_text = "replay", "▶ Ver de nuevo"
+        progress = rep_progress
+        if str((rep_series.get("tracking") or {}).get("state") or "") == "al_dia":
+            state_key, state_label = "al_dia", "Al día"
+        else:
+            state_key, state_label = "vista", "Vista"
+    else:
+        primary_ep = rep
+        primary_action, primary_text = "play", "▶ Reproducir"
+        progress = rep_progress
+        state_key = str(rep_progress.get("state") or "neutral")
+        state_label = str(rep_progress.get("label") or "")
+
+    primary_item = (
+        dict(next_item)
+        if primary_action == "next" and next_item is not None
+        else dict((primary_ep.get("item") or {}) if isinstance(primary_ep.get("item"), Mapping) else {})
+    )
+    watched_paths = {
+        str((ep.get("item") or {}).get("path") or "")  # type: ignore[union-attr]
+        for ep in episodes_raw
+        if isinstance(ep.get("item"), Mapping) and (ep.get("item") or {}).get("progress_ms")
+    }
+    series_info: dict[str, Any] = dict(rep_series)
+    series_info["episode_count"] = len({str((ep.get("item") or {}).get("path") or "") for ep in episodes_raw if isinstance(ep.get("item"), Mapping)})
+    series_info["watched_episode_count"] = len(watched_paths)
+    title = str(rep.get("title") or "Sin título")
+    return {
+        "entry_id": f"series:{key}",
+        "kind": "series",
+        "title": title,
+        "year": rep.get("year") or rep_item.get("year"),
+        "poster": rep.get("poster"),
+        "date_text": rep.get("date_text") or "",
+        "watched_at": rep_item.get("watched_at") or rep.get("watched_at"),
+        "progress": progress,
+        "state_key": state_key,
+        "state_label": state_label,
+        "series": series_info,
+        "next_item": next_item,
+        "item": rep_item,
+        "display": rep,
+        "episodes": ordered,
+        "episode_count": len(ordered),
+        "watched_episode_count": len(watched_paths),
+        "primary_action": primary_action,
+        "primary_text": primary_text,
+        "primary_item": primary_item,
+        "primary_display": primary_ep,
+        "file_exists": rep.get("file_exists", True),
+        "search_text": _entry_search_text(title, ordered),
+    }
+
+
+def entry_percent(entry: Mapping[str, Any]) -> int:
+    progress = entry.get("progress") if isinstance(entry.get("progress"), Mapping) else {}
+    percent = progress.get("percent")  # type: ignore[union-attr]
+    if isinstance(percent, (int, float)) and not isinstance(percent, bool):
+        return max(0, min(100, int(percent)))
+    return 0
+
+
+def _entry_in_continue(entry: Mapping[str, Any]) -> bool:
+    return entry.get("primary_action") in ("continue", "next") or entry.get(
+        "state_key"
+    ) in ("en_progreso", "en_curso")
+
+
+def filter_history_entries(
+    entries: Iterable[Mapping[str, Any]] | None,
+    *,
+    kind: str = "all",
+    state: str = "all",
+    text: str = "",
+) -> list[dict[str, Any]]:
+    """Filtra entradas por tipo, estado y texto (sin acentos). Puro."""
+    result = [dict(e) for e in (entries or []) if isinstance(e, Mapping)]
+    kind_key = str(kind or "all")
+    if kind_key != "all":
+        result = [e for e in result if str(e.get("kind") or "") == kind_key]
+    state_key = str(state or "all")
+    if state_key == "continue":
+        result = [e for e in result if _entry_in_continue(e)]
+    elif state_key == "seen":
+        result = [
+            e for e in result if str(e.get("state_key") or "") in ("vista", "al_dia")
+        ]
+    elif state_key == "unfinished":
+        result = [
+            e
+            for e in result
+            if str(e.get("state_key") or "") not in ("vista", "al_dia")
+        ]
+    needle = normalize_search_text(text)
+    if needle:
+        result = [
+            e
+            for e in result
+            if needle in str(e.get("search_text") or normalize_search_text(e.get("title")))
+        ]
+    return result
+
+
+def sort_history_entries(
+    entries: Iterable[Mapping[str, Any]] | None, mode: str = "recent"
+) -> list[dict[str, Any]]:
+    """Ordena copias: recent (defecto) | title | progress. Estable."""
+    result = [dict(e) for e in (entries or []) if isinstance(e, Mapping)]
+    mode_key = str(mode or "recent")
+    if mode_key == "title":
+        result.sort(
+            key=lambda e: (
+                normalize_search_text(e.get("title")),
+                -_watched_ts(e.get("watched_at")),
+            )
+        )
+    elif mode_key == "progress":
+        result.sort(
+            key=lambda e: (-entry_percent(e), -_watched_ts(e.get("watched_at")))
+        )
+    else:
+        result.sort(
+            key=lambda e: (
+                -_watched_ts(e.get("watched_at")),
+                normalize_search_text(e.get("title")),
+            )
+        )
+    return result
+
+
+def paginate_history_entries(
+    entries: Iterable[Mapping[str, Any]] | None,
+    page: int = 1,
+    per_page: int = HISTORY_PAGE_SIZE,
+) -> tuple[list[dict[str, Any]], int, int]:
+    """Devuelve ``(items, page_acotada, total_paginas)``. Página 1-based."""
+    items_all = [dict(e) for e in (entries or []) if isinstance(e, Mapping)]
+    per = max(1, int(per_page or HISTORY_PAGE_SIZE))
+    total_pages = max(1, (len(items_all) + per - 1) // per)
+    try:
+        current = int(page)
+    except (TypeError, ValueError):
+        current = 1
+    current = max(1, min(total_pages, current))
+    start = (current - 1) * per
+    return items_all[start : start + per], current, total_pages

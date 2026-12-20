@@ -1060,13 +1060,15 @@ class SettingsDialog(QDialog):
         layout.addWidget(self.chk_autoplay_next)
 
         hist_row = QHBoxLayout()
-        hist_row.addWidget(QLabel("Límite de historial:"))
+        hist_row.addWidget(QLabel("Historial conservado:"))
         self.spin_history = QSpinBox()
         self.spin_history.setMinimum(10)
         self.spin_history.setMaximum(5000)
         self.spin_history.setSingleStep(10)
         self.spin_history.setToolTip(
-            "Número máximo de entradas del historial de visionado"
+            "Entradas del historial que se conservan (máx. 5000). "
+            "La pestaña Historial las pagina de 50 en 50: este valor "
+            "ya no recorta la vista en silencio."
         )
         self.spin_history.valueChanged.connect(self._on_history_limit_changed)
         hist_row.addWidget(self.spin_history)
