@@ -4,7 +4,7 @@ Cómo obtener el código fuente correspondiente a Qt/PySide6,
 reconstruir DevHub y sustituir las bibliotecas en una instalación.
 No se descarga ni compila Qt en esta fase: solo se documenta.
 
-## 1. Versiones exactas de la distribución 0.1.0 (fijadas)
+## 1. Versiones exactas de la distribución 0.4.0 (fijadas)
 
 Fuente de verdad: `requirements.txt` (versiones `==`, sin rangos).
 No reconstruir con rangos ni con el metapaquete `PySide6` completo:
@@ -13,7 +13,7 @@ Manifiesto con procedencias y hashes: `docs/DEPENDENCY-MANIFEST.md`.
 
 | Componente | Versión | Licencia de distribución | Origen binario |
 |---|---|---|---|
-| DevHub | 0.1.0 (`core/version.py`) | MIT | este repositorio |
+| DevHub | 0.4.0 (`core/version.py`) | MIT | este repositorio |
 | PySide6_Essentials | 6.11.3 | LGPL-3.0-only (elegido) | `pip install PySide6_Essentials==6.11.3` (PyPI/Qt) |
 | PySide6_Addons | 6.11.3 | LGPL-3.0-only (elegido; ver nota) | `pip install PySide6_Addons==6.11.3` (PyPI/Qt) |
 | Shiboken6 | 6.11.3 | LGPL-3.0-only (elegido) | dependencia de Essentials (`shiboken6==6.11.3`) |
@@ -229,7 +229,7 @@ cierre limpio con código 0 y SHA256 registrado.
 ## 5. Reconstruir en Windows (onedir, sin onefile)
 
 En Windows 10/11 con Python 3.10 y PyInstaller 6+ (el CI usa
-`windows-latest`):
+`windows-2025`):
 
 ```bat
 pip install -r requirements.txt

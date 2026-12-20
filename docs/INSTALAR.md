@@ -48,7 +48,7 @@ propio AppImage; el servidor de sonido lo pone tu distribución).
 ## Reproductor integrado (formatos probados)
 
 El AppImage incluye QtMultimedia con FFmpeg empaquetado (LGPL): no
-necesitas instalar nada más. Probado en 0.1.0:
+necesitas instalar nada más. Probado en su día (0.1.0):
 
 - Contenedor MP4 (H.264 + AAC): vídeo y audio.
 - WebM (VP9, sin pista de audio en la prueba): vídeo.

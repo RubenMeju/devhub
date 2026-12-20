@@ -7,8 +7,8 @@
 > No afirmar que el instalador, la bandeja, el autostart, la instancia
 > única o las ACL NTFS funcionan hasta completar este protocolo.
 
-El instalador se publica desde la v0.1.0 como **experimental**, pero este
-protocolo de validación sigue pendiente.
+El instalador se publica desde la v0.1.0 (versión actual: 0.4.0) como
+**experimental**, pero este protocolo de validación sigue pendiente.
 
 Requisitos del equipo de prueba: Windows 10 1809+ / 11 x64,
 usuario estándar (sin administrador), Python 3.10+ solo si se
@@ -45,7 +45,8 @@ real.
 2. Menú bandeja: Mostrar/Ocultar, "Iniciar con el sistema",
    "Minimizar a la bandeja al cerrar", "Acerca de DevHub",
    "Salir completamente".
-3. "Acerca de" muestra: versión 0.1.0, licencia MIT, aviso LGPL Qt,
+3. "Acerca de" muestra: la versión vigente de `core/version.py`,
+   licencia MIT, aviso LGPL Qt,
    y ruta a `licenses\` + `THIRD-PARTY-NOTICES.md`.
 4. "Salir completamente" termina el proceso (Task Manager sin devhub).
 

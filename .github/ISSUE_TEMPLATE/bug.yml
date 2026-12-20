@@ -6,8 +6,8 @@ body:
     id: version
     attributes:
       label: Versión de DevHub
-      description: La de Acerca de (p. ej. 0.1.0)
-      placeholder: "0.1.0"
+      description: La de Acerca de (p. ej. 0.4.0)
+      placeholder: "0.4.0"
     validations:
       required: true
   - type: dropdown

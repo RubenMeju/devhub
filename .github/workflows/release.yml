@@ -53,6 +53,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
 
       - name: Python 3.10
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
@@ -80,6 +82,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
 
       - name: Python 3.10
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
@@ -109,6 +113,7 @@ jobs:
       - name: Checkout (incluye tags para versionado)
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Python 3.10 (versión del bundle)
@@ -192,6 +197,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
 
       - name: Python 3.10
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
@@ -234,6 +241,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
 
       - name: Python 3.10
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
@@ -268,6 +277,7 @@ jobs:
       - name: Checkout (incluye tags para versionado)
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Python 3.10 (versión del bundle)
@@ -497,15 +507,16 @@ jobs:
       # AppImage -> <AppImage>.sig (base64, una linea). La clave privada
       # vive SOLO en el secret DEVHUB_UPDATE_PRIVATE_KEY_B64 (base64 de
       # los 32 bytes crudos); la publica va fijada en core/updater.py.
-      # Sin secret: aviso y Release sin .sig (el updater nuevo exigira
-      # firma y abortara con releases sin firmar: fail-closed).
+      # Sin secret: ERROR bloqueante. No se publica una Release sin .sig:
+      # el updater exige firma valida (fail-closed) y abortaria siempre
+      # al actualizar desde ella, asi que el borrador seria inutil.
       - name: Firmar AppImage (Ed25519)
         env:
           DEVHUB_SIGN_KEY_B64: ${{ secrets.DEVHUB_UPDATE_PRIVATE_KEY_B64 }}
         run: |
           if [ -z "$DEVHUB_SIGN_KEY_B64" ]; then
-            echo "::warning::Sin DEVHUB_UPDATE_PRIVATE_KEY_B64: la Release no llevara .sig y el updater con verificacion de firma abortara al actualizar desde ella."
-            exit 0
+            echo "::error::Sin DEVHUB_UPDATE_PRIVATE_KEY_B64: no se publica una Release sin firma Ed25519 (.sig); el updater la rechazaria siempre. Configura el secret del entorno release y reintenta."
+            exit 1
           fi
           python3 - <<'PYEOF'
           import base64, glob, hashlib, os

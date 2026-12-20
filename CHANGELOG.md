@@ -5,6 +5,13 @@ La versión actual vive en `core/version.py`.
 
 ## [No publicado]
 
+- **CI (Fase 1):** `persist-credentials: false` en los 6 checkout del
+  workflow de release (el token ya no queda persistido en disco durante
+  los jobs) y firma Ed25519 del AppImage **bloqueante** en `publish`:
+  sin el secret del entorno release el job falla en vez de publicar un
+  borrador sin `.sig` que el updater rechazaría siempre. Docs
+  actualizadas a la 0.4.0 (antes decían 0.1.0) y conteos de tests
+  corregidos (71 ficheros / ~1.029 métodos).
 - **Bóveda rediseñada:** tema scoped propio (`VAULT_QSS`), página
   desbloqueada con pill de estado, fila compacta de copias, tabla
   con acciones por fila (mostrar/ocultar y copiar), edición de
