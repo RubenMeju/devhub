@@ -66,13 +66,11 @@ def _fetch_image_bytes(
                 ctype = ""
             if ctype and not ctype.startswith("image/"):
                 return None
+            from core.http_body import read_body_bounded
+
+            data = read_body_bounded(resp, 10 * 1024 * 1024)
             try:
-                data = resp.read(10 * 1024 * 1024 + 1)
-            except TypeError:
-                # Fakes de pruebas sin parámetro de límite.
-                data = resp.read()
-            try:
-                if len(data) > 10 * 1024 * 1024 + 1:
+                if len(data) > 10 * 1024 * 1024:
                     return None
             except Exception:
                 return None

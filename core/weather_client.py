@@ -287,10 +287,9 @@ def _read_json(
                 )
             if status < 200 or status >= 300:
                 raise WeatherHTTPError(f"Error HTTP {status}.", status=status)
-            try:
-                raw = resp.read(MAX_BODY_BYTES + 1)
-            except TypeError:
-                raw = resp.read()
+            from core.http_body import read_body_bounded
+
+            raw = read_body_bounded(resp, MAX_BODY_BYTES)
     except WeatherError:
         raise
     except urllib.error.HTTPError as exc:

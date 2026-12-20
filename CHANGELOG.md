@@ -12,6 +12,11 @@ La versión actual vive en `core/version.py`.
   borrador sin `.sig` que el updater rechazaría siempre. Docs
   actualizadas a la 0.4.0 (antes decían 0.1.0) y conteos de tests
   corregidos (71 ficheros / ~1.029 métodos).
+- **Red (Fase 2a):** `read_body_bounded` lee por trozos de 64 KiB con
+  tope total `limit + 1` (un flujo infinito se corta sin acumular más
+  en memoria) y lo usan también weather, update-check y la descarga
+  de imágenes (antes duplicaban el patrón con fallback `read()` sin
+  límite); corregido el off-by-one que dejaba pasar 10 MiB + 1 byte.
 - **Bóveda rediseñada:** tema scoped propio (`VAULT_QSS`), página
   desbloqueada con pill de estado, fila compacta de copias, tabla
   con acciones por fila (mostrar/ocultar y copiar), edición de

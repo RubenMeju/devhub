@@ -439,10 +439,9 @@ def download_image(url: str, dest_path: Path, timeout: float = 15.0) -> bool:
                 ctype = ""
             if ctype and not ctype.startswith("image/"):
                 return False
-            try:
-                data = resp.read(_MAX_IMAGE_BYTES + 1)
-            except TypeError:
-                data = resp.read()
+            from core.http_body import read_body_bounded
+
+            data = read_body_bounded(resp, _MAX_IMAGE_BYTES)
             if len(data) > _MAX_IMAGE_BYTES:
                 return False
         if len(data) < 4:

@@ -231,10 +231,9 @@ def _get_json(url: str, open_fn) -> tuple[object, str | None]:
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
         with open_fn(request, timeout=TIMEOUT_S) as response:
-            try:
-                raw = response.read(MAX_BODY_BYTES + 1)
-            except TypeError:
-                raw = response.read()
+            from core.http_body import read_body_bounded
+
+            raw = read_body_bounded(response, MAX_BODY_BYTES)
             if isinstance(raw, (bytes, bytearray)) and len(raw) > MAX_BODY_BYTES:
                 return None, "Respuesta demasiado grande"
             try:
