@@ -561,9 +561,20 @@ class StatsView(QWidget):
         content.addLayout(self._build_cards())
         content.addWidget(self._build_chart_panel())
         content.addWidget(self._build_split_panel())
-        content.addWidget(self._build_top_panel())
+        # Top 5 y Series más vistas en dos columnas: así sus barras ocupan
+        # ~medio panel en vez de todo el ancho de la pantalla. AlignTop para
+        # que cada panel mida lo suyo si una lista es mucho más larga.
+        ranked_row = QHBoxLayout()
+        ranked_row.setContentsMargins(0, 0, 0, 0)
+        ranked_row.setSpacing(14)
+        ranked_row.addWidget(
+            self._build_top_panel(), 1, Qt.AlignmentFlag.AlignTop
+        )
+        ranked_row.addWidget(
+            self._build_episodes_panel(), 1, Qt.AlignmentFlag.AlignTop
+        )
+        content.addLayout(ranked_row)
         content.addWidget(self._build_metrics_panel())
-        content.addWidget(self._build_episodes_panel())
         content.addStretch(1)
         root.addWidget(self._content)
 

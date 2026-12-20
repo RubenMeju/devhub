@@ -310,6 +310,34 @@ class StatsUiTests(unittest.TestCase):
         self.assertEqual(view._top_list.layout().count(), 3)
         self.assertEqual(view._metric_values["sessions"].text(), "4")
 
+    def test_top_and_episodes_side_by_side(self) -> None:
+        from PySide6.QtWidgets import QApplication
+
+        from ui.stats_view import _MiniBar
+
+        view = self._sample_view()
+        view.resize(1920, 900)
+        view.show()
+        QApplication.instance().processEvents()
+        # Sin tope de contenedor: ocupa (casi) todo el viewport.
+        self.assertGreater(view._container.width(), 1800)
+        top_pos = view._top_list.mapTo(
+            view, view._top_list.rect().topLeft()
+        )
+        epi_pos = view._episodes_list.mapTo(
+            view, view._episodes_list.rect().topLeft()
+        )
+        # Series más vistas va a la derecha de Top 5, en la misma fila
+        # (su lista empieza algo más abajo por la nota «retroactivo»).
+        self.assertGreater(
+            epi_pos.x(), top_pos.x() + view._top_list.width() // 2
+        )
+        self.assertLess(abs(epi_pos.y() - top_pos.y()), 80)
+        # Las barras viven en media pantalla, no a todo lo ancho.
+        bars = view.findChildren(_MiniBar)
+        self.assertTrue(bars)
+        self.assertTrue(all(0 < bar.width() <= 1000 for bar in bars))
+
     def test_failed_state_is_distinct_from_empty(self) -> None:
         view = self._sample_view()
         view.set_failed("detalle técnico")
