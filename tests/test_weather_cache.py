@@ -173,6 +173,7 @@ class WeatherCacheTest(unittest.TestCase):
         cache._on_failed("Sin conexión")
         self.assertEqual(cache.last_snapshot()["temperature"], 22.5)
 
+    @unittest.skipIf(os.name == "nt", "permisos POSIX 0o600 no aplican en Windows")
     def test_write_disk_permissions(self):
         import os
 

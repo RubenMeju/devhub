@@ -469,8 +469,9 @@ def download_image(url: str, dest_path: Path, timeout: float = 15.0) -> bool:
                 prefix=".poster-", suffix=".tmp", dir=str(dest_path.parent)
             )
             try:
-                _os.fchmod(fd, 0o600)
-            except OSError:
+                if hasattr(_os, "fchmod"):
+                    _os.fchmod(fd, 0o600)
+            except (OSError, AttributeError):
                 pass
             with _os.fdopen(fd, "wb") as fh:
                 fd = None

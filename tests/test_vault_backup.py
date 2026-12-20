@@ -802,5 +802,33 @@ class Bajo4MessagesTests(BackupTestBase):
             self.assertNotIn(tmp, result.detail)
 
 
+class WindowsLockRegressionTests(BackupTestBase):
+    """Regresión CI Windows: sin os.fchmod el lock no debe lanzar ni
+    filtrar el descriptor (en Windows el fd abierto además impedía
+    borrar el TemporaryDirectory: WinError 32/267 en el cleanup)."""
+
+    def test_nb_lock_without_fchmod(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            lock_path = Path(tmp) / "vault_backups" / "rotation.lock"
+
+            def _no_fchmod(*_args, **_kwargs):
+                raise AttributeError("module 'os' has no attribute 'fchmod'")
+
+            with mock.patch.object(os, "fchmod", side_effect=_no_fchmod,
+                                   create=True):
+                handle = vb._try_nb_interprocess_lock(lock_path)
+                self.assertIsNotNone(handle)
+                # Mientras está adquirido, otro intento en este proceso
+                # vía un segundo descriptor debe fallar (lock activo)…
+                second = vb._try_nb_interprocess_lock(lock_path)
+                self.assertIsNone(second)
+                vb._release_nb_lock(handle)
+                # …y tras liberar, el lock vuelve a adquirirse: el fd
+                # no quedó filtrado ni el estado corrupto.
+                again = vb._try_nb_interprocess_lock(lock_path)
+                self.assertIsNotNone(again)
+                vb._release_nb_lock(again)
+
+
 if __name__ == "__main__":
     unittest.main()

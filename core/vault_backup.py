@@ -593,9 +593,13 @@ def _try_nb_interprocess_lock(lock_path: Path):
         fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o600)
     except OSError:
         return None
+    # os.fchmod no existe en Windows: sin esta guarda el AttributeError
+    # escapaba y el fd quedaba abierto para siempre (en Windows eso
+    # además bloquea el borrado del temporal en los tests de CI).
     try:
-        os.fchmod(fd, 0o600)
-    except OSError:
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, 0o600)
+    except (OSError, AttributeError):
         pass
     try:
         import fcntl  # type: ignore[import-not-found]

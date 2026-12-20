@@ -107,8 +107,9 @@ def _write_image_bytes(data: bytes, dest_path: Path) -> bool:
         )
         try:
             try:
-                _os.fchmod(fd, 0o600)
-            except OSError:
+                if hasattr(_os, "fchmod"):
+                    _os.fchmod(fd, 0o600)
+            except (OSError, AttributeError):
                 pass
             with _os.fdopen(fd, "wb") as fh:
                 fd = -1
