@@ -310,34 +310,37 @@ def _secure_file_windows_acl(path: Path) -> tuple[bool, str]:
             # user_sid es PVOID al SID; lo usamos tal cual.
             user_sid_ptr = ctypes.c_void_p(user_sid.value)
 
-            # --- EXPLICIT_ACCESS para el usuario: GENERIC_ALL, GRANT, archivo.
+            # --- EXPLICIT_ACCESS para el usuario: GENERIC_ALL, GRANT.
+            # Structs tipados: la alineación natural de ctypes reproduce
+            # el layout MSVC x64 (Trustee en offset 16, TRUSTEE de 32 B).
+            # Con el Trustee como bytes sueltos quedaba desplazado 4 B y
+            # SetEntriesInAclA siempre fallaba.
+            class TRUSTEE(ctypes.Structure):
+                _fields_ = [
+                    ("pMultipleTrustee", ctypes.c_void_p),
+                    ("MultipleTrusteeOperation", wintypes.DWORD),
+                    ("TrusteeForm", wintypes.DWORD),
+                    ("TrusteeType", wintypes.DWORD),
+                    ("ptstrName", ctypes.c_void_p),
+                ]
+
             class EXPLICIT_ACCESS(ctypes.Structure):
                 _fields_ = [
                     ("grfAccessPermissions", wintypes.DWORD),
                     ("grfAccessMode", ctypes.c_int),  # 1 = GRANT_ACCESS
                     ("grfInheritance", wintypes.DWORD),  # 0 = sin herencia
-                    ("Trustee", ctypes.c_byte * 48),  # TRUSTEE_A genérico
+                    ("Trustee", TRUSTEE),
                 ]
-
-            # Construir TRUSTEE manualmente: pMultipleTrustee=NULL,
-            # TrusteeForm=TRUSTEE_IS_SID (0), TrusteeType=TRUSTEE_IS_USER (1).
-            Trustee = (ctypes.c_byte * 48)()
-            ctypes.memset(Trustee, 0, 48)
-            # Offsets en TRUSTEE_A (x64): pMultipleTrustee 0,
-            # MultipleTrusteeOperation 8, TrusteeForm 12, TrusteeType 16,
-            # ptstrName 24 (alineado a 8). Sin el campo de operación el
-            # trustee quedaba corrupto y SetEntriesInAclA siempre fallaba.
-            ctypes.c_int.from_buffer(Trustee, 12).value = 0  # TRUSTEE_IS_SID
-            ctypes.c_int.from_buffer(Trustee, 16).value = 1  # TRUSTEE_IS_USER
-            ctypes.c_void_p.from_buffer(Trustee, 24).value = (
-                user_sid_ptr.value or 0
-            )
 
             ea = EXPLICIT_ACCESS()
             ea.grfAccessPermissions = 0x10000000  # GENERIC_ALL
             ea.grfAccessMode = 1  # GRANT_ACCESS
             ea.grfInheritance = 0
-            ctypes.memmove(ea.Trustee, Trustee, 48)
+            ea.Trustee.pMultipleTrustee = None
+            ea.Trustee.MultipleTrusteeOperation = 0  # NO_MULTIPLE_TRUSTEE
+            ea.Trustee.TrusteeForm = 0  # TRUSTEE_IS_SID
+            ea.Trustee.TrusteeType = 1  # TRUSTEE_IS_USER
+            ea.Trustee.ptstrName = user_sid_ptr
 
             new_dacl = ctypes.c_void_p()
             res = advapi32.SetEntriesInAclA(
@@ -350,8 +353,10 @@ def _secure_file_windows_acl(path: Path) -> tuple[bool, str]:
                 SE_FILE_OBJECT = 1
                 DACL_SECURITY_INFORMATION = 0x00000004
                 PROTECTED_DACL = 0x80000000
-                res = advapi32.SetNamedSecurityInfoA(
-                    str(path).encode("utf-8"),
+                # Variante W: la ruta viaja como wchar_t* nativa, sin
+                # depender de la codepage ANSI del proceso.
+                res = advapi32.SetNamedSecurityInfoW(
+                    str(path),
                     SE_FILE_OBJECT,
                     DACL_SECURITY_INFORMATION | PROTECTED_DACL,
                     None,
@@ -365,7 +370,7 @@ def _secure_file_windows_acl(path: Path) -> tuple[bool, str]:
                 except Exception:
                     pass
             if res != 0:
-                return False, f"SetNamedSecurityInfoA falló (código {res})"
+                return False, f"SetNamedSecurityInfoW falló (código {res})"
             return True, "ACL NTFS aplicada (solo usuario actual)"
         finally:
             try:

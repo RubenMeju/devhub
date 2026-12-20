@@ -666,6 +666,7 @@ def _atomic_write_config(path: Path, data: dict[str, Any]) -> WriteResult:
                 pass
             raise ConfigWriteError(
                 "No se pudo proteger el archivo de configuración."
+                + (f" {_warn}" if _warn else "")
             )
         # Re-check symlink + padre estable justo antes de reemplazar.
         try:

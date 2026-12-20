@@ -210,8 +210,10 @@ def download_asset(
     try:
         # Deadline ya vencido de entrada (p. ej. max_seconds=0): abortar
         # sin descargar nada; no depender de que el primer read devuelva
-        # datos para comprobar el reloj.
-        if time.monotonic() > deadline:
+        # datos para comprobar el reloj. Se usa >= porque en Windows el
+        # reloj monotónico puede devolver el mismo tick en dos llamadas
+        # seguidas y un > no llegaría a dispararse nunca.
+        if time.monotonic() >= deadline:
             raise OSError("la descarga excedió el tiempo máximo")
         with urllib.request.urlopen(request, timeout=timeout) as response:
             try:
@@ -231,7 +233,7 @@ def download_asset(
                         raise OSError(
                             "la descarga supera el tamaño máximo permitido"
                         )
-                    if time.monotonic() > deadline:
+                    if time.monotonic() >= deadline:
                         raise OSError("la descarga excedió el tiempo máximo")
                     fh.write(chunk)
                     if progress_cb is not None:

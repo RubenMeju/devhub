@@ -810,7 +810,10 @@ def _atomic_rewrite_without_legacy(
                 tmp_path.unlink()
             except OSError:
                 pass
-            raise ConfigWriteError("No se pudo actualizar la configuración.")
+            raise ConfigWriteError(
+                "No se pudo actualizar la configuración."
+                + (f" {_warning}" if _warning else "")
+            )
         # H-1/M-3: revalidar symlink, padre y contenido justo antes de
         # reemplazar para no enterrar cambios concurrentes.
         try:

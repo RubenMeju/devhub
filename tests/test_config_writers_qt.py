@@ -328,10 +328,11 @@ class OcioRealignRealDiskTests(unittest.TestCase):
             window, tab = self._make_wired_trio(initial)
             with (
                 mock.patch.object(C, "CONFIG_FILE", cfg),
-                mock.patch("ui.ocio_tab.QMessageBox"),
+                mock.patch("ui.ocio_tab.QMessageBox") as message_box,
             ):
                 ok = tab._save_media_config("movies_folder", "NUEVA-REAL")
-            self.assertTrue(ok)
+            self.assertTrue(
+                ok, msg=f"aviso al usuario: {message_box.warning.call_args!r}")
             on_disk = json.loads(cfg.read_text(encoding="utf-8"))
             self.assertEqual(on_disk["media"]["movies_folder"], "NUEVA-REAL")
             # Identidad: las tres refs son el mismo objeto, con contenido.
@@ -380,10 +381,11 @@ class OcioRealignRealDiskTests(unittest.TestCase):
             )
             with (
                 mock.patch.object(C, "CONFIG_FILE", cfg),
-                mock.patch("ui.ocio_tab.QMessageBox"),
+                mock.patch("ui.ocio_tab.QMessageBox") as message_box,
             ):
                 ok = tab._save_media_config("custom_key", "custom-val")
-            self.assertTrue(ok)
+            self.assertTrue(
+                ok, msg=f"aviso al usuario: {message_box.warning.call_args!r}")
             on_disk = json.loads(cfg.read_text(encoding="utf-8"))
             self.assertEqual(on_disk["media"]["custom_key"], "custom-val")
             self.assertEqual(on_disk["media"]["movies_folder"], "A")

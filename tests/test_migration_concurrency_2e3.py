@@ -62,7 +62,9 @@ class MigrationConcurrencyTests(unittest.TestCase):
         vault.create(FAKE_PASSWORD)
         store = TmdbKeyStore(vault)
         result = migrate_legacy_key(vault, store, self.cfg)
-        self.assertEqual(result.status.name, "COMPLETED")
+        self.assertEqual(
+            result.status.name, "COMPLETED",
+            msg=f"{result.message} / {result.protection_warning}")
         # Clave verificada en la bóveda y eliminada del activo.
         self.assertTrue(store.has_key())
         self.assertEqual(store.get_key(), FAKE_KEY)
@@ -97,7 +99,9 @@ class MigrationConcurrencyTests(unittest.TestCase):
         self.assertEqual(final["media"]["tmdb_api_key"], FAKE_KEY)
         self.assertTrue(final["close_to_tray"])
         again = migrate_legacy_key(vault, store, self.cfg)
-        self.assertEqual(again.status.name, "COMPLETED")
+        self.assertEqual(
+            again.status.name, "COMPLETED",
+            msg=f"{again.message} / {again.protection_warning}")
 
     def test_update_times_out_under_held_lock(self) -> None:
         import time
