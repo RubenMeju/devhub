@@ -364,10 +364,16 @@ class OcioShutdownTests(unittest.TestCase):
                     self.assertTrue(started.wait(2000))
                     self.assertEqual(registry.active_count, 1)
                     self.assertFalse(registry.begin_drain())
-                    for _ in range(100):
+                    # Esperar con deadline real (no solo rondas de
+                    # processEvents): el worker sondea la cancelación
+                    # cada ~5 ms y, sin eventos diferidos que alarguen
+                    # cada pump, 100 rondas pueden pasar en <1 ms.
+                    deadline = time.monotonic() + 2.0
+                    while time.monotonic() < deadline:
                         _pump(1)
                         if registry.is_empty:
                             break
+                        time.sleep(0.005)
                     self.assertTrue(registry.is_empty)
                     info.assert_not_called()
                     warn.assert_not_called()

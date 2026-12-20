@@ -53,7 +53,8 @@ class MetricsCollector:
     """Collects a complete snapshot of hardware, process and Docker state."""
 
     def __init__(self, docker_ttl: float = 5.0, process_limit: int = 3,
-                 headset_ttl: float = 30.0):
+                 headset_ttl: float = 30.0, gpu_ttl: float = 5.0,
+                 temp_ttl: float = 5.0):
         self.process_limit = max(1, process_limit)
         self._docker_ttl = max(0.0, float(docker_ttl))
         self._docker_cache: dict[str, Any] | None = None
@@ -63,6 +64,23 @@ class MetricsCollector:
         self._headset_ttl = max(0.0, float(headset_ttl))
         self._headset_cache: dict[str, Any] | None = None
         self._headset_last = 0.0
+        # GPU (nvidia-smi): cada consulta es un subprocess (~25-30 ms);
+        # sin TTL se lanzaban 2-3 por tick. Caché de ~5 s como Docker,
+        # tanto para las métricas como para el top de procesos GPU.
+        # La VRAM total es una propiedad física de la GPU: se cachea
+        # para siempre tras la primera lectura con éxito.
+        self._gpu_ttl = max(0.0, float(gpu_ttl))
+        self._gpu_cache: dict[str, Any] | None = None
+        self._gpu_last = 0.0
+        self._top_gpu_cache: list[tuple[str, int, float]] | None = None
+        self._top_gpu_last = 0.0
+        self._vram_total_cache: float | None = None
+        # Sensores de temperatura: lectura sysfs por tick (~10 ms);
+        # la temperatura de CPU no cambia apreciablemente en 5 s.
+        self._temp_ttl = max(0.0, float(temp_ttl))
+        self._temp_cache: float | None = None
+        self._temp_last = 0.0
+        self._temp_cached = False
         self._self_pid = os.getpid()
         # Fase C: tasas de red (B/s por delta entre muestras). El tracker
         # guarda el baseline; la primera muestra emite 0/0.
@@ -88,7 +106,22 @@ class MetricsCollector:
     # Temperatures and GPU
     # ------------------------------------------------------------------
     def _get_cpu_temp(self) -> float | None:
-        """Return the best available CPU package/core temperature in °C."""
+        """Return the best available CPU package/core temperature in °C.
+
+        Cachea el resultado (también `None`) durante ``temp_ttl``: las
+        lecturas sysfs cuestan ~10 ms por tick y la temperatura no
+        cambia apreciablemente en esa ventana.
+        """
+        now = time.monotonic()
+        if self._temp_cached and now - self._temp_last < self._temp_ttl:
+            return self._temp_cache
+        result = self._read_cpu_temp_once()
+        self._temp_cache = result
+        self._temp_last = now
+        self._temp_cached = True
+        return result
+
+    def _read_cpu_temp_once(self) -> float | None:
         try:
             sensors = psutil.sensors_temperatures()
         except Exception:
@@ -198,6 +231,11 @@ class MetricsCollector:
         return None
 
     def _get_gpu_metrics(self) -> dict[str, Any]:
+        """Métricas GPU con caché de ``gpu_ttl`` (evita 1-2 subprocess
+        `nvidia-smi` por tick). Devuelve una copia de la caché."""
+        now = time.monotonic()
+        if self._gpu_cache is not None and now - self._gpu_last < self._gpu_ttl:
+            return dict(self._gpu_cache)
         gpu = self._get_gpu_nvidia()
         if gpu is None:
             gpu = self._get_gpu_sysfs()
@@ -209,6 +247,8 @@ class MetricsCollector:
                 "memory_total": None,
                 "source": "na",
             }
+        self._gpu_cache = dict(gpu)
+        self._gpu_last = now
         return gpu
 
     # ------------------------------------------------------------------
@@ -254,6 +294,10 @@ class MetricsCollector:
         return by_cpu[: self.process_limit], by_ram[: self.process_limit]
 
     def _nvidia_total_vram_gb(self) -> float | None:
+        """VRAM total de la GPU: constante física, caché permanente
+        tras la primera lectura con éxito (un subprocess menos)."""
+        if self._vram_total_cache is not None:
+            return self._vram_total_cache
         result = self._run_command([
             "nvidia-smi",
             "--query-gpu=memory.total",
@@ -263,9 +307,26 @@ class MetricsCollector:
             return None
         first = next((line for line in result.stdout.splitlines() if line.strip()), "")
         total_mib = _as_float(first)
-        return (total_mib * MIB / GIB) if total_mib is not None else None
+        if total_mib is None:
+            return None
+        self._vram_total_cache = total_mib * MIB / GIB
+        return self._vram_total_cache
 
     def _get_top_processes_gpu(self) -> list[tuple[str, int, float]]:
+        """Top de procesos GPU con caché de ``gpu_ttl`` (la consulta a
+        `nvidia-smi` cuesta ~25 ms por tick)."""
+        now = time.monotonic()
+        if (
+            self._top_gpu_cache is not None
+            and now - self._top_gpu_last < self._gpu_ttl
+        ):
+            return list(self._top_gpu_cache)
+        result = self._collect_top_processes_gpu()
+        self._top_gpu_cache = list(result)
+        self._top_gpu_last = now
+        return result
+
+    def _collect_top_processes_gpu(self) -> list[tuple[str, int, float]]:
         """Return the processes using the most VRAM (NVIDIA only)."""
         processes: list[tuple[str, int, float]] = []
 
@@ -338,6 +399,27 @@ class MetricsCollector:
         """Olvida la caché de auriculares (forzar relectura). Nunca lanza."""
         try:
             self._headset_last = 0.0
+        except Exception:
+            pass
+
+    def invalidate_gpu(self) -> None:
+        """Olvida las cachés de GPU (métricas y top de procesos) para
+        forzar reconsulta a `nvidia-smi`. La VRAM total cacheada se
+        conserva: es una propiedad física de la GPU. Nunca lanza."""
+        try:
+            self._gpu_cache = None
+            self._gpu_last = 0.0
+            self._top_gpu_cache = None
+            self._top_gpu_last = 0.0
+        except Exception:
+            pass
+
+    def invalidate_sensors(self) -> None:
+        """Olvida la caché de temperatura de CPU (forzar relectura).
+        Nunca lanza."""
+        try:
+            self._temp_cached = False
+            self._temp_last = 0.0
         except Exception:
             pass
 

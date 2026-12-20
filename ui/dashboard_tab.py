@@ -650,10 +650,17 @@ class DashboardTab(QWidget):
 
     def _request_update(self) -> None:
         if self._thread is not None:
-            try:
-                self._thread.collector.invalidate_headset()
-            except Exception:
-                pass
+            # Refresco manual: forzar relectura de las fuentes con TTL
+            # (auriculares, GPU, sensores) en el próximo ciclo.
+            for _invalidate in (
+                "invalidate_headset",
+                "invalidate_gpu",
+                "invalidate_sensors",
+            ):
+                try:
+                    getattr(self._thread.collector, _invalidate)()
+                except Exception:
+                    pass
             self._thread.request_update()
         try:
             self.refresh_requested.emit()

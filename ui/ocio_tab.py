@@ -1249,39 +1249,13 @@ class OcioTab(QWidget):
         player_page_layout = QVBoxLayout(self.player_page)
         player_page_layout.setContentsMargins(0, 0, 0, 0)
         player_page_layout.setSpacing(0)
-        self._player_widget = PlayerWidget(parent=self.player_page)
-        self._player_widget.back_requested.connect(self._hide_player)
-        self._player_widget.save_progress.connect(self._on_player_save)
-        self._player_widget.error_message.connect(self._on_player_error)
-        self._player_widget.next_requested.connect(self._on_player_next)
-        self._player_widget.stopped.connect(self._on_player_stopped)
-        try:
-            self._player_widget.file_dropped.connect(self._on_external_file_dropped)
-        except Exception:
-            pass
-        try:
-            self._player_widget.audio_output_changed.connect(
-                self._on_player_audio_output
-            )
-        except Exception:
-            pass
-        # Volumen persistido (media.volume): el slider emite muchos
-        # valores seguidos al arrastrar; se guarda con debounce.
-        try:
-            self._player_volume_pending: int | None = None
-            self._player_volume_timer = QTimer(self)
-            self._player_volume_timer.setSingleShot(True)
-            self._player_volume_timer.setInterval(500)
-            self._player_volume_timer.timeout.connect(
-                self._save_player_volume_pending
-            )
-        except Exception:
-            pass
-        try:
-            self._player_widget.volume_changed.connect(self._on_player_volume)
-        except Exception:
-            pass
-        player_page_layout.addWidget(self._player_widget, 1)
+        # PlayerWidget LAZY: construir el reproductor completo (decenas
+        # de widgets + QMediaPlayer) costaba ~230 ms de cada arranque
+        # aunque nunca se reprodujera nada. Se crea en el primer play
+        # vía _ensure_player_widget(); hasta entonces _player_widget
+        # es None y todos los usos toleran ese estado. La página queda
+        # vacía (nunca visible sin player: solo se muestra al abrir).
+        self._player_widget = None
         self.view_stack.addWidget(self.player_page)
         self.view_stack.setCurrentWidget(self.library_page)
         # Arrastrar una película a Ocio (biblioteca o reproductor) la
@@ -4297,8 +4271,9 @@ class OcioTab(QWidget):
         # Con Multimedia disponible NO hay fallback externo: si el player
         # no abre el archivo, el error ya fue mostrado al usuario y se
         # vuelve a la biblioteca sin registros espurios ni diálogos dobles.
-        player = getattr(self, "_player_widget", None)
-        if record_watched and player is not None and has_multimedia():
+        # Player lazy: la primera reproducción construye el widget; si
+        # la construcción fallara se conserva el fallback externo.
+        if record_watched and has_multimedia() and self._ensure_player_widget() is not None:
             try:
                 handled = self._open_in_player(item)
             except Exception:
@@ -4367,6 +4342,79 @@ class OcioTab(QWidget):
     # ------------------------------------------------------------------
     # Reproducción integrada (Fase 14)
     # ------------------------------------------------------------------
+    def _ensure_player_widget(self) -> PlayerWidget | None:
+        """Devuelve el reproductor integrado, creándolo en el primer uso.
+
+        Perezoso a propósito: `PlayerWidget` tarda ~230 ms en construirse
+        y la inmensa mayoría de sesiones no reproduce nada; construirlo
+        en `_build_ui` penalizaba cada arranque. Idempotente: si ya
+        existe (creado aquí o inyectado por tests) se devuelve tal cual
+        sin re-conectar señales. Ante fallo de construcción devuelve
+        `None` (el llamante aplica el fallback externo de siempre).
+        Nunca lanza.
+        """
+        player = getattr(self, "_player_widget", None)
+        if player is not None:
+            return player
+        try:
+            page = getattr(self, "player_page", None)
+            widget = PlayerWidget(parent=page)
+        except Exception:
+            self._player_widget = None
+            return None
+        try:
+            widget.back_requested.connect(self._hide_player)
+            widget.save_progress.connect(self._on_player_save)
+            widget.error_message.connect(self._on_player_error)
+            widget.next_requested.connect(self._on_player_next)
+            widget.stopped.connect(self._on_player_stopped)
+            try:
+                widget.file_dropped.connect(self._on_external_file_dropped)
+            except Exception:
+                pass
+            try:
+                widget.audio_output_changed.connect(
+                    self._on_player_audio_output
+                )
+            except Exception:
+                pass
+            # Volumen persistido (media.volume): el slider emite muchos
+            # valores seguidos al arrastrar; se guarda con debounce.
+            try:
+                if getattr(self, "_player_volume_timer", None) is None:
+                    self._player_volume_pending: int | None = None
+                    self._player_volume_timer = QTimer(self)
+                    self._player_volume_timer.setSingleShot(True)
+                    self._player_volume_timer.setInterval(500)
+                    self._player_volume_timer.timeout.connect(
+                        self._save_player_volume_pending
+                    )
+            except Exception:
+                pass
+            try:
+                widget.volume_changed.connect(self._on_player_volume)
+            except Exception:
+                pass
+            # Instalación en la página del reproductor (su layout se
+            # creó en _build_ui; si falta —p. ej. tabs sintéticas de
+            # test—, se crea aquí sin márgenes).
+            if page is not None:
+                layout = page.layout()
+                if layout is None:
+                    layout = QVBoxLayout(page)
+                    layout.setContentsMargins(0, 0, 0, 0)
+                    layout.setSpacing(0)
+                layout.addWidget(widget, 1)
+        except Exception:
+            try:
+                widget.deleteLater()
+            except Exception:
+                pass
+            self._player_widget = None
+            return None
+        self._player_widget = widget
+        return widget
+
     def _open_in_player(self, item: dict[str, Any]) -> bool:
         """Cede el item al reproductor integrado.
 
@@ -4381,8 +4429,10 @@ class OcioTab(QWidget):
         vuelva a reanudarse. Sin éxito se conserva (el reinicio sigue
         pendiente).
         """
-        player = getattr(self, "_player_widget", None)
-        if player is None or not has_multimedia():
+        if not has_multimedia():
+            return False
+        player = self._ensure_player_widget()
+        if player is None:
             return False
         # H4: guardar el contenido actual antes de cambiar, sin ceros
         # espurios, y drenar sus señales pendientes mientras están
