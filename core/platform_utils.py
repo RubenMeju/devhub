@@ -323,11 +323,13 @@ def _secure_file_windows_acl(path: Path) -> tuple[bool, str]:
             # TrusteeForm=TRUSTEE_IS_SID (0), TrusteeType=TRUSTEE_IS_USER (1).
             Trustee = (ctypes.c_byte * 48)()
             ctypes.memset(Trustee, 0, 48)
-            # Offsets en TRUSTEE_A (x64): pMultipleTrustee 0, TrusteeForm 8,
-            # TrusteeType 12, ptstrName 16.
-            ctypes.c_int.from_buffer(Trustee, 8).value = 0  # TRUSTEE_IS_SID
-            ctypes.c_int.from_buffer(Trustee, 12).value = 1  # TRUSTEE_IS_USER
-            ctypes.c_void_p.from_buffer(Trustee, 16).value = (
+            # Offsets en TRUSTEE_A (x64): pMultipleTrustee 0,
+            # MultipleTrusteeOperation 8, TrusteeForm 12, TrusteeType 16,
+            # ptstrName 24 (alineado a 8). Sin el campo de operación el
+            # trustee quedaba corrupto y SetEntriesInAclA siempre fallaba.
+            ctypes.c_int.from_buffer(Trustee, 12).value = 0  # TRUSTEE_IS_SID
+            ctypes.c_int.from_buffer(Trustee, 16).value = 1  # TRUSTEE_IS_USER
+            ctypes.c_void_p.from_buffer(Trustee, 24).value = (
                 user_sid_ptr.value or 0
             )
 

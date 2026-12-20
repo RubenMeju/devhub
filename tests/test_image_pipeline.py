@@ -34,13 +34,14 @@ class PipelineCase(unittest.TestCase):
         from core.image_pipeline import ImagePipelineService
 
         self._tmp = tempfile.TemporaryDirectory(prefix="devhub-pipe-")
+        # Orden LIFO de addCleanup: el temporal se borra el ÚLTIMO,
+        # tras drenar el servicio (en Windows un fichero aún abierto
+        # por un lector en vuelo impide borrar el directorio).
+        self.addCleanup(self._tmp.cleanup)
         self.service = ImagePipelineService(
             parent=self._app, cache_budget_bytes=50 * 1024 * 1024, max_threads=2
         )
         self.addCleanup(self._drain_service)
-
-    def tearDown(self) -> None:
-        self._tmp.cleanup()
 
     def _drain_service(self) -> None:
         svc = getattr(self, "service", None)
@@ -65,6 +66,12 @@ class PipelineCase(unittest.TestCase):
             svc.deleteLater()
         except Exception:
             pass
+        self._app.processEvents()
+        # Soltar referencias residuales (p. ej. QImageReader de un job
+        # cancelado) antes de que corra el cleanup del temporal.
+        import gc
+
+        gc.collect()
         self._app.processEvents()
 
     def _wait(self, cond, timeout_ms: int = 8000) -> bool:

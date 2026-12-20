@@ -13,6 +13,7 @@ import json
 import os
 import tempfile
 import threading
+import time
 import uuid
 
 from core.filelock import fdopen_owning, file_lock
@@ -120,6 +121,23 @@ def _as_optional_int(value: Any) -> int | None:
         return None
 
 
+def _replace_with_retry(source: Path, destination: Path) -> None:
+    """`os.replace` tolerante a bloqueos transitorios de Windows.
+
+    Con lectores/AV con el destino abierto, el replace puede fallar con
+    WinError 5 (PermissionError) aunque el llamante serialice escritores;
+    se reintenta unas veces con pausa breve antes de propagar.
+    """
+    for attempt in range(10):
+        try:
+            os.replace(source, destination)
+            return
+        except PermissionError:
+            if attempt == 9:
+                raise
+            time.sleep(0.05)
+
+
 class TaskManager:
     """Read/write access to the shared task registry."""
 
@@ -160,7 +178,7 @@ class TaskManager:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         backup = self.path.with_name(f"{self.path.name}.corrupt-{stamp}")
         try:
-            os.replace(self.path, backup)
+            _replace_with_retry(self.path, backup)
             if not is_windows():
                 try:
                     backup.chmod(0o600)
@@ -247,7 +265,7 @@ class TaskManager:
                     os.chmod(temporary, 0o600)
                 except OSError:
                     pass
-            os.replace(temporary, self.path)
+            _replace_with_retry(temporary, self.path)
             if not is_windows():
                 try:
                     self.path.chmod(0o600)

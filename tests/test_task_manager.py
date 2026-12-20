@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest import mock
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
@@ -121,6 +122,30 @@ class TaskManagerTests(unittest.TestCase):
             if task["status"] != STATUS_RUNNING
         ]
         self.assertEqual(completed, ["project-3", "project-2"])
+
+    def test_replace_with_retry_tolerates_transient_permission_error(self) -> None:
+        # En Windows un replace puede denegarse si otro handle tiene el
+        # destino abierto en ese instante (lectores/AV): se reintenta.
+        from core.task_manager import _replace_with_retry
+
+        real_replace = os.replace
+        calls = {"n": 0}
+
+        def _flaky_replace(source, destination):
+            calls["n"] += 1
+            if calls["n"] < 3:
+                raise PermissionError(13, "denied transient")
+            return real_replace(source, destination)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src.tmp"
+            dst = Path(tmp) / "dst.json"
+            src.write_text("contenido", encoding="utf-8")
+            with mock.patch("core.task_manager.os.replace",
+                            side_effect=_flaky_replace):
+                _replace_with_retry(src, dst)
+            self.assertEqual(dst.read_text(encoding="utf-8"), "contenido")
+            self.assertEqual(calls["n"], 3)
 
     def test_concurrent_writers_do_not_lose_tasks(self) -> None:
         def add(index: int) -> str:
