@@ -405,7 +405,18 @@ jobs:
           Write-Host "[validar] binario validado OK"
 
       - name: Instalar Inno Setup 6
-        run: choco install innosetup --version=6.6.0 --no-progress -y
+        shell: pwsh
+        run: |
+          $iscc = (Get-Command iscc.exe -ErrorAction SilentlyContinue).Source
+          if (!$iscc) {
+            $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
+          }
+          if (Test-Path $iscc) {
+            Write-Host "ISCC ya disponible: $iscc (se omite la instalación)"
+          } else {
+            choco install innosetup --version=6.6.0 --allow-downgrade --no-progress -y
+            if ($LASTEXITCODE -ne 0) { throw "choco install innosetup falló con código $LASTEXITCODE" }
+          }
 
       - name: Construir instalador
         shell: pwsh
