@@ -611,19 +611,50 @@ class VaultManager:
         # falla se revierten los atributos y se sigue desbloqueado con
         # los parámetros antiguos (el reintento ocurrirá al próximo
         # unlock); abrir la bóveda nunca depende de este paso extra.
+        #
+        # Fase 3: el rehash es una MUTACIÓN persistente más, así que
+        # sigue el mismo ciclo que el CRUD (``_locked()`` →
+        # releer sobre fresco → cifrar → atómico): sin el bloqueo,
+        # otra instancia/proceso que mutara entre la lectura del
+        # sobre de arriba y este guardado vería su cambio revertido
+        # por el snapshot ya obsoleto (actualizacion perdida). Con
+        # bloqueo, esa mutación o bien ya estaba en disco al releer
+        # (queda incluida) o bien espera y, al releer un sobre con
+        # parámetros nuevos que su sesión no puede descifrar, falla
+        # explícitamente pidiendo re-bloquear: nunca en silencio.
         if iterations < KDF_ITERATIONS:
             new_salt = secrets.token_bytes(SALT_BYTES)
             new_fernet = self._build_fernet(
                 master_password, new_salt, KDF_ITERATIONS
             )
-            previous = (self._fernet, self._salt, self._iterations)
-            self._fernet = new_fernet
-            self._salt = new_salt
-            self._iterations = KDF_ITERATIONS
+            previous = None
             try:
-                self._save()
+                with self._locked():
+                    previous = (
+                        self._fernet,
+                        self._salt,
+                        self._iterations,
+                        self._credentials,
+                        self._app_data,
+                    )
+                    self._reload_state_under_lock()
+                    self._fernet = new_fernet
+                    self._salt = new_salt
+                    self._iterations = KDF_ITERATIONS
+                    self._save()
             except Exception:
-                self._fernet, self._salt, self._iterations = previous
+                # ``lock()`` no puede llamarse aquí dentro (el gate
+                # no es reentrante); basta restaurar los atributos.
+                # ``previous`` None = ni siquiera se entro al bloqueo:
+                # el estado de unlock queda intacto tal cual estaba.
+                if previous is not None:
+                    (
+                        self._fernet,
+                        self._salt,
+                        self._iterations,
+                        self._credentials,
+                        self._app_data,
+                    ) = previous
 
     # ------------------------------------------------------------------
     # Restore from backup (Fase 1, F1)

@@ -24,6 +24,13 @@ La versión actual vive en `core/version.py`.
   redirect (antes solo la URL inicial) en `fetch_text` y
   `download_asset`; y las descargas de imágenes exigen HTTPS hacia
   `image.tmdb.org` en `tmdb_client.download_image` y en poster_downloader.
+- **Bóveda (Fase 3):** el rehash oportunista de `unlock()` ahora corre
+  bajo el mismo `_locked()` + recarga del sobre que el CRUD: una
+  mutación concurrente ya no puede perderse en silencio al quedar
+  revertida por el snapshot previo al refuerzo KDF (espera al lock y
+  falla explícitamente si su sesión no puede leer los parámetros
+  nuevos). Best-effort intacto: si el guardado falla, se restaura el
+  estado previo y la bóveda sigue desbloqueada con el KDF antiguo.
 - **Bóveda rediseñada:** tema scoped propio (`VAULT_QSS`), página
   desbloqueada con pill de estado, fila compacta de copias, tabla
   con acciones por fila (mostrar/ocultar y copiar), edición de
