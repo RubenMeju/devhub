@@ -41,7 +41,9 @@ class AboutAttributionTests(unittest.TestCase):
                 mock.patch.object(sys, "frozen", True, create=True),
                 mock.patch.object(sys, "executable", str(exe)),
             ):
-                self.assertEqual(find_legal_dir(), internal)
+                # resolve() en ambos: en Windows el temporal llega con
+                # nombre corto 8.3 y find_legal_dir devuelve la ruta larga.
+                self.assertEqual(find_legal_dir().resolve(), internal.resolve())
 
 
 if __name__ == "__main__":

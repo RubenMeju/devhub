@@ -299,10 +299,12 @@ def _secure_file_windows_acl(path: Path) -> tuple[bool, str]:
             if not advapi32.GetTokenInformation(token, TokenUser, buf,
                                                needed, ctypes.byref(needed)):
                 return False, "GetTokenInformation falló"
-            # TOKEN_USER = { SID_AND_ATTRIBUTES User }. El SID empieza en
-            # el segundo puntero del buffer (tras el struct anidado).
+            # TOKEN_USER = { SID_AND_ATTRIBUTES User }, y en
+            # SID_AND_ATTRIBUTES el puntero Sid es el PRIMER campo:
+            # se lee en el offset 0 del buffer. (Leer tras el primer
+            # puntero daría Attributes basura y la ACL siempre fallaba.)
             user_sid = ctypes.cast(
-                ctypes.addressof(buf) + ctypes.sizeof(ctypes.c_void_p),
+                ctypes.addressof(buf),
                 ctypes.POINTER(ctypes.c_void_p),
             ).contents
             # user_sid es PVOID al SID; lo usamos tal cual.

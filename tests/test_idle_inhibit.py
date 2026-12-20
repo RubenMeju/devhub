@@ -92,6 +92,7 @@ def _fake_qdbus_factory(fakes: dict):
     return _make
 
 
+@unittest.skipIf(os.name == "nt", "mecanismos dbus/systemd solo existen en Linux")
 class InhibitorUnitTests(unittest.TestCase):
     def setUp(self) -> None:
         os.environ.pop("DEVHUB_NO_IDLE_INHIBIT", None)

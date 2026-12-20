@@ -226,6 +226,7 @@ class LinuxModeTests(unittest.TestCase):
             self.assertEqual(seen[0], build_prologue_packet())
 
 
+@unittest.skipIf(os.name == "nt", "ioctl de /dev/hidraw solo existe en Linux")
 class LinuxIoTests(unittest.TestCase):
     def test_write_roundtrip_to_file(self) -> None:
         import tempfile

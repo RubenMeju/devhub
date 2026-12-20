@@ -11,12 +11,36 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+
+def _simulate_unreadable_walk(bad_dir: Path):
+    """`os.walk` (vía core.media_manager) invoca onerror al llegar a
+    `bad_dir` y no lista su contenido, en cualquier SO.
+
+    Sustituye al chmod 0o000 clásico, que en Windows no bloquea al
+    propietario y no reproduce el EACCES.
+    """
+    real_walk = os.walk
+    bad_abs = os.path.abspath(str(bad_dir))
+
+    def _walk(top, topdown=True, onerror=None, **kwargs):
+        for directory, dirs, files in real_walk(
+                top, topdown=topdown, onerror=onerror, **kwargs):
+            if os.path.abspath(directory) == bad_abs:
+                if onerror is not None:
+                    onerror(PermissionError(13, "Permission denied", directory))
+                dirs[:] = []
+                continue
+            yield directory, dirs, files
+
+    return mock.patch("core.media_manager.os.walk", side_effect=_walk)
 
 
 class ScanErrorTests(unittest.TestCase):
@@ -71,8 +95,6 @@ class ScanErrorTests(unittest.TestCase):
             self.assertFalse(report["partial"])
 
     def test_unreadable_subdir_keeps_valid_results(self) -> None:
-        if hasattr(os, "geteuid") and os.geteuid() == 0:
-            self.skipTest("root ignora permisos: no se puede simular EACCES")
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "media"
             good = root / "buena"
@@ -81,12 +103,9 @@ class ScanErrorTests(unittest.TestCase):
             bad.mkdir(parents=True)
             (good / "Buena 2021.mp4").write_bytes(b"\x00")
             (bad / "Mala 2021.mp4").write_bytes(b"\x00")
-            os.chmod(bad, 0o000)
-            try:
-                manager = self._manager(tmp)
+            manager = self._manager(tmp)
+            with _simulate_unreadable_walk(bad):
                 movies, series, report = manager.scan_folder_with_report(root)
-            finally:
-                os.chmod(bad, 0o700)
             # Lo válido se conserva y se comunica el parcial.
             titles = [m["path"] for m in movies]
             self.assertTrue(any("Buena" in t for t in titles))
@@ -157,8 +176,6 @@ class ScanErrorTests(unittest.TestCase):
             self.assertEqual(error, errors[0])
 
     def test_thread_reports_partial_with_results(self) -> None:
-        if hasattr(os, "geteuid") and os.geteuid() == 0:
-            self.skipTest("root ignora permisos: no se puede simular EACCES")
         from PySide6.QtWidgets import QApplication
 
         from core.media_manager import PARTIAL_PREFIX, MediaScanThread
@@ -174,18 +191,15 @@ class ScanErrorTests(unittest.TestCase):
             bad.mkdir(parents=True)
             (good / "Buena 2021.mp4").write_bytes(b"\x00")
             (bad / "Mala 2021.mp4").write_bytes(b"\x00")
-            os.chmod(bad, 0o000)
-            try:
-                manager = MediaManager(str(Path(tmp) / "history.json"))
-                thread = MediaScanThread(manager, root, kind="movie")
-                errors: list = []
-                thread.scan_completed.connect(errors.append)
+            manager = MediaManager(str(Path(tmp) / "history.json"))
+            thread = MediaScanThread(manager, root, kind="movie")
+            errors: list = []
+            thread.scan_completed.connect(errors.append)
+            with _simulate_unreadable_walk(bad):
                 thread.start()
                 self.assertTrue(thread.wait(15000))
-                for _ in range(20):
-                    app.processEvents()
-            finally:
-                os.chmod(bad, 0o700)
+            for _ in range(20):
+                app.processEvents()
             self.assertEqual(len(errors), 1)
             self.assertTrue(str(errors[0]).startswith(PARTIAL_PREFIX))
             assert thread.results is not None
@@ -403,8 +417,6 @@ class ScanUiTests(unittest.TestCase):
 
     def test_partial_scan_merges_without_duplicates(self) -> None:
         """H6: parcial conserva lo anterior y no duplica lo reencontrado."""
-        if hasattr(os, "geteuid") and os.geteuid() == 0:
-            self.skipTest("root ignora permisos: no se puede simular EACCES")
         with tempfile.TemporaryDirectory() as tmp:
             pelis = Path(tmp) / "pelis"
             buena = pelis / "buena"
@@ -413,16 +425,16 @@ class ScanUiTests(unittest.TestCase):
             mala.mkdir(parents=True)
             (buena / "Buena 2021.mp4").write_bytes(b"\x00")
             (mala / "Mala 2021.mp4").write_bytes(b"\x00")
-            os.chmod(mala, 0o000)
+            tab = self._make_tab(tmp)
             try:
-                tab = self._make_tab(tmp)
                 # Semilla de una película antigua que ya no está en disco:
                 # el parcial debe conservarla y añadir la válida.
                 seed = self._seed_movie(str(Path(tmp) / "pelis" / "vieja.mp4"))
                 tab.movies_grid.set_items([seed])
-                self.assertTrue(tab._start_scan())
-                assert tab._scan_thread is not None
-                self.assertTrue(tab._scan_thread.wait(15000))
+                with _simulate_unreadable_walk(mala):
+                    self.assertTrue(tab._start_scan())
+                    assert tab._scan_thread is not None
+                    self.assertTrue(tab._scan_thread.wait(15000))
                 self._pump()
                 self.assertTrue(tab._last_scan.get("partial"))
                 paths = [m["path"] for m in tab.movies_grid._all_items]
@@ -431,7 +443,6 @@ class ScanUiTests(unittest.TestCase):
                 # Sin duplicados por ruta.
                 self.assertEqual(len(paths), len(set(paths)))
             finally:
-                os.chmod(mala, 0o700)
                 try:
                     tab.cleanup()
                     tab.deleteLater()

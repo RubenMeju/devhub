@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import subprocess
 import stat
 import sys
 import tempfile
@@ -55,6 +56,32 @@ def _make_fake_cli(directory: Path, payload: object,
     )
     script.chmod(0o755)
     return script
+
+
+def _fake_cli_run(payload: object, exit_code: int = 0):
+    """Sustituto portable de ejecutar el CLI falso vía subprocess.run.
+
+    En Windows un script sin extensión no es ejecutable directamente
+    (WinError 193); se enruta por argumentos igual que el fake real:
+    ``--version`` y ``session list --format json``.
+    """
+    def _run(argv, **_kwargs):
+        args = [str(a) for a in argv]
+        if "--version" in args:
+            out = "1.2.3\n"
+        elif "session" in args:
+            out = json.dumps(payload)
+        else:
+            out = ""
+        return subprocess.CompletedProcess(
+            args, returncode=exit_code, stdout=out, stderr="")
+
+    return _run
+
+
+def _patched_cli(payload: object, exit_code: int = 0):
+    return mock.patch("core.opencode_source.subprocess.run",
+                      side_effect=_fake_cli_run(payload, exit_code))
 
 
 def _make_test_db(path: Path) -> None:
@@ -155,7 +182,8 @@ class CliTests(unittest.TestCase):
 
     def test_list_sessions_cli_fixture(self) -> None:
         exe = _make_fake_cli(self.directory, CLI_FIXTURE)
-        rows = src.list_sessions_cli(executable=exe)
+        with _patched_cli(CLI_FIXTURE):
+            rows = src.list_sessions_cli(executable=exe)
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows[0]["id"], "ses_abc123")
 
@@ -355,8 +383,9 @@ class CollectTests(unittest.TestCase):
 
     def test_collect_cli_only_when_no_db(self) -> None:
         exe = _make_fake_cli(self.directory, CLI_FIXTURE)
-        sessions, status = src.collect(
-            executable=exe, db_path=self.directory / "missing.db")
+        with _patched_cli(CLI_FIXTURE):
+            sessions, status = src.collect(
+                executable=exe, db_path=self.directory / "missing.db")
         self.assertTrue(status["available"])
         self.assertEqual(status["method"], "cli")
         self.assertEqual(len(sessions), 2)
@@ -459,8 +488,9 @@ class InventoryTests(unittest.TestCase):
 
     def test_collect_marks_complete_with_small_cli(self) -> None:
         exe = _make_fake_cli(self.directory, CLI_FIXTURE)
-        sessions, status = src.collect(
-            executable=exe, db_path=self.directory / "missing.db")
+        with _patched_cli(CLI_FIXTURE):
+            sessions, status = src.collect(
+                executable=exe, db_path=self.directory / "missing.db")
         self.assertTrue(status["complete_inventory"])
         self.assertEqual(len(sessions), 2)
 
@@ -472,9 +502,10 @@ class InventoryTests(unittest.TestCase):
             for i in range(10)
         ]
         exe = _make_fake_cli(self.directory, payload)
-        sessions, status = src.collect(
-            executable=exe, db_path=self.directory / "missing.db",
-            limit=10)
+        with _patched_cli(payload):
+            sessions, status = src.collect(
+                executable=exe, db_path=self.directory / "missing.db",
+                limit=10)
         # Exactamente en el límite: ambiguo -> nunca completo.
         self.assertFalse(status["complete_inventory"])
         self.assertEqual(len(sessions), 10)
@@ -491,8 +522,9 @@ class InventoryTests(unittest.TestCase):
         db_path = self.directory / "inv.db"
         _make_sized_db(db_path, 4)
         exe = _make_fake_cli(self.directory, CLI_FIXTURE[:1], )
-        sessions, status = src.collect(
-            executable=exe, db_path=db_path, limit=1)
+        with _patched_cli(CLI_FIXTURE[:1]):
+            sessions, status = src.collect(
+                executable=exe, db_path=db_path, limit=1)
         # CLI truncado (1 de 1 pedido) pero SQLite completo (4 de 4).
         self.assertTrue(status["complete_inventory"])
         # 4 de SQLite + 1 solo de CLI (ses_abc123 no está en la BD).

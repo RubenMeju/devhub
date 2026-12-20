@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import stat
 import sys
 import tempfile
@@ -55,8 +56,9 @@ class TaskManagerTests(unittest.TestCase):
 
     def test_file_is_private_and_valid_json(self) -> None:
         self.manager.add_task("web", status=STATUS_SUCCESS)
-        mode = stat.S_IMODE(self.path.stat().st_mode)
-        self.assertEqual(mode, 0o600)
+        if os.name != "nt":  # el modo 0o600 es semántica POSIX
+            mode = stat.S_IMODE(self.path.stat().st_mode)
+            self.assertEqual(mode, 0o600)
 
         document = json.loads(self.path.read_text(encoding="utf-8"))
         self.assertEqual(document["version"], 1)

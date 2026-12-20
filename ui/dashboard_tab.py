@@ -624,7 +624,9 @@ class DashboardTab(QWidget):
         table.setColumnWidth(0, 76)
         # «● En marcha» completo con aire para el contenedor.
         table.setColumnWidth(2, 104)
-        table.setColumnWidth(3, 182)
+        # 204: las métricas de fuente en Windows son más anchas y los
+        # botones de acción se recortaban con 182.
+        table.setColumnWidth(3, 204)
         return table
 
     # ------------------------------------------------------------------

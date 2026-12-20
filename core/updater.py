@@ -208,6 +208,11 @@ def download_asset(
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     deadline = time.monotonic() + max_seconds
     try:
+        # Deadline ya vencido de entrada (p. ej. max_seconds=0): abortar
+        # sin descargar nada; no depender de que el primer read devuelva
+        # datos para comprobar el reloj.
+        if time.monotonic() > deadline:
+            raise OSError("la descarga excedió el tiempo máximo")
         with urllib.request.urlopen(request, timeout=timeout) as response:
             try:
                 total = int(response.info().get("Content-Length") or 0)

@@ -143,7 +143,8 @@ class ReleasePayloadTests(unittest.TestCase):
 
     def test_assets_and_metadata_extracted(self) -> None:
         opener = _fake_opener(self._release())
-        info = uc.check_for_updates(current="0.1.0", opener=opener)
+        info = uc.check_for_updates(
+            current="0.1.0", opener=opener, platform="linux")
         self.assertTrue(info.available)
         self.assertEqual(info.latest, "v0.2.0")
         self.assertEqual(info.asset_name, "DevHub-0.2.0-x86_64.AppImage")
@@ -166,7 +167,8 @@ class ReleasePayloadTests(unittest.TestCase):
             },
         ]
         opener = _fake_opener(payload)
-        info = uc.check_for_updates(current="0.1.0", opener=opener)
+        info = uc.check_for_updates(
+            current="0.1.0", opener=opener, platform="linux")
         self.assertEqual(
             info.signature_asset_name, "DevHub-0.2.0-x86_64.AppImage.sig"
         )

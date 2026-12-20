@@ -7,6 +7,7 @@ directory, the vault, the real OpenCode database or the network.
 from __future__ import annotations
 
 import json
+import os
 import stat
 import sys
 import tempfile
@@ -67,6 +68,7 @@ class CacheInitTests(unittest.TestCase):
         self.assertEqual(set(loaded), {"a", "b"})
         self.assertEqual(loaded["a"]["title"], "Session a")
 
+    @unittest.skipIf(os.name == "nt", "el modo 0o600 es semántica POSIX")
     def test_cache_file_is_private(self) -> None:
         self.cache.replace([_session("a")])
         mode = stat.S_IMODE(self.path.stat().st_mode)
@@ -185,6 +187,7 @@ class PruneTests(unittest.TestCase):
         self.assertEqual(set(loaded), {"a", "b"})
         self.assertEqual(loaded["a"]["title"], "Session a")
 
+    @unittest.skipIf(os.name == "nt", "el modo 0o600 es semántica POSIX")
     def test_prune_is_atomic_and_private(self) -> None:
         import stat as stat_mod
 

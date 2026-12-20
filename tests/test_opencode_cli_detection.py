@@ -109,6 +109,7 @@ class FindExecutableTests(unittest.TestCase):
                 with mock.patch.object(src.shutil, "which", return_value=None):
                     self.assertIsNone(src.find_executable())
 
+    @unittest.skipIf(os.name == "nt", "rutas convencionales POSIX; en Windows manda el PATH")
     def test_conventional_opencode_bin_detected(self) -> None:
         """3. ~/.opencode/bin/opencode con PATH mínimo: lo detecta."""
         fake_home = self.directory / "home"
@@ -123,6 +124,7 @@ class FindExecutableTests(unittest.TestCase):
             with mock.patch.object(src.shutil, "which", return_value=None):
                 self.assertEqual(src.find_executable(), exe)
 
+    @unittest.skipIf(os.name == "nt", "el bit de ejecución es semántica POSIX")
     def test_broken_symlink_rejected(self) -> None:
         """Symlinks rotos y destinos no ejecutables se rechazan."""
         fake_home = self.directory / "home2"
@@ -192,12 +194,12 @@ class CollectDegradedTests(unittest.TestCase):
         """6a. BD ilegible (permiso): error específico, nunca not_installed."""
         db = self.directory / "locked.db"
         _make_test_db(db)
-        db.chmod(0)
-        try:
-            with self._no_cli():
-                sessions, status = src.collect(db_path=db)
-        finally:
-            db.chmod(0o644)
+        # chmod(0) no bloquea al propietario en Windows: se simula el
+        # fallo de apertura de forma portable.
+        with self._no_cli(), mock.patch.object(
+                src.sqlite3, "connect",
+                side_effect=sqlite3.OperationalError("unable to open")):
+            sessions, status = src.collect(db_path=db)
         self.assertEqual(sessions, [])
         self.assertFalse(status["available"])
         self.assertIn(status["reason"], ("db_unreadable", "db_error"))

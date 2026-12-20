@@ -10,6 +10,7 @@ import sys
 import unittest
 from collections import namedtuple
 from pathlib import Path
+from unittest import mock
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
@@ -63,11 +64,14 @@ class CollectTests(unittest.TestCase):
             ("none", "/real", "", "rw"),  # fstype vacío en Linux: pseudo
         ])
         usage = Usage(10 * 1024**3, 1 * 1024**3, 9 * 1024**3)
-        drives = collect_drives(
-            partitions_fn=lambda all=False: parts,
-            usage_fn=lambda mount: usage,
-            label_fn=lambda d, m: None,
-        )
+        # Fixture de particiones Linux: fijar la plataforma para que el
+        # filtro no conserve el fstype vacío (válido en Windows).
+        with mock.patch("core.drives_info._is_windows", return_value=False):
+            drives = collect_drives(
+                partitions_fn=lambda all=False: parts,
+                usage_fn=lambda mount: usage,
+                label_fn=lambda d, m: None,
+            )
         mounts = [d.mount for d in drives]
         self.assertEqual(mounts, ["/"])
 

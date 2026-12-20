@@ -110,7 +110,8 @@ class CopyServiceTests(unittest.TestCase):
             self.assertEqual(second.name, "peli (1).mp4")
             self.assertEqual(first.read_bytes(), b"contenido")
             self.assertEqual(second.read_bytes(), b"contenido")
-            self.assertEqual(first.stat().st_mode & 0o777, 0o644)
+            if os.name != "nt":  # el modo 0o644 es semántica POSIX
+                self.assertEqual(first.stat().st_mode & 0o777, 0o644)
             self.assertEqual(
                 [p.name for p in dest_dir.iterdir() if p.name.endswith(".part")],
                 [],
