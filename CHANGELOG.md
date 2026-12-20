@@ -31,6 +31,15 @@ La versión actual vive en `core/version.py`.
   falla explícitamente si su sesión no puede leer los parámetros
   nuevos). Best-effort intacto: si el guardado falla, se restaura el
   estado previo y la bóveda sigue desbloqueada con el KDF antiguo.
+- **Migración (Fase 4):** nuevo helper canónico `core/atomic_write.py`
+  (temporal `O_EXCL` en el mismo dir + fsync + `0600` verificado en el
+  descriptor + `os.replace` con reintentos + fsync de directorio) y la
+  migración legacy lo adopta: copia atómica por streaming con SHA256
+  (una interrupción ya no deja un destino truncado que bloquee la
+  siguiente pasada como falso conflicto), directorios `0700`, árbol
+  de pósters vía temporal + `os.replace`, informe escrito atómicamente
+  y fallo de migración visible en el log desde `ensure_directories`
+  (antes: excepción tragada en silencio).
 - **Bóveda rediseñada:** tema scoped propio (`VAULT_QSS`), página
   desbloqueada con pill de estado, fila compacta de copias, tabla
   con acciones por fila (mostrar/ocultar y copiar), edición de

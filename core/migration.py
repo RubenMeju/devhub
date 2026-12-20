@@ -11,6 +11,9 @@ Reglas aprobadas (nunca se violan):
    intacto y el legacy se copia como ``<nombre>.migrated-from-legacy``.
 5. Backup previo del estado de destino + verificación SHA256 post-copia.
 6. Informe ``migration_report[-<stamp>].json`` en el directorio de datos nuevo.
+7. Copias atómicas (temporal + fsync + ``os.replace``, Fase 4): una
+   interrupción a mitad de copia nunca deja un destino truncado que
+   la siguiente pasada confunda con un conflicto.
 
 Solo se prueba con directorios temporales y datos ficticios hasta que el
 usuario autorice la activación real (ver tests/test_migration.py).
@@ -20,10 +23,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from core.atomic_write import atomic_copy_file, atomic_write_bytes
 
 VAULT_NAME = "vault.enc"
 CONFIG_NAME = "config.json"
@@ -45,10 +52,26 @@ def _stamp() -> str:
     return datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
 
 
+def _ensure_private_dir(directory: Path) -> None:
+    """Crea ``directory`` (y padres) con ``0700`` si falta."""
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if os.name != "nt":
+        try:
+            directory.chmod(0o700)
+        except OSError:
+            pass
+
+
 def _copy_verified(src: Path, dst: Path) -> str:
-    """Copia src->dst y verifica SHA256. Retorna el hash. Lanza IOError."""
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(src, dst)
+    """Copia src->dst de forma atómica y verifica SHA256.
+
+    Retorna el hash. Lanza OSError/IOError. Atómica vía
+    ``core.atomic_write`` (Fase 4): si la copia se interrumpe, el
+    temporal se limpia y ``dst`` ni aparece (o conserva su contenido
+    previo), nunca un fichero truncado a medias.
+    """
+    _ensure_private_dir(dst.parent)
+    atomic_copy_file(src, dst)
     src_hash = file_sha256(src)
     dst_hash = file_sha256(dst)
     if src_hash != dst_hash:
@@ -110,8 +133,8 @@ def _migrate_one_file(
             return
         # Backup del destino existente (solo lectura, no se toca el original).
         try:
-            backup_dir.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(dst, backup_dir / f"{name}.pre-migration")
+            _ensure_private_dir(backup_dir)
+            atomic_copy_file(dst, backup_dir / f"{name}.pre-migration")
         except OSError:
             pass
         alt = dst.with_name(dst.name + ".migrated-from-legacy")
@@ -195,10 +218,10 @@ def migrate_legacy_to_new(
         return report
 
     stamp = _stamp()
-    new_data.mkdir(parents=True, exist_ok=True)
-    new_config.mkdir(parents=True, exist_ok=True)
+    _ensure_private_dir(new_data)
+    _ensure_private_dir(new_config)
     backup_dir = new_data / "migration_backup" / stamp
-    backup_dir.mkdir(parents=True, exist_ok=True)
+    _ensure_private_dir(backup_dir)
 
     state = {
         "copied": 0, "identical": 0, "preserved_both": 0, "errors": 0,
@@ -230,11 +253,19 @@ def migrate_legacy_to_new(
         dst_posters = new_data / POSTERS_DIRNAME
         if src_posters.is_dir():
             if not dst_posters.exists():
+                # Árbol vía temporal + os.replace: una interrupción ya
+                # no deja un árbol de pósters parcial visible en el
+                # destino (huérfano temporal limpiado en el except).
+                tmp_posters = new_data / (
+                    f".{POSTERS_DIRNAME}.tmp-{stamp}-{uuid.uuid4().hex[:8]}"
+                )
                 try:
-                    shutil.copytree(src_posters, dst_posters)
+                    shutil.copytree(src_posters, tmp_posters)
+                    os.replace(tmp_posters, dst_posters)
                     entries.append({"file": POSTERS_DIRNAME, "status": "copied_tree"})
                     state["copied"] += 1
                 except OSError as exc:
+                    shutil.rmtree(tmp_posters, ignore_errors=True)
                     entries.append({
                         "file": POSTERS_DIRNAME, "status": "copy_error",
                         "error": str(exc),
@@ -277,9 +308,11 @@ def migrate_legacy_to_new(
     if report_path.exists():
         report_path = new_data / f"migration_report-{stamp}.json"
     try:
-        report_path.write_text(
-            json.dumps(report, indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
+        atomic_write_bytes(
+            report_path,
+            (json.dumps(report, indent=2, ensure_ascii=False) + "\n").encode(
+                "utf-8"
+            ),
         )
         report["report_path"] = str(report_path)
     except OSError as exc:

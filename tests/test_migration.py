@@ -12,10 +12,13 @@ Nunca tocan ~/.config, ~/.local/share ni %APPDATA%. Verifican:
 from __future__ import annotations
 
 import json
+import os
+import stat
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
@@ -149,6 +152,63 @@ class MigrationTests(unittest.TestCase):
                 new_data_dir=directory, new_config_dir=directory,
             )
             self.assertIsNone(result)
+
+
+class AtomicMigrationTests(unittest.TestCase):
+    """Fase 4: copias atómicas (sin destino truncado) y permisos 0700/0600."""
+
+    def test_fresh_copy_permissions_are_private(self) -> None:
+        if os.name == "nt":
+            self.skipTest("permisos POSIX no aplican en Windows")
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            legacy_data, legacy_config = _make_legacy(base)
+            new_data = base / "new_data"
+            new_config = base / "new_config"
+
+            migrate_legacy_to_new(
+                legacy_data, legacy_config, new_data, new_config
+            )
+
+            for directory in (new_data, new_config):
+                mode = stat.S_IMODE(directory.stat().st_mode)
+                self.assertEqual(mode, 0o700, directory)
+            for name in ("vault.enc", "migration_report.json"):
+                mode = stat.S_IMODE((new_data / name).stat().st_mode)
+                self.assertEqual(mode, 0o600, name)
+            # El árbol de pósters también llegó por la ruta atómica.
+            self.assertEqual(
+                (new_data / "media_posters" / "p1.jpg").read_bytes(),
+                b"POSTER-FICTICIO",
+            )
+
+    def test_interrupted_copy_leaves_no_truncated_destination(self) -> None:
+        def flaky_copy(fsrc, fdst, length=0):
+            fdst.write(b"PARCIAL")
+            raise OSError("corte simulado a mitad de copia")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            legacy_data, legacy_config = _make_legacy(base)
+            new_data = base / "new_data"
+            new_config = base / "new_config"
+
+            with mock.patch("shutil.copyfileobj", flaky_copy):
+                report = migrate_legacy_to_new(
+                    legacy_data, legacy_config, new_data, new_config
+                )
+
+            self.assertGreaterEqual(report["errors"], 1)
+            # Sin destino truncado a medias (bug pre-Fase 4: ese resto
+            # bloqueaba la siguiente pasada como falso conflicto).
+            self.assertFalse((new_data / "vault.enc").exists())
+            # Ni temporales abandonados en el directorio destino.
+            self.assertEqual(list(new_data.glob(".atomic-*")), [])
+            # Origen intacto, siempre.
+            self.assertEqual(
+                (legacy_data / "vault.enc").read_bytes(),
+                b"VAULT-FICTICIO-1",
+            )
 
 
 if __name__ == "__main__":

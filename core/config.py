@@ -292,7 +292,14 @@ def ensure_directories() -> None:
             new_data_dir=get_data_dir(), new_config_dir=get_config_dir()
         )
     except Exception:
-        pass
+        # Antes: pass en silencio (la migración podía fallar sin rastro).
+        # Ahora queda aviso en el log; los directorios se crean igual
+        # debajo y la migración se reintenta en el próximo arranque.
+        _logger.warning(
+            "La migración legacy de datos falló; se reintentará en el "
+            "próximo arranque.",
+            exc_info=True,
+        )
     for directory in (get_data_dir(), get_config_dir()):
         _platform.ensure_private_dir(directory)
 
