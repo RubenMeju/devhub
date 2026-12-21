@@ -300,7 +300,11 @@ class UdevTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "60-devhub-g203.rules"
-            src.write_text(rules_body(), encoding="utf-8")
+            # Bytes exactos, no write_text: en Windows este traduce
+            # "\n" a CRLF y la verificacion byte a byte de
+            # install_udev_rules rechazaria el propio fixture valido
+            # (fallo visto solo en test-fast-windows de CI).
+            src.write_bytes(rules_body().encode("utf-8"))
             target = Path(tmp) / "system.rules"
             seen: list = []
 
