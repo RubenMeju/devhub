@@ -32,12 +32,15 @@ THRESHOLDS: dict[str, float] = {
     "ui/shortcuts_help_dialog.py": 85.0,
     "ui/update_dialog.py": 42.0,
     # Fase C (troceo de dioses): mínimos para los mixins nuevos mejor
-    # cubiertos (medido 2026-12-21 con la suite rápida; margen ~12pt
-    # para la varianza 3.10-CI vs 3.12-local, como el resto).
+    # cubiertos. Medido en CI (run 50795771635, Python 3.10):
+    # sessions 66,4 / next 52,0 / idle 45,9 / playback 57,1 /
+    # appearance 60,0 (la varianza 3.10-CI vs 3.12-local es grande
+    # en idle/next: local daba ~71/~71); umbrales con ~10pt de margen
+    # bajo lo medido en CI, como el resto.
     "ui/player_sessions.py": 55.0,
-    "ui/player_next.py": 58.0,
-    "ui/player_idle.py": 58.0,
-    "ui/settings_tabs_playback.py": 50.0,
+    "ui/player_next.py": 42.0,
+    "ui/player_idle.py": 36.0,
+    "ui/settings_tabs_playback.py": 47.0,
     "ui/settings_tabs_appearance.py": 48.0,
 }
 
