@@ -100,9 +100,9 @@ Lo comparto públicamente por si le resulta útil a alguien más. Eres libre de 
 <summary>📚 <b>Ver versiones fijadas</b></summary>
 | Paquete | Versión |
 |---|---|
-| `PySide6_Essentials` | 6.11.3 |
-| `PySide6_Addons` | 6.11.3 |
-| `shiboken6` | 6.11.3 |
+| `PySide6_Essentials` | 6.12.1 |
+| `PySide6_Addons` | 6.12.1 |
+| `shiboken6` | 6.12.1 |
 | `psutil` | 7.2.2 |
 | `cryptography` | 51.0.1 |
 | `cffi` | 2.1.1 |

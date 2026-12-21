@@ -21,18 +21,18 @@ conservan sus propias licencias.
 
 Componentes **redistribuidos** (dentro del AppImage / carpeta onedir):
 
-- PySide6_Essentials 6.11.3 — bindings oficiales de Qt ("Qt for Python",
+- PySide6_Essentials 6.12.1 — bindings oficiales de Qt ("Qt for Python",
   parte Essentials). Origen binario:
-  `pip install PySide6_Essentials==6.11.3` (wheels de PyPI, proyecto Qt).
+  `pip install PySide6_Essentials==6.12.1` (wheels de PyPI, proyecto Qt).
   Documentación: https://doc.qt.io/qtforpython/
   Repositorio: https://code.qt.io/cgit/pyside/pyside-setup.git/
-- Shiboken6 6.11.3 — generador de bindings, parte de Qt for Python.
+- Shiboken6 6.12.1 — generador de bindings, parte de Qt for Python.
   Llega como dependencia de PySide6_Essentials, con la misma licencia.
-- Qt 6.11.3 — framework C++ subyacente incluido en el wheel de Essentials
+- Qt 6.12.1 — framework C++ subyacente incluido en el wheel de Essentials
   (`PySide6/Qt/lib`, plugins en `PySide6/Qt/plugins`).
-  Verificado con `QtCore.qVersion() == "6.11.3"`.
+  Verificado con `QtCore.qVersion() == "6.12.1"`.
 
-Licencia declarada (METADATA de `pyside6_essentials-6.11.3.dist-info`):
+Licencia declarada (METADATA de `pyside6_essentials-6.12.1.dist-info`):
 
 > `License: LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only`
 
@@ -108,9 +108,9 @@ y `licenses/GPL-3.0-only.txt`):
 
 ### Código fuente correspondiente
 
-- PySide6/Shiboken6 6.11.3: https://code.qt.io/cgit/pyside/pyside-setup.git/
-  (etiqueta correspondiente a 6.11.3) y https://pypi.org/project/PySide6-Essentials/6.11.3/
-- Qt 6.11.3: https://code.qt.io/cgit/qt/qt5.git/ (supermódulo) y
+- PySide6/Shiboken6 6.12.1: https://code.qt.io/cgit/pyside/pyside-setup.git/
+  (etiqueta correspondiente a 6.12.1) y https://pypi.org/project/PySide6-Essentials/6.12.1/
+- Qt 6.12.1: https://code.qt.io/cgit/qt/qt5.git/ (supermódulo) y
   https://download.qt.io/official_releases/qt/6.11/
 - Instrucciones de reconstrucción y sustitución: `docs/BUILDING.md`
   (**incluido dentro de cada paquete**, ver §7).
@@ -195,11 +195,11 @@ en `README.md`.
 
 - https://www.qt.io/development/open-source-lgpl-obligations
 - https://doc.qt.io/qtforpython/ (licencia LGPLv3/GPLv3 + comercial)
-- https://pypi.org/project/PySide6-Essentials/6.11.3/ (licencia declarada)
+- https://pypi.org/project/PySide6-Essentials/6.12.1/ (licencia declarada)
 - https://www.gnu.org/licenses/lgpl-3.0.html / gpl-3.0.html
   (textos en `licenses/`, descargados de https://www.gnu.org/licenses/)
-- METADATA local de `pyside6_essentials-6.11.3`, `psutil-7.2.2`, `cryptography-51.0.1`
-  (entorno de validación 6.11.3)
+- METADATA local de `pyside6_essentials-6.12.1`, `psutil-7.2.2`, `cryptography-51.0.1`
+  (entorno de validación 6.12.1)
 
 Nota: este documento es informativo y no constituye asesoramiento
 legal. Ante cualquier duda sobre la idoneidad de LGPL para un uso

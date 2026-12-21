@@ -14,11 +14,11 @@ Manifiesto con procedencias y hashes: `docs/DEPENDENCY-MANIFEST.md`.
 | Componente | Versión | Licencia de distribución | Origen binario |
 |---|---|---|---|
 | DevHub | 0.4.0 (`core/version.py`) | MIT | este repositorio |
-| PySide6_Essentials | 6.11.3 | LGPL-3.0-only (elegido) | `pip install PySide6_Essentials==6.11.3` (PyPI/Qt) |
-| PySide6_Addons | 6.11.3 | LGPL-3.0-only (elegido; ver nota) | `pip install PySide6_Addons==6.11.3` (PyPI/Qt) |
-| Shiboken6 | 6.11.3 | LGPL-3.0-only (elegido) | dependencia de Essentials (`shiboken6==6.11.3`) |
-| Qt | 6.11.3 (`QtCore.qVersion()`) | LGPL-3.0-only (elegido) | dentro de los wheels de Essentials/Addons |
-| FFmpeg (bundled Qt) | la que informe el backend en runtime (wheel 6.11.3: `libavcodec.so.61`, `libavformat.so.61`, `libavutil.so.59`, `libswresample.so.5`, `libswscale.so.8`) | LGPL-2.1-or-later (build LGPL de Qt) | dentro del wheel de Addons (`libav*.so`) |
+| PySide6_Essentials | 6.12.1 | LGPL-3.0-only (elegido) | `pip install PySide6_Essentials==6.12.1` (PyPI/Qt) |
+| PySide6_Addons | 6.12.1 | LGPL-3.0-only (elegido; ver nota) | `pip install PySide6_Addons==6.12.1` (PyPI/Qt) |
+| Shiboken6 | 6.12.1 | LGPL-3.0-only (elegido) | dependencia de Essentials (`shiboken6==6.12.1`) |
+| Qt | 6.12.1 (`QtCore.qVersion()`) | LGPL-3.0-only (elegido) | dentro de los wheels de Essentials/Addons |
+| FFmpeg (bundled Qt) | la que informe el backend en runtime (wheel 6.12.1: `libavcodec.so.63`, `libavformat.so.63`, `libavutil.so.61`, `libswresample.so.7`, `libswscale.so.10`) | LGPL-2.1-or-later (build LGPL de Qt) | dentro del wheel de Addons (`libav*.so`) |
 | psutil | 7.2.2 | BSD-3-Clause | `pip install psutil==7.2.2` |
 | cryptography | 51.0.1 | Apache-2.0 OR BSD-3-Clause | `pip install cryptography==51.0.1` |
 | cffi (transitiva de cryptography) | 2.1.1 | MIT-0 | `pip install cffi==2.1.1` |
@@ -65,7 +65,7 @@ alguno puede excluirse sin romper el arranque, documentarlo aquí.
 
 ### Restricciones del wheel cp310 (bundle Python 3.10)
 
-FASE FINAL (2026-11-21): la distribución fija PySide6 6.11.3 porque la
+FASE FINAL (2026-11-21; pin actualizado a 6.12.1 el 2026-12-21 tras el PoC de abajo): la 6.11.3 se fijó porque la
 6.12.0 pierde una referencia del singleton `True` por emisión Qt→Python
 y por `disconnect(callable)` (SIGABRT sobre `_Py_TrueStruct` en CPython
 3.10, reproducido con sondas puras; la 6.11.3 superó 10.000 emisiones y
@@ -79,10 +79,10 @@ ninguna ruta repetitiva usa `disconnect(callable)`.
 > pero **termina limpia en 6.12.1** (3/3 ejecuciones; también en
 > CPython 3.12), y un subconjunto de tests de DevHub pasa sobre 6.12.1.
 > Conclusión: 6.12.0 quedó atrás; el tope pasa a `<6.13` en
-> `pyproject.toml`/Dependabot, pero la distribución **sigue en 6.11.3**
-> hasta que un rebuild del bundle (AppImage/Windows) se valide en CI.
+> `pyproject.toml`/Dependabot. La distribución **pasa a 6.12.1** con este cambio
+> y se valida con la suite completa + build del AppImage en CI (cp310) antes de publicar release alguna.
 
-El wheel `manylinux cp310` de PySide6 6.11.3 exige además evitar los
+El wheel `manylinux cp310` de PySide6 6.12.1 exige además evitar los
 patrones que ya eran fatales en el bundle extraído (válidos para
 cualquier 6.x; aislados con sondas mínimas):
 
@@ -108,7 +108,7 @@ no pierde datos (toda la persistencia es atómica y síncrona).
 Python de desarrollo: 3.12 (venv con pycparser 3.12).
 Python del bundle AppImage: 3.10 (Jammy), por eso la distribución fija
 `pycparser==3.11` (3.12 exige Python >=3.11) y añade la plataforma
-`manylinux_2_34` (las ruedas Qt 6.11.3 son `...-manylinux_2_34`).
+`manylinux_2_34` (las ruedas Qt 6.12.1 son `...-manylinux_2_34`).
 Ver `packaging/linux/AppImageBuilder.yml`.
 
 ## 2. Fuentes oficiales del código fuente correspondiente
@@ -116,12 +116,12 @@ Ver `packaging/linux/AppImageBuilder.yml`.
 Sin modificaciones propias: los wheels se usan tal cual salen de PyPI.
 El "código fuente correspondiente" es el de los proyectos originales.
 
-- PySide6/Shiboken6 6.11.3:
-  - https://code.qt.io/cgit/pyside/pyside-setup.git/ (etiqueta de la 6.11.3)
-  - https://pypi.org/project/PySide6-Essentials/6.11.3/ (sdists y wheels)
+- PySide6/Shiboken6 6.12.1:
+  - https://code.qt.io/cgit/pyside/pyside-setup.git/ (etiqueta de la 6.12.1)
+  - https://pypi.org/project/PySide6-Essentials/6.12.1/ (sdists y wheels)
   - Docs: https://doc.qt.io/qtforpython/
-- Qt 6.11.3:
-  - https://code.qt.io/cgit/qt/qt5.git/ (supermódulo, etiqueta de la 6.11.3)
+- Qt 6.12.1:
+  - https://code.qt.io/cgit/qt/qt5.git/ (supermódulo, etiqueta de la 6.12.1)
   - https://download.qt.io/official_releases/qt/6.11/
   - Licencias en Qt: https://doc.qt.io/qt-6/licensing.html
 - psutil 7.2.2: https://github.com/giampaolo/psutil (etiqueta release-7.2.2)
@@ -137,7 +137,7 @@ El "código fuente correspondiente" es el de los proyectos originales.
 
 1. En ejecución: el diálogo "Acerca de" muestra `Qt {qVersion} /
    PySide6 {__version__}` leídos en runtime.
-2. En el bundle: `PySide6*/METADATA` (`pyside6_essentials-6.11.3.dist-info`)
+2. En el bundle: `PySide6*/METADATA` (`pyside6_essentials-6.12.1.dist-info`)
    y `QtCore.qVersion()`.
 3. En el repo: `requirements.txt` (fijado `==`).
 
@@ -181,7 +181,7 @@ Comprobación de versión Qt tras instalar:
 
 ```bash
 venv/bin/python -c "from PySide6 import QtCore; print(QtCore.qVersion())"
-# esperado: 6.11.3
+# esperado: 6.12.1
 ```
 
 ## 4. Reconstruir el AppImage (Linux, Jammy)
