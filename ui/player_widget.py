@@ -24,37 +24,37 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import Qt, QTimer, Signal, QUrl
-from PySide6.QtGui import QAction, QActionGroup
+from PySide6.QtGui import QAction, QActionGroup  # noqa: F401 - re-export (namespace histórico)
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
-    QMenu,
+    QMenu,  # noqa: F401 - re-export (namespace histórico)
     QPushButton,
     QVBoxLayout,
     QWidget,
 )
 
-from ui.player_overlay import HIDE_DELAY_MS, POLL_INTERVAL_MS, TRACKED_PROP
+from ui.player_overlay import HIDE_DELAY_MS, POLL_INTERVAL_MS, TRACKED_PROP  # noqa: F401 - re-export
 from ui.player_helpers import (
     AUDIO_OUTPUT_DEFAULT,
-    FS_WATCHDOG_RETRY_MS,
+    FS_WATCHDOG_RETRY_MS,  # noqa: F401 - re-export (subsistemas movidos)
     INHIBIT_RELEASE_GRACE_MS,
     MANUAL_SEEK_THROTTLE_MS,
     RESUME_CONFIRM_RATIO,
     RESUME_CONFIRM_TOLERANCE_MS,
     RESUME_TIMEOUT_MS,
     SAVE_INTERVAL_MS,  # noqa: F401 - re-export (pw.SAVE_INTERVAL_MS)
-    SESSION_HEARTBEAT_MS,
+    SESSION_HEARTBEAT_MS,  # noqa: F401 - re-export (subsistemas movidos)
     SKIP_MS,
     _PLAYER_KEY_ACTIONS,
     _action_style,
     _ghost_style,  # noqa: F401 - re-export (pw._ghost_style)
-    audio_device_id_str,
-    audio_device_label,
+    audio_device_id_str,  # noqa: F401 - re-export (tests)
+    audio_device_label,  # noqa: F401 - re-export (tests)
     build_dropped_item,
     extract_dropped_media_path,  # noqa: F401 - re-export
     extract_dropped_video_path,
-    format_fs_title,
+    format_fs_title,  # noqa: F401 - re-export (subsistemas movidos)
     has_multimedia,  # noqa: F401 - re-export (pw.has_multimedia)
     is_supported_audio_path,  # noqa: F401 - re-export
     is_supported_media_path,  # noqa: F401 - re-export
@@ -65,9 +65,9 @@ from ui.player_helpers import (
 from ui.player_time import format_time_ms  # noqa: F401 - re-export (pw.format_time_ms)
 from ui.theme import (
     BG,
-    BORDER,
-    SURFACE,
-    SURFACE_ALT,
+    BORDER,  # noqa: F401 - re-export (namespace histórico)
+    SURFACE,  # noqa: F401 - re-export (namespace histórico)
+    SURFACE_ALT,  # noqa: F401 - re-export (namespace histórico)
     TEXT,
     TEXT_MUTED,
     player_icon_button_qss,
@@ -75,6 +75,11 @@ from ui.theme import (
 )
 
 logger = logging.getLogger(__name__)
+from ui.player_fullscreen import PlayerFullscreenMixin
+from ui.player_idle import PlayerIdleMixin
+from ui.player_next import PlayerNextMixin
+from ui.player_sessions import PlayerSessionMixin
+from ui.player_tracks import PlayerTracksMixin
 
 try:  # Import opcional: las distribuciones oficiales no incluyen Multimedia.
     from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
@@ -88,7 +93,14 @@ except ImportError:  # pragma: no cover - depende del entorno
     HAS_MULTIMEDIA = False
 
 
-class PlayerWidget(QWidget):
+class PlayerWidget(
+    QWidget,
+    PlayerSessionMixin,
+    PlayerNextMixin,
+    PlayerIdleMixin,
+    PlayerTracksMixin,
+    PlayerFullscreenMixin,
+):
     """Vista de reproducción integrada (zona de vídeo + controles).
 
     Señales:
@@ -359,45 +371,9 @@ class PlayerWidget(QWidget):
             btn.setText(fallback_text or icon_name)
         return btn
 
-    def _refresh_mute_icon(self) -> None:
-        """Sincroniza el icono de mute con el estado real (solo visual)."""
-        from ui.icons import set_button_icon
 
-        try:
-            muted = bool(self._audio is not None and self._audio.isMuted())
-        except Exception:
-            muted = False
-        try:
-            if not set_button_icon(
-                self.btn_mute, "volume_muted" if muted else "volume", size_px=26
-            ):
-                self.btn_mute.setText("Silenciar" if muted else "Sonido")
-            else:
-                self.btn_mute.setText("")
-            self.btn_mute.setToolTip(
-                "Activar sonido (M)" if muted else "Silenciar (M)"
-            )
-        except Exception:
-            pass
 
-    def _show_track_menu_from_button(self, button=None) -> None:
-        """Abre el menú de pistas ya existente anclado al botón (sin lógica nueva)."""
-        try:
-            menu = self._build_track_menu()
-        except Exception:
-            return
-        try:
-            anchor = button if button is not None else self.btn_tracks
-            pos = anchor.mapToGlobal(anchor.rect().bottomLeft())
-            menu.exec(pos)
-        except Exception:
-            pass
-        finally:
-            # Fase 1: sin esto cada apertura dejaba un QMenu hijo vivo.
-            try:
-                menu.deleteLater()
-            except Exception:
-                pass
+
 
     def _build_ui(self) -> None:
         outer = QVBoxLayout(self)
@@ -1208,12 +1184,7 @@ class PlayerWidget(QWidget):
     # ------------------------------------------------------------------
     # Autoplay del siguiente episodio (Fase 4): preferencia, sin lógica.
     # ------------------------------------------------------------------
-    def set_autoplay_enabled(self, enabled: bool) -> None:
-        """Activa/desactiva la cuenta atrás de autoplay. Nunca lanza."""
-        try:
-            self._autoplay_enabled = bool(enabled)
-        except Exception:
-            pass
+
 
     # ------------------------------------------------------------------
     # Tarjeta del siguiente + autoplay (Fase 4). Solo escucha al final
@@ -1222,689 +1193,82 @@ class PlayerWidget(QWidget):
     #: Ventana (ms) para mostrar la sugerencia antes del final.
     NEXT_SUGGEST_MS = 30000
 
-    def _next_cards(self) -> list:
-        """Tarjetas existentes (embebida + FS). Nunca lanza."""
-        try:
-            return [c for c in (self._next_card, self._next_card_fs)
-                    if c is not None]
-        except Exception:
-            return []
 
-    def _next_active_card(self):
-        """Tarjeta del modo actual (o la embebida si no hay FS)."""
-        try:
-            if bool(self._is_fullscreen) and self._next_card_fs is not None:
-                return self._next_card_fs
-        except Exception:
-            pass
-        return self._next_card
 
-    def _next_eligible(self) -> bool:
-        """Misma condición que btn_next_inline + no descartada."""
-        try:
-            if bool(self._next_dismissed):
-                return False
-            if self._next_item is None:
-                return False
-            item = self._item or {}
-            return str(item.get("kind") or "") == "series"
-        except Exception:
-            return False
 
-    def _fill_next_cards(self) -> None:
-        """Rellena contenido (una vez por episodio). Nunca lanza."""
-        try:
-            nxt = self._next_item or {}
-            item = self._item or {}
-            show = str(nxt.get("show") or item.get("title") or "")
-            season = nxt.get("season")
-            episode = nxt.get("episode")
-            ep_title = str(nxt.get("episode_title") or "")
-            poster = nxt.get("poster")
-            for card in self._next_cards():
-                try:
-                    card.set_next(show, season, episode, ep_title, poster)
-                except Exception:
-                    pass
-        except Exception:
-            pass
 
-    def _sync_next_visibility(self) -> None:
-        """Solo la tarjeta del modo actual puede estar visible."""
-        try:
-            active = self._next_active_card()
-            any_visible = False
-            for card in self._next_cards():
-                try:
-                    if card is active:
-                        if card.state() != card.HIDDEN:
-                            card.setVisible(True)
-                            any_visible = True
-                    else:
-                        card.setVisible(False)
-                except Exception:
-                    pass
-            self._next_cards_hidden = not any_visible
-        except Exception:
-            pass
 
-    def _hide_next_cards(self) -> None:
-        """Oculta ambas (para timers). No toca flags. Nunca lanza."""
-        try:
-            for card in self._next_cards():
-                try:
-                    if card.is_counting():
-                        return  # cuenta en curso: no interferir
-                except Exception:
-                    pass
-            for card in self._next_cards():
-                try:
-                    card.hide_card()
-                except Exception:
-                    pass
-            self._next_cards_hidden = True
-        except Exception:
-            pass
 
-    def _cancel_next_timers(self) -> None:
-        """Para las cuentas sin cambiar estados ni flags. Nunca lanza."""
-        try:
-            for card in self._next_cards():
-                try:
-                    card.cancel_countdown()
-                except Exception:
-                    pass
-        except Exception:
-            pass
 
-    def _reset_next_episode(self) -> None:
-        """Episodio nuevo: oculta y limpia flags. Nunca lanza.
 
-        El contenido se rellena aparte (``_fill_next_cards``) cuando el
-        nuevo ``_next_item`` ya está asignado.
-        """
-        try:
-            self._cancel_next_timers()
-            for card in self._next_cards():
-                try:
-                    card.hide_card()
-                except Exception:
-                    pass
-            self._next_dismissed = False
-            self._next_no_rearm = False
-            self._next_cards_hidden = True
-        except Exception:
-            pass
 
-    def _start_next_countdown(self) -> None:
-        """Cuenta atrás solo en la tarjeta activa. Nunca lanza."""
-        try:
-            if not bool(self._autoplay_enabled):
-                return
-            if bool(self._next_no_rearm):
-                return
-            active = self._next_active_card()
-            if active is None:
-                return
-            try:
-                if active.is_counting():
-                    return
-            except Exception:
-                pass
-            from ui.next_episode_card import COUNTDOWN_SECONDS
 
-            active.start_countdown(COUNTDOWN_SECONDS)
-            self._sync_next_visibility()
-        except Exception:
-            pass
 
-    def _update_next_state(self) -> None:
-        """Decide el estado de la tarjeta. Idempotente. Nunca lanza.
 
-        Llamar SOLO al final de los slots existentes (nunca antes de la
-        lógica actual ni dentro de ``_emit_save``).
-        """
-        try:
-            if not self._next_eligible():
-                self._hide_next_cards()
-                return
-            if bool(self._ended):
-                # Al terminar: tarjeta + cuenta (solo autoplay ON).
-                active = self._next_active_card()
-                try:
-                    counting = bool(active is not None and active.is_counting())
-                except Exception:
-                    counting = False
-                if counting:
-                    self._sync_next_visibility()
-                    return
-                for card in self._next_cards():
-                    try:
-                        card.show_finished()
-                    except Exception:
-                        pass
-                if bool(self._autoplay_enabled) and not bool(self._next_no_rearm):
-                    self._start_next_countdown()
-                else:
-                    self._sync_next_visibility()
-                return
-            # Sugerencia en los últimos 30 s (con duración conocida).
-            try:
-                if bool(self._stopping) or bool(self._seeking_resume):
-                    return
-                duration = int(self._duration_ms or 0)
-                position = int(self._position_ms or 0)
-            except (TypeError, ValueError):
-                return
-            if duration <= 0:
-                return
-            try:
-                if any(c.is_counting() for c in self._next_cards()):
-                    self._sync_next_visibility()
-                    return
-            except Exception:
-                pass
-            if 0 <= duration - position <= self.NEXT_SUGGEST_MS:
-                active = self._next_active_card()
-                try:
-                    if (active is not None
-                            and active.state() == active.SUGGESTION):
-                        self._sync_next_visibility()
-                        return
-                except Exception:
-                    pass
-                for card in self._next_cards():
-                    try:
-                        card.show_suggestion()
-                    except Exception:
-                        pass
-                self._sync_next_visibility()
-                return
-            self._hide_next_cards()
-        except Exception:
-            pass
 
-    def _relocate_next_card(self) -> None:
-        """Cambio de modo: traslada el restante sin reiniciar. Nunca lanza."""
-        try:
-            cards = self._next_cards()
-            if not cards:
-                return
-            remaining = 0
-            prior = None
-            for card in cards:
-                try:
-                    if card.state() != card.HIDDEN and prior is None:
-                        prior = card.state()
-                except Exception:
-                    pass
-                try:
-                    remaining = max(remaining, int(card.countdown_remaining()))
-                except Exception:
-                    pass
-            for card in cards:
-                try:
-                    card.hide_card()
-                except Exception:
-                    pass
-            if prior is None:
-                return
-            active = self._next_active_card()
-            if active is None:
-                return
-            if prior == active.COUNTDOWN and remaining > 0:
-                active.start_countdown(remaining)
-            elif prior == active.SUGGESTION:
-                active.show_suggestion()
-            else:
-                active.show_finished()
-            self._sync_next_visibility()
-        except Exception:
-            pass
 
-    def _fit_next_card(self) -> None:
-        """Ventanas pequeñas: tarjeta compacta sin póster. Nunca lanza."""
-        try:
-            card = self._next_card
-            if card is None or not card.isVisible():
-                return
-            try:
-                card.set_compact(int(self.width() or 0) < 640)
-            except Exception:
-                pass
-        except Exception:
-            pass
 
-    def _note_manual_seek(self, target_ms: int) -> None:
-        """Seek atrás durante la cuenta: cancela y no rearma. Nunca lanza."""
-        try:
-            counting = any(c.is_counting() for c in self._next_cards())
-            if not counting:
-                return
-            try:
-                position = int(self._position_ms or 0)
-                target = int(target_ms)
-            except (TypeError, ValueError):
-                return
-            if target < position - 2000:
-                self._next_no_rearm = True
-                self._cancel_next_timers()
-                for card in self._next_cards():
-                    try:
-                        card.show_finished()
-                    except Exception:
-                        pass
-                self._sync_next_visibility()
-        except Exception:
-            pass
 
-    def _on_next_cancel(self) -> None:
-        """Botón Cancelar: para la cuenta, queda ▶ manual. Nunca lanza."""
-        try:
-            self._next_no_rearm = True
-            self._cancel_next_timers()
-            for card in self._next_cards():
-                try:
-                    card.show_finished()
-                except Exception:
-                    pass
-            self._sync_next_visibility()
-        except Exception:
-            pass
 
-    def _on_next_dismissed(self) -> None:
-        """X: no reaparece en este episodio. Nunca lanza."""
-        try:
-            self._next_dismissed = True
-            self._cancel_next_timers()
-            for card in self._next_cards():
-                try:
-                    card.hide_card()
-                except Exception:
-                    pass
-        except Exception:
-            pass
+
+
+
+
+
+
+
+
+
+
+
+
 
     # ------------------------------------------------------------------
     # Sesiones de visionado (Fase A): solo escucha, nunca altera el flujo.
     # ------------------------------------------------------------------
-    def _start_session(self, item: dict[str, Any]) -> None:
-        """Crea el tracker y su meta (started_at/date locales). No hace I/O."""
-        try:
-            from datetime import datetime as _dt
 
-            from core import watch_sessions as _ws
 
-            now = _dt.now().astimezone()
-            self._session_meta = _ws.build_session_meta(
-                dict(item), now.isoformat(), now.date().isoformat()
-            )
-            self._session_tracker = _ws.SessionTracker()
-            self._session_open = True
-        except Exception:
-            self._session_tracker = None
-            self._session_meta = None
-            self._session_open = False
-        # Heartbeat (Fase 1): checkpoint cada SESSION_HEARTBEAT_MS
-        # mientras la sesión siga abierta. Se crea una sola vez.
-        try:
-            timer = getattr(self, "_session_heartbeat_timer", None)
-            if timer is None:
-                timer = QTimer(self)
-                timer.setInterval(SESSION_HEARTBEAT_MS)
-                try:
-                    timer.setTimerType(Qt.TimerType.CoarseTimer)
-                except Exception:
-                    pass
-                timer.timeout.connect(self._on_session_heartbeat)
-                self._session_heartbeat_timer = timer
-            if self._session_open and not timer.isActive():
-                timer.start()
-        except Exception:
-            pass
 
-    def _on_session_heartbeat(self) -> None:
-        """Checkpoint periódico de la sesión (nunca lanza)."""
-        try:
-            if self._session_open:
-                self._flush_session_checkpoint()
-        except Exception:
-            pass
 
-    def _stop_session_heartbeat(self) -> None:
-        try:
-            timer = getattr(self, "_session_heartbeat_timer", None)
-            if timer is not None:
-                timer.stop()
-        except Exception:
-            pass
 
-    def _feed_session(self) -> None:
-        """Alimenta el tracker con la posición/estado actuales. Nunca lanza."""
-        try:
-            tracker = self._session_tracker
-            if tracker is None or not self._session_open:
-                return
-            if self._player is None:
-                return
-            try:
-                from PySide6.QtMultimedia import QMediaPlayer as _P
 
-                playing = (
-                    self._player.playbackState() == _P.PlaybackState.PlayingState
-                )
-            except Exception:
-                return
-            tracker.feed(self._position_ms, playing, time.monotonic())
-        except Exception:
-            pass
 
-    def _flush_session_pause(self) -> None:
-        """Checkpoint en pausa (compat): delega en el checkpoint común."""
-        self._flush_session_checkpoint()
 
-    def _flush_session_checkpoint(self) -> None:
-        """Checkpoint de sesión: si hay >= 10 s, escribe el segmento.
 
-        Evita duplicar dividiendo la sesión en segmentos: tras un append
-        con éxito se renueva ``started_at``/``date`` y se reinicia el
-        acumulado; el cierre final solo escribe el resto pendiente.
-        Usado en pausa, en el heartbeat periódico y en guardados pasivos.
-        """
-        try:
-            tracker = self._session_tracker
-            if tracker is None or not self._session_open:
-                return
-            if tracker.seconds() < 10.0:
-                return
-            from datetime import datetime as _dt
 
-            from core import watch_sessions as _ws
 
-            record = tracker.finalize(self._session_meta or {})
-            if record is None:
-                return
-            if not _ws.append_session(record, path=self._session_file):
-                logger.warning(
-                    "player: checkpoint de sesión no escrito para %s",
-                    record.get("path"),
-                )
-                return
-            now = _dt.now().astimezone()
-            meta = dict(self._session_meta or {})
-            meta["started_at"] = now.isoformat()
-            meta["date"] = now.date().isoformat()
-            self._session_meta = meta
-            tracker.reset()
-        except Exception:
-            logger.warning(
-                "player: checkpoint de sesión perdido por excepción",
-                exc_info=True,
-            )
 
-    def _close_session(self) -> None:
-        """Cierra y escribe la sesión si dura >= 10 s. Idempotente."""
-        try:
-            tracker = self._session_tracker
-            meta = self._session_meta
-            if tracker is None or not self._session_open:
-                return
-            self._session_open = False
-            self._stop_session_heartbeat()
-            # El tracker/meta se anulan DESPUÉS de intentar escribir el
-            # registro finalizado: si finalize/append lanzan, el
-            # registro no se pierde en silencio (queda logueado abajo
-            # y el estado sigue siendo consistente para el cierre).
-            record = tracker.finalize(meta or {})
-            self._session_tracker = None
-            self._session_meta = None
-            if record is None:
-                return
-            from core import watch_sessions as _ws
 
-            if not _ws.append_session(record, path=self._session_file):
-                logger.warning(
-                    "player: cierre de sesión no escrito para %s (se conserva el resto)",
-                    record.get("path"),
-                )
-        except Exception:
-            logger.warning(
-                "player: cierre de sesión perdido por excepción",
-                exc_info=True,
-            )
 
     # ------------------------------------------------------------------
     # Pistas de audio y subtítulos: menú contextual (clic derecho)
     # ------------------------------------------------------------------
-    NO_TRACKS_TEXT = "No disponible"
-    OFF_TEXT = "Desactivados"
-    _TRACK_MENU_PROP = "devhubTrackMenu"
 
-    @staticmethod
-    def _track_label(track: object, index: int, kind: str) -> str:
-        """Etiqueta honesta para una pista del backend (sin inventar).
 
-        Prueba ``label``/idioma/``id`` de forma defensiva; si la pista
-        no expone nada útil, cae a ``"Pista N"`` numerada. ``kind`` es
-        ``"audio"`` o ``"subs"`` para el fallback.
-        """
-        prefix = "Audio" if kind == "audio" else "Subtítulo"
-        try:
-            for attr in ("label", "description", "name", "title"):
-                value = getattr(track, attr, None)
-                if callable(value):
-                    try:
-                        value = value()
-                    except Exception:
-                        continue
-                if isinstance(value, str) and value.strip():
-                    return value.strip()
-        except Exception:
-            pass
-        try:
-            lang = getattr(track, "language", None)
-            if callable(lang):
-                try:
-                    lang = lang()
-                except Exception:
-                    lang = None
-            if lang is not None:
-                text = str(lang).strip()
-                if text:
-                    return f"{prefix} {index + 1} ({text})"
-        except Exception:
-            pass
-        try:
-            track_id = getattr(track, "id", None)
-            if callable(track_id):
-                try:
-                    track_id = track_id()
-                except Exception:
-                    track_id = None
-            if isinstance(track_id, int) and track_id >= 0:
-                return f"{prefix} {index + 1} (id {track_id})"
-        except Exception:
-            pass
-        return f"{prefix} {index + 1}"
 
-    @staticmethod
-    def _unique_track_labels(
-        entries: list[tuple[int, str]],
-    ) -> list[tuple[int, str]]:
-        """Desambigua etiquetas duplicadas solo cuando es necesario.
 
-        Las etiquetas únicas se devuelven intactas. Ante colisión se
-        añade un sufijo neutro basado en el índice (``" · N"``), sin
-        inventar idiomas ni metadatos.
-        """
-        try:
-            counts: dict[str, int] = {}
-            for _, label in entries:
-                counts[label] = counts.get(label, 0) + 1
-            result: list[tuple[int, str]] = []
-            for track_index, label in entries:
-                if counts.get(label, 0) <= 1:
-                    result.append((int(track_index), str(label)))
-                else:
-                    result.append(
-                        (int(track_index), f"{label} · {int(track_index) + 1}")
-                    )
-            return result
-        except Exception:
-            return list(entries)
 
-    def _current_track_data(
-        self,
-    ) -> tuple[list[tuple[int, str]], list[tuple[int, str]], int | None, int | None]:
-        """Lee las pistas reales del backend (sin caché persistente).
 
-        Devuelve ``(audio, subs, active_audio, active_subs)`` donde las
-        listas son ``[(track_index, label)]`` ya desambiguadas. Sin
-        Multimedia, sin player o sin pistas: listas vacías y activos a
-        ``None``. Nunca lanza ni persiste nada.
-        """
-        if not HAS_MULTIMEDIA or self._player is None:
-            return [], [], None, None
-        try:
-            audio_tracks = list(self._player.audioTracks() or [])
-        except Exception:
-            audio_tracks = []
-        try:
-            subs_tracks = list(self._player.subtitleTracks() or [])
-        except Exception:
-            subs_tracks = []
-        try:
-            active_audio: int | None = int(self._player.activeAudioTrack())
-        except (TypeError, ValueError):
-            active_audio = None
-        except Exception:
-            active_audio = None
-        try:
-            active_subs: int | None = int(self._player.activeSubtitleTrack())
-        except (TypeError, ValueError):
-            active_subs = None
-        except Exception:
-            active_subs = None
-        # activeTrack() puede devolver -1/None cuando no hay selección.
-        if active_audio is not None and active_audio < 0:
-            active_audio = None
-        if active_subs is not None and active_subs < 0:
-            active_subs = None
-        try:
-            audio_entries = self._unique_track_labels([
-                (i, self._track_label(t, i, "audio"))
-                for i, t in enumerate(audio_tracks)
-            ])
-        except Exception:
-            audio_entries = []
-        try:
-            subs_entries = self._unique_track_labels([
-                (i, self._track_label(t, i, "subs"))
-                for i, t in enumerate(subs_tracks)
-            ])
-        except Exception:
-            subs_entries = []
-        return audio_entries, subs_entries, active_audio, active_subs
 
-    def _reset_track_combos(self) -> None:
-        """Limpia la caché de pistas (compat: ya no hay selectores).
 
-        Se conserva el nombre porque ``open_item`` la invoca al cambiar
-        de contenido. El menú contextual lee el backend en cada
-        apertura, así que basta con olvidar lo anterior.
-        """
-        try:
-            self._cached_audio_entries = []
-            self._cached_subs_entries = []
-            self._cached_active_audio = None
-            self._cached_active_subs = None
-        except Exception:
-            pass
 
-    def _refresh_track_combos(self) -> None:
-        """Actualiza la caché con las pistas reales del backend.
 
-        Se llama al cargar el medio y ante ``tracksChanged``. No toca
-        la reproducción, el progreso ni el historial. Nunca lanza.
-        """
-        try:
-            audio, subs, active_audio, active_subs = self._current_track_data()
-        except Exception:
-            return
-        try:
-            self._cached_audio_entries = audio
-            self._cached_subs_entries = subs
-            self._cached_active_audio = active_audio
-            self._cached_active_subs = active_subs
-        except Exception:
-            pass
 
-    def _on_tracks_changed(self) -> None:
-        try:
-            self._refresh_track_combos()
-        except Exception:
-            pass
 
-    def _select_audio_track(self, track_index: int) -> None:
-        """Activa una pista de audio real sin reiniciar la reproducción."""
-        if not HAS_MULTIMEDIA or self._player is None:
-            return
-        try:
-            index = int(track_index)
-        except (TypeError, ValueError):
-            return
-        except Exception:
-            return
-        if index < 0:
-            return
-        try:
-            self._player.setActiveAudioTrack(index)
-        except Exception:
-            pass
 
-    def _select_subtitle_track(self, track_index: int) -> None:
-        """Activa una pista de subtítulos (``-1`` = Desactivados)."""
-        if not HAS_MULTIMEDIA or self._player is None:
-            return
-        try:
-            index = int(track_index)
-        except (TypeError, ValueError):
-            return
-        except Exception:
-            return
-        try:
-            self._player.setActiveSubtitleTrack(index)
-        except Exception:
-            pass
+
+
+
+
+
+
 
     # ------------------------------------------------------------------
     # Salida de audio (auriculares / monitor / sistema). Sin recrear el
     # player: QAudioOutput.setDevice() conmuta en caliente y la
     # reproducción continúa (sin corte de posición ni de volumen/mute).
     # ------------------------------------------------------------------
-    def set_audio_output(self, pref: Any) -> None:
-        """Aplica la preferencia de salida sin emitir ni persistir.
 
-        ``"default"`` (o valor vacío/inválido) = predeterminada del
-        sistema. OcioTab la llama al abrir con el valor de
-        ``media.audio_output``; el guardado solo ocurre ante elección
-        explícita del usuario (ver ``_select_audio_output_device``).
-        Nunca lanza.
-        """
-        try:
-            from core.config import sanitize_audio_output
-
-            pref = sanitize_audio_output(pref)
-        except Exception:
-            try:
-                pref = str(pref).strip() or AUDIO_OUTPUT_DEFAULT
-            except Exception:
-                pref = AUDIO_OUTPUT_DEFAULT
-        self._audio_output_pref = pref
-        try:
-            self._apply_audio_output_pref()
-        except Exception:
-            pass
 
     def set_volume_percent(self, value: Any) -> None:
         """Aplica el volumen persistido sin emitir ni persistir.
@@ -1951,417 +1315,33 @@ class PlayerWidget(QWidget):
             except Exception:
                 pass
 
-    def audio_output_devices(self) -> list:
-        """Dispositivos de salida no nulos (nunca lanza)."""
-        try:
-            if not HAS_MULTIMEDIA:
-                return []
-            from PySide6.QtMultimedia import QMediaDevices
 
-            devs = QMediaDevices.audioOutputs()
-        except Exception:
-            return []
-        try:
-            return [d for d in (devs or []) if not d.isNull()]
-        except Exception:
-            return []
 
-    def current_audio_output_label(self) -> str:
-        """Etiqueta de la salida efectiva (para tooltips). Nunca lanza."""
-        try:
-            if not HAS_MULTIMEDIA or self._audio is None:
-                return "No disponible"
-            label = audio_device_label(self._audio.device())
-            if not label:
-                return "No disponible"
-            if self._audio_output_pref == AUDIO_OUTPUT_DEFAULT:
-                return f"{label} (sistema)"
-            return label
-        except Exception:
-            return "—"
 
-    def _apply_audio_output_pref(self) -> None:
-        """Conmuta QAudioOutput a la preferencia (o al sistema).
 
-        Si el dispositivo elegido ya no existe (desconectado), cae a la
-        predeterminada del sistema sin tocar la preferencia: al
-        reconectarlo, el siguiente ``audioOutputsChanged`` la restaura.
-        Conserva volumen y mute. Nunca lanza ni detiene la reproducción.
-        """
-        if not HAS_MULTIMEDIA or self._audio is None:
-            return
-        try:
-            from PySide6.QtMultimedia import QMediaDevices
 
-            target = None
-            if self._audio_output_pref != AUDIO_OUTPUT_DEFAULT:
-                for dev in self.audio_output_devices():
-                    if audio_device_id_str(dev) == self._audio_output_pref:
-                        target = dev
-                        break
-            if target is None:
-                target = QMediaDevices.defaultAudioOutput()
-            if target is None or target.isNull():
-                return
-            try:
-                current_id = audio_device_id_str(self._audio.device())
-            except Exception:
-                current_id = ""
-            if current_id != audio_device_id_str(target):
-                try:
-                    volume = float(self._audio.volume())
-                except Exception:
-                    volume = 0.7
-                try:
-                    muted = bool(self._audio.isMuted())
-                except Exception:
-                    muted = False
-                try:
-                    self._audio.setDevice(target)
-                except Exception:
-                    return
-                try:
-                    self._audio.setVolume(volume)
-                    self._audio.setMuted(muted)
-                except Exception:
-                    pass
-        except Exception:
-            pass
-        finally:
-            try:
-                self._refresh_output_button()
-            except Exception:
-                pass
 
-    def _on_audio_outputs_changed(self) -> None:
-        """Dispositivos enchufados/desconectados o cambio del sistema.
 
-        En modo ``"default"`` sigue a la nueva predeterminada; con un
-        dispositivo fijo, restaura la preferencia si volvió o cae al
-        sistema si desapareció. Nunca lanza ni interrumpe la escucha.
-        """
-        try:
-            self._apply_audio_output_pref()
-        except Exception:
-            pass
 
-    def _select_audio_output_device(self, pref: str) -> None:
-        """Elección explícita del usuario: aplica, avisa y persiste (vía Ocio)."""
-        try:
-            from core.config import sanitize_audio_output
 
-            pref = sanitize_audio_output(pref)
-        except Exception:
-            try:
-                pref = str(pref).strip() or AUDIO_OUTPUT_DEFAULT
-            except Exception:
-                pref = AUDIO_OUTPUT_DEFAULT
-        self._audio_output_pref = pref
-        try:
-            self._apply_audio_output_pref()
-        except Exception:
-            pass
-        try:
-            self.audio_output_changed.emit(pref)
-        except Exception:
-            pass
 
-    def _refresh_output_button(self) -> None:
-        """Tooltip del botón con la salida efectiva. Solo visual."""
-        try:
-            btn = getattr(self, "btn_output", None)
-            if btn is None:
-                return
-            btn.setToolTip(f"Salida de audio: {self.current_audio_output_label()}")
-            if getattr(self, "_fs_overlay", None) is not None:
-                try:
-                    anchor = getattr(self._fs_overlay, "btn_output", None)
-                    if anchor is not None:
-                        anchor.setToolTip(
-                            f"Salida de audio: {self.current_audio_output_label()}"
-                        )
-                except Exception:
-                    pass
-        except Exception:
-            pass
 
-    def _fill_output_menu(self, menu: QMenu) -> None:
-        """Rellena ``menu`` con predeterminada + dispositivos (exclusivo).
 
-        Usado por el botón dedicado y por el submenú del menú de pistas.
-        Nunca inventa dispositivos: solo ``QMediaDevices``. Nunca lanza.
-        """
-        try:
-            from PySide6.QtGui import QAction, QActionGroup
-        except Exception:
-            return
-        try:
-            group = QActionGroup(menu)
-            group.setExclusive(True)
-            try:
-                from PySide6.QtMultimedia import QMediaDevices
 
-                system_label = audio_device_label(QMediaDevices.defaultAudioOutput())
-            except Exception:
-                system_label = ""
-            default_text = "Predeterminado del sistema"
-            if system_label:
-                default_text += f" ({system_label})"
-            default_act = QAction(default_text, menu)
-            default_act.setCheckable(True)
-            try:
-                default_act.setChecked(
-                    self._audio_output_pref == AUDIO_OUTPUT_DEFAULT
-                )
-            except Exception:
-                pass
-            default_act.triggered.connect(
-                lambda _checked=False: self._select_audio_output_device(
-                    AUDIO_OUTPUT_DEFAULT
-                )
-            )
-            group.addAction(default_act)
-            menu.addAction(default_act)
-            devices = self.audio_output_devices()
-            if devices:
-                try:
-                    menu.addSeparator()
-                except Exception:
-                    pass
-                for dev in devices:
-                    dev_id = audio_device_id_str(dev)
-                    label = audio_device_label(dev) or dev_id or "Dispositivo"
-                    act = QAction(str(label), menu)
-                    act.setCheckable(True)
-                    try:
-                        act.setChecked(
-                            self._audio_output_pref != AUDIO_OUTPUT_DEFAULT
-                            and dev_id == self._audio_output_pref
-                        )
-                    except Exception:
-                        act.setChecked(False)
-                    act.triggered.connect(
-                        lambda _checked=False, i=str(dev_id): (
-                            self._select_audio_output_device(i)
-                        )
-                    )
-                    group.addAction(act)
-                    menu.addAction(act)
-            else:
-                empty = QAction("No hay salidas de audio disponibles", menu)
-                empty.setEnabled(False)
-                menu.addAction(empty)
-        except Exception:
-            pass
 
-    def _build_output_menu(self) -> QMenu:
-        """Menú de salida de audio (fresco en cada apertura). Nunca lanza."""
-        menu = QMenu(self)
-        try:
-            menu.setStyleSheet(self._track_menu_style())
-        except Exception:
-            pass
-        try:
-            self._fill_output_menu(menu)
-        except Exception:
-            pass
-        return menu
 
-    def _show_output_menu_from_button(self, button=None) -> None:
-        """Abre el menú de salida anclado al botón dedicado (de la barra emisora)."""
-        try:
-            menu = self._build_output_menu()
-        except Exception:
-            return
-        try:
-            anchor = button if button is not None else self.btn_output
-            pos = anchor.mapToGlobal(anchor.rect().bottomLeft())
-            menu.exec(pos)
-        except Exception:
-            pass
-        finally:
-            try:
-                menu.deleteLater()
-            except Exception:
-                pass
 
-    def _show_output_menu_fs(self) -> None:
-        """Abre el menú de salida anclado al botón del overlay (FS)."""
-        try:
-            menu = self._build_output_menu()
-        except Exception:
-            return
-        try:
-            anchor = getattr(getattr(self, "_fs_overlay", None), "btn_output", None)
-            if anchor is not None:
-                pos = anchor.mapToGlobal(anchor.rect().bottomLeft())
-            else:
-                from PySide6.QtGui import QCursor
 
-                pos = QCursor.pos()
-            menu.exec(pos)
-        except Exception:
-            pass
-        finally:
-            try:
-                menu.deleteLater()
-            except Exception:
-                pass
 
-    def _install_track_menu(self, widget: QWidget | None) -> None:
-        """Activa el menú contextual de pistas UNA sola vez por widget."""
-        if widget is None:
-            return
-        try:
-            if bool(widget.property(self._TRACK_MENU_PROP)):
-                return
-            widget.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-            widget.customContextMenuRequested.connect(self._show_track_menu)
-            widget.setProperty(self._TRACK_MENU_PROP, True)
-        except Exception:
-            pass
 
-    def _track_menu_style(self) -> str:
-        return (
-            "QMenu {"
-            f" background-color: {SURFACE}; color: {TEXT};"
-            f" border: 1px solid {BORDER}; border-radius: 8px;"
-            " padding: 4px; }"
-            "QMenu::item { padding: 6px 22px 6px 28px; border-radius: 6px; }"
-            "QMenu::item:selected {"
-            f" background-color: {SURFACE_ALT}; color: {TEXT}; }}"
-            "QMenu::item:disabled {"
-            f" color: {TEXT_MUTED}; background: transparent; }}"
-            "QMenu::indicator { width: 14px; height: 14px; }"
-            "QMenu::separator { height: 1px;"
-            f" background: {BORDER}; margin: 4px 8px; }}"
-        )
 
-    def _build_track_menu(self) -> QMenu:
-        """Construye el menú contextual con las pistas reales actuales.
 
-        Se crea fresco en cada apertura (sin conexiones colgando): el
-        llamante lo muestra con ``exec()`` y lo destruye después. Nunca
-        inventa pistas: solo ``audioTracks()/subtitleTracks()`` y sus
-        activos. Nunca toca reproducción, progreso ni historial.
-        """
-        menu = QMenu(self)
-        try:
-            menu.setStyleSheet(self._track_menu_style())
-        except Exception:
-            pass
-        try:
-            audio_entries, subs_entries, active_audio, active_subs = (
-                self._current_track_data()
-            )
-        except Exception:
-            audio_entries, subs_entries, active_audio, active_subs = [], [], None, None
-        # --- Salida de audio: auriculares / monitor / sistema. ---
-        try:
-            output_menu = menu.addMenu("Salida de audio")
-            self._fill_output_menu(output_menu)
-        except Exception:
-            pass
-        # --- Audio: visible siempre; deshabilitado si no hay pistas. ---
-        audio_menu = menu.addMenu("Audio")
-        try:
-            if not audio_entries:
-                audio_menu.setEnabled(False)
-            else:
-                group = QActionGroup(menu)
-                group.setExclusive(True)
-                for track_index, label in audio_entries:
-                    act = QAction(str(label), menu)
-                    act.setCheckable(True)
-                    try:
-                        act.setChecked(
-                            active_audio is not None
-                            and int(track_index) == int(active_audio)
-                        )
-                    except Exception:
-                        act.setChecked(False)
-                    act.triggered.connect(
-                        lambda _checked=False, i=int(track_index): (
-                            self._select_audio_track(i)
-                        )
-                    )
-                    group.addAction(act)
-                    audio_menu.addAction(act)
-        except Exception:
-            pass
-        # --- Subtítulos: siempre al menos «Desactivados». ---
-        subs_menu = menu.addMenu("Subtítulos")
-        try:
-            subs_group = QActionGroup(menu)
-            subs_group.setExclusive(True)
-            off = QAction(self.OFF_TEXT, menu)
-            off.setCheckable(True)
-            off.setChecked(active_subs is None)
-            off.triggered.connect(
-                lambda _checked=False: self._select_subtitle_track(-1)
-            )
-            subs_group.addAction(off)
-            subs_menu.addAction(off)
-            if subs_entries:
-                try:
-                    subs_menu.addSeparator()
-                except Exception:
-                    pass
-                for track_index, label in subs_entries:
-                    act = QAction(str(label), menu)
-                    act.setCheckable(True)
-                    try:
-                        act.setChecked(
-                            active_subs is not None
-                            and int(track_index) == int(active_subs)
-                        )
-                    except Exception:
-                        act.setChecked(False)
-                    act.triggered.connect(
-                        lambda _checked=False, i=int(track_index): (
-                            self._select_subtitle_track(i)
-                        )
-                    )
-                    subs_group.addAction(act)
-                    subs_menu.addAction(act)
-        except Exception:
-            pass
-        return menu
 
-    def _show_track_menu(self, pos) -> None:
-        """Slot de ``customContextMenuRequested``: abre el menú de pistas."""
-        source: QWidget | None = None
-        try:
-            sender = self.sender()
-            if isinstance(sender, QWidget):
-                source = sender
-        except Exception:
-            source = None
-        if source is None:
-            source = getattr(self, "video_container", None) or self
-        try:
-            menu = self._build_track_menu()
-        except Exception:
-            return
-        try:
-            try:
-                global_pos = source.mapToGlobal(pos)
-            except Exception:
-                try:
-                    from PySide6.QtGui import QCursor
 
-                    global_pos = QCursor.pos()
-                except Exception:
-                    menu.deleteLater()
-                    return
-            menu.exec(global_pos)
-        except Exception:
-            pass
-        finally:
-            try:
-                menu.deleteLater()
-            except Exception:
-                pass
+
+
+
+
 
     def _resume_tolerance_ms(self) -> int:
         """Margen para dar por confirmado el seek de reanudación."""
@@ -2747,1395 +1727,69 @@ class PlayerWidget(QWidget):
             pass
 
     # -- Inhibición de bloqueo/suspensión (solo FS + play) ------------
-    def _idle_inhibitor_get(self):  # type: ignore[no-untyped-def]
-        """Devuelve el inhibidor, creándolo una vez. Nunca lanza."""
-        try:
-            if self._idle_inhibitor is None:
-                from core.idle_inhibit import IdleInhibitor
 
-                self._idle_inhibitor = IdleInhibitor()
-            return self._idle_inhibitor
-        except Exception:
-            return None
 
-    def _release_idle_inhibit_now(self) -> None:
-        """Suelta la inhibición al instante (fin de la gracia o apagado)."""
-        try:
-            timer = getattr(self, "_inhibit_grace_timer", None)
-            if timer is not None:
-                try:
-                    timer.stop()
-                except Exception:
-                    pass
-        except Exception:
-            pass
-        try:
-            inh = self._idle_inhibitor_get()
-            if inh is not None:
-                inh.release()
-        except Exception:
-            pass
 
-    def _sync_idle_inhibit(self, immediate: bool = False) -> None:
-        """Mantiene la inhibición en FS + Playing/Paused; si no, gracia.
 
-        Sin condición de hold no se libera al instante (salvo
-        ``immediate=True`` en apagado): se inicia/rearma la gracia de
-        :data:`INHIBIT_RELEASE_GRACE_MS` y solo al expirar se suelta.
-        Un re-hold (p. ej. autoplay del siguiente episodio) cancela la
-        gracia pendiente sin huecos. Idempotente y silencioso.
-        """
-        try:
-            state_playing = False
-            state_paused = False
-            try:
-                if HAS_MULTIMEDIA and self._player is not None:
-                    from PySide6.QtMultimedia import QMediaPlayer as _P
 
-                    _state = self._player.playbackState()
-                    state_playing = _state == _P.PlaybackState.PlayingState
-                    state_paused = _state == _P.PlaybackState.PausedState
-            except Exception:
-                state_playing = False
-                state_paused = False
-            hold = bool(getattr(self, "_is_fullscreen", False)) and (
-                state_playing or state_paused
-            )
-            if hold:
-                try:
-                    timer = getattr(self, "_inhibit_grace_timer", None)
-                    if timer is not None:
-                        timer.stop()
-                except Exception:
-                    pass
-                try:
-                    inh = self._idle_inhibitor_get()
-                    if inh is not None:
-                        # Backoff: tras un fallo no reintentar en cada
-                        # poll de 200 ms (spawns dbus-send bloqueantes
-                        # en el hilo GUI). Al adquirir, rearme limpio.
-                        _now_ms = time.monotonic() * 1000.0
-                        _retry_at = float(
-                            getattr(self, "_inhibit_retry_at_ms", 0.0) or 0.0
-                        )
-                        if _now_ms < _retry_at and not bool(inh.is_active):
-                            pass  # aún en backoff: no tocar el inhibidor
-                        elif bool(inh.acquire()):
-                            self._inhibit_retry_at_ms = 0.0
-                        else:
-                            self._inhibit_retry_at_ms = (
-                                _now_ms + FS_WATCHDOG_RETRY_MS
-                            )
-                except Exception:
-                    pass
-            elif immediate:
-                # Sin hold: el próximo FS reintenta de inmediato.
-                self._inhibit_retry_at_ms = 0.0
-                try:
-                    self._release_idle_inhibit_now()
-                except Exception:
-                    pass
-            else:
-                # Sin hold: el próximo FS reintenta de inmediato.
-                self._inhibit_retry_at_ms = 0.0
-                try:
-                    timer = getattr(self, "_inhibit_grace_timer", None)
-                    if timer is not None:
-                        timer.start()
-                except Exception:
-                    try:
-                        inh = self._idle_inhibitor_get()
-                        if inh is not None:
-                            inh.release()
-                    except Exception:
-                        pass
-            # Criterio para aliviar el monitor del dashboard: FS + vídeo
-            # en marcha o en pausa (no solo Playing, para no subir/bajar
-            # la cadencia en cada pausa).
-            try:
-                self._sync_hd_mode(bool(getattr(self, "_is_fullscreen", False)) and (state_playing or state_paused))
-            except Exception:
-                pass
-        except Exception:
-            pass
 
-    def _sync_hd_mode(self, active: bool) -> None:
-        """Avisa a la ventana principal (duck-typed) del modo vídeo."""
-        try:
-            win = self.window()
-        except Exception:
-            return
-        try:
-            setter = getattr(win, "set_video_hd_mode", None)
-            if callable(setter):
-                setter(bool(active))
-        except Exception:
-            pass
 
-    def _mouse_led_get(self):  # type: ignore[no-untyped-def]
-        """Devuelve el governor del LED, creándolo una vez. Nunca lanza."""
-        try:
-            if self._mouse_led is None:
-                from core.mouse_led import MouseLedGovernor
 
-                self._mouse_led = MouseLedGovernor()
-            return self._mouse_led
-        except Exception:
-            return None
 
-    def _sync_mouse_led(self) -> None:
-        """Apaga el LED en FS + Playing/Paused; si no, lo restaura.
 
-        Sin gracia a diferencia de ``_sync_idle_inhibit``: al salir de
-        FS el LED debe volver al instante a su estado anterior.
-        Idempotente y silencioso; sin G203/ratbagctl/OpenRGB es no-op.
-        """
-        try:
-            state_playing = False
-            state_paused = False
-            try:
-                if HAS_MULTIMEDIA and self._player is not None:
-                    from PySide6.QtMultimedia import QMediaPlayer as _P
 
-                    _state = self._player.playbackState()
-                    state_playing = _state == _P.PlaybackState.PlayingState
-                    state_paused = _state == _P.PlaybackState.PausedState
-            except Exception:
-                state_playing = False
-                state_paused = False
-            hold = bool(getattr(self, "_is_fullscreen", False)) and (
-                state_playing or state_paused
-            )
-            try:
-                gov = self._mouse_led_get()
-                if gov is None:
-                    return
-                if hold:
-                    # Backoff: sin G203 usable no reintentar en cada
-                    # poll de 200 ms (escaneos hidraw / spawns ratbagctl
-                    # en el hilo GUI tumbaban frames). Ver el inhibidor.
-                    _now_ms = time.monotonic() * 1000.0
-                    _retry_at = float(
-                        getattr(self, "_led_retry_at_ms", 0.0) or 0.0
-                    )
-                    if _now_ms < _retry_at and not bool(gov.is_active):
-                        return
-                try:
-                    from core.mouse_led import dlog as _led_log
 
-                    _led_log(
-                        f"sync: fs={bool(getattr(self, '_is_fullscreen', False))} "
-                        f"playing={state_playing} paused={state_paused} "
-                        f"hold={hold} activo={bool(gov.is_active)}"
-                    )
-                except Exception:
-                    pass
-                if hold:
-                    if bool(gov.acquire()):
-                        self._led_retry_at_ms = 0.0
-                        self._led_fail_warned = False
-                    else:
-                        self._led_retry_at_ms = (
-                            time.monotonic() * 1000.0 + FS_WATCHDOG_RETRY_MS
-                        )
-                        # Un solo aviso por sesión de FS (solo log, sin
-                        # diálogos): que el LED no se apague nunca más
-                        # sea invisible. El detalle fino va al log de
-                        # diagnóstico con DEVHUB_MOUSE_LED_DEBUG=1.
-                        if not bool(getattr(self, "_led_fail_warned", False)):
-                            self._led_fail_warned = True
-                            logger.warning(
-                                "player: no se pudo apagar el LED del "
-                                "G203 en pantalla completa; se reintenta "
-                                "en 30 s. Detalle con "
-                                "DEVHUB_MOUSE_LED_DEBUG=1"
-                            )
-                else:
-                    # Sin hold: el próximo FS reintenta de inmediato.
-                    self._led_retry_at_ms = 0.0
-                    self._led_fail_warned = False
-                    gov.release()
-            except Exception:
-                pass
-        except Exception:
-            pass
 
-    def toggle_fullscreen(self) -> None:
-        """Alterna la ventana dedicada de pantalla completa.
 
-        No usa ``QVideoWidget.setFullScreen(True)`` (dejaba los controles
-        en la ventana original): conmuta el VideoOutput del único
-        QMediaPlayer a la ventana dedicada, que lleva su propia barra
-        superpuesta. La reproducción no se detiene ni se recrea.
-        En FS + Playing/Paused se inhibe el bloqueo/suspensión del
-        equipo (ver ``core/idle_inhibit.py``); al salir se libera.
-        """
-        try:
-            if self._is_fullscreen:
-                self.exit_fullscreen()
-            else:
-                self._enter_fullscreen()
-        except Exception as exc:
-            self.error_message.emit(f"No se pudo activar la pantalla completa: {exc}")
 
-    def exit_fullscreen(self) -> None:
-        """Sale de pantalla completa restaurando el VideoOutput original."""
-        if not self._is_fullscreen:
-            return
-        try:
-            if self._hide_timer is not None:
-                try:
-                    self._hide_timer.stop()
-                except Exception:
-                    pass
-            if self._poll_timer is not None:
-                try:
-                    self._poll_timer.stop()
-                except Exception:
-                    pass
-            self._fs_last_cursor_pos = None
-            # Restaurar el sumidero original ANTES de ocultar: el backend
-            # sigue reproduciendo sin pausa ni pérdida de posición.
-            if self._player is not None and self._video is not None:
-                try:
-                    self._player.setVideoOutput(self._video)
-                except Exception:
-                    pass
-            # Las OSDs son top-level: no se ocultan con la ventana, hacerlo aquí.
-            if self._fs_overlay is not None:
-                try:
-                    self._fs_overlay.setVisible(False)
-                except Exception:
-                    pass
-            if self._fs_title is not None:
-                try:
-                    self._fs_title.setVisible(False)
-                except Exception:
-                    pass
-            try:
-                _flash = getattr(self, "_fs_flash", None)
-                if _flash is not None:
-                    _flash.setVisible(False)
-            except Exception:
-                pass
-            if self._fs_window is not None:
-                try:
-                    self._fs_window.hide()
-                except Exception:
-                    pass
-            # Compatibilidad: por si algún estado heredado dejó el
-            # QVideoWidget embebido en fullscreen nativo.
-            if self._video is not None:
-                try:
-                    self._video.setFullScreen(False)
-                except Exception:
-                    pass
-            try:
-                self.unsetCursor()
-            except Exception:
-                pass
-        finally:
-            self._is_fullscreen = False
-            self._set_status_message("")
-        # Fase 4: trasladar la tarjeta al modo embebido (sin reiniciar).
-        try:
-            self._relocate_next_card()
-        except Exception:
-            pass
-        # Fuera de FS nunca se inhibe: liberar por si acaso.
-        try:
-            self._sync_idle_inhibit()
-        except Exception:
-            pass
-        # Fuera de FS el LED vuelve a su estado anterior.
-        try:
-            self._sync_mouse_led()
-        except Exception:
-            pass
-        # Al salir de FS vuelve la OSD embebida sobre el vídeo.
-        try:
-            self._sync_emb_overlay()
-        except Exception:
-            pass
 
     # -- pantalla completa dedicada (opción A) ------------------------
-    def _ensure_fs_window(self) -> bool:
-        """Crea (una vez) y conecta la ventana + overlays. False si no hay backend."""
-        if (
-            self._fs_window is not None
-            and self._fs_overlay is not None
-            and self._fs_title is not None
-        ):
-            # El flash puede faltar en ventanas creadas por versiones
-            # antiguas: crearlo de forma perezosa sin reconstruir todo.
-            try:
-                if getattr(self, "_fs_flash", None) is None:
-                    from ui.player_overlay import CenterFlashOverlay as _Flash
 
-                    flash = _Flash()
-                    self._fs_flash = flash
-                    try:
-                        self._fs_window.flash_overlay = flash
-                    except Exception:
-                        pass
-                    try:
-                        self._install_fs_tracking(flash)
-                    except Exception:
-                        pass
-            except Exception:
-                pass
-            # Fase 4: tarjeta FS perezosa para ventanas de versiones
-            # antiguas (mismo patrón que el flash).
-            try:
-                if getattr(self, "_next_card_fs", None) is None:
-                    from ui.next_episode_card import NextEpisodeCard as _Card
 
-                    card = _Card(None, top_level=True)
-                    card.setVisible(False)
-                    try:
-                        self._fs_window.card_overlay = card
-                    except Exception:
-                        pass
-                    try:
-                        card.play_requested.connect(self._on_next_clicked)
-                        card.cancel_requested.connect(self._on_next_cancel)
-                        card.dismissed.connect(self._on_next_dismissed)
-                    except Exception:
-                        pass
-                    self._next_card_fs = card
-                    self._fill_next_cards()
-            except Exception:
-                pass
-            return True
-        if not HAS_MULTIMEDIA or self._player is None:
-            return False
-        try:
-            from ui.player_overlay import (
-                CenterFlashOverlay,
-                ControlOverlay,
-                FullscreenWindow,
-                TitleOverlay,
-            )
-        except Exception:
-            return False
-        try:
-            fs_window = FullscreenWindow()
-            # OSDs top-level (no hijas): la ventana nativa del vídeo tapa
-            # a cualquier hermana en el servidor X.
-            overlay = ControlOverlay(None, top_level=True)
-            fs_window.overlay = overlay
-            title = TitleOverlay(None, top_level=True)
-            title.set_title(format_fs_title(self._item))
-            fs_window.title_overlay = title
-            flash = CenterFlashOverlay()
-            fs_window.flash_overlay = flash
-            # Fase 4: tarjeta del siguiente como OSD top-level (mismas
-            # flags que ControlOverlay). Contenido sincronizado aparte.
-            from ui.next_episode_card import NextEpisodeCard as _Card
 
-            card = _Card(None, top_level=True)
-            card.setVisible(False)
-            fs_window.card_overlay = card
-        except Exception:
-            return False
-        try:
-            # Misma conexión que la barra embebida (salvo salir de FS).
-            self._connect_controls_bar(overlay, embedded=False)
-            try:
-                card.play_requested.connect(self._on_next_clicked)
-                card.cancel_requested.connect(self._on_next_cancel)
-                card.dismissed.connect(self._on_next_dismissed)
-            except Exception:
-                pass
-            fs_window.mouse_moved.connect(self._on_fs_activity)
-            fs_window.exit_requested.connect(self.exit_fullscreen)
-            fs_window.key_value.connect(self._on_fs_key_value)
-            fs_window.key_action.connect(self._on_fs_key_action)
-            # El QVideoWidget de Qt6 renderiza en un hijo interno
-            # (contenedor de QVideoWindow, detalle de implementación de
-            # Qt) que recibe el cursor en lugar del propio QVideoWidget.
-            # Sin tracking en ESE hijo no se genera ningún MouseMove.
-            # Se rastrea ventana + vídeo (+ sus descendientes) + overlays.
-            try:
-                fs_window.destroyed.connect(self._on_fs_window_destroyed)
-            except Exception:
-                pass
-            for watched in [fs_window, fs_window.video_widget, overlay, title, flash]:
-                self._install_fs_tracking(watched)
-            try:
-                for child in overlay.findChildren(QWidget):
-                    self._install_fs_tracking(child)
-            except Exception:
-                pass
-            try:
-                for child in title.findChildren(QWidget):
-                    self._install_fs_tracking(child)
-            except Exception:
-                pass
-            self._track_fs_video_children()
-        except Exception:
-            pass
-        self._fs_window = fs_window
-        self._fs_overlay = overlay
-        self._fs_title = title
-        self._fs_flash = flash
-        # Fase 4: guardar la tarjeta FS (contenido sync en _fill_next).
-        try:
-            self._next_card_fs = card
-            self._fill_next_cards()
-        except Exception:
-            pass
-        # Suprime el flash automático justo al entrar (autoplay inicial).
-        try:
-            import time as _time
 
-            self._fs_flash_suppress_until = _time.monotonic() + 1.0
-        except Exception:
-            self._fs_flash_suppress_until = 0.0
-        self._fs_connected = True
-        # Mismo menú contextual que en la vista integrada, sobre el
-        # vídeo de pantalla completa (instalación única por widget).
-        try:
-            self._install_track_menu(fs_window.video_widget)
-        except Exception:
-            pass
-        # Tooltip de salida de audio al día en el botón del overlay.
-        try:
-            self._refresh_output_button()
-        except Exception:
-            pass
-        return True
 
-    def _install_fs_tracking(self, obj) -> None:
-        """Activa tracking e instala el filtro UNA sola vez por widget.
 
-        Sin lista de referencias: la marca viaja en el propio widget
-        (propiedad dinámica) y Qt retira filtros de objetos destruidos.
-        """
-        if obj is None:
-            return
-        try:
-            if bool(obj.property(TRACKED_PROP)):
-                return
-            obj.setMouseTracking(True)
-            obj.installEventFilter(self)
-            obj.setProperty(TRACKED_PROP, True)
-        except Exception:
-            pass
 
-    def _track_fs_video_children(self) -> None:
-        """Rastrea los descendientes del vídeo (hijo interno de Qt6).
 
-        El hijo interno puede crearse tarde (tras show/play), por eso se
-        re-escanea al entrar en fullscreen, al empezar a reproducir y ante
-        cada ChildAdded. Idempotente gracias a la marca TRACKED_PROP.
-        """
-        if self._fs_window is None:
-            return
-        try:
-            video = self._fs_window.video_widget
-        except Exception:
-            return
-        self._install_fs_tracking(video)
-        try:
-            for child in video.findChildren(QWidget):
-                self._install_fs_tracking(child)
-        except Exception:
-            pass
 
-    def _cleanup_fs(self) -> None:
-        """Limpieza total del modo fullscreen (sin filtros ni ventanas colgadas).
 
-        - Retira este eventFilter de la ventana, el vídeo, sus hijos y las OSDs.
-        - Para los timers de ocultación y sondeo.
-        - Oculta y destruye la ventana fullscreen y las OSDs top-level.
-        Se llama desde shutdown(), desde destroyed() y si la ventana muere
-        sola: un filtro hacia un PlayerWidget destruido = segfault.
-        """
-        try:
-            if self._hide_timer is not None:
-                self._hide_timer.stop()
-        except Exception:
-            pass
-        try:
-            if self._poll_timer is not None:
-                self._poll_timer.stop()
-        except Exception:
-            pass
-        watched: list = []
-        try:
-            if self._fs_window is not None:
-                watched.append(self._fs_window)
-                try:
-                    watched.extend(self._fs_window.findChildren(QWidget))
-                except Exception:
-                    pass
-        except Exception:
-            pass
-        try:
-            if self._fs_overlay is not None:
-                watched.append(self._fs_overlay)
-                try:
-                    watched.extend(self._fs_overlay.findChildren(QWidget))
-                except Exception:
-                    pass
-        except Exception:
-            pass
-        try:
-            if self._fs_title is not None:
-                watched.append(self._fs_title)
-                try:
-                    watched.extend(self._fs_title.findChildren(QWidget))
-                except Exception:
-                    pass
-        except Exception:
-            pass
-        try:
-            _flash = getattr(self, "_fs_flash", None)
-            if _flash is not None:
-                watched.append(_flash)
-                try:
-                    watched.extend(_flash.findChildren(QWidget))
-                except Exception:
-                    pass
-        except Exception:
-            pass
-        # Fase 4: la tarjeta FS es top-level (padre None): no sale en los
-        # findChildren; retirarla explícitamente.
-        try:
-            _card = getattr(self, "_next_card_fs", None)
-            if _card is not None:
-                watched.append(_card)
-                try:
-                    watched.extend(_card.findChildren(QWidget))
-                except Exception:
-                    pass
-        except Exception:
-            pass
-        for obj in watched:
-            try:
-                obj.removeEventFilter(self)
-            except Exception:
-                pass
-        # Devolver el sumidero al vídeo embebido ANTES de destruir la
-        # ventana fs: nunca destruir un VideoOutput en uso por el player.
-        try:
-            if (
-                self._is_fullscreen
-                and self._player is not None
-                and self._video is not None
-            ):
-                self._player.setVideoOutput(self._video)
-        except Exception:
-            pass
-        try:
-            if self._fs_overlay is not None:
-                self._fs_overlay.hide()
-                self._fs_overlay.deleteLater()
-        except Exception:
-            pass
-        try:
-            if self._fs_title is not None:
-                self._fs_title.hide()
-                self._fs_title.deleteLater()
-        except Exception:
-            pass
-        try:
-            _flash = getattr(self, "_fs_flash", None)
-            if _flash is not None:
-                try:
-                    _flash.hide()
-                except Exception:
-                    pass
-                try:
-                    _flash.deleteLater()
-                except Exception:
-                    pass
-        except Exception:
-            pass
-        # Fase 4: destruir la OSD de tarjeta (nunca huérfana).
-        try:
-            _card = getattr(self, "_next_card_fs", None)
-            if _card is not None:
-                try:
-                    _card.hide()
-                except Exception:
-                    pass
-                try:
-                    _card.deleteLater()
-                except Exception:
-                    pass
-        except Exception:
-            pass
-        try:
-            if self._fs_window is not None:
-                self._fs_window.hide()
-                self._fs_window.deleteLater()
-        except Exception:
-            pass
-        self._fs_last_cursor_pos = None
-        self._fs_window = None
-        self._fs_overlay = None
-        self._fs_title = None
-        try:
-            self._fs_flash = None
-        except Exception:
-            pass
-        try:
-            self._next_card_fs = None
-        except Exception:
-            pass
-        self._is_fullscreen = False
-        # La ventana FS murió: nada que inhibir.
-        try:
-            self._sync_idle_inhibit()
-        except Exception:
-            pass
-        # La ventana FS murió: restaurar el LED.
-        try:
-            self._sync_mouse_led()
-        except Exception:
-            pass
-        # Re-mostrar la OSD embebida si el widget sigue visible.
-        try:
-            self._sync_emb_overlay()
-        except Exception:
-            pass
 
-    def _on_fs_window_destroyed(self, _obj=None) -> None:
-        """La ventana murió fuera de exit_fullscreen: limpiar todo."""
-        try:
-            self._cleanup_fs()
-        except Exception:
-            pass
 
-    def _player_screen(self):
-        """Pantalla donde está la ventana principal (para fullscreen).
 
-        Prioridad: pantalla en el centro de la ventana (geometrías de
-        monitores adyacentes), su ``screen()``, la del propio widget y
-        por último la primaria del sistema. Nunca lanza.
-        """
-        try:
-            from PySide6.QtGui import QGuiApplication
-        except Exception:
-            return None
-        try:
-            _win = self.window()
-        except Exception:
-            _win = None
-        try:
-            if _win is not None:
-                _screen = QGuiApplication.screenAt(_win.frameGeometry().center())
-                if _screen is not None:
-                    return _screen
-        except Exception:
-            pass
-        try:
-            if _win is not None:
-                _screen = _win.screen()
-                if _screen is not None:
-                    return _screen
-        except Exception:
-            pass
-        try:
-            _screen = self.screen()
-            if _screen is not None:
-                return _screen
-        except Exception:
-            pass
-        try:
-            return QGuiApplication.primaryScreen()
-        except Exception:
-            return None
 
-    def _enter_fullscreen(self) -> None:
-        if self._video is None or self._player is None:
-            return
-        if not HAS_MULTIMEDIA:
-            self.error_message.emit("Reproductor integrado no disponible en este paquete.")
-            return
-        if not self._ensure_fs_window():
-            return
-        assert self._fs_window is not None and self._fs_overlay is not None
-        # Sincronizar overlay con el estado actual antes de mostrar.
-        self._sync_fs_all()
-        # Garantiza el menú contextual aunque la ventana existiera de
-        # una versión anterior (instalación idempotente por widget).
-        try:
-            self._install_track_menu(self._fs_window.video_widget)
-        except Exception:
-            pass
-        try:
-            self._player.setVideoOutput(self._fs_window.video_widget)
-        except Exception as exc:
-            self.error_message.emit(f"No se pudo activar la pantalla completa: {exc}")
-            return
-        self._is_fullscreen = True
-        self._set_status_message("Pantalla completa (Esc para salir)")
-        # Suprimir el flash del autoplay inicial (~1s).
-        try:
-            import time as _time
 
-            self._fs_flash_suppress_until = _time.monotonic() + 1.0
-        except Exception:
-            pass
-        # Abrir en el monitor de la ventana principal: la ventana FS es
-        # top-level reutilizable y nunca se ha movido; sin fijar pantalla
-        # ni geometría, showFullScreen() caía en la primaria aunque la
-        # app estuviera en otro monitor. Se recalcula en cada entrada
-        # porque la ventana principal puede cambiar de monitor.
-        try:
-            _screen = self._player_screen()
-            if _screen is not None:
-                try:
-                    _set_screen = getattr(self._fs_window, "setScreen", None)
-                    if callable(_set_screen):
-                        _set_screen(_screen)
-                except Exception:
-                    pass
-                try:
-                    self._fs_window.setGeometry(_screen.geometry())
-                except Exception:
-                    pass
-        except Exception:
-            pass
-        try:
-            self._fs_window.showFullScreen()
-        except Exception:
-            pass
-        # Fase 1: darle el foco a la ventana FS para que su teclado
-        # (Espacio/←/→/M/↑↓) funcione nada más entrar.
-        try:
-            self._fs_window.setFocus(Qt.FocusReason.PopupFocusReason)
-            self._fs_window.activateWindow()
-        except Exception:
-            pass
-        self._show_fs_controls()
-        # El hijo interno puede aparecer con show/play: re-escanear y
-        # arrancar el sondeo de respaldo con la posición actual.
-        self._track_fs_video_children()
-        try:
-            from PySide6.QtGui import QCursor
 
-            self._fs_last_cursor_pos = QCursor.pos()
-        except Exception:
-            self._fs_last_cursor_pos = None
-        try:
-            if not self._poll_timer.isActive():
-                self._poll_timer.start()
-        except Exception:
-            pass
-        # Fase 4: trasladar la tarjeta al modo FS (sin reiniciar cuenta).
-        try:
-            self._relocate_next_card()
-        except Exception:
-            pass
-        # FS + reproduciendo: evitar bloqueo/suspensión del equipo.
-        try:
-            self._sync_idle_inhibit()
-        except Exception:
-            pass
-        # FS + reproduciendo: apagar el LED del ratón (restaura al salir).
-        try:
-            self._sync_mouse_led()
-        except Exception:
-            pass
-        # En FS manda la OSD de la ventana dedicada: ocultar la embebida.
-        try:
-            ov = getattr(self, "_emb_overlay", None)
-            if ov is not None:
-                ov.setVisible(False)
-            if getattr(self, "_emb_follow_timer", None) is not None:
-                self._emb_follow_timer.stop()
-        except Exception:
-            pass
 
-    def _show_fs_controls(self) -> None:
-        if self._fs_overlay is None or self._fs_window is None:
-            return
-        # No recolocar ni re-animar si ya están visibles: cada MouseMove
-        # llama aquí y el setGeometry + reinicio de fade era el parpadeo.
-        try:
-            overlay_visible = bool(self._fs_overlay.isVisible())
-        except Exception:
-            overlay_visible = False
-        try:
-            title_visible = bool(
-                self._fs_title is not None and self._fs_title.isVisible()
-            )
-        except Exception:
-            title_visible = False
-        if not overlay_visible:
-            try:
-                self._fs_window.place_overlay(self._fs_overlay)
-            except Exception:
-                pass
-            # fade_in deja isVisible()==True de inmediato (tests) + anima
-            # solo en la transición oculto→visible (no-op si ya visible).
-            try:
-                fade = getattr(self._fs_overlay, "fade_in", None)
-                if callable(fade):
-                    fade()
-                else:
-                    self._fs_overlay.setVisible(True)
-            except Exception:
-                try:
-                    self._fs_overlay.setVisible(True)
-                except Exception:
-                    pass
-        else:
-            # Visible: asegurar opacidad completa si un fade-out quedó a
-            # medias (p. ej. movimiento justo al ocultar), sin reiniciar.
-            try:
-                fade = getattr(self._fs_overlay, "fade_in", None)
-                if callable(fade):
-                    fade()
-            except Exception:
-                pass
-        if self._fs_title is not None and not title_visible:
-            try:
-                self._fs_window.place_title(self._fs_title)
-            except Exception:
-                pass
-            try:
-                fade_t = getattr(self._fs_title, "fade_in", None)
-                if callable(fade_t):
-                    fade_t()
-                else:
-                    self._fs_title.setVisible(True)
-            except Exception:
-                try:
-                    self._fs_title.setVisible(True)
-                except Exception:
-                    pass
-        try:
-            if self._fs_window.cursor().shape() != Qt.CursorShape.ArrowCursor:
-                self._fs_window.setCursor(Qt.CursorShape.ArrowCursor)
-        except Exception:
-            pass
-        try:
-            if self._fs_overlay is not None:
-                try:
-                    cur = self._fs_overlay.cursor().shape()
-                except Exception:
-                    cur = None
-                if cur != Qt.CursorShape.ArrowCursor:
-                    self._fs_overlay.setCursor(Qt.CursorShape.ArrowCursor)
-        except Exception:
-            pass
-        self._restart_hide_timer()
 
-    def _place_fs_card(self) -> None:
-        """Recoloca la OSD de tarjeta si está visible. Nunca lanza."""
-        try:
-            if self._fs_window is None or self._next_card_fs is None:
-                return
-            if self._next_card_fs.isVisible():
-                self._fs_window.place_card(self._next_card_fs)
-        except Exception:
-            pass
 
-    def _hide_fs_controls(self) -> None:
-        if self._fs_overlay is None or self._fs_window is None:
-            return
-        # Cursor oculto de inmediato (tests lo exigen) aunque el fade
-        # tarde ~180ms en ocultar la ventana en escritorio real.
-        # Fase 4: con tarjeta visible el cursor debe verse (Arrow) para
-        # poder pulsar ▶/Cancelar.
-        try:
-            card_visible = (
-                self._next_card_fs is not None
-                and self._next_card_fs.isVisible()
-            )
-        except Exception:
-            card_visible = False
-        try:
-            if card_visible:
-                self._fs_window.setCursor(Qt.CursorShape.ArrowCursor)
-            else:
-                self._fs_window.setCursor(Qt.CursorShape.BlankCursor)
-        except Exception:
-            pass
-        try:
-            fade = getattr(self._fs_overlay, "fade_out", None)
-            if callable(fade):
-                fade()
-            else:
-                self._fs_overlay.setVisible(False)
-        except Exception:
-            try:
-                self._fs_overlay.setVisible(False)
-            except Exception:
-                pass
-        try:
-            if self._fs_title is not None:
-                fade_t = getattr(self._fs_title, "fade_out", None)
-                if callable(fade_t):
-                    fade_t()
-                else:
-                    self._fs_title.setVisible(False)
-        except Exception:
-            pass
 
-    def _ensure_center_flash(self):
-        """Crea el flash central compartido (embebido + fullscreen)."""
-        try:
-            flash = getattr(self, "_fs_flash", None)
-            if flash is not None:
-                return flash
-            from ui.player_overlay import CenterFlashOverlay as _Flash
 
-            flash = _Flash()
-            try:
-                flash.setVisible(False)
-            except Exception:
-                pass
-            self._fs_flash = flash
-            try:
-                if self._fs_window is not None:
-                    self._fs_window.flash_overlay = flash
-            except Exception:
-                pass
-            return flash
-        except Exception:
-            return None
 
     # -- overlay embebido (controles sobre el vídeo) -------------------
-    def _ensure_emb_overlay(self) -> bool:
-        """Crea la OSD embebida (una vez). True si lista.
 
-        Ventana hija de tipo Tool: el gestor la mantiene por encima del
-        vídeo nativo (en X11 los hijos pintados por Qt quedarían tapados)
-        y la trata como parte de la app (se minimiza/oculta con ella y no
-        flota sobre otros programas). Sin StaysOnTop ni bypass del WM, a
-        diferencia de la OSD de pantalla completa. Contiene los mismos
-        widgets (seek + botones, sin cambiar tamaños/estilos); solo
-        cambia el padre del layout, no los objetos.
-        """
-        try:
-            if getattr(self, "_emb_overlay", None) is not None:
-                return True
-            from PySide6.QtWidgets import QVBoxLayout as _VL
 
-            from ui.theme import player_slider_qss as _ss
-            from ui.theme import player_volume_slider_qss as _vs
-        except Exception:
-            return False
-        try:
-            ov = QWidget(
-                self,
-                Qt.WindowType.Tool
-                | Qt.WindowType.FramelessWindowHint
-                | Qt.WindowType.WindowDoesNotAcceptFocus,
-            )
-            try:
-                ov.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
-            except Exception:
-                pass
-            try:
-                ov.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-            except Exception:
-                pass
-            try:
-                ov.setStyleSheet(
-                    "QWidget#embOverlay {"
-                    " background: qlineargradient(x1:0, y1:0, x2:0, y2:1,"
-                    " stop:0 rgba(0, 0, 0, 0),"
-                    " stop:0.45 rgba(0, 0, 0, 110),"
-                    " stop:1 rgba(0, 0, 0, 190));"
-                    " border: none; border-radius: 0px;"
-                    "}"
-                    "QLabel { color: #dbe2ef; background: transparent; border: none; }"
-                    f"{_ss()}"
-                    f"{_vs()}"
-                )
-            except Exception:
-                pass
-            try:
-                ov.setObjectName("embOverlay")
-            except Exception:
-                pass
-            lay = _VL(ov)
-            try:
-                lay.setContentsMargins(12, 6, 12, 10)
-            except Exception:
-                pass
-            try:
-                lay.setSpacing(2)
-            except Exception:
-                pass
-            try:
-                ov.setVisible(False)
-            except Exception:
-                pass
-            self._emb_overlay = ov
-            return True
-        except Exception:
-            return False
 
-    def _place_emb_overlay(self) -> bool:
-        """Posiciona la OSD al fondo del vídeo. False si no se puede."""
-        try:
-            ov = getattr(self, "_emb_overlay", None)
-            container = getattr(self, "video_container", None)
-            if ov is None or container is None:
-                return False
-            if not bool(container.isVisible()):
-                return False
-            # Coordenadas globales (la OSD es una ventana: su geometría va
-            # en pantalla aunque tenga padre). mapToGlobal funciona en
-            # X11 y Wayland para transitorias del mismo grupo.
-            try:
-                geo = container.geometry()
-            except Exception:
-                return False
-            try:
-                from PySide6.QtCore import QPoint as _QP
 
-                top_left = container.mapToGlobal(_QP(0, 0))
-                base_x, base_y = int(top_left.x()), int(top_left.y())
-            except Exception:
-                try:
-                    base_x, base_y = int(geo.x()), int(geo.y())
-                except Exception:
-                    return False
-            w = max(200, int(geo.width() or 0))
-            try:
-                hint_h = int(ov.sizeHint().height() or 0)
-            except Exception:
-                hint_h = 0
-            h_ov = max(90, min(160, hint_h or 110))
-            h = max(120, int(geo.height() or 0))
-            x = int(base_x)
-            y = int(base_y + max(0, h - h_ov))
-            try:
-                ov.setGeometry(x, y, w, h_ov)
-            except Exception:
-                return False
-            try:
-                ov.raise_()
-            except Exception:
-                pass
-            return True
-        except Exception:
-            return False
 
-    def _sync_emb_overlay(self) -> None:
-        """Muestra/oculta y coloca la OSD embebida. Nunca lanza."""
-        try:
-            ov = getattr(self, "_emb_overlay", None)
-            if ov is None:
-                return
-            show = False
-            try:
-                show = bool(self.isVisible()) and not bool(
-                    getattr(self, "_is_fullscreen", False)
-                )
-                if show:
-                    try:
-                        show = bool(
-                            getattr(self, "video_container", None) is not None
-                            and self.video_container.isVisible()
-                        )
-                    except Exception:
-                        show = True
-                # Con un diálogo modal abierto la OSD no debe taparlo.
-                if show:
-                    try:
-                        from PySide6.QtWidgets import QApplication as _QA
 
-                        if _QA.activeModalWidget() is not None:
-                            show = False
-                    except Exception:
-                        pass
-                # Minimizada: no mostrar (la OSD es hija y se oculta con
-                # el padre de todos modos; esto evita parpadeos).
-                if show:
-                    try:
-                        win = self.window()
-                    except Exception:
-                        win = None
-                    if win is not None and win is not self:
-                        try:
-                            if bool(win.isMinimized()):
-                                show = False
-                        except Exception:
-                            pass
-            except Exception:
-                show = False
-            if not show:
-                try:
-                    ov.setVisible(False)
-                except Exception:
-                    pass
-                # Si la página está visible y no estamos en fullscreen, el
-                # ocultamiento es transitorio (diálogo modal como la ficha
-                # de película, o ventana minimizada): mantener el sondeo
-                # activo para re-mostrar la OSD en cuanto se libere.
-                # Sin esto, reproducir una película desde su ficha modal
-                # dejaba los controles ocultos para siempre (el showEvent
-                # ocurre con el modal aún abierto y nada re-sincronizaba
-                # al cerrarse; las series no fallaban porque reproducen
-                # tras cerrar su diálogo). Solo se para el timer al ocultar
-                # la página o entrar en fullscreen.
-                try:
-                    timer = getattr(self, "_emb_follow_timer", None)
-                    if timer is not None:
-                        page_visible = bool(self.isVisible()) and not bool(
-                            getattr(self, "_is_fullscreen", False)
-                        )
-                        if page_visible:
-                            if not timer.isActive():
-                                timer.start()
-                        else:
-                            timer.stop()
-                except Exception:
-                    pass
-                return
-            try:
-                self._track_emb_window()
-            except Exception:
-                pass
-            try:
-                self._place_emb_overlay()
-            except Exception:
-                pass
-            try:
-                if not bool(ov.isVisible()):
-                    ov.setVisible(True)
-            except Exception:
-                pass
-            # Re-colocar tras mostrar: el sizeHint ya es real.
-            try:
-                self._place_emb_overlay()
-            except Exception:
-                pass
-            try:
-                if getattr(self, "_emb_follow_timer", None) is not None:
-                    if not self._emb_follow_timer.isActive():
-                        self._emb_follow_timer.start()
-            except Exception:
-                pass
-        except Exception:
-            pass
 
-    def _track_emb_window(self) -> None:
-        """Sigue la ventana principal para recolocar al mover/redimensionar."""
-        try:
-            win = self.window()
-        except Exception:
-            return
-        try:
-            prev = getattr(self, "_emb_win_tracked", None)
-        except Exception:
-            prev = None
-        if win is prev:
-            return
-        try:
-            if prev is not None:
-                prev.removeEventFilter(self)
-        except Exception:
-            pass
-        try:
-            self._emb_win_tracked = win
-        except Exception:
-            pass
-        try:
-            if win is not None and win is not self:
-                win.installEventFilter(self)
-        except Exception:
-            pass
 
-    def _on_emb_follow(self) -> None:
-        """Sondeo ligero: la OSD sigue al vídeo y no flota sola."""
-        try:
-            if bool(getattr(self, "_is_fullscreen", False)):
-                return
-            # Re-sincroniza (coloca + oculta ante modal/minimizar/foco).
-            self._sync_emb_overlay()
-        except Exception:
-            pass
 
-    def _place_embedded_flash(self, flash) -> bool:
-        """Posiciona el flash sobre el centro del vídeo embebido."""
-        try:
-            from PySide6.QtCore import QRect
-        except Exception:
-            return False
-        try:
-            container = getattr(self, "video_container", None)
-            if container is None:
-                return False
-            top_left = container.mapToGlobal(container.rect().topLeft())
-            w = max(200, int(container.width() or 0))
-            h = max(120, int(container.height() or 0))
-            try:
-                from ui.player_overlay import CenterFlashOverlay as _FO
 
-                size = int(_FO.FLASH_SIZE)
-            except Exception:
-                size = 104
-            x = int(top_left.x() + (w - size) // 2)
-            y = int(top_left.y() + (h - size) // 2)
-            flash.setGeometry(QRect(x, y, size, size))
-            return True
-        except Exception:
-            return False
 
-    def _flash_center(self, playing: bool) -> None:
-        """Flash central play/pausa en fullscreen o embebido."""
-        try:
-            flash = self._ensure_center_flash()
-            if flash is None:
-                return
-            if bool(getattr(self, "_is_fullscreen", False)):
-                if self._fs_window is None:
-                    return
-                try:
-                    self._fs_window.place_flash(flash)
-                except Exception:
-                    pass
-                try:
-                    flash.flash(bool(playing))
-                except Exception:
-                    pass
-                try:
-                    self._restart_hide_timer()
-                except Exception:
-                    pass
-                return
-            # Embebido: solo si hay item en reproducción y vídeo visible.
-            try:
-                if self._item is None or self._player is None:
-                    return
-            except Exception:
-                return
-            if not self._place_embedded_flash(flash):
-                return
-            try:
-                flash.flash(bool(playing))
-            except Exception:
-                pass
-        except Exception:
-            pass
 
-    def _flash_fs(self, playing: bool) -> None:
-        """Compat: antes solo fullscreen; ahora delega al flash unificado."""
-        try:
-            self._flash_center(bool(playing))
-        except Exception:
-            pass
 
-    def _restart_hide_timer(self) -> None:
-        try:
-            self._hide_timer.stop()
-            self._hide_timer.start(HIDE_DELAY_MS)
-        except Exception:
-            pass
 
-    def _on_fs_activity(self) -> None:
-        """Movimiento de ratón en fullscreen: mostrar + rearmar ocultación."""
-        if not self._is_fullscreen:
-            return
-        self._show_fs_controls()
 
-    def _on_hide_timeout(self) -> None:
-        if not self._is_fullscreen:
-            return
-        # No ocultar mientras se arrastra seek/volumen: rearmar y esperar
-        # a que termine la interacción (evita parpadeos/desapariciones).
-        try:
-            if self._fs_overlay is not None and self._fs_overlay.is_interacting():
-                self._restart_hide_timer()
-                return
-        except Exception:
-            pass
-        # Fase 4: hover/botones de la tarjeta también cuentan.
-        try:
-            if (self._next_card_fs is not None
-                    and self._next_card_fs.is_interacting()):
-                self._restart_hide_timer()
-                return
-        except Exception:
-            pass
-        self._hide_fs_controls()
 
-    def _on_fs_poll(self) -> None:
-        """Sondeo de respaldo (B): si el cursor cambió, mostrar controles.
 
-        Inmune a la entrega de eventos (hijo interno nativo de Qt6):
-        compara la posición global con la última conocida. Con el cursor
-        quieto no hace NADA: nunca oculta ni reinicia la ocultación.
-        Además actúa como vigilante de la inhibición/LED: si seguimos
-        en FS + reproduciendo pero alguno murió (p. ej. proceso
-        systemd-inhibit caído o cookie D-Bus perdida), lo readquiere —
-        con backoff de :data:`FS_WATCHDOG_RETRY_MS` tras cada fallo
-        (ver `_sync_idle_inhibit`/`_sync_mouse_led`), para que un
-        mecanismo no disponible no dispare spawns en cada poll.
-        Best-effort, nunca lanza.
-        """
-        if not self._is_fullscreen or self._fs_window is None:
-            return
-        try:
-            # Mismo criterio que la condición de hold (FS + Playing/
-            # Paused): en pausa el LED también debe estar apagado, y
-            # si el primer intento falló hay que reintentarlo igual.
-            playing = False
-            paused = False
-            if HAS_MULTIMEDIA and self._player is not None:
-                from PySide6.QtMultimedia import QMediaPlayer as _P
 
-                _state = self._player.playbackState()
-                playing = _state == _P.PlaybackState.PlayingState
-                paused = _state == _P.PlaybackState.PausedState
-            if playing or paused:
-                inh = getattr(self, "_idle_inhibitor", None)
-                if inh is not None:
-                    try:
-                        if not bool(inh.is_active):
-                            self._sync_idle_inhibit()
-                    except Exception:
-                        pass
-                # Vigilante del LED: si seguimos en FS (playing o
-                # paused) pero el governor perdió el estado, readquirir.
-                try:
-                    led = getattr(self, "_mouse_led", None)
-                    if led is not None and not bool(led.is_active):
-                        self._sync_mouse_led()
-                except Exception:
-                    pass
-        except Exception:
-            pass
-        try:
-            from PySide6.QtGui import QCursor
 
-            pos = QCursor.pos()
-        except Exception:
-            return
-        if self._fs_last_cursor_pos is None:
-            self._fs_last_cursor_pos = pos
-            return
-        try:
-            moved = pos != self._fs_last_cursor_pos
-        except Exception:
-            return
-        if moved:
-            self._fs_last_cursor_pos = pos
-            # El cursor puede moverse en otro monitor (multi-pantalla):
-            # solo cuenta si está sobre la ventana de vídeo. Si la
-            # geometría aún no es válida (offscreen/tests), no filtrar.
-            try:
-                geo = self._fs_window.geometry()
-                if (
-                    geo.isValid()
-                    and not geo.isEmpty()
-                    and not geo.contains(pos)
-                ):
-                    return
-            except Exception:
-                pass
-            self._on_fs_activity()
+
+
+
+
 
     def eventFilter(self, watched, event) -> bool:  # noqa: N802 (firma Qt)
         try:
@@ -4442,96 +2096,19 @@ class PlayerWidget(QWidget):
             self._on_fs_activity()
 
     # Compat: nombres históricos de los slots FS.
-    def _on_fs_seek(self, value: int) -> None:
-        self._on_bar_seek(value, getattr(self, "_fs_overlay", None))
 
-    def _on_fs_skip(self, delta: int) -> None:
-        self._on_bar_skip(delta, getattr(self, "_fs_overlay", None))
 
-    def _on_fs_volume(self, value: int) -> None:
-        self._on_bar_volume(value, getattr(self, "_fs_overlay", None))
 
-    def _on_fs_key_value(self, value: int) -> None:
-        try:
-            self._fs_key_value = int(value)
-        except (TypeError, ValueError):
-            self._fs_key_value = -1
 
-    def _on_fs_key_action(self, action: str) -> None:
-        try:
-            if action == "play_toggle":
-                self.toggle_play()
-            elif action == "mute":
-                self.toggle_mute()
-            elif action == "exit":
-                self.exit_fullscreen()
-            elif action == "seek_delta":
-                # Misma vía y guards que los botones ±20 s: se ignora
-                # durante resume/parada en vez de forzar un setPosition.
-                try:
-                    delta = int(self._fs_key_value)
-                except (TypeError, ValueError):
-                    delta = 0
-                if delta:
-                    try:
-                        self.seek_by(delta)
-                    except Exception:
-                        pass
-            elif action == "vol_delta":
-                delta = self._fs_key_value
-                if delta:
-                    try:
-                        self.volume_slider.setValue(
-                            max(0, min(100, int(self.volume_slider.value()) + int(delta)))
-                        )
-                    except Exception:
-                        pass
-            self._on_fs_activity()
-        except Exception:
-            pass
 
-    def _sync_fs_title(self) -> None:
-        """Actualiza la OSD superior con el item actual (sin tocar timers)."""
-        if self._fs_title is None:
-            return
-        try:
-            self._fs_title.set_title(format_fs_title(self._item))
-        except Exception:
-            pass
 
-    def _sync_fs_all(self) -> None:
-        """Copia el estado actual (título, play, tiempos, volumen) al overlay."""
-        if self._fs_overlay is None:
-            return
-        self._sync_fs_title()
-        try:
-            from PySide6.QtMultimedia import QMediaPlayer as _P
 
-            playing = (
-                self._player is not None
-                and self._player.playbackState() == _P.PlaybackState.PlayingState
-            )
-        except Exception:
-            playing = False
-        try:
-            self._fs_overlay.set_playing(bool(playing))
-            item = self._item or {}
-            self._fs_overlay.set_series_next_visible(
-                bool(self._next_item) and str(item.get("kind") or "") == "series"
-            )
-            self._fs_overlay.set_duration(int(self._duration_ms or 0))
-            self._fs_overlay.set_position(
-                int(self._position_ms or 0), int(self._duration_ms or 0)
-            )
-            muted = False
-            if self._audio is not None:
-                try:
-                    muted = bool(self._audio.isMuted())
-                except Exception:
-                    muted = False
-            self._fs_overlay.set_volume(int(self.volume_slider.value()), muted)
-        except Exception:
-            pass
+
+
+
+
+
+
 
     # ------------------------------------------------------------------
     # Slots internos
