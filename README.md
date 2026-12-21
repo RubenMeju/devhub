@@ -280,7 +280,7 @@ devhub/
 ├── scripts/             # capture_screenshots.py (solo desarrollo: regenera docs/screenshots/)
 ├── assets/              # iconos propios (devhub.svg, devhub-*.png 16–256, devhub.ico)
 ├── licenses/            # textos LGPL-3.0-only y GPL-3.0-only
-├── tests/               # 73 ficheros test_*.py + conftest.py + helpers.py, ~1.056 métodos (unittest; pytest recomendado)
+├── tests/               # 76 ficheros test_*.py + conftest.py + helpers.py, 1.109 métodos (unittest; pytest recomendado)
 ├── requirements.txt pyproject.toml
 ├── THIRD-PARTY-NOTICES.md
 └── LICENSE
@@ -293,7 +293,7 @@ devhub/
 
 ```bash
 source venv/bin/activate
-pip install pytest pytest-xdist  # solo desarrollo, no entra en el paquete
+pip install -r requirements.txt -r requirements-dev.txt  # dev, no entra en el paquete
 python -m pytest tests/ -m "not slow" -q   # gate rápido (CI bloqueante)
 python -m pytest tests/ -m "slow" -q       # integración pesada (informativa)
 # o la suite completa con unittest:

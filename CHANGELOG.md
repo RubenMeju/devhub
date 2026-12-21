@@ -5,6 +5,30 @@ La versión actual vive en `core/version.py`.
 
 ## [No publicado]
 
+- **Seguridad (auditoría 2026-12, Fases 0–2):** redirects HTTP
+  revalidados por salto en todos los clientes urllib (TMDB ya no puede
+  filtrar el Bearer a otro host; imágenes solo `image.tmdb.org`),
+  deadline total en las lecturas acotadas, `pkexec` de la regla udev
+  solo con contenido verificado byte a byte, migración legacy con lock
+  de proceso+hilo y copia sin sobrescritura atómica (`os.link`), parser
+  de envelope de bóveda único (manager+backups; `iterations`
+  obligatorio, sin defaults divergentes), `VaultManager.lock()` bajo
+  el gate de persistencia, poda de backups solo sobre copias
+  autenticadas por Fernet, validación estricta de IDs/clave TMDB y
+  confinamiento de IDs de póster, `config` a prueba de JSON patológico
+  y logs de Docker con salida acotada en memoria. `scripts/perf_bench.py`
+  ya no puede tocar el perfil real en Windows (overrides forzados).
+- **Calidad/CI:** gate Ruff bloqueante en CI (encontró nombres
+  indefinidos latentes en la UI, ya corregidos), MyPy informativo con
+  baseline documentado, cobertura con ratchet (`fail_under`) e informe
+  XML como artefacto, `publish` exige la suite rápida de Windows,
+  `concurrency` + `paths-ignore` de docs, `requirements-dev.txt`
+  pineado, Dependabot con ignore de PySide6 ≥6.12, tests nuevos para
+  `bin/devhub-task|notify` y el CLI temprano de `main.py`, y la suite
+  slow genera su clip de prueba con ffmpeg en vez de exigir uno previo.
+  Suite aislada de `QSettings` del equipo (la sección real guardada
+  ensuciaba los tests de cierre de Ocio fuera de CI).
+
 - **Ocio:** retirada la tarjeta de destacado (serie/película destacada) del
   Inicio; la vista abre directamente en las filas. Se eliminan el widget
   `_SpotlightHeader`, las señales `hero_*`, el cálculo `pick_hero`/
@@ -228,5 +252,8 @@ Primera publicación:
 - **Wayland:** no validado en sesión real; la app elige el plugin Qt
   según la sesión.
 
+[0.4.0]: https://github.com/RubenMeju/devhub/releases/tag/v0.4.0
+[0.3.1]: https://github.com/RubenMeju/devhub/releases/tag/v0.3.1
+[0.3.0]: https://github.com/RubenMeju/devhub/releases/tag/v0.3.0
 [0.2.0]: https://github.com/RubenMeju/devhub/releases/tag/v0.2.0
 [0.1.0]: https://github.com/RubenMeju/devhub/releases/tag/v0.1.0
