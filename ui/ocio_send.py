@@ -21,6 +21,10 @@ from ui.ocio_workers import (
 )
 
 
+import logging
+
+logger = logging.getLogger("ui.ocio_tab")
+
 class OcioSendMixin:
     def _on_send_download(self, item: dict[str, Any], kind: str) -> None:
         """Copiar un archivo de Descargadas a Películas/Series (hilo + re-escaneo).
@@ -30,15 +34,16 @@ class OcioSendMixin:
         """
         try:
             src = str((item or {}).get("path") or "")
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_send.py:_on_send_download fallo ignorado: %r", exc)
             src = ""
         if not src or not Path(src).is_file():
             try:
                 QMessageBox.information(
                     self, "Enviar", "El archivo ya no existe o no es accesible."
                 )
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_send.py:_on_send_download fallo ignorado: %r", exc)
             return
         media_config = self.config.get("media", {})
         if not isinstance(media_config, dict):
@@ -55,7 +60,8 @@ class OcioSendMixin:
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                     QMessageBox.StandardButton.Yes,
                 )
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_send.py:_on_send_download fallo ignorado: %r", exc)
                 return
             if reply == QMessageBox.StandardButton.Yes:
                 self._open_settings()
@@ -116,22 +122,24 @@ class OcioSendMixin:
             return
         try:
             name = Path(final).name
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_send.py:_on_send_download_done fallo ignorado: %r", exc)
             name = str(final)
         try:
             QMessageBox.information(
                 self, "Enviar", f"Copiado a {label}: {name}"
             )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_send.py:_on_send_download_done fallo ignorado: %r", exc)
         # Re-escanear la biblioteca para que aparezca en su sitio.
         try:
             self._start_scan()
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_send.py:_on_send_download_done fallo ignorado: %r", exc)
             try:
                 self._refresh_home()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_send.py:_on_send_download_done fallo ignorado: %r", exc)
 
     def _on_send_download_failed(self, message: str) -> None:
         self._copy_thread = None
@@ -143,12 +151,12 @@ class OcioSendMixin:
             return
         try:
             QMessageBox.warning(self, "Enviar", str(message))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_send.py:_on_send_download_failed fallo ignorado: %r", exc)
         try:
             self._refresh_home()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_send.py:_on_send_download_failed fallo ignorado: %r", exc)
 
     def _send_busy(self) -> bool:
         """True si ya hay una copia en curso (avisa y evita duplicados)."""
@@ -158,8 +166,8 @@ class OcioSendMixin:
                 if worker is not None and worker.isRunning():
                     try:
                         QMessageBox.information(self, "Enviar", "Ya hay una copia en curso…")
-                    except Exception:
-                        pass
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("ui/ocio_send.py:_send_busy fallo ignorado: %r", exc)
                     return True
             except RuntimeError:
                 pass
@@ -173,7 +181,8 @@ class OcioSendMixin:
         """
         try:
             show = dict(show or {})
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_send.py:_on_send_show fallo ignorado: %r", exc)
             show = {}
         try:
             seasons = show.get("seasons") or {}
@@ -182,13 +191,14 @@ class OcioSendMixin:
                 if isinstance(eps, list) for ep in eps
                 if isinstance(ep, dict) and ep.get("path")
             ]
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_send.py:_on_send_show fallo ignorado: %r", exc)
             episodes = []
         if not episodes:
             try:
                 QMessageBox.information(self, "Enviar serie", "No hay episodios para enviar.")
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_send.py:_on_send_show fallo ignorado: %r", exc)
             return
         media_config = self.config.get("media", {})
         if not isinstance(media_config, dict):
@@ -204,7 +214,8 @@ class OcioSendMixin:
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                     QMessageBox.StandardButton.Yes,
                 )
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_send.py:_on_send_show fallo ignorado: %r", exc)
                 return
             if reply == QMessageBox.StandardButton.Yes:
                 self._open_settings()
@@ -266,12 +277,12 @@ class OcioSendMixin:
             return
         try:
             QMessageBox.warning(self, "Enviar serie", str(message))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_send.py:_on_send_show_failed fallo ignorado: %r", exc)
         try:
             self._refresh_home()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_send.py:_on_send_show_failed fallo ignorado: %r", exc)
 
     def _on_send_show_done(self, payload: object) -> None:
         self._copy_series_thread = None
@@ -283,7 +294,8 @@ class OcioSendMixin:
             return
         try:
             data = dict(payload or {})  # type: ignore[arg-type]
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_send.py:_on_send_show_done fallo ignorado: %r", exc)
             data = {}
         copied = [tuple(p) for p in (data.get("copied") or []) if isinstance(p, (list, tuple)) and len(p) == 2]
         errors = list(data.get("errors") or [])
@@ -292,16 +304,17 @@ class OcioSendMixin:
         if data.get("cancelled"):
             try:
                 QMessageBox.information(self, "Enviar serie", "Copia cancelada.")
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_send.py:_on_send_show_done fallo ignorado: %r", exc)
         # Re-escanear para que la serie aparezca en Series y salga de Descargadas.
         try:
             self._start_scan()
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_send.py:_on_send_show_done fallo ignorado: %r", exc)
             try:
                 self._refresh_home()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_send.py:_on_send_show_done fallo ignorado: %r", exc)
         if not copied:
             return
         self._ask_delete_sources(title, dest_show, copied, errors)
@@ -325,7 +338,8 @@ class OcioSendMixin:
             if not isinstance(media_config, dict):
                 media_config = {}
             roots = sanitize_download_folders(media_config.get("download_folders", []))
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_send.py:_ask_delete_sources fallo ignorado: %r", exc)
             roots = []
         detail = f"Serie copiada en:\n{dest_show}\n({len(copied)} episodios"
         if errors:
@@ -342,7 +356,8 @@ class OcioSendMixin:
             box.setDefaultButton(btn_keep)
             box.exec()
             clicked = box.clickedButton()
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_send.py:_ask_delete_sources fallo ignorado: %r", exc)
             return
         if clicked not in (btn_files, btn_all):
             return
@@ -354,11 +369,12 @@ class OcioSendMixin:
                 roots,
                 remove_empty_parents=(clicked == btn_all),
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_send.py:_ask_delete_sources fallo ignorado: %r", exc)
             try:
                 QMessageBox.warning(self, "Enviar serie", f"No se pudo borrar: {exc}.")
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_send.py:_ask_delete_sources fallo ignorado: %r", exc)
             return
         deleted = list(report.get("deleted") or [])
         removed = list(report.get("removed_dirs") or [])
@@ -369,8 +385,8 @@ class OcioSendMixin:
                     self, "Enviar serie",
                     "No se pudo borrar:\n" + "\n".join(report_errors[:5]),
                 )
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_send.py:_ask_delete_sources fallo ignorado: %r", exc)
             return
         summary = f"Eliminados {len(deleted)} vídeos"
         if removed:
@@ -380,13 +396,14 @@ class OcioSendMixin:
             summary += "\n\nAvisos:\n" + "\n".join(report_errors[:5])
         try:
             QMessageBox.information(self, "Enviar serie", summary)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_send.py:_ask_delete_sources fallo ignorado: %r", exc)
         # Re-escanear para que Descargadas refleje el borrado.
         try:
             self._start_scan()
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_send.py:_ask_delete_sources fallo ignorado: %r", exc)
             try:
                 self._refresh_home()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_send.py:_ask_delete_sources fallo ignorado: %r", exc)

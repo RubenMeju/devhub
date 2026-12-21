@@ -20,6 +20,10 @@ from PySide6.QtWidgets import (
 
 from ui.theme import TEXT_MUTED
 
+import logging
+
+logger = logging.getLogger("ui.settings_dialog")
+
 class AppearanceTabMixin:
     def _build_appearance_tab(self) -> None:
         self._appearance_tab = QWidget()
@@ -81,7 +85,8 @@ class AppearanceTabMixin:
                     else c.__setitem__("ui", {"theme": theme,
                                               "density": density}))
             )
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_appearance.py:_on_appearance_changed fallo ignorado: %r", exc)
             self.appearance_status.setText(
                 "No se pudo guardar la apariencia. "
                 "Se mantiene el último valor guardado."
@@ -100,8 +105,8 @@ class AppearanceTabMixin:
             self.appearance_status.setText(
                 f"Apariencia aplicada: {theme}, {density}."
             )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_appearance.py:_on_appearance_changed fallo ignorado: %r", exc)
 
     @staticmethod
     def _apply_appearance_live(theme: str, density: str) -> None:
@@ -112,8 +117,8 @@ class AppearanceTabMixin:
             app = QApplication.instance()
             if app is not None:
                 apply_theme(app, theme, density)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_appearance.py:_apply_appearance_live fallo ignorado: %r", exc)
 
     def _refresh_appearance_from_config(self, cfg: dict[str, Any]) -> None:
         # Fase 4: apariencia saneada (tema oscuro / densidad).
@@ -121,7 +126,8 @@ class AppearanceTabMixin:
             from core.config import sanitize_ui_settings
 
             theme, density = sanitize_ui_settings(cfg.get("ui"))
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_appearance.py:_refresh_appearance_from_config fallo ignorado: %r", exc)
             theme, density = "dark", "comfortable"
         self._select_combo_value(self.theme_combo, theme)
         self._select_combo_value(self.density_combo, density)

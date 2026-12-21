@@ -23,6 +23,10 @@ from PySide6.QtWidgets import (
 )
 
 
+import logging
+
+logger = logging.getLogger("ui.settings_dialog")
+
 class GeneralTabMixin:
     def _build_general_tab(self) -> None:
         self._general_tab = QWidget()
@@ -164,8 +168,8 @@ class GeneralTabMixin:
             from ui.shortcuts_help_dialog import show_shortcuts_help
 
             show_shortcuts_help(self)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_general.py:_show_shortcuts_help fallo ignorado: %r", exc)
 
     def _on_close_to_tray_toggled(self, checked: bool) -> None:
         try:
@@ -174,7 +178,8 @@ class GeneralTabMixin:
             fresh, _res = update_config(
                 lambda c: c.__setitem__("close_to_tray", bool(checked))
             )
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_general.py:_on_close_to_tray_toggled fallo ignorado: %r", exc)
             self.refresh()
             QMessageBox.warning(
                 self,
@@ -190,7 +195,8 @@ class GeneralTabMixin:
             from core import autostart as _autostart
 
             ok = bool(_autostart.set_enabled(bool(checked)))
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_general.py:_on_autostart_toggled fallo ignorado: %r", exc)
             ok = False
         if not ok:
             self.refresh()
@@ -206,8 +212,8 @@ class GeneralTabMixin:
                 if saver(bool(checked)):
                     try:
                         self._config = dict(window.config)
-                    except Exception:
-                        pass
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("ui/settings_tabs_general.py:_on_autostart_toggled fallo ignorado: %r", exc)
                     return
             from core.config import update_config
 
@@ -215,8 +221,8 @@ class GeneralTabMixin:
                 lambda c: c.__setitem__("start_on_boot", bool(checked))
             )
             self._emit_fresh(fresh)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_general.py:_on_autostart_toggled fallo ignorado: %r", exc)
 
     def _save_notifications(
         self,
@@ -250,7 +256,8 @@ class GeneralTabMixin:
                     notif["expire_ms"] = value
 
             fresh, _res = update_config(_mut)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_general.py:_save_notifications fallo ignorado: %r", exc)
             self.refresh()
             QMessageBox.warning(
                 self,
@@ -266,8 +273,8 @@ class GeneralTabMixin:
         try:
             self.spin_notif_expire.setEnabled(bool(checked))
             self.chk_headset_low.setEnabled(bool(checked))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_general.py:_on_notifications_toggled fallo ignorado: %r", exc)
         if not self._save_notifications(enabled=bool(checked)):
             self.refresh()
 
@@ -309,7 +316,8 @@ class GeneralTabMixin:
                 c["task_history_limit"] = history_limit
 
             fresh, _res = update_config(_mut)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_general.py:_on_advanced_changed fallo ignorado: %r", exc)
             self.refresh()
             QMessageBox.warning(
                 self,
@@ -324,8 +332,8 @@ class GeneralTabMixin:
                 "Opciones avanzadas guardadas. El sondeo de tareas "
                 "se aplica al reiniciar."
             )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_general.py:_on_advanced_changed fallo ignorado: %r", exc)
 
     def _on_reset_defaults(self) -> None:
         """Vuelve todas las preferencias a ``DEFAULT_CONFIG``.
@@ -354,7 +362,8 @@ class GeneralTabMixin:
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_general.py:_on_reset_defaults fallo ignorado: %r", exc)
             return
         if answer != QMessageBox.StandardButton.Yes:
             return
@@ -368,7 +377,8 @@ class GeneralTabMixin:
                 from core import autostart as _autostart
 
                 autostart_now = bool(_autostart.is_enabled())
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/settings_tabs_general.py:_on_reset_defaults fallo ignorado: %r", exc)
                 autostart_now = None
 
             def _mut(c: dict[str, Any]) -> None:
@@ -388,7 +398,8 @@ class GeneralTabMixin:
                 c.update(preserved)
 
             fresh, _res = update_config(_mut)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_general.py:_on_reset_defaults fallo ignorado: %r", exc)
             self.refresh()
             QMessageBox.warning(
                 self,
@@ -405,8 +416,8 @@ class GeneralTabMixin:
 
             _theme, _density = sanitize_ui_settings(fresh.get("ui"))
             self._apply_appearance_live(_theme, _density)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_general.py:_on_reset_defaults fallo ignorado: %r", exc)
         self._refresh_vault_autolock()
         # El volumen restablecido se aplicará al abrir la próxima
         # reproducción (OcioTab sincroniza desde la configuración).
@@ -415,8 +426,8 @@ class GeneralTabMixin:
                 "Valores por defecto restablecidos. El sondeo de "
                 "tareas se aplica al reiniciar."
             )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_general.py:_on_reset_defaults fallo ignorado: %r", exc)
 
     def _refresh_general_from_config(self, cfg: dict[str, Any]) -> None:
         self.chk_close_to_tray.setChecked(bool(cfg.get("close_to_tray", True)))
@@ -429,14 +440,16 @@ class GeneralTabMixin:
             from core.config import sanitize_headset_low_setting
 
             self.chk_headset_low.setChecked(sanitize_headset_low_setting(notif))
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_general.py:_refresh_general_from_config fallo ignorado: %r", exc)
             self.chk_headset_low.setChecked(True)
         self.chk_headset_low.setEnabled(enabled)
         try:
             from core.config import sanitize_notifications_settings
 
             _notif_on, notif_expire_ms = sanitize_notifications_settings(notif)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_general.py:_refresh_general_from_config fallo ignorado: %r", exc)
             notif_expire_ms = 8000
         try:
             self.spin_notif_expire.setValue(
@@ -472,7 +485,8 @@ class GeneralTabMixin:
             )
         except (TypeError, ValueError):
             monitor_ms, poll_ms, task_limit = 1500, 1000, 500
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_general.py:_refresh_general_from_config fallo ignorado: %r", exc)
             monitor_ms, poll_ms, task_limit = 1500, 1000, 500
         self.spin_monitor_interval.setValue(monitor_ms)
         self.spin_task_poll.setValue(poll_ms)
@@ -481,5 +495,5 @@ class GeneralTabMixin:
             from core import autostart as _autostart
 
             self.chk_autostart.setChecked(bool(_autostart.is_enabled()))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_general.py:_refresh_general_from_config fallo ignorado: %r", exc)

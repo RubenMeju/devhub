@@ -33,6 +33,10 @@ from ui.ocio_workers import (
     )
 
 
+import logging
+
+logger = logging.getLogger("ui.ocio_tab")
+
 class OcioHistoryMixin:
     def _watched_paths(self, limit: int = 5000) -> set[str]:
         # S1: solo rutas -> camino barato sin overlay TMDB ni ids.
@@ -41,7 +45,8 @@ class OcioHistoryMixin:
             if callable(history_paths):
                 return history_paths(limit=limit)
             return {str(r.get("path") or "") for r in self._media_manager.get_history(limit=limit)}
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_history.py:_watched_paths fallo ignorado: %r", exc)
             return set()
 
     def _first_unwatched_episode(self, show: dict[str, Any]) -> dict[str, Any] | None:
@@ -57,8 +62,8 @@ class OcioHistoryMixin:
             from core.history_progress import select_resume_episode
 
             return select_resume_episode(ordered, self._watched_paths())
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_history.py:_first_unwatched_episode fallo ignorado: %r", exc)
         watched = self._watched_paths()
         for ep in ordered:
             if str(ep.get("path") or "") not in watched:
@@ -87,7 +92,8 @@ class OcioHistoryMixin:
             for record in records or []:
                 if str(record.get("path") or "") == path:
                     return dict(record)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_history.py:_history_record_for fallo ignorado: %r", exc)
             return None
         return None
 
@@ -102,8 +108,8 @@ class OcioHistoryMixin:
         try:
             if path in getattr(self, "_restart_paths", ()):
                 return None
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_history.py:_resume_position_ms fallo ignorado: %r", exc)
         record = self._history_record_for(path) if _record is ... else _record
         if record is None:
             return None
@@ -112,8 +118,8 @@ class OcioHistoryMixin:
         try:
             if record.get("restart"):
                 return None
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_history.py:_resume_position_ms fallo ignorado: %r", exc)
         try:
             progress = int(record.get("progress_ms") or 0)
         except (TypeError, ValueError):
@@ -164,16 +170,16 @@ class OcioHistoryMixin:
                             pos = i
                             self._music_queue_pos = i
                             break
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/ocio_history.py:_next_for_player fallo ignorado: %r", exc)
                 nxt = pos + 1
                 if 0 <= nxt < len(queue) and isinstance(queue[nxt], dict):
                     out = dict(queue[nxt])
                     if not out.get("poster") and out.get("cover"):
                         out["poster"] = out["cover"]
                     return out
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_history.py:_next_for_player fallo ignorado: %r", exc)
             return None
         if item.get("kind") != "series":
             return None
@@ -198,10 +204,11 @@ class OcioHistoryMixin:
                     )
                     if poster:
                         out["poster"] = poster
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_history.py:_next_for_player fallo ignorado: %r", exc)
             return out
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_history.py:_next_for_player fallo ignorado: %r", exc)
             return None
 
     def _queue_mark_watched(self, **kwargs: Any) -> None:
@@ -219,28 +226,29 @@ class OcioHistoryMixin:
         if callable(flush):
             try:
                 flush()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_history.py:_flush_pending_saves fallo ignorado: %r", exc)
 
     def _history_item_path(self, item: dict[str, Any]) -> str:
         try:
             return str((item or {}).get("path") or "")
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_history.py:_history_item_path fallo ignorado: %r", exc)
             return ""
 
     def _reload_history_views(self) -> None:
         """Recarga Últimos vistos + Home + marcas de series (best-effort)."""
         try:
             self._load_history()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_history.py:_reload_history_views fallo ignorado: %r", exc)
         try:
             if self._active_series_dialog is not None:
                 self._active_series_dialog.refresh_watched(
                     self._watched_paths()
                 )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_history.py:_reload_history_views fallo ignorado: %r", exc)
 
     def _snapshot_history_records(self, paths: Any) -> list[dict[str, Any]]:
         """Copia exacta de los registros para poder deshacer."""
@@ -254,7 +262,8 @@ class OcioHistoryMixin:
             record = None
             try:
                 record = self._history_record_for(path)
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_history.py:_snapshot_history_records fallo ignorado: %r", exc)
                 record = None
             if record is not None:
                 snapshot.append(dict(record))
@@ -267,12 +276,12 @@ class OcioHistoryMixin:
             if page is not None and hasattr(page, "show_undo"):
                 page.show_undo([dict(r) for r in records], str(message))
                 return
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_history.py:_show_history_undo fallo ignorado: %r", exc)
         try:
             self.show_toast(str(message))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_history.py:_show_history_undo fallo ignorado: %r", exc)
 
     def _on_history_restart(self, item: dict[str, Any]) -> None:
         """«Reiniciar progreso»: borra el registro (con Deshacer).
@@ -288,13 +297,14 @@ class OcioHistoryMixin:
         snapshot = self._snapshot_history_records([path])
         try:
             removed = bool(self._media_manager.delete_history_entry(path))
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_history.py:_on_history_restart fallo ignorado: %r", exc)
             return
         if removed:
             try:
                 self._restart_paths.discard(path)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_history.py:_on_history_restart fallo ignorado: %r", exc)
             self._reload_history_views()
             if snapshot:
                 self._show_history_undo(snapshot, "Progreso reiniciado")
@@ -303,7 +313,8 @@ class OcioHistoryMixin:
         """«Quitar del historial»: borra registros en lote (con Deshacer)."""
         try:
             items = [dict(r) for r in (records or []) if isinstance(r, dict)]
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_history.py:_on_history_delete fallo ignorado: %r", exc)
             return
         # Las tarjetas emiten registros o ítems con ``path``; forma
         # tolerante si llega un único dict.
@@ -317,22 +328,24 @@ class OcioHistoryMixin:
             snapshot = [dict(it) for it in items if it.get("path")]
         try:
             removed = int(self._media_manager.delete_history_entries(paths) or 0)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             # Fallback por si un manager antiguo no tiene el lote.
+            logger.debug("ui/ocio_history.py:_on_history_delete fallo ignorado: %r", exc)
             removed = 0
             for path in paths:
                 try:
                     if self._media_manager.delete_history_entry(path):
                         removed += 1
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/ocio_history.py:_on_history_delete fallo ignorado: %r", exc)
                     continue
         if not removed:
             return
         for path in paths:
             try:
                 self._restart_paths.discard(path)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_history.py:_on_history_delete fallo ignorado: %r", exc)
         self._reload_history_views()
         message = (
             "Serie quitada del historial" if removed > 1 else "Quitado del historial"
@@ -344,19 +357,21 @@ class OcioHistoryMixin:
         """Deshacer: restaura el snapshot conservando fecha/progreso."""
         try:
             items = [dict(r) for r in (records or []) if isinstance(r, dict) and r.get("path")]
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_history.py:_on_history_restore fallo ignorado: %r", exc)
             return
         if not items:
             return
         try:
             self._media_manager.restore_history_entries(items)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_history.py:_on_history_restore fallo ignorado: %r", exc)
             return
         for it in items:
             try:
                 self._restart_paths.discard(str(it.get("path") or ""))
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_history.py:_on_history_restore fallo ignorado: %r", exc)
         self._reload_history_views()
 
     def _on_history_mark_seen(self, item: dict[str, Any]) -> None:
@@ -384,8 +399,8 @@ class OcioHistoryMixin:
                     "Este contenido no tiene una duración conocida, "
                     "así que no se puede marcar como visto sin inventar datos.",
                 )
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_history.py:_on_history_mark_seen fallo ignorado: %r", exc)
             return
         snapshot = [dict(record)] if record is not None else []
         try:
@@ -400,7 +415,8 @@ class OcioHistoryMixin:
                 or (item or {}).get("subtitle")
                 or (record or {}).get("subtitle"),
             )
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_history.py:_on_history_mark_seen fallo ignorado: %r", exc)
             return
         self._reload_history_views()
         if snapshot:
@@ -434,7 +450,8 @@ class OcioHistoryMixin:
                 for ep in eps
                 if isinstance(ep, dict)
             }
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_history.py:_rebuild_history_library_index fallo ignorado: %r", exc)
             known_eps = set()
         for item in getattr(self, "_downloads_items", None) or []:
             if not isinstance(item, dict):
@@ -449,7 +466,8 @@ class OcioHistoryMixin:
                         item.get("season"),
                         item.get("episode"),
                     )
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/ocio_history.py:_rebuild_history_library_index fallo ignorado: %r", exc)
                     continue
                 if key not in known_eps:
                     known_eps.add(key)
@@ -477,7 +495,8 @@ class OcioHistoryMixin:
             try:
                 if Path(path).is_file():
                     poster = _media_manager_module._find_poster(Path(path))  # noqa: SLF001 - reuse existing lookup
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_history.py:_resolve_history_poster fallo ignorado: %r", exc)
                 poster = None
         if poster is None:
             known = self._history_lib_by_path.get(path) if path else None
@@ -488,7 +507,8 @@ class OcioHistoryMixin:
             if title:
                 try:
                     poster = _media_manager_module.downloaded_show_poster(show_key(title))
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/ocio_history.py:_resolve_history_poster fallo ignorado: %r", exc)
                     poster = None
         if path:
             self._history_poster_cache[path] = poster
@@ -526,7 +546,8 @@ class OcioHistoryMixin:
         if not library_known:
             try:
                 key = show_key(str(record.get("title") or ""))
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_history.py:_find_next_episode fallo ignorado: %r", exc)
                 key = ""
             if key and key in self._history_lib_by_show:
                 candidates = self._history_lib_by_show[key]
@@ -555,7 +576,8 @@ class OcioHistoryMixin:
         title = str(record.get("title") or "Sin título")
         try:
             _exists = bool(record.get("path")) and Path(str(record.get("path"))).is_file()
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_history.py:_history_display fallo ignorado: %r", exc)
             _exists = False
         display: dict[str, Any] = {
             "item": record,
@@ -606,13 +628,15 @@ class OcioHistoryMixin:
         self._flush_pending_saves()
         try:
             history = self._media_manager.get_history(limit=5000)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_history.py:_load_history fallo ignorado: %r", exc)
             history = []
         self._rebuild_history_library_index()
         displays = [self._history_display(record) for record in history]
         try:
             entries = build_history_entries(displays)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_history.py:_load_history fallo ignorado: %r", exc)
             entries = []
         self._history_entries = entries
         rendered = False
@@ -630,8 +654,8 @@ class OcioHistoryMixin:
         if not rendered:
             try:
                 self.history_list.set_items(displays)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_history.py:_load_history fallo ignorado: %r", exc)
         # El Home ya no consume el historial (sin "Vistos recientemente"):
         # solo re-renderiza sus filas (biblioteca + Novedades).
         # Con vídeo abierto se omite ese re-render: es el tramo más caro
@@ -647,14 +671,15 @@ class OcioHistoryMixin:
                 and stack.currentWidget() is page
                 and getattr(self, "_player_item", None) is not None
             )
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_history.py:_load_history fallo ignorado: %r", exc)
             playing_page = False
         if playing_page:
             return
         try:
             self._refresh_home()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_history.py:_load_history fallo ignorado: %r", exc)
 
     def _clear_history(self, scope: Any = "all") -> None:
         """Limpiar por ámbitos desde el menú ⋯ de Historial (con Deshacer).
@@ -666,7 +691,8 @@ class OcioHistoryMixin:
         """
         try:
             all_records = list(self._media_manager.get_history(limit=5000) or [])
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_history.py:_clear_history fallo ignorado: %r", exc)
             all_records = []
         if str(scope or "") == "seen":
             selected = [
@@ -686,8 +712,8 @@ class OcioHistoryMixin:
         if not selected:
             try:
                 self.show_toast("No hay nada que limpiar.")
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_history.py:_clear_history fallo ignorado: %r", exc)
             return
         count = len(selected)
         try:
@@ -710,18 +736,19 @@ class OcioHistoryMixin:
                 removed = int(self._media_manager.delete_history_entries(paths) or 0)
             else:
                 removed = int(self._media_manager.clear_history() or 0)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_history.py:_clear_history fallo ignorado: %r", exc)
             return
         if not removed:
             return
         for path in paths:
             try:
                 self._restart_paths.discard(path)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_history.py:_clear_history fallo ignorado: %r", exc)
         self._load_history()
         try:
             self._refresh_home()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_history.py:_clear_history fallo ignorado: %r", exc)
         self._show_history_undo(snapshot, "Historial borrado")

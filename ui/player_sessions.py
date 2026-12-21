@@ -70,7 +70,8 @@ class PlayerSessionMixin:
             )
             self._session_tracker = _ws.SessionTracker()
             self._session_open = True
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_sessions.py:_start_session fallo ignorado: %r", exc)
             self._session_tracker = None
             self._session_meta = None
             self._session_open = False
@@ -83,30 +84,30 @@ class PlayerSessionMixin:
                 timer.setInterval(SESSION_HEARTBEAT_MS)
                 try:
                     timer.setTimerType(Qt.TimerType.CoarseTimer)
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_sessions.py:_start_session fallo ignorado: %r", exc)
                 timer.timeout.connect(self._on_session_heartbeat)
                 self._session_heartbeat_timer = timer
             if self._session_open and not timer.isActive():
                 timer.start()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_sessions.py:_start_session fallo ignorado: %r", exc)
 
     def _on_session_heartbeat(self) -> None:
         """Checkpoint periódico de la sesión (nunca lanza)."""
         try:
             if self._session_open:
                 self._flush_session_checkpoint()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_sessions.py:_on_session_heartbeat fallo ignorado: %r", exc)
 
     def _stop_session_heartbeat(self) -> None:
         try:
             timer = getattr(self, "_session_heartbeat_timer", None)
             if timer is not None:
                 timer.stop()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_sessions.py:_stop_session_heartbeat fallo ignorado: %r", exc)
 
     def _feed_session(self) -> None:
         """Alimenta el tracker con la posición/estado actuales. Nunca lanza."""
@@ -122,11 +123,12 @@ class PlayerSessionMixin:
                 playing = (
                     self._player.playbackState() == _P.PlaybackState.PlayingState
                 )
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_sessions.py:_feed_session fallo ignorado: %r", exc)
                 return
             tracker.feed(self._position_ms, playing, time.monotonic())
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_sessions.py:_feed_session fallo ignorado: %r", exc)
 
     def _flush_session_pause(self) -> None:
         """Checkpoint en pausa (compat): delega en el checkpoint común."""
@@ -165,7 +167,7 @@ class PlayerSessionMixin:
             meta["date"] = now.date().isoformat()
             self._session_meta = meta
             tracker.reset()
-        except Exception:
+        except Exception:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.warning(
                 "player: checkpoint de sesión perdido por excepción",
                 exc_info=True,
@@ -196,7 +198,7 @@ class PlayerSessionMixin:
                     "player: cierre de sesión no escrito para %s (se conserva el resto)",
                     record.get("path"),
                 )
-        except Exception:
+        except Exception:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.warning(
                 "player: cierre de sesión perdido por excepción",
                 exc_info=True,

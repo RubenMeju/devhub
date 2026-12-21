@@ -28,6 +28,10 @@ from ui.ocio_workers import (
     )
 
 
+import logging
+
+logger = logging.getLogger("ui.ocio_tab")
+
 class OcioPlayerBridgeMixin:
     def _on_card_clicked(self, item: dict[str, Any]) -> None:
         # Música por cantante: la tarjeta abre su ficha con álbumes;
@@ -97,9 +101,10 @@ class OcioPlayerBridgeMixin:
                     player = getattr(self, "_player_widget", None)
                     if player is not None:
                         player._sync_emb_overlay()
-                except Exception:
-                    pass
-        except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/ocio_player_bridge.py:_on_card_clicked fallo ignorado: %r", exc)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_on_card_clicked fallo ignorado: %r", exc)
             QMessageBox.critical(self, "Error", f"No se pudo abrir la ficha: {exc}")
 
     def _open_external_detail(self, item: dict[str, Any]) -> None:
@@ -130,7 +135,8 @@ class OcioPlayerBridgeMixin:
                     self._open_detail_dialogs.remove(dialog)
                 except ValueError:
                     pass
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_open_external_detail fallo ignorado: %r", exc)
             QMessageBox.critical(self, "Error", f"No se pudo abrir la ficha: {exc}")
 
     def _open_series_dialog(self, show: dict[str, Any]) -> None:
@@ -172,7 +178,8 @@ class OcioPlayerBridgeMixin:
             # (en lugar de dejar la posición al gestor de ventanas).
             try:
                 win = self.window()
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_player_bridge.py:_open_series_dialog fallo ignorado: %r", exc)
                 win = None
             if win is not None:
                 try:
@@ -183,8 +190,8 @@ class OcioPlayerBridgeMixin:
                     frame = dialog.frameGeometry()
                     frame.moveCenter(avail.center())
                     dialog.move(frame.topLeft())
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/ocio_player_bridge.py:_open_series_dialog fallo ignorado: %r", exc)
             # Velo oscuro tras la modal: enfoca la ficha atenuando lo
             # que queda debajo (ventana principal completa). El diálogo
             # es una ventana top-level y queda por encima del velo.
@@ -198,11 +205,12 @@ class OcioPlayerBridgeMixin:
                 )
                 try:
                     backdrop.setGeometry(host.rect())
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/ocio_player_bridge.py:_open_series_dialog fallo ignorado: %r", exc)
                 backdrop.show()
                 backdrop.raise_()
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_player_bridge.py:_open_series_dialog fallo ignorado: %r", exc)
                 backdrop = None
             try:
                 dialog.exec()
@@ -212,14 +220,15 @@ class OcioPlayerBridgeMixin:
                     if backdrop is not None:
                         backdrop.hide()
                         backdrop.deleteLater()
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/ocio_player_bridge.py:_open_series_dialog fallo ignorado: %r", exc)
             pending = getattr(self, "_series_pending_play", None)
             self._series_pending_play = None
             if isinstance(pending, dict) and pending:
                 # Tras el cierre: una sola petición de reproducción.
                 self._play_item(pending)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_open_series_dialog fallo ignorado: %r", exc)
             self._active_series_dialog = None
             QMessageBox.critical(self, "Error", f"No se pudo abrir la ficha: {exc}")
 
@@ -233,19 +242,22 @@ class OcioPlayerBridgeMixin:
         """
         try:
             target = dict(item) if isinstance(item, dict) else {}
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_on_series_dialog_play fallo ignorado: %r", exc)
             target = {}
         if "seasons" in target:
             try:
                 episode = self._first_unwatched_episode(target)
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_player_bridge.py:_on_series_dialog_play fallo ignorado: %r", exc)
                 episode = None
             if episode is None:
                 return
             target = dict(episode)
         try:
             path = str(target.get("path") or "")
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_on_series_dialog_play fallo ignorado: %r", exc)
             path = ""
         if path and not Path(path).is_file():
             self._play_item(target)
@@ -255,8 +267,8 @@ class OcioPlayerBridgeMixin:
         if dlg is not None:
             try:
                 dlg.accept()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_player_bridge.py:_on_series_dialog_play fallo ignorado: %r", exc)
 
     def _on_card_double_clicked(self, item: dict[str, Any]) -> None:
         # Estreno externo: el doble-clic abre la misma ficha informativa.
@@ -298,7 +310,8 @@ class OcioPlayerBridgeMixin:
             return False
         try:
             opened = QDesktopServices.openUrl(QUrl.fromLocalFile(str(file_path)))
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_open_media_file fallo ignorado: %r", exc)
             opened = False
         if not opened:
             # Fallback por SO: os.startfile (Windows) / xdg-open (Linux).
@@ -310,7 +323,8 @@ class OcioPlayerBridgeMixin:
                 else:
                     launch_detached(["xdg-open", str(file_path)])
                 opened = True
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_player_bridge.py:_open_media_file fallo ignorado: %r", exc)
                 opened = False
         return bool(opened)
 
@@ -330,8 +344,8 @@ class OcioPlayerBridgeMixin:
                 }
                 if str(path) not in cur_paths:
                     self._music_queue_active = False
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_play_item fallo ignorado: %r", exc)
         file_path = Path(path)
         if not file_path.is_file():
             try:
@@ -340,8 +354,8 @@ class OcioPlayerBridgeMixin:
                     "Reproducir",
                     "El archivo ya no existe o fue eliminado de la biblioteca.",
                 )
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_player_bridge.py:_play_item fallo ignorado: %r", exc)
             return
 
         # Ruta integrada (Fase 14.1/H3): reproductor dentro de DevHub.
@@ -356,13 +370,14 @@ class OcioPlayerBridgeMixin:
         if record_watched and has_multimedia() and self._ensure_player_widget() is not None:
             try:
                 handled = self._open_in_player(item)
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_player_bridge.py:_play_item fallo ignorado: %r", exc)
                 try:
                     QMessageBox.warning(
                         self, "Reproductor", "No se pudo abrir el archivo."
                     )
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/ocio_player_bridge.py:_play_item fallo ignorado: %r", exc)
                 return
             if handled:
                 return
@@ -383,7 +398,8 @@ class OcioPlayerBridgeMixin:
         prev_duration: int | None = None
         try:
             prev = self._history_record_for(str(file_path))
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_play_item fallo ignorado: %r", exc)
             prev = None
         if prev is not None:
             try:
@@ -416,8 +432,8 @@ class OcioPlayerBridgeMixin:
         if self._active_series_dialog is not None:
             try:
                 self._active_series_dialog.refresh_watched(self._watched_paths())
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_player_bridge.py:_play_item fallo ignorado: %r", exc)
 
     def _ensure_player_widget(self) -> PlayerWidget | None:
         """Devuelve el reproductor integrado, creándolo en el primer uso.
@@ -436,7 +452,8 @@ class OcioPlayerBridgeMixin:
         try:
             page = getattr(self, "player_page", None)
             widget = PlayerWidget(parent=page)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_ensure_player_widget fallo ignorado: %r", exc)
             self._player_widget = None
             return None
         try:
@@ -447,14 +464,14 @@ class OcioPlayerBridgeMixin:
             widget.stopped.connect(self._on_player_stopped)
             try:
                 widget.file_dropped.connect(self._on_external_file_dropped)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_player_bridge.py:_ensure_player_widget fallo ignorado: %r", exc)
             try:
                 widget.audio_output_changed.connect(
                     self._on_player_audio_output
                 )
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_player_bridge.py:_ensure_player_widget fallo ignorado: %r", exc)
             # Volumen persistido (media.volume): el slider emite muchos
             # valores seguidos al arrastrar; se guarda con debounce.
             try:
@@ -466,12 +483,12 @@ class OcioPlayerBridgeMixin:
                     self._player_volume_timer.timeout.connect(
                         self._save_player_volume_pending
                     )
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_player_bridge.py:_ensure_player_widget fallo ignorado: %r", exc)
             try:
                 widget.volume_changed.connect(self._on_player_volume)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_player_bridge.py:_ensure_player_widget fallo ignorado: %r", exc)
             # Instalación en la página del reproductor (su layout se
             # creó en _build_ui; si falta —p. ej. tabs sintéticas de
             # test—, se crea aquí sin márgenes).
@@ -482,11 +499,12 @@ class OcioPlayerBridgeMixin:
                     layout.setContentsMargins(0, 0, 0, 0)
                     layout.setSpacing(0)
                 layout.addWidget(widget, 1)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_ensure_player_widget fallo ignorado: %r", exc)
             try:
                 widget.deleteLater()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_player_bridge.py:_ensure_player_widget fallo ignorado: %r", exc)
             self._player_widget = None
             return None
         self._player_widget = widget
@@ -521,10 +539,10 @@ class OcioPlayerBridgeMixin:
                     from PySide6.QtCore import QCoreApplication
 
                     QCoreApplication.sendPostedEvents(player, 0)
-                except Exception:
-                    pass
-        except Exception:
-            pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/ocio_player_bridge.py:_open_in_player fallo ignorado: %r", exc)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_open_in_player fallo ignorado: %r", exc)
         # Fase 1: una sola lectura del historial por apertura (antes
         # dos completas, cada una con overlay TMDB por registro).
         _record = self._history_record_for(str(item.get("path") or ""))
@@ -537,8 +555,8 @@ class OcioPlayerBridgeMixin:
             media = self.config.get("media")
             raw = media.get("autoplay_next") if isinstance(media, dict) else None
             player.set_autoplay_enabled(sanitize_autoplay_next(raw))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_open_in_player fallo ignorado: %r", exc)
         # Salida de audio recordada (auriculares/monitor/sistema).
         try:
             from core.config import sanitize_audio_output
@@ -546,8 +564,8 @@ class OcioPlayerBridgeMixin:
             media = self.config.get("media")
             raw_out = media.get("audio_output") if isinstance(media, dict) else None
             player.set_audio_output(sanitize_audio_output(raw_out))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_open_in_player fallo ignorado: %r", exc)
         # Volumen recordado (media.volume).
         try:
             from core.config import sanitize_player_volume
@@ -557,8 +575,8 @@ class OcioPlayerBridgeMixin:
             setter = getattr(player, "set_volume_percent", None)
             if callable(setter):
                 setter(sanitize_player_volume(raw_vol))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_open_in_player fallo ignorado: %r", exc)
         try:
             opened = bool(
                 player.open_item(
@@ -568,13 +586,14 @@ class OcioPlayerBridgeMixin:
                     known_duration_ms=known_ms,
                 )
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_open_in_player fallo ignorado: %r", exc)
             try:
                 QMessageBox.warning(
                     self, "Reproductor", f"No se pudo abrir el archivo: {exc}"
                 )
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_player_bridge.py:_open_in_player fallo ignorado: %r", exc)
             return True
         if not opened:
             # open_item ya emitió error_message (diálogo único): no fallback.
@@ -583,13 +602,13 @@ class OcioPlayerBridgeMixin:
         # volver a reanudarse desde el progreso nuevo que genere.
         try:
             self._restart_paths.discard(str(item.get("path") or ""))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_open_in_player fallo ignorado: %r", exc)
         self._player_item = dict(item)
         try:
             self.view_stack.setCurrentWidget(self.player_page)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_open_in_player fallo ignorado: %r", exc)
         return True
 
     def _on_player_save(self, payload: dict[str, Any]) -> None:
@@ -611,7 +630,8 @@ class OcioPlayerBridgeMixin:
                 subtitle=payload.get("subtitle"),
                 restart=bool(payload.get("restart")),
             )
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_on_player_save fallo ignorado: %r", exc)
             return
         now = time.monotonic()
         last = getattr(self, "_history_ui_last_ms", None)
@@ -636,17 +656,17 @@ class OcioPlayerBridgeMixin:
                 and getattr(self, "_player_item", None) is not None
             ):
                 return
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_on_player_save fallo ignorado: %r", exc)
         try:
             self._load_history()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_on_player_save fallo ignorado: %r", exc)
         try:
             if self._active_series_dialog is not None:
                 self._active_series_dialog.refresh_watched(self._watched_paths())
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_on_player_save fallo ignorado: %r", exc)
 
     def _on_player_stopped(self, item: dict[str, Any]) -> None:
         """Detener expreso (H6): la próxima vez ese contenido reinicia."""
@@ -654,18 +674,18 @@ class OcioPlayerBridgeMixin:
             path = str(item.get("path") or "")
             if path:
                 self._restart_paths.add(path)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_on_player_stopped fallo ignorado: %r", exc)
 
     def _on_player_error(self, message: str) -> None:
         try:
             QMessageBox.warning(self, "Reproductor", str(message))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_on_player_error fallo ignorado: %r", exc)
         try:
             self._hide_player()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_on_player_error fallo ignorado: %r", exc)
 
     def _on_player_next(self, next_item: dict[str, Any]) -> None:
         """El usuario pulsa «Reproducir siguiente»: decisión manual explícita."""
@@ -678,10 +698,10 @@ class OcioPlayerBridgeMixin:
                         if isinstance(t, dict) and str(t.get("path") or "") == str(nxt.get("path") or ""):
                             self._music_queue_pos = i
                             break
-                except Exception:
-                    pass
-        except Exception:
-            pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/ocio_player_bridge.py:_on_player_next fallo ignorado: %r", exc)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_on_player_next fallo ignorado: %r", exc)
         self._play_item(dict(next_item))
 
     def _on_player_volume(self, value: int) -> None:
@@ -695,7 +715,8 @@ class OcioPlayerBridgeMixin:
             from core.config import sanitize_player_volume
 
             percent = sanitize_player_volume(value)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_on_player_volume fallo ignorado: %r", exc)
             return
         self._player_volume_pending = percent
         timer = getattr(self, "_player_volume_timer", None)
@@ -703,8 +724,8 @@ class OcioPlayerBridgeMixin:
             try:
                 timer.start()
                 return
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_player_bridge.py:_on_player_volume fallo ignorado: %r", exc)
         self._save_player_volume_pending()
 
     def _save_player_volume_pending(self) -> None:
@@ -715,8 +736,8 @@ class OcioPlayerBridgeMixin:
         try:
             fresh, _res = update_media_preferences(volume=int(pending))
             self._notify_config_fresh(fresh)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_save_player_volume_pending fallo ignorado: %r", exc)
 
     def _on_player_audio_output(self, pref: str) -> None:
         """El usuario eligió salida de audio: persistir la preferencia.
@@ -728,15 +749,15 @@ class OcioPlayerBridgeMixin:
         try:
             fresh, _res = update_media_preferences(audio_output=pref)
             self._notify_config_fresh(fresh)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_on_player_audio_output fallo ignorado: %r", exc)
 
     def _on_external_file_dropped(self, path: str) -> None:
         """Slot de ``PlayerWidget.file_dropped``: reproduce el archivo."""
         try:
             self.play_external_file(str(path))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_on_external_file_dropped fallo ignorado: %r", exc)
 
     def play_external_file(self, path: str) -> bool:
         """Reproduce un archivo de vídeo/audio arrastrado desde el explorador.
@@ -748,7 +769,8 @@ class OcioPlayerBridgeMixin:
         """
         try:
             from ui.player_helpers import build_dropped_item, is_supported_media_path
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:play_external_file fallo ignorado: %r", exc)
             build_dropped_item = None  # type: ignore[assignment]
             is_supported_media_path = None  # type: ignore[assignment]
         try:
@@ -765,7 +787,8 @@ class OcioPlayerBridgeMixin:
             }
             self._play_item(dict(item))
             return True
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:play_external_file fallo ignorado: %r", exc)
             return False
 
     def dragEnterEvent(self, event) -> None:  # noqa: N802 - Qt API
@@ -775,15 +798,16 @@ class OcioPlayerBridgeMixin:
             if extract_dropped_video_path(event.mimeData()) is not None:
                 event.acceptProposedAction()
                 return
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:dragEnterEvent fallo ignorado: %r", exc)
         try:
             super().dragEnterEvent(event)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:dragEnterEvent fallo ignorado: %r", exc)
             try:
                 event.ignore()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_player_bridge.py:dragEnterEvent fallo ignorado: %r", exc)
 
     def dragMoveEvent(self, event) -> None:  # noqa: N802 - Qt API
         try:
@@ -792,33 +816,35 @@ class OcioPlayerBridgeMixin:
             if extract_dropped_video_path(event.mimeData()) is not None:
                 event.acceptProposedAction()
                 return
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:dragMoveEvent fallo ignorado: %r", exc)
         try:
             super().dragMoveEvent(event)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:dragMoveEvent fallo ignorado: %r", exc)
             try:
                 event.ignore()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_player_bridge.py:dragMoveEvent fallo ignorado: %r", exc)
 
     def dropEvent(self, event) -> None:  # noqa: N802 - Qt API
         try:
             from ui.player_helpers import extract_dropped_video_path
 
             path = extract_dropped_video_path(event.mimeData())
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:dropEvent fallo ignorado: %r", exc)
             path = None
         if not path:
             try:
                 event.ignore()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_player_bridge.py:dropEvent fallo ignorado: %r", exc)
             return
         try:
             event.acceptProposedAction()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:dropEvent fallo ignorado: %r", exc)
         # Si el drop cayó sobre el reproductor, su propio dropEvent ya
         # emitió ``file_dropped`` y esto sería duplicado: OcioTab solo
         # reproduce aquí cuando el reproductor no lo gestionó (p. ej.
@@ -828,12 +854,12 @@ class OcioPlayerBridgeMixin:
             current = getattr(getattr(self, "_player_widget", None), "_item", None) or {}
             if str(current.get("path") or "") == str(path):
                 return
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:dropEvent fallo ignorado: %r", exc)
         try:
             self.play_external_file(str(path))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:dropEvent fallo ignorado: %r", exc)
 
     def save_player_progress(self) -> None:
         """Guardado pasivo del progreso (Fase 3: pestaña/minimizar).
@@ -849,8 +875,8 @@ class OcioPlayerBridgeMixin:
             save = getattr(player, "save_progress_now", None)
             if callable(save):
                 save()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:save_player_progress fallo ignorado: %r", exc)
 
     def _hide_player(self) -> None:
         """Detiene, guarda y vuelve a la vista de biblioteca/historial."""
@@ -858,17 +884,17 @@ class OcioPlayerBridgeMixin:
         if player is not None:
             try:
                 player.stop_and_save()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_player_bridge.py:_hide_player fallo ignorado: %r", exc)
         self._player_item = None
         try:
             self.view_stack.setCurrentWidget(self.library_page)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_hide_player fallo ignorado: %r", exc)
         try:
             self._load_history()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_hide_player fallo ignorado: %r", exc)
 
     def _on_next_requested(self, next_item: dict[str, Any]) -> None:
         """Abre el siguiente episodio en el reproductor integrado.

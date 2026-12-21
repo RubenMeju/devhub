@@ -27,6 +27,10 @@ from PySide6.QtWidgets import (
 
 from ui.theme import TEXT_MUTED
 
+import logging
+
+logger = logging.getLogger("ui.settings_dialog")
+
 class _StorageInfoThread(QThread):
     """Mide el almacenamiento en segundo plano (puede recorrer 100k ficheros)."""
 
@@ -44,7 +48,8 @@ class _StorageInfoThread(QThread):
             info = storage_info.collect_storage_info(
                 self._config_dir, self._data_dir
             )
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_maintenance.py:run fallo ignorado: %r", exc)
             info = {}
         try:
             self.done.emit(info)
@@ -143,8 +148,8 @@ class MaintenanceTabMixin:
             from core.config import get_config_dir
 
             config_dir = get_config_dir()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_maintenance.py:_refresh_storage fallo ignorado: %r", exc)
         # En pruebas, la config vive junto a los datos sintéticos.
         if data_dir is not None and config_dir is None:
             config_dir = data_dir
@@ -174,7 +179,8 @@ class MaintenanceTabMixin:
         """Pinta la tabla/total medidos (hilo GUI)."""
         try:
             from core import storage_info
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_maintenance.py:_apply_storage_info fallo ignorado: %r", exc)
             return
         if not isinstance(info, dict):
             info = {}
@@ -196,8 +202,8 @@ class MaintenanceTabMixin:
                     | __import__("PySide6.QtCore", fromlist=["Qt"]).Qt.AlignmentFlag.AlignVCenter
                 )
                 self.storage_table.setItem(row, 1, size_item)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_maintenance.py:_apply_storage_info fallo ignorado: %r", exc)
         try:
             total = info.get("total_bytes")
             if total is None:
@@ -207,8 +213,8 @@ class MaintenanceTabMixin:
                 self.storage_total_label.setText(
                     f"Total: {storage_info.format_bytes(total)}{note}"
                 )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_maintenance.py:_apply_storage_info fallo ignorado: %r", exc)
         try:
             corrupt = info.get("corrupt_files") or []
             if corrupt:
@@ -222,8 +228,8 @@ class MaintenanceTabMixin:
                 self.corrupt_label.setText(
                     "Archivos de recuperación (.corrupt-*): ninguno."
                 )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_maintenance.py:_apply_storage_info fallo ignorado: %r", exc)
 
     def _open_data_folder(self) -> None:
         """Abre la carpeta de datos en el explorador (best-effort)."""
@@ -232,22 +238,24 @@ class MaintenanceTabMixin:
             return
         try:
             opened = bool(QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))))
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_maintenance.py:_open_data_folder fallo ignorado: %r", exc)
             opened = False
         if not opened:
             try:
                 self.maintenance_status.setText(
                     f"No se pudo abrir la carpeta: {folder}"
                 )
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/settings_tabs_maintenance.py:_open_data_folder fallo ignorado: %r", exc)
 
     def _clean_cache(self) -> None:
         """Limpia la caché TMDB con listado previo y confirmación."""
         try:
             from core import storage_info
             from core.config import MEDIA_TMDB_CACHE_FILE
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_maintenance.py:_clean_cache fallo ignorado: %r", exc)
             return
         data_dir = self._data_dir_resolved()
         cache_file = (
@@ -266,8 +274,8 @@ class MaintenanceTabMixin:
                 self.maintenance_status.setText(
                     "No hay caché TMDB que limpiar."
                 )
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/settings_tabs_maintenance.py:_clean_cache fallo ignorado: %r", exc)
             return
         try:
             answer = QMessageBox.question(
@@ -282,13 +290,15 @@ class MaintenanceTabMixin:
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_maintenance.py:_clean_cache fallo ignorado: %r", exc)
             return
         if answer != QMessageBox.StandardButton.Yes:
             return
         try:
             result = storage_info.clean_tmdb_cache(cache_file)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_maintenance.py:_clean_cache fallo ignorado: %r", exc)
             return
         try:
             if result.get("deleted"):
@@ -301,15 +311,16 @@ class MaintenanceTabMixin:
                 self.maintenance_status.setText(
                     "No se pudo eliminar la caché TMDB."
                 )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_maintenance.py:_clean_cache fallo ignorado: %r", exc)
         self._refresh_storage()
 
     def _maintenance_referenced_names(self) -> set[str]:
         """Nombres de póster que deben conservarse (historial+biblio+caché)."""
         try:
             from core import storage_info
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_maintenance.py:_maintenance_referenced_names fallo ignorado: %r", exc)
             return set()
         data_dir = self._data_dir_resolved()
         history: list[dict] = []
@@ -320,7 +331,8 @@ class MaintenanceTabMixin:
             manager = getattr(ocio, "_media_manager", None)
             if manager is not None:
                 history = list(manager.get_history(limit=5000) or [])
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_maintenance.py:_maintenance_referenced_names fallo ignorado: %r", exc)
             history = []
         try:
             for grid_name in ("movies_grid", "series_grid"):
@@ -330,8 +342,8 @@ class MaintenanceTabMixin:
                     path = (item or {}).get("path")
                     if isinstance(path, str) and path:
                         library_paths.append(path)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_maintenance.py:_maintenance_referenced_names fallo ignorado: %r", exc)
         try:
             cache_file = (
                 Path(data_dir) / "media_tmdb_cache.json"
@@ -339,13 +351,15 @@ class MaintenanceTabMixin:
                 else None
             )
             cache = storage_info.read_tmdb_cache_keys(cache_file)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_maintenance.py:_maintenance_referenced_names fallo ignorado: %r", exc)
             cache = {}
         try:
             return storage_info.referenced_poster_names(
                 history, library_paths, cache
             )
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_maintenance.py:_maintenance_referenced_names fallo ignorado: %r", exc)
             return set()
 
     def _clean_orphans(self) -> None:
@@ -353,7 +367,8 @@ class MaintenanceTabMixin:
         try:
             from core import storage_info
             from core.config import MEDIA_POSTERS_DIR
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_maintenance.py:_clean_orphans fallo ignorado: %r", exc)
             return
         data_dir = self._data_dir_resolved()
         poster_dir = (
@@ -364,15 +379,16 @@ class MaintenanceTabMixin:
         try:
             referenced = self._maintenance_referenced_names()
             orphans = storage_info.find_orphan_posters(poster_dir, referenced)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_maintenance.py:_clean_orphans fallo ignorado: %r", exc)
             return
         if not orphans:
             try:
                 self.maintenance_status.setText(
                     "Sin pósters huérfanos: todo póster está referenciado."
                 )
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/settings_tabs_maintenance.py:_clean_orphans fallo ignorado: %r", exc)
             return
         total = 0
         for candidate in orphans:
@@ -395,13 +411,15 @@ class MaintenanceTabMixin:
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_maintenance.py:_clean_orphans fallo ignorado: %r", exc)
             return
         if answer != QMessageBox.StandardButton.Yes:
             return
         try:
             result = storage_info.clean_poster_files(orphans, poster_dir)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_maintenance.py:_clean_orphans fallo ignorado: %r", exc)
             return
         try:
             self.maintenance_status.setText(
@@ -415,8 +433,8 @@ class MaintenanceTabMixin:
                     else ""
                 )
             )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_maintenance.py:_clean_orphans fallo ignorado: %r", exc)
         self._refresh_storage()
 
     def _refresh_maintenance_from_config(self, cfg: dict[str, Any]) -> None:

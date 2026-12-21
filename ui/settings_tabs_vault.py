@@ -22,6 +22,10 @@ from PySide6.QtWidgets import (
 )
 
 
+import logging
+
+logger = logging.getLogger("ui.settings_dialog")
+
 class VaultTabMixin:
     def _build_vault_tab(self) -> None:
         self._vault_tab = QWidget()
@@ -115,7 +119,8 @@ class VaultTabMixin:
 
             backup_dir = backup_dir_for_vault(vault_path)
             infos = list_backups(backup_dir, verify=True)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_vault.py:_verify_backups fallo ignorado: %r", exc)
             self._set_backup_status("No se pudieron verificar las copias.")
             return
         ok = sum(1 for i in infos if getattr(i, "status", "") == "ok")
@@ -139,8 +144,8 @@ class VaultTabMixin:
             if label is not None:
                 try:
                     label.setText(text)
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/settings_tabs_vault.py:_set_backup_status fallo ignorado: %r", exc)
 
     def _save_autolock(self, enabled: bool | None = None,
                        minutes: int | None = None) -> bool:
@@ -151,7 +156,8 @@ class VaultTabMixin:
                 AUTOLOCK_MIN_MINUTES,
                 update_config,
             )
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_vault.py:_save_autolock fallo ignorado: %r", exc)
             return False
 
         def _mut(c: dict[str, Any]) -> None:
@@ -176,7 +182,8 @@ class VaultTabMixin:
 
         try:
             fresh, _res = update_config(_mut)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_vault.py:_save_autolock fallo ignorado: %r", exc)
             self.refresh()
             QMessageBox.warning(
                 self,
@@ -202,14 +209,14 @@ class VaultTabMixin:
             refresher = getattr(vault_tab, "refresh_autolock_settings", None)
             if callable(refresher):
                 refresher()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_vault.py:_refresh_vault_autolock fallo ignorado: %r", exc)
 
     def _on_autolock_toggled(self, checked: bool) -> None:
         try:
             self.spin_autolock.setEnabled(bool(checked))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_vault.py:_on_autolock_toggled fallo ignorado: %r", exc)
         if not self._save_autolock(enabled=bool(checked)):
             self.refresh()
 
@@ -247,7 +254,8 @@ class VaultTabMixin:
                     section["count"] = value
 
             fresh, _res = update_config(_mut)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_vault.py:_save_backup fallo ignorado: %r", exc)
             self.refresh()
             QMessageBox.warning(
                 self,
@@ -262,8 +270,8 @@ class VaultTabMixin:
     def _on_backup_enabled_toggled(self, checked: bool) -> None:
         try:
             self.spin_backup_count.setEnabled(bool(checked))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_vault.py:_on_backup_enabled_toggled fallo ignorado: %r", exc)
         if self._save_backup(enabled=bool(checked)):
             try:
                 self.vault_status.setText(
@@ -271,8 +279,8 @@ class VaultTabMixin:
                     if checked
                     else "Copias automáticas desactivadas."
                 )
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/settings_tabs_vault.py:_on_backup_enabled_toggled fallo ignorado: %r", exc)
         else:
             self.refresh()
 
@@ -282,8 +290,8 @@ class VaultTabMixin:
                 self.vault_status.setText(
                     f"Se conservarán {int(value)} copia(s) de la bóveda."
                 )
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/settings_tabs_vault.py:_on_backup_count_changed fallo ignorado: %r", exc)
         else:
             self.refresh()
 
@@ -295,7 +303,8 @@ class VaultTabMixin:
             auto_enabled, auto_minutes = sanitize_vault_autolock_settings(
                 cfg.get("vault_autolock")
             )
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_vault.py:_refresh_vault_from_config fallo ignorado: %r", exc)
             auto_enabled, auto_minutes = False, 10
         self.chk_autolock.setChecked(bool(auto_enabled))
         try:
@@ -310,7 +319,8 @@ class VaultTabMixin:
             backup_enabled, backup_count = sanitize_vault_backup_settings(
                 cfg.get("vault_backup")
             )
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_vault.py:_refresh_vault_from_config fallo ignorado: %r", exc)
             backup_enabled, backup_count = True, 5
         self.chk_backup.setChecked(bool(backup_enabled))
         try:

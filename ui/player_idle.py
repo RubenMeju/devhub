@@ -63,7 +63,8 @@ class PlayerIdleMixin:
 
                 self._idle_inhibitor = IdleInhibitor()
             return self._idle_inhibitor
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_idle.py:_idle_inhibitor_get fallo ignorado: %r", exc)
             return None
 
     def _release_idle_inhibit_now(self) -> None:
@@ -73,16 +74,16 @@ class PlayerIdleMixin:
             if timer is not None:
                 try:
                     timer.stop()
-                except Exception:
-                    pass
-        except Exception:
-            pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_idle.py:_release_idle_inhibit_now fallo ignorado: %r", exc)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_idle.py:_release_idle_inhibit_now fallo ignorado: %r", exc)
         try:
             inh = self._idle_inhibitor_get()
             if inh is not None:
                 inh.release()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_idle.py:_release_idle_inhibit_now fallo ignorado: %r", exc)
 
     def _sync_idle_inhibit(self, immediate: bool = False) -> None:
         """Mantiene la inhibición en FS + Playing/Paused; si no, gracia.
@@ -103,7 +104,8 @@ class PlayerIdleMixin:
                     _state = self._player.playbackState()
                     state_playing = _state == _P.PlaybackState.PlayingState
                     state_paused = _state == _P.PlaybackState.PausedState
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_idle.py:_sync_idle_inhibit fallo ignorado: %r", exc)
                 state_playing = False
                 state_paused = False
             hold = bool(getattr(self, "_is_fullscreen", False)) and (
@@ -114,8 +116,8 @@ class PlayerIdleMixin:
                     timer = getattr(self, "_inhibit_grace_timer", None)
                     if timer is not None:
                         timer.stop()
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_idle.py:_sync_idle_inhibit fallo ignorado: %r", exc)
                 try:
                     inh = self._idle_inhibitor_get()
                     if inh is not None:
@@ -134,15 +136,15 @@ class PlayerIdleMixin:
                             self._inhibit_retry_at_ms = (
                                 _now_ms + FS_WATCHDOG_RETRY_MS
                             )
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_idle.py:_sync_idle_inhibit fallo ignorado: %r", exc)
             elif immediate:
                 # Sin hold: el próximo FS reintenta de inmediato.
                 self._inhibit_retry_at_ms = 0.0
                 try:
                     self._release_idle_inhibit_now()
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_idle.py:_sync_idle_inhibit fallo ignorado: %r", exc)
             else:
                 # Sin hold: el próximo FS reintenta de inmediato.
                 self._inhibit_retry_at_ms = 0.0
@@ -150,35 +152,37 @@ class PlayerIdleMixin:
                     timer = getattr(self, "_inhibit_grace_timer", None)
                     if timer is not None:
                         timer.start()
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_idle.py:_sync_idle_inhibit fallo ignorado: %r", exc)
                     try:
                         inh = self._idle_inhibitor_get()
                         if inh is not None:
                             inh.release()
-                    except Exception:
-                        pass
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("ui/player_idle.py:_sync_idle_inhibit fallo ignorado: %r", exc)
             # Criterio para aliviar el monitor del dashboard: FS + vídeo
             # en marcha o en pausa (no solo Playing, para no subir/bajar
             # la cadencia en cada pausa).
             try:
                 self._sync_hd_mode(bool(getattr(self, "_is_fullscreen", False)) and (state_playing or state_paused))
-            except Exception:
-                pass
-        except Exception:
-            pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_idle.py:_sync_idle_inhibit fallo ignorado: %r", exc)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_idle.py:_sync_idle_inhibit fallo ignorado: %r", exc)
 
     def _sync_hd_mode(self, active: bool) -> None:
         """Avisa a la ventana principal (duck-typed) del modo vídeo."""
         try:
             win = self.window()
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_idle.py:_sync_hd_mode fallo ignorado: %r", exc)
             return
         try:
             setter = getattr(win, "set_video_hd_mode", None)
             if callable(setter):
                 setter(bool(active))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_idle.py:_sync_hd_mode fallo ignorado: %r", exc)
 
     def _mouse_led_get(self):  # type: ignore[no-untyped-def]
         """Devuelve el governor del LED, creándolo una vez. Nunca lanza."""
@@ -188,7 +192,8 @@ class PlayerIdleMixin:
 
                 self._mouse_led = MouseLedGovernor()
             return self._mouse_led
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_idle.py:_mouse_led_get fallo ignorado: %r", exc)
             return None
 
     def _sync_mouse_led(self) -> None:
@@ -208,7 +213,8 @@ class PlayerIdleMixin:
                     _state = self._player.playbackState()
                     state_playing = _state == _P.PlaybackState.PlayingState
                     state_paused = _state == _P.PlaybackState.PausedState
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_idle.py:_sync_mouse_led fallo ignorado: %r", exc)
                 state_playing = False
                 state_paused = False
             hold = bool(getattr(self, "_is_fullscreen", False)) and (
@@ -236,8 +242,8 @@ class PlayerIdleMixin:
                         f"playing={state_playing} paused={state_paused} "
                         f"hold={hold} activo={bool(gov.is_active)}"
                     )
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_idle.py:_sync_mouse_led fallo ignorado: %r", exc)
                 if hold:
                     if bool(gov.acquire()):
                         self._led_retry_at_ms = 0.0
@@ -263,7 +269,7 @@ class PlayerIdleMixin:
                     self._led_retry_at_ms = 0.0
                     self._led_fail_warned = False
                     gov.release()
-            except Exception:
-                pass
-        except Exception:
-            pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_idle.py:_sync_mouse_led fallo ignorado: %r", exc)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_idle.py:_sync_mouse_led fallo ignorado: %r", exc)

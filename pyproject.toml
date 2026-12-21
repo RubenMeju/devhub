@@ -62,8 +62,10 @@ fail_under = 56
 # auditoría 2026-12): los ficheros FUERA de per-file-ignores deben
 # mantenerse limpios — estrechar tipos o `# noqa: BLE001` justificado
 # en el sitio (contrato "nunca lanza" / worker / cleanup). La lista de
-# ignores es la deuda pendiente (~1,5k `except Exception` en ui,
-# ~0,4k en el resto de core/main): al limpiar un fichero, SACA de la lista.
+# ignores es la deuda pendiente (~0,85k `except Exception` en la ui
+# restante, ~0,4k en el resto de core/main; los 19 módulos de la Fase C
+# salieron en la oleada B1 2026-12-21 con log debug + noqa justificado):
+# al limpiar un fichero, SACA de la lista.
 target-version = "py310"
 line-length = 100
 extend-exclude = ["venv", "dist", "build", "dist-installer"]
@@ -76,7 +78,58 @@ select = ["E9", "F", "BLE001"]
 # múltiple sobre errores de core.config_lock): moverlos rompería el orden.
 "core/tmdb_legacy_migration.py" = ["E402", "BLE001"]
 # Ratchet BLE001: deuda pendiente por limpiar (sacar al migrar).
-"ui/*" = ["BLE001"]
+# Fase B1 (2026-12-21): los 19 módulos nuevos de la Fase C quedan
+# FUERA del ratchet (BLE001 activo en ellos: catch + log/noqa justificado).
+"ui/__init__.py" = ["BLE001"]
+"ui/about.py" = ["BLE001"]
+"ui/dashboard_tab.py" = ["BLE001"]
+"ui/docker_logs_dialog.py" = ["BLE001"]
+"ui/docker_worker.py" = ["BLE001"]
+"ui/drives_widget.py" = ["BLE001"]
+"ui/drives_worker.py" = ["BLE001"]
+"ui/history_card.py" = ["BLE001"]
+"ui/history_view.py" = ["BLE001"]
+"ui/icons.py" = ["BLE001"]
+"ui/latency_probe.py" = ["BLE001"]
+"ui/main_window.py" = ["BLE001"]
+"ui/media_card.py" = ["BLE001"]
+"ui/media_detail_dialog.py" = ["BLE001"]
+"ui/music_artist_dialog.py" = ["BLE001"]
+"ui/music_folder_dialog.py" = ["BLE001"]
+"ui/next_episode_card.py" = ["BLE001"]
+"ui/ocio_empty.py" = ["BLE001"]
+"ui/ocio_home.py" = ["BLE001"]
+"ui/ocio_tab.py" = ["BLE001"]
+"ui/ocio_topbar.py" = ["BLE001"]
+"ui/ocio_widgets.py" = ["BLE001"]
+"ui/ocio_workers.py" = ["BLE001"]
+"ui/opencode_tab.py" = ["BLE001"]
+"ui/player_helpers.py" = ["BLE001"]
+"ui/player_overlay.py" = ["BLE001"]
+"ui/player_time.py" = ["BLE001"]
+"ui/player_widget.py" = ["BLE001"]
+"ui/poster_dialog.py" = ["BLE001"]
+"ui/rail_widget.py" = ["BLE001"]
+"ui/seek_slider.py" = ["BLE001"]
+"ui/series_dialog.py" = ["BLE001"]
+"ui/settings_dialog.py" = ["BLE001"]
+"ui/settings_nav.py" = ["BLE001"]
+"ui/shortcuts.py" = ["BLE001"]
+"ui/shortcuts_help_dialog.py" = ["BLE001"]
+"ui/stats_view.py" = ["BLE001"]
+"ui/tasks_components.py" = ["BLE001"]
+"ui/tasks_tab.py" = ["BLE001"]
+"ui/theme.py" = ["BLE001"]
+"ui/tmdb_worker_registry.py" = ["BLE001"]
+"ui/tray.py" = ["BLE001"]
+"ui/update_dialog.py" = ["BLE001"]
+"ui/update_worker.py" = ["BLE001"]
+"ui/vault_dialogs.py" = ["BLE001"]
+"ui/vault_tab.py" = ["BLE001"]
+"ui/weather_cache.py" = ["BLE001"]
+"ui/weather_widget.py" = ["BLE001"]
+"ui/widgets.py" = ["BLE001"]
+"ui/worker_detach.py" = ["BLE001"]
 "tests/*" = ["BLE001"]
 "main.py" = ["BLE001"]
 "core/config.py" = ["BLE001"]

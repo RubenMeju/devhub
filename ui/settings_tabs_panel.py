@@ -28,6 +28,10 @@ from PySide6.QtWidgets import (
 from ui.settings_tabs_maintenance import _StorageInfoThread  # noqa: F401 - anotación en _build_weather_tab
 
 
+import logging
+
+logger = logging.getLogger("ui.settings_dialog")
+
 class _PlaceSearchThread(QThread):
     """One-shot: busca localidades en Open-Meteo Geocoding y termina.
 
@@ -58,7 +62,8 @@ class _PlaceSearchThread(QThread):
                 }
                 for item in results
             ]
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_panel.py:run fallo ignorado: %r", exc)
             try:
                 self.search_failed.emit(str(exc) or "No se pudo buscar la localidad.")
             except RuntimeError:
@@ -133,7 +138,8 @@ class PanelTabMixin:
                 c["monitor_interval_ms"] = monitor_ms
 
             fresh, _res = update_config(_mut)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_panel.py:_on_monitor_interval_changed fallo ignorado: %r", exc)
             self.refresh()
             QMessageBox.warning(
                 self,
@@ -147,8 +153,8 @@ class PanelTabMixin:
             self.monitor_status.setText(
                 f"Intervalo del monitor: cada {int(value)} ms."
             )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_panel.py:_on_monitor_interval_changed fallo ignorado: %r", exc)
 
     def _build_weather_tab(self) -> QWidget:
         box = QGroupBox("Meteorología")
@@ -292,7 +298,8 @@ class PanelTabMixin:
                 update_config,
             )
             from core.weather_client import validate_coords
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_panel.py:_save_weather fallo ignorado: %r", exc)
             return False
 
         def _mut(c: dict[str, Any]) -> None:
@@ -335,7 +342,8 @@ class PanelTabMixin:
 
         try:
             fresh, _res = update_config(_mut)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_panel.py:_save_weather fallo ignorado: %r", exc)
             self.refresh()
             QMessageBox.warning(
                 self,
@@ -362,8 +370,8 @@ class PanelTabMixin:
             coords = f"({float(latitude):.2f}, {float(longitude):.2f})"
             name = str(place or "").strip() or "Localidad seleccionada"
             label.setText(f"Seleccionada: {name} {coords}")
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_panel.py:_update_weather_selected_label fallo ignorado: %r", exc)
 
     def _set_weather_controls_enabled(self, enabled: bool) -> None:
         """Habilita/deshabilita los subcontroles de Meteorología.
@@ -386,8 +394,8 @@ class PanelTabMixin:
             try:
                 if widget is not None:
                     widget.setEnabled(bool(enabled))
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/settings_tabs_panel.py:_set_weather_controls_enabled fallo ignorado: %r", exc)
 
     def _on_weather_enabled_toggled(self, checked: bool) -> None:
         if not self._save_weather(enabled=bool(checked)):
@@ -403,8 +411,8 @@ class PanelTabMixin:
                 self.weather_status.setText(
                     "Tarjeta desactivada. No se realizará ninguna consulta."
                 )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_panel.py:_on_weather_enabled_toggled fallo ignorado: %r", exc)
 
     def _on_weather_minutes_changed(self, value: int) -> None:
         # valueChanged dispara mucho; persistencia directa (barata, con lock).
@@ -431,21 +439,21 @@ class PanelTabMixin:
         query = ""
         try:
             query = self.weather_search_edit.text().strip()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_panel.py:_on_weather_search fallo ignorado: %r", exc)
         if not query:
             try:
                 self.weather_status.setText("Escribe una localidad para buscar.")
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/settings_tabs_panel.py:_on_weather_search fallo ignorado: %r", exc)
             return
         if getattr(self, "_weather_search_thread", None) is not None:
             return  # búsqueda ya en curso: sin duplicados
         try:
             self.btn_weather_search.setEnabled(False)
             self.weather_status.setText(f"Buscando «{query}»…")
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_panel.py:_on_weather_search fallo ignorado: %r", exc)
         thread = _PlaceSearchThread(query, self)
         try:
             thread.search_ok.connect(self._on_weather_search_ok)
@@ -470,23 +478,23 @@ class PanelTabMixin:
                     f"{len(self._weather_results_data)} resultado(s). "
                     "Doble clic o «Usar esta localidad» para guardar."
                 )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_panel.py:_on_weather_search_ok fallo ignorado: %r", exc)
         finally:
             try:
                 self.btn_weather_search.setEnabled(True)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/settings_tabs_panel.py:_on_weather_search_ok fallo ignorado: %r", exc)
 
     def _on_weather_search_failed(self, message: str) -> None:
         try:
             self.weather_status.setText(str(message) or "No se pudo buscar.")
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_panel.py:_on_weather_search_failed fallo ignorado: %r", exc)
         try:
             self.btn_weather_search.setEnabled(True)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_panel.py:_on_weather_search_failed fallo ignorado: %r", exc)
 
     def _on_weather_search_finished(self) -> None:
         thread, self._weather_search_thread = self._weather_search_thread, None
@@ -497,20 +505,21 @@ class PanelTabMixin:
                 pass
         try:
             self.btn_weather_search.setEnabled(True)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_panel.py:_on_weather_search_finished fallo ignorado: %r", exc)
 
     def _on_weather_pick(self, *args: Any) -> None:
         try:
             row = self.weather_results.currentRow()
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_panel.py:_on_weather_pick fallo ignorado: %r", exc)
             return
         data = getattr(self, "_weather_results_data", [])
         if row < 0 or row >= len(data):
             try:
                 self.weather_status.setText("Selecciona una localidad de la lista.")
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/settings_tabs_panel.py:_on_weather_pick fallo ignorado: %r", exc)
             return
         item = data[row] or {}
         label = str(item.get("label") or item.get("name") or "")
@@ -521,8 +530,8 @@ class PanelTabMixin:
         ):
             try:
                 self.weather_status.setText(f"Localidad guardada: {label}.")
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/settings_tabs_panel.py:_on_weather_pick fallo ignorado: %r", exc)
             self._update_weather_selected_label(
                 label, item.get("latitude"), item.get("longitude")
             )
@@ -606,8 +615,8 @@ class PanelTabMixin:
                     self.network_status.setText(
                         f"No se pudo guardar: {error}"
                     )
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/settings_tabs_panel.py:_save_network fallo ignorado: %r", exc)
                 return False
 
         def _mut(c: dict[str, Any]) -> None:
@@ -631,15 +640,16 @@ class PanelTabMixin:
             from core.config import update_config
 
             fresh, _res = update_config(_mut)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_panel.py:_save_network fallo ignorado: %r", exc)
             self.refresh()
             try:
                 self.network_status.setText(
                     "No se pudo guardar la preferencia de red. "
                     "Se mantiene el último valor guardado."
                 )
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/settings_tabs_panel.py:_save_network fallo ignorado: %r", exc)
             QMessageBox.warning(
                 self,
                 "Ajustes",
@@ -654,7 +664,8 @@ class PanelTabMixin:
         if bool(checked):
             try:
                 pending_host = self.ping_host_edit.text().strip()
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/settings_tabs_panel.py:_on_ping_enabled_toggled fallo ignorado: %r", exc)
                 pending_host = ""
             if not pending_host:
                 self.refresh()
@@ -663,8 +674,8 @@ class PanelTabMixin:
                         "Indica primero un host (p. ej. 192.168.1.1) para "
                         "activar la sonda."
                     )
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/settings_tabs_panel.py:_on_ping_enabled_toggled fallo ignorado: %r", exc)
                 return
         if not self._save_network(enabled=bool(checked)):
             self.refresh()
@@ -681,13 +692,14 @@ class PanelTabMixin:
                 self.network_status.setText(
                     "Latencia desactivada. No se abrirá ninguna conexión."
                 )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_panel.py:_on_ping_enabled_toggled fallo ignorado: %r", exc)
 
     def _on_ping_target_changed(self, *_args: object) -> None:
         try:
             host = self.ping_host_edit.text().strip()
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_panel.py:_on_ping_target_changed fallo ignorado: %r", exc)
             return
         try:
             port = int(self.spin_ping_port.value())
@@ -697,8 +709,8 @@ class PanelTabMixin:
             return
         try:
             self.network_status.setText(f"Sonda: {host}:{port}.")
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_panel.py:_on_ping_target_changed fallo ignorado: %r", exc)
 
     def _refresh_panel_from_config(self, cfg: dict[str, Any]) -> None:
         # Meteorología (Open-Meteo): saneado seguro, desactivada por defecto.
@@ -716,7 +728,8 @@ class PanelTabMixin:
                 weather_show_humidity,
                 weather_show_wind,
             ) = sanitize_weather_settings(cfg.get("weather"))
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_panel.py:_refresh_panel_from_config fallo ignorado: %r", exc)
             weather_enabled, weather_place = False, ""
             weather_lat, weather_lon, weather_minutes = None, None, 30
             (
@@ -745,7 +758,8 @@ class PanelTabMixin:
             ping_enabled, ping_host, ping_port = sanitize_network_settings(
                 cfg.get("network")
             )
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_panel.py:_refresh_panel_from_config fallo ignorado: %r", exc)
             ping_enabled, ping_host, ping_port = False, "", 443
         self.chk_ping.setChecked(bool(ping_enabled))
         self.ping_host_edit.setText(str(ping_host or ""))

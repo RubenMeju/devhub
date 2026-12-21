@@ -74,7 +74,8 @@ class PlayerTracksMixin:
 
         try:
             muted = bool(self._audio is not None and self._audio.isMuted())
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_refresh_mute_icon fallo ignorado: %r", exc)
             muted = False
         try:
             if not set_button_icon(
@@ -86,27 +87,28 @@ class PlayerTracksMixin:
             self.btn_mute.setToolTip(
                 "Activar sonido (M)" if muted else "Silenciar (M)"
             )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_refresh_mute_icon fallo ignorado: %r", exc)
 
     def _show_track_menu_from_button(self, button=None) -> None:
         """Abre el menú de pistas ya existente anclado al botón (sin lógica nueva)."""
         try:
             menu = self._build_track_menu()
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_show_track_menu_from_button fallo ignorado: %r", exc)
             return
         try:
             anchor = button if button is not None else self.btn_tracks
             pos = anchor.mapToGlobal(anchor.rect().bottomLeft())
             menu.exec(pos)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_show_track_menu_from_button fallo ignorado: %r", exc)
         finally:
             # Fase 1: sin esto cada apertura dejaba un QMenu hijo vivo.
             try:
                 menu.deleteLater()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_tracks.py:_show_track_menu_from_button fallo ignorado: %r", exc)
 
     NO_TRACKS_TEXT = "No disponible"
 
@@ -129,36 +131,39 @@ class PlayerTracksMixin:
                 if callable(value):
                     try:
                         value = value()
-                    except Exception:
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("ui/player_tracks.py:_track_label fallo ignorado: %r", exc)
                         continue
                 if isinstance(value, str) and value.strip():
                     return value.strip()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_track_label fallo ignorado: %r", exc)
         try:
             lang = getattr(track, "language", None)
             if callable(lang):
                 try:
                     lang = lang()
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_tracks.py:_track_label fallo ignorado: %r", exc)
                     lang = None
             if lang is not None:
                 text = str(lang).strip()
                 if text:
                     return f"{prefix} {index + 1} ({text})"
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_track_label fallo ignorado: %r", exc)
         try:
             track_id = getattr(track, "id", None)
             if callable(track_id):
                 try:
                     track_id = track_id()
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_tracks.py:_track_label fallo ignorado: %r", exc)
                     track_id = None
             if isinstance(track_id, int) and track_id >= 0:
                 return f"{prefix} {index + 1} (id {track_id})"
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_track_label fallo ignorado: %r", exc)
         return f"{prefix} {index + 1}"
 
     @staticmethod
@@ -184,7 +189,8 @@ class PlayerTracksMixin:
                         (int(track_index), f"{label} · {int(track_index) + 1}")
                     )
             return result
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_unique_track_labels fallo ignorado: %r", exc)
             return list(entries)
 
     def _current_track_data(
@@ -201,23 +207,27 @@ class PlayerTracksMixin:
             return [], [], None, None
         try:
             audio_tracks = list(self._player.audioTracks() or [])
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_current_track_data fallo ignorado: %r", exc)
             audio_tracks = []
         try:
             subs_tracks = list(self._player.subtitleTracks() or [])
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_current_track_data fallo ignorado: %r", exc)
             subs_tracks = []
         try:
             active_audio: int | None = int(self._player.activeAudioTrack())
         except (TypeError, ValueError):
             active_audio = None
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_current_track_data fallo ignorado: %r", exc)
             active_audio = None
         try:
             active_subs: int | None = int(self._player.activeSubtitleTrack())
         except (TypeError, ValueError):
             active_subs = None
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_current_track_data fallo ignorado: %r", exc)
             active_subs = None
         # activeTrack() puede devolver -1/None cuando no hay selección.
         if active_audio is not None and active_audio < 0:
@@ -229,14 +239,16 @@ class PlayerTracksMixin:
                 (i, self._track_label(t, i, "audio"))
                 for i, t in enumerate(audio_tracks)
             ])
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_current_track_data fallo ignorado: %r", exc)
             audio_entries = []
         try:
             subs_entries = self._unique_track_labels([
                 (i, self._track_label(t, i, "subs"))
                 for i, t in enumerate(subs_tracks)
             ])
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_current_track_data fallo ignorado: %r", exc)
             subs_entries = []
         return audio_entries, subs_entries, active_audio, active_subs
 
@@ -252,8 +264,8 @@ class PlayerTracksMixin:
             self._cached_subs_entries = []
             self._cached_active_audio = None
             self._cached_active_subs = None
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_reset_track_combos fallo ignorado: %r", exc)
 
     def _refresh_track_combos(self) -> None:
         """Actualiza la caché con las pistas reales del backend.
@@ -263,21 +275,22 @@ class PlayerTracksMixin:
         """
         try:
             audio, subs, active_audio, active_subs = self._current_track_data()
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_refresh_track_combos fallo ignorado: %r", exc)
             return
         try:
             self._cached_audio_entries = audio
             self._cached_subs_entries = subs
             self._cached_active_audio = active_audio
             self._cached_active_subs = active_subs
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_refresh_track_combos fallo ignorado: %r", exc)
 
     def _on_tracks_changed(self) -> None:
         try:
             self._refresh_track_combos()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_on_tracks_changed fallo ignorado: %r", exc)
 
     def _select_audio_track(self, track_index: int) -> None:
         """Activa una pista de audio real sin reiniciar la reproducción."""
@@ -287,14 +300,15 @@ class PlayerTracksMixin:
             index = int(track_index)
         except (TypeError, ValueError):
             return
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_select_audio_track fallo ignorado: %r", exc)
             return
         if index < 0:
             return
         try:
             self._player.setActiveAudioTrack(index)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_select_audio_track fallo ignorado: %r", exc)
 
     def _select_subtitle_track(self, track_index: int) -> None:
         """Activa una pista de subtítulos (``-1`` = Desactivados)."""
@@ -304,12 +318,13 @@ class PlayerTracksMixin:
             index = int(track_index)
         except (TypeError, ValueError):
             return
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_select_subtitle_track fallo ignorado: %r", exc)
             return
         try:
             self._player.setActiveSubtitleTrack(index)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_select_subtitle_track fallo ignorado: %r", exc)
 
     def set_audio_output(self, pref: Any) -> None:
         """Aplica la preferencia de salida sin emitir ni persistir.
@@ -324,16 +339,18 @@ class PlayerTracksMixin:
             from core.config import sanitize_audio_output
 
             pref = sanitize_audio_output(pref)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:set_audio_output fallo ignorado: %r", exc)
             try:
                 pref = str(pref).strip() or AUDIO_OUTPUT_DEFAULT
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_tracks.py:set_audio_output fallo ignorado: %r", exc)
                 pref = AUDIO_OUTPUT_DEFAULT
         self._audio_output_pref = pref
         try:
             self._apply_audio_output_pref()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:set_audio_output fallo ignorado: %r", exc)
 
     def audio_output_devices(self) -> list:
         """Dispositivos de salida no nulos (nunca lanza)."""
@@ -343,11 +360,13 @@ class PlayerTracksMixin:
             from PySide6.QtMultimedia import QMediaDevices
 
             devs = QMediaDevices.audioOutputs()
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:audio_output_devices fallo ignorado: %r", exc)
             return []
         try:
             return [d for d in (devs or []) if not d.isNull()]
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:audio_output_devices fallo ignorado: %r", exc)
             return []
 
     def current_audio_output_label(self) -> str:
@@ -361,7 +380,8 @@ class PlayerTracksMixin:
             if self._audio_output_pref == AUDIO_OUTPUT_DEFAULT:
                 return f"{label} (sistema)"
             return label
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:current_audio_output_label fallo ignorado: %r", exc)
             return "—"
 
     def _apply_audio_output_pref(self) -> None:
@@ -389,33 +409,37 @@ class PlayerTracksMixin:
                 return
             try:
                 current_id = audio_device_id_str(self._audio.device())
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_tracks.py:_apply_audio_output_pref fallo ignorado: %r", exc)
                 current_id = ""
             if current_id != audio_device_id_str(target):
                 try:
                     volume = float(self._audio.volume())
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_tracks.py:_apply_audio_output_pref fallo ignorado: %r", exc)
                     volume = 0.7
                 try:
                     muted = bool(self._audio.isMuted())
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_tracks.py:_apply_audio_output_pref fallo ignorado: %r", exc)
                     muted = False
                 try:
                     self._audio.setDevice(target)
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_tracks.py:_apply_audio_output_pref fallo ignorado: %r", exc)
                     return
                 try:
                     self._audio.setVolume(volume)
                     self._audio.setMuted(muted)
-                except Exception:
-                    pass
-        except Exception:
-            pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_tracks.py:_apply_audio_output_pref fallo ignorado: %r", exc)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_apply_audio_output_pref fallo ignorado: %r", exc)
         finally:
             try:
                 self._refresh_output_button()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_tracks.py:_apply_audio_output_pref fallo ignorado: %r", exc)
 
     def _on_audio_outputs_changed(self) -> None:
         """Dispositivos enchufados/desconectados o cambio del sistema.
@@ -426,8 +450,8 @@ class PlayerTracksMixin:
         """
         try:
             self._apply_audio_output_pref()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_on_audio_outputs_changed fallo ignorado: %r", exc)
 
     def _select_audio_output_device(self, pref: str) -> None:
         """Elección explícita del usuario: aplica, avisa y persiste (vía Ocio)."""
@@ -435,20 +459,22 @@ class PlayerTracksMixin:
             from core.config import sanitize_audio_output
 
             pref = sanitize_audio_output(pref)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_select_audio_output_device fallo ignorado: %r", exc)
             try:
                 pref = str(pref).strip() or AUDIO_OUTPUT_DEFAULT
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_tracks.py:_select_audio_output_device fallo ignorado: %r", exc)
                 pref = AUDIO_OUTPUT_DEFAULT
         self._audio_output_pref = pref
         try:
             self._apply_audio_output_pref()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_select_audio_output_device fallo ignorado: %r", exc)
         try:
             self.audio_output_changed.emit(pref)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_select_audio_output_device fallo ignorado: %r", exc)
 
     def _refresh_output_button(self) -> None:
         """Tooltip del botón con la salida efectiva. Solo visual."""
@@ -464,10 +490,10 @@ class PlayerTracksMixin:
                         anchor.setToolTip(
                             f"Salida de audio: {self.current_audio_output_label()}"
                         )
-                except Exception:
-                    pass
-        except Exception:
-            pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_tracks.py:_refresh_output_button fallo ignorado: %r", exc)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_refresh_output_button fallo ignorado: %r", exc)
 
     def _fill_output_menu(self, menu: QMenu) -> None:
         """Rellena ``menu`` con predeterminada + dispositivos (exclusivo).
@@ -477,7 +503,8 @@ class PlayerTracksMixin:
         """
         try:
             from PySide6.QtGui import QAction, QActionGroup
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_fill_output_menu fallo ignorado: %r", exc)
             return
         try:
             group = QActionGroup(menu)
@@ -486,7 +513,8 @@ class PlayerTracksMixin:
                 from PySide6.QtMultimedia import QMediaDevices
 
                 system_label = audio_device_label(QMediaDevices.defaultAudioOutput())
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_tracks.py:_fill_output_menu fallo ignorado: %r", exc)
                 system_label = ""
             default_text = "Predeterminado del sistema"
             if system_label:
@@ -497,8 +525,8 @@ class PlayerTracksMixin:
                 default_act.setChecked(
                     self._audio_output_pref == AUDIO_OUTPUT_DEFAULT
                 )
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_tracks.py:_fill_output_menu fallo ignorado: %r", exc)
             default_act.triggered.connect(
                 lambda _checked=False: self._select_audio_output_device(
                     AUDIO_OUTPUT_DEFAULT
@@ -510,8 +538,8 @@ class PlayerTracksMixin:
             if devices:
                 try:
                     menu.addSeparator()
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_tracks.py:_fill_output_menu fallo ignorado: %r", exc)
                 for dev in devices:
                     dev_id = audio_device_id_str(dev)
                     label = audio_device_label(dev) or dev_id or "Dispositivo"
@@ -522,7 +550,8 @@ class PlayerTracksMixin:
                             self._audio_output_pref != AUDIO_OUTPUT_DEFAULT
                             and dev_id == self._audio_output_pref
                         )
-                    except Exception:
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("ui/player_tracks.py:_fill_output_menu fallo ignorado: %r", exc)
                         act.setChecked(False)
                     act.triggered.connect(
                         lambda _checked=False, i=str(dev_id): (
@@ -535,45 +564,47 @@ class PlayerTracksMixin:
                 empty = QAction("No hay salidas de audio disponibles", menu)
                 empty.setEnabled(False)
                 menu.addAction(empty)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_fill_output_menu fallo ignorado: %r", exc)
 
     def _build_output_menu(self) -> QMenu:
         """Menú de salida de audio (fresco en cada apertura). Nunca lanza."""
         menu = QMenu(self)
         try:
             menu.setStyleSheet(self._track_menu_style())
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_build_output_menu fallo ignorado: %r", exc)
         try:
             self._fill_output_menu(menu)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_build_output_menu fallo ignorado: %r", exc)
         return menu
 
     def _show_output_menu_from_button(self, button=None) -> None:
         """Abre el menú de salida anclado al botón dedicado (de la barra emisora)."""
         try:
             menu = self._build_output_menu()
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_show_output_menu_from_button fallo ignorado: %r", exc)
             return
         try:
             anchor = button if button is not None else self.btn_output
             pos = anchor.mapToGlobal(anchor.rect().bottomLeft())
             menu.exec(pos)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_show_output_menu_from_button fallo ignorado: %r", exc)
         finally:
             try:
                 menu.deleteLater()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_tracks.py:_show_output_menu_from_button fallo ignorado: %r", exc)
 
     def _show_output_menu_fs(self) -> None:
         """Abre el menú de salida anclado al botón del overlay (FS)."""
         try:
             menu = self._build_output_menu()
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_show_output_menu_fs fallo ignorado: %r", exc)
             return
         try:
             anchor = getattr(getattr(self, "_fs_overlay", None), "btn_output", None)
@@ -584,13 +615,13 @@ class PlayerTracksMixin:
 
                 pos = QCursor.pos()
             menu.exec(pos)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_show_output_menu_fs fallo ignorado: %r", exc)
         finally:
             try:
                 menu.deleteLater()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_tracks.py:_show_output_menu_fs fallo ignorado: %r", exc)
 
     def _install_track_menu(self, widget: QWidget | None) -> None:
         """Activa el menú contextual de pistas UNA sola vez por widget."""
@@ -602,8 +633,8 @@ class PlayerTracksMixin:
             widget.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             widget.customContextMenuRequested.connect(self._show_track_menu)
             widget.setProperty(self._TRACK_MENU_PROP, True)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_install_track_menu fallo ignorado: %r", exc)
 
     def _track_menu_style(self) -> str:
         return (
@@ -632,20 +663,21 @@ class PlayerTracksMixin:
         menu = QMenu(self)
         try:
             menu.setStyleSheet(self._track_menu_style())
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_build_track_menu fallo ignorado: %r", exc)
         try:
             audio_entries, subs_entries, active_audio, active_subs = (
                 self._current_track_data()
             )
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_build_track_menu fallo ignorado: %r", exc)
             audio_entries, subs_entries, active_audio, active_subs = [], [], None, None
         # --- Salida de audio: auriculares / monitor / sistema. ---
         try:
             output_menu = menu.addMenu("Salida de audio")
             self._fill_output_menu(output_menu)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_build_track_menu fallo ignorado: %r", exc)
         # --- Audio: visible siempre; deshabilitado si no hay pistas. ---
         audio_menu = menu.addMenu("Audio")
         try:
@@ -662,7 +694,8 @@ class PlayerTracksMixin:
                             active_audio is not None
                             and int(track_index) == int(active_audio)
                         )
-                    except Exception:
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("ui/player_tracks.py:_build_track_menu fallo ignorado: %r", exc)
                         act.setChecked(False)
                     act.triggered.connect(
                         lambda _checked=False, i=int(track_index): (
@@ -671,8 +704,8 @@ class PlayerTracksMixin:
                     )
                     group.addAction(act)
                     audio_menu.addAction(act)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_build_track_menu fallo ignorado: %r", exc)
         # --- Subtítulos: siempre al menos «Desactivados». ---
         subs_menu = menu.addMenu("Subtítulos")
         try:
@@ -689,8 +722,8 @@ class PlayerTracksMixin:
             if subs_entries:
                 try:
                     subs_menu.addSeparator()
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_tracks.py:_build_track_menu fallo ignorado: %r", exc)
                 for track_index, label in subs_entries:
                     act = QAction(str(label), menu)
                     act.setCheckable(True)
@@ -699,7 +732,8 @@ class PlayerTracksMixin:
                             active_subs is not None
                             and int(track_index) == int(active_subs)
                         )
-                    except Exception:
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("ui/player_tracks.py:_build_track_menu fallo ignorado: %r", exc)
                         act.setChecked(False)
                     act.triggered.connect(
                         lambda _checked=False, i=int(track_index): (
@@ -708,8 +742,8 @@ class PlayerTracksMixin:
                     )
                     subs_group.addAction(act)
                     subs_menu.addAction(act)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_build_track_menu fallo ignorado: %r", exc)
         return menu
 
     def _show_track_menu(self, pos) -> None:
@@ -719,30 +753,34 @@ class PlayerTracksMixin:
             sender = self.sender()
             if isinstance(sender, QWidget):
                 source = sender
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_show_track_menu fallo ignorado: %r", exc)
             source = None
         if source is None:
             source = getattr(self, "video_container", None) or self
         try:
             menu = self._build_track_menu()
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_show_track_menu fallo ignorado: %r", exc)
             return
         try:
             try:
                 global_pos = source.mapToGlobal(pos)
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_tracks.py:_show_track_menu fallo ignorado: %r", exc)
                 try:
                     from PySide6.QtGui import QCursor
 
                     global_pos = QCursor.pos()
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_tracks.py:_show_track_menu fallo ignorado: %r", exc)
                     menu.deleteLater()
                     return
             menu.exec(global_pos)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_tracks.py:_show_track_menu fallo ignorado: %r", exc)
         finally:
             try:
                 menu.deleteLater()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_tracks.py:_show_track_menu fallo ignorado: %r", exc)

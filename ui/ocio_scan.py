@@ -27,6 +27,10 @@ from ui.ocio_workers import (
     )
 
 
+import logging
+
+logger = logging.getLogger("ui.ocio_tab")
+
 class OcioScanMixin:
     def _restore_folders(self) -> None:
         from core.config import sanitize_download_folders
@@ -39,7 +43,8 @@ class OcioScanMixin:
         music_folder = media_config.get("music_folder", "")
         try:
             download_folders = sanitize_download_folders(media_config.get("download_folders", []))
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_scan.py:_restore_folders fallo ignorado: %r", exc)
             download_folders = []
 
         if movies_folder:
@@ -69,8 +74,8 @@ class OcioScanMixin:
                     banner.setVisible(False)
                     if btn is not None:
                         btn.setVisible(False)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_scan.py:_restore_folders fallo ignorado: %r", exc)
 
     def _select_movies_folder(self) -> None:
         current = self.movies_folder_label.text().replace("Películas: ", "").replace("—", "")
@@ -151,8 +156,8 @@ class OcioScanMixin:
             self.config = _fresh
             self._notify_config_fresh(_fresh)
             return True
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_scan.py:_save_media_config fallo ignorado: %r", exc)
         # M-1: no fingir guardado; realinear al valor persistido.
         try:
             from core.config import load_config as _load
@@ -161,8 +166,8 @@ class OcioScanMixin:
             if isinstance(persisted, dict):
                 self.config = persisted
                 self._notify_config_fresh(persisted)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_scan.py:_save_media_config fallo ignorado: %r", exc)
         try:
             QMessageBox.warning(
                 self,
@@ -170,8 +175,8 @@ class OcioScanMixin:
                 "No se pudo guardar la carpeta. "
                 "Se mantiene el último valor guardado.",
             )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_scan.py:_save_media_config fallo ignorado: %r", exc)
         return False
 
     def maybe_start_scan_on_startup(self) -> bool:
@@ -193,7 +198,8 @@ class OcioScanMixin:
                 download_folders = sanitize_download_folders(
                     media_config.get("download_folders", [])
                 )
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_scan.py:maybe_start_scan_on_startup fallo ignorado: %r", exc)
                 download_folders = []
             if not (
                 media_config.get("movies_folder", "")
@@ -203,7 +209,8 @@ class OcioScanMixin:
             ):
                 return False
             return bool(self._start_scan())
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_scan.py:maybe_start_scan_on_startup fallo ignorado: %r", exc)
             return False
 
     def _emit_scan_state(self) -> None:
@@ -258,7 +265,8 @@ class OcioScanMixin:
             download_folders = sanitize_download_folders(
                 media_config.get("download_folders", [])
             )
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_scan.py:_start_scan fallo ignorado: %r", exc)
             download_folders = []
 
         if not movies_folder and not series_folder and not music_folder and not download_folders:
@@ -293,13 +301,15 @@ class OcioScanMixin:
         for folder in download_folders:
             try:
                 queue.append((Path(str(folder)).expanduser(), "downloads"))
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_scan.py:_start_scan fallo ignorado: %r", exc)
                 continue
         if not queue:
             # Solo música: no hay fases de vídeo, pero sí escaneo musical.
             try:
                 started_music = bool(self._start_music_scan(music_folder))
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_scan.py:_start_scan fallo ignorado: %r", exc)
                 started_music = False
             self._is_scanning = False
             self.btn_scan.setEnabled(True)
@@ -329,8 +339,8 @@ class OcioScanMixin:
         # Música: hilo independiente en paralelo (no bloquea vídeo).
         try:
             self._start_music_scan(music_folder)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_scan.py:_start_scan fallo ignorado: %r", exc)
         self._emit_scan_state()
         return True
 
@@ -348,15 +358,15 @@ class OcioScanMixin:
                     self._retired_scan_threads = retired
                 try:
                     old.requestInterruption()
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/ocio_scan.py:_scan_one fallo ignorado: %r", exc)
                 retired.append(old)
                 try:
                     old.finished.connect(lambda _r=retired, _t=old: _r.remove(_t) if _t in _r else None)
-                except Exception:
-                    pass
-        except Exception:
-            pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/ocio_scan.py:_scan_one fallo ignorado: %r", exc)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_scan.py:_scan_one fallo ignorado: %r", exc)
         thread = MediaScanThread(self._media_manager, folder, kind=kind, parent=self)
         if not self._track_worker(thread):
             try:
@@ -397,7 +407,8 @@ class OcioScanMixin:
             from core.music_manager import MusicScanThread
 
             thread = MusicScanThread(music_folder, parent=self)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_scan.py:_start_music_scan fallo ignorado: %r", exc)
             return False
         if not self._track_worker(thread):
             try:
@@ -409,8 +420,8 @@ class OcioScanMixin:
         self._music_thread = thread
         try:
             self._scan_current_music_folder = str(music_folder)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_scan.py:_start_music_scan fallo ignorado: %r", exc)
         try:
             thread.progress.connect(self._on_music_progress)
         except RuntimeError:
@@ -421,8 +432,8 @@ class OcioScanMixin:
             pass
         try:
             self._set_scan_spinning(True, tip="Escaneando música…")
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_scan.py:_start_music_scan fallo ignorado: %r", exc)
         try:
             thread.start()
         except RuntimeError:
@@ -457,7 +468,8 @@ class OcioScanMixin:
         self._music_items = tracks
         try:
             from core.music_manager import build_music_groups, build_music_library
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_scan.py:_on_music_completed fallo ignorado: %r", exc)
             build_music_groups = None  # type: ignore[assignment]
             build_music_library = None  # type: ignore[assignment]
         groups: list[dict[str, Any]] = []
@@ -467,7 +479,8 @@ class OcioScanMixin:
                 from pathlib import Path as _P
 
                 _root = _P(str(getattr(self, "_scan_current_music_folder", None) or "")).name
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_scan.py:_on_music_completed fallo ignorado: %r", exc)
                 _root = ""
             if callable(build_music_library):
                 lib = build_music_library(tracks, root_name=_root or "Música")
@@ -475,7 +488,8 @@ class OcioScanMixin:
                 groups = [dict(g) for g in (lib.get("albums") or []) if isinstance(g, dict)]
             elif callable(build_music_groups):
                 groups = build_music_groups(tracks, root_name=_root or "Música")
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_scan.py:_on_music_completed fallo ignorado: %r", exc)
             groups = []
             artists = []
         self._music_groups = groups
@@ -486,8 +500,8 @@ class OcioScanMixin:
             pass
         try:
             self._refresh_home_music()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_scan.py:_on_music_completed fallo ignorado: %r", exc)
         try:
             base = (self.scan_label.text() or "").strip()
             if tracks:
@@ -503,8 +517,8 @@ class OcioScanMixin:
         """Refresca solo el modelo musical del Home (sin rebuild completo)."""
         try:
             self._rebuild_home_rows()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_scan.py:_refresh_home_music fallo ignorado: %r", exc)
 
     def _shows_count(self, episodes: list[dict[str, Any]] | None = None) -> int:
         """Número de series (shows) a partir de la lista de episodios.
@@ -516,7 +530,8 @@ class OcioScanMixin:
         eps = episodes if episodes is not None else getattr(self, "_series_episodes", None) or []
         try:
             return len(build_series_groups([e for e in eps if isinstance(e, dict)]))
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_scan.py:_shows_count fallo ignorado: %r", exc)
             return 0
 
     def _on_scan_progress(self, files_seen: int, movies_count: int, series_count: int) -> None:
@@ -689,8 +704,8 @@ class OcioScanMixin:
         if self._is_closing():
             try:
                 self._is_scanning = False
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_scan.py:_on_scan_completed fallo ignorado: %r", exc)
             self._emit_scan_state()
             return
         thread = self._scan_thread
@@ -790,8 +805,8 @@ class OcioScanMixin:
                         and is_excluded_download(item.get("path") or "", roots)
                     )
                 ]
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_scan.py:_on_scan_completed fallo ignorado: %r", exc)
             for item in combined:
                 if isinstance(item, dict):
                     item["source"] = "downloads"
@@ -835,15 +850,15 @@ class OcioScanMixin:
             # _series_episodes hasta que llegue su fase.
             try:
                 self._refresh_home()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_scan.py:_on_scan_completed fallo ignorado: %r", exc)
             self._emit_scan_state()
             self._scan_one(next_folder, next_mode)
             return
         try:
             self._scan_downloads_accumulating = False
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_scan.py:_on_scan_completed fallo ignorado: %r", exc)
 
         # Scan completed: reset UI state, keep persistent summary (F2).
         # ``total_series`` son SERIES (shows agrupados, p. ej. 13), no
@@ -904,6 +919,6 @@ class OcioScanMixin:
         # resolve posters and "next episode" actions.
         try:
             self._load_history()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_scan.py:_on_scan_completed fallo ignorado: %r", exc)
         self._emit_scan_state()

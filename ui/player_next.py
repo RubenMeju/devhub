@@ -58,15 +58,16 @@ class PlayerNextMixin:
         """Activa/desactiva la cuenta atrás de autoplay. Nunca lanza."""
         try:
             self._autoplay_enabled = bool(enabled)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_next.py:set_autoplay_enabled fallo ignorado: %r", exc)
 
     def _next_cards(self) -> list:
         """Tarjetas existentes (embebida + FS). Nunca lanza."""
         try:
             return [c for c in (self._next_card, self._next_card_fs)
                     if c is not None]
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_next.py:_next_cards fallo ignorado: %r", exc)
             return []
 
     def _next_active_card(self):
@@ -74,8 +75,8 @@ class PlayerNextMixin:
         try:
             if bool(self._is_fullscreen) and self._next_card_fs is not None:
                 return self._next_card_fs
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_next.py:_next_active_card fallo ignorado: %r", exc)
         return self._next_card
 
     def _next_eligible(self) -> bool:
@@ -87,7 +88,8 @@ class PlayerNextMixin:
                 return False
             item = self._item or {}
             return str(item.get("kind") or "") == "series"
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_next.py:_next_eligible fallo ignorado: %r", exc)
             return False
 
     def _fill_next_cards(self) -> None:
@@ -103,10 +105,10 @@ class PlayerNextMixin:
             for card in self._next_cards():
                 try:
                     card.set_next(show, season, episode, ep_title, poster)
-                except Exception:
-                    pass
-        except Exception:
-            pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_next.py:_fill_next_cards fallo ignorado: %r", exc)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_next.py:_fill_next_cards fallo ignorado: %r", exc)
 
     def _sync_next_visibility(self) -> None:
         """Solo la tarjeta del modo actual puede estar visible."""
@@ -121,11 +123,11 @@ class PlayerNextMixin:
                             any_visible = True
                     else:
                         card.setVisible(False)
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_next.py:_sync_next_visibility fallo ignorado: %r", exc)
             self._next_cards_hidden = not any_visible
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_next.py:_sync_next_visibility fallo ignorado: %r", exc)
 
     def _hide_next_cards(self) -> None:
         """Oculta ambas (para timers). No toca flags. Nunca lanza."""
@@ -134,16 +136,16 @@ class PlayerNextMixin:
                 try:
                     if card.is_counting():
                         return  # cuenta en curso: no interferir
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_next.py:_hide_next_cards fallo ignorado: %r", exc)
             for card in self._next_cards():
                 try:
                     card.hide_card()
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_next.py:_hide_next_cards fallo ignorado: %r", exc)
             self._next_cards_hidden = True
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_next.py:_hide_next_cards fallo ignorado: %r", exc)
 
     def _cancel_next_timers(self) -> None:
         """Para las cuentas sin cambiar estados ni flags. Nunca lanza."""
@@ -151,10 +153,10 @@ class PlayerNextMixin:
             for card in self._next_cards():
                 try:
                     card.cancel_countdown()
-                except Exception:
-                    pass
-        except Exception:
-            pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_next.py:_cancel_next_timers fallo ignorado: %r", exc)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_next.py:_cancel_next_timers fallo ignorado: %r", exc)
 
     def _reset_next_episode(self) -> None:
         """Episodio nuevo: oculta y limpia flags. Nunca lanza.
@@ -167,13 +169,13 @@ class PlayerNextMixin:
             for card in self._next_cards():
                 try:
                     card.hide_card()
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_next.py:_reset_next_episode fallo ignorado: %r", exc)
             self._next_dismissed = False
             self._next_no_rearm = False
             self._next_cards_hidden = True
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_next.py:_reset_next_episode fallo ignorado: %r", exc)
 
     def _start_next_countdown(self) -> None:
         """Cuenta atrás solo en la tarjeta activa. Nunca lanza."""
@@ -188,14 +190,14 @@ class PlayerNextMixin:
             try:
                 if active.is_counting():
                     return
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_next.py:_start_next_countdown fallo ignorado: %r", exc)
             from ui.next_episode_card import COUNTDOWN_SECONDS
 
             active.start_countdown(COUNTDOWN_SECONDS)
             self._sync_next_visibility()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_next.py:_start_next_countdown fallo ignorado: %r", exc)
 
     def _update_next_state(self) -> None:
         """Decide el estado de la tarjeta. Idempotente. Nunca lanza.
@@ -212,7 +214,8 @@ class PlayerNextMixin:
                 active = self._next_active_card()
                 try:
                     counting = bool(active is not None and active.is_counting())
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_next.py:_update_next_state fallo ignorado: %r", exc)
                     counting = False
                 if counting:
                     self._sync_next_visibility()
@@ -220,8 +223,8 @@ class PlayerNextMixin:
                 for card in self._next_cards():
                     try:
                         card.show_finished()
-                    except Exception:
-                        pass
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("ui/player_next.py:_update_next_state fallo ignorado: %r", exc)
                 if bool(self._autoplay_enabled) and not bool(self._next_no_rearm):
                     self._start_next_countdown()
                 else:
@@ -241,8 +244,8 @@ class PlayerNextMixin:
                 if any(c.is_counting() for c in self._next_cards()):
                     self._sync_next_visibility()
                     return
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_next.py:_update_next_state fallo ignorado: %r", exc)
             if 0 <= duration - position <= self.NEXT_SUGGEST_MS:
                 active = self._next_active_card()
                 try:
@@ -250,18 +253,18 @@ class PlayerNextMixin:
                             and active.state() == active.SUGGESTION):
                         self._sync_next_visibility()
                         return
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_next.py:_update_next_state fallo ignorado: %r", exc)
                 for card in self._next_cards():
                     try:
                         card.show_suggestion()
-                    except Exception:
-                        pass
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("ui/player_next.py:_update_next_state fallo ignorado: %r", exc)
                 self._sync_next_visibility()
                 return
             self._hide_next_cards()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_next.py:_update_next_state fallo ignorado: %r", exc)
 
     def _relocate_next_card(self) -> None:
         """Cambio de modo: traslada el restante sin reiniciar. Nunca lanza."""
@@ -275,17 +278,17 @@ class PlayerNextMixin:
                 try:
                     if card.state() != card.HIDDEN and prior is None:
                         prior = card.state()
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_next.py:_relocate_next_card fallo ignorado: %r", exc)
                 try:
                     remaining = max(remaining, int(card.countdown_remaining()))
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_next.py:_relocate_next_card fallo ignorado: %r", exc)
             for card in cards:
                 try:
                     card.hide_card()
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_next.py:_relocate_next_card fallo ignorado: %r", exc)
             if prior is None:
                 return
             active = self._next_active_card()
@@ -298,8 +301,8 @@ class PlayerNextMixin:
             else:
                 active.show_finished()
             self._sync_next_visibility()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_next.py:_relocate_next_card fallo ignorado: %r", exc)
 
     def _fit_next_card(self) -> None:
         """Ventanas pequeñas: tarjeta compacta sin póster. Nunca lanza."""
@@ -309,10 +312,10 @@ class PlayerNextMixin:
                 return
             try:
                 card.set_compact(int(self.width() or 0) < 640)
-            except Exception:
-                pass
-        except Exception:
-            pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_next.py:_fit_next_card fallo ignorado: %r", exc)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_next.py:_fit_next_card fallo ignorado: %r", exc)
 
     def _note_manual_seek(self, target_ms: int) -> None:
         """Seek atrás durante la cuenta: cancela y no rearma. Nunca lanza."""
@@ -331,11 +334,11 @@ class PlayerNextMixin:
                 for card in self._next_cards():
                     try:
                         card.show_finished()
-                    except Exception:
-                        pass
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("ui/player_next.py:_note_manual_seek fallo ignorado: %r", exc)
                 self._sync_next_visibility()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_next.py:_note_manual_seek fallo ignorado: %r", exc)
 
     def _on_next_cancel(self) -> None:
         """Botón Cancelar: para la cuenta, queda ▶ manual. Nunca lanza."""
@@ -345,11 +348,11 @@ class PlayerNextMixin:
             for card in self._next_cards():
                 try:
                     card.show_finished()
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_next.py:_on_next_cancel fallo ignorado: %r", exc)
             self._sync_next_visibility()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_next.py:_on_next_cancel fallo ignorado: %r", exc)
 
     def _on_next_dismissed(self) -> None:
         """X: no reaparece en este episodio. Nunca lanza."""
@@ -359,7 +362,7 @@ class PlayerNextMixin:
             for card in self._next_cards():
                 try:
                     card.hide_card()
-                except Exception:
-                    pass
-        except Exception:
-            pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_next.py:_on_next_dismissed fallo ignorado: %r", exc)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_next.py:_on_next_dismissed fallo ignorado: %r", exc)

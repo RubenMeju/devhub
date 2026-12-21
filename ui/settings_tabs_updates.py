@@ -20,6 +20,10 @@ from PySide6.QtWidgets import (
 )
 
 
+import logging
+
+logger = logging.getLogger("ui.settings_dialog")
+
 class UpdatesTabMixin:
     def _build_updates_tab(self) -> None:
         self._updates_tab = QWidget()
@@ -37,7 +41,8 @@ class UpdatesTabMixin:
         # datos (fuente: core.version y update_check.last_check_iso).
         try:
             from core.version import __version__ as _app_version
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_updates.py:_build_updates_tab fallo ignorado: %r", exc)
             _app_version = "—"
         self.lbl_app_version = QLabel(f"Versión actual: {_app_version}")
         self.lbl_app_version.setAccessibleName("Versión actual de DevHub")
@@ -145,7 +150,8 @@ class UpdatesTabMixin:
                     section["skipped_version"] = ""
 
             fresh, _res = update_config(_mut)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_updates.py:_save_update_check fallo ignorado: %r", exc)
             self.refresh()
             QMessageBox.warning(
                 self,
@@ -160,8 +166,8 @@ class UpdatesTabMixin:
     def _on_auto_update_check_toggled(self, checked: bool) -> None:
         try:
             self.spin_update_interval.setEnabled(bool(checked))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_updates.py:_on_auto_update_check_toggled fallo ignorado: %r", exc)
         if self._save_update_check(auto_enabled=bool(checked)):
             try:
                 self.updates_status.setText(
@@ -169,8 +175,8 @@ class UpdatesTabMixin:
                     if checked
                     else "Comprobación automática desactivada."
                 )
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/settings_tabs_updates.py:_on_auto_update_check_toggled fallo ignorado: %r", exc)
         else:
             self.refresh()
 
@@ -180,8 +186,8 @@ class UpdatesTabMixin:
                 self.updates_status.setText(
                     f"Intervalo de comprobación: cada {int(value)} h."
                 )
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/settings_tabs_updates.py:_on_update_interval_changed fallo ignorado: %r", exc)
         else:
             self.refresh()
 
@@ -192,8 +198,8 @@ class UpdatesTabMixin:
         try:
             self.update_skipped_label.setText("Sin versión omitida.")
             self.updates_status.setText("Versión omitida olvidada.")
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_updates.py:_on_clear_skipped_update fallo ignorado: %r", exc)
 
     def _on_check_updates_now(self) -> None:
         parent = self.parent()
@@ -208,11 +214,11 @@ class UpdatesTabMixin:
                     try:
                         if _label is not None:
                             _label.setText("Comprobación manual lanzada…")
-                    except Exception:
-                        pass
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("ui/settings_tabs_updates.py:_on_check_updates_now fallo ignorado: %r", exc)
                 return
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/settings_tabs_updates.py:_on_check_updates_now fallo ignorado: %r", exc)
         for _label in (
             getattr(self, "updates_status", None),
             getattr(self, "general_status", None),
@@ -222,8 +228,8 @@ class UpdatesTabMixin:
                     _label.setText(
                         "No se pudo lanzar la comprobación manual ahora."
                     )
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/settings_tabs_updates.py:_on_check_updates_now fallo ignorado: %r", exc)
 
     def _refresh_updates_from_config(self, cfg: dict[str, Any]) -> None:
         # Actualizaciones automáticas.
@@ -233,7 +239,8 @@ class UpdatesTabMixin:
             auto_update, update_hours = sanitize_update_check_settings(
                 cfg.get("update_check")
             )
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_updates.py:_refresh_updates_from_config fallo ignorado: %r", exc)
             auto_update, update_hours = True, 24
         self.chk_auto_update_check.setChecked(bool(auto_update))
         try:
@@ -252,8 +259,8 @@ class UpdatesTabMixin:
                 )
             else:
                 self.update_skipped_label.setText("Sin versión omitida.")
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_updates.py:_refresh_updates_from_config fallo ignorado: %r", exc)
         # Actualizaciones: última comprobación (de last_check_iso).
         try:
             _last_raw = ""
@@ -267,7 +274,8 @@ class UpdatesTabMixin:
 
                     _when = _dt.fromisoformat(_last_raw).astimezone()
                     _last_text = _when.strftime("%Y-%m-%d %H:%M")
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/settings_tabs_updates.py:_refresh_updates_from_config fallo ignorado: %r", exc)
                     _last_text = _last_raw
                 self.lbl_last_update_check.setText(
                     f"Última comprobación: {_last_text}"
@@ -277,5 +285,5 @@ class UpdatesTabMixin:
                     "Última comprobación: nunca "
                     "(se hará tras arrancar)"
                 )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_updates.py:_refresh_updates_from_config fallo ignorado: %r", exc)

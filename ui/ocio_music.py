@@ -20,6 +20,10 @@ from ui.ocio_workers import (
     )
 
 
+import logging
+
+logger = logging.getLogger("ui.ocio_tab")
+
 class OcioMusicMixin:
     def _close_music_dialogs(self) -> None:
         for child in self.findChildren(QWidget):
@@ -45,7 +49,8 @@ class OcioMusicMixin:
             dialog.enqueue_requested.connect(self._on_music_enqueue)
             try:
                 win = self.window()
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_music.py:_open_music_artist_dialog fallo ignorado: %r", exc)
                 win = None
             if win is not None:
                 try:
@@ -56,28 +61,29 @@ class OcioMusicMixin:
                     frame = dialog.frameGeometry()
                     frame.moveCenter(avail.center())
                     dialog.move(frame.topLeft())
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/ocio_music.py:_open_music_artist_dialog fallo ignorado: %r", exc)
             dialog.exec()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_music.py:_open_music_artist_dialog fallo ignorado: %r", exc)
             try:
                 QMessageBox.critical(self, "Error", f"No se pudo abrir el cantante: {exc}")
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_music.py:_open_music_artist_dialog fallo ignorado: %r", exc)
 
     def _on_music_album_open(self, album: dict[str, Any]) -> None:
         """Abrir la ficha del álbum encima de la del cantante."""
         try:
             self._open_music_folder_dialog(dict(album) if isinstance(album, dict) else {})
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_music.py:_on_music_album_open fallo ignorado: %r", exc)
 
     def _on_music_artist_play(self, artist: dict[str, Any]) -> None:
         self._close_music_dialogs()
         try:
             self._play_music_artist(dict(artist) if isinstance(artist, dict) else {})
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_music.py:_on_music_artist_play fallo ignorado: %r", exc)
 
     @staticmethod
     def _artist_all_tracks(artist: dict[str, Any]) -> list[dict[str, Any]]:
@@ -93,8 +99,8 @@ class OcioMusicMixin:
             for t in (artist.get("loose_tracks") or []):
                 if isinstance(t, dict) and t.get("path"):
                     ordered.append(dict(t))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_music.py:_artist_all_tracks fallo ignorado: %r", exc)
         return ordered
 
     def _play_music_artist(self, artist: dict[str, Any]) -> None:
@@ -104,8 +110,8 @@ class OcioMusicMixin:
         if not tracks:
             try:
                 QMessageBox.information(self, "Música", "Este cantante no tiene canciones reproducibles.")
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_music.py:_play_music_artist fallo ignorado: %r", exc)
             return
         self._music_queue = tracks
         self._music_queue_pos = 0
@@ -126,7 +132,8 @@ class OcioMusicMixin:
             dialog.enqueue_requested.connect(self._on_music_enqueue)
             try:
                 win = self.window()
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_music.py:_open_music_folder_dialog fallo ignorado: %r", exc)
                 win = None
             if win is not None:
                 try:
@@ -137,20 +144,22 @@ class OcioMusicMixin:
                     frame = dialog.frameGeometry()
                     frame.moveCenter(avail.center())
                     dialog.move(frame.topLeft())
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/ocio_music.py:_open_music_folder_dialog fallo ignorado: %r", exc)
             dialog.exec()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_music.py:_open_music_folder_dialog fallo ignorado: %r", exc)
             try:
                 QMessageBox.critical(self, "Error", f"No se pudo abrir la carpeta: {exc}")
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_music.py:_open_music_folder_dialog fallo ignorado: %r", exc)
 
     def _on_music_dialog_play(self, track: dict[str, Any]) -> None:
         """Reproducir una canción desde la ficha: cierra y reproduce."""
         try:
             target = dict(track) if isinstance(track, dict) else {}
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_music.py:_on_music_dialog_play fallo ignorado: %r", exc)
             target = {}
         # Cerrar todas las fichas de música abiertas (modal exec).
         self._close_music_dialogs()
@@ -161,8 +170,8 @@ class OcioMusicMixin:
         self._close_music_dialogs()
         try:
             self._play_music_folder(dict(group) if isinstance(group, dict) else {})
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_music.py:_on_music_folder_play fallo ignorado: %r", exc)
 
     def _on_music_enqueue(self, item: dict[str, Any]) -> None:
         """Añade pista, carpeta o cantante entero a la cola (sin reproducir)."""
@@ -186,8 +195,8 @@ class OcioMusicMixin:
             else:
                 if self._enqueue_track(dict(item), notify=True):
                     pass
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_music.py:_on_music_enqueue fallo ignorado: %r", exc)
 
     def _enqueue_track(self, track: dict[str, Any], notify: bool = True) -> bool:
         try:
@@ -207,7 +216,8 @@ class OcioMusicMixin:
             if notify:
                 self._notify_music_queue(f"Añadida a la cola ({len(queue)}).")
             return True
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_music.py:_enqueue_track fallo ignorado: %r", exc)
             return False
 
     def _notify_music_queue(self, text: str) -> None:
@@ -228,7 +238,8 @@ class OcioMusicMixin:
         """Reproduce una canción suelta (reinicia la cola a ese punto)."""
         try:
             target = dict(track) if isinstance(track, dict) else {}
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_music.py:_play_music_track fallo ignorado: %r", exc)
             return
         if not target.get("path"):
             return
@@ -254,14 +265,15 @@ class OcioMusicMixin:
         """Reproduce una carpeta completa en orden (nº pista → título)."""
         try:
             tracks = [dict(t) for t in (group.get("tracks") or []) if isinstance(t, dict)]
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_music.py:_play_music_folder fallo ignorado: %r", exc)
             tracks = []
         tracks = [t for t in tracks if t.get("path") and Path(str(t["path"])).is_file()]
         if not tracks:
             try:
                 QMessageBox.information(self, "Música", "Esta carpeta no tiene canciones reproducibles.")
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_music.py:_play_music_folder fallo ignorado: %r", exc)
             return
         self._music_queue = tracks
         self._music_queue_pos = 0
@@ -280,8 +292,8 @@ class OcioMusicMixin:
                 for t in (g.get("tracks") or []):
                     if isinstance(t, dict) and str(t.get("path") or "") == path:
                         return g
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_music.py:_find_music_group_for fallo ignorado: %r", exc)
         return None
 
     def _advance_music_queue(self) -> bool:
@@ -298,6 +310,6 @@ class OcioMusicMixin:
                 return True
             self._music_queue_active = False
             self._music_queue_pos = -1
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_music.py:_advance_music_queue fallo ignorado: %r", exc)
         return False

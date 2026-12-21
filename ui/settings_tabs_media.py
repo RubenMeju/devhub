@@ -56,6 +56,10 @@ MIGRATION_NONE = "Sin clave antigua en la configuración."
 MIGRATION_HIDDEN_LOCKED = ""
 
 
+import logging
+
+logger = logging.getLogger("ui.settings_dialog")
+
 class MediaTabMixin:
     def _build_media_tab(self) -> None:
         self._media_tab = QWidget()
@@ -295,7 +299,8 @@ class MediaTabMixin:
     def _tmdb_is_unlocked(self) -> bool:
         try:
             return bool(self._vault is not None and self._vault.is_unlocked)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_media.py:_tmdb_is_unlocked fallo ignorado: %r", exc)
             return False
 
     def _tmdb_flash(self, message: str, color: str | None = None) -> None:
@@ -317,7 +322,8 @@ class MediaTabMixin:
                 if callable(fn):
                     fn()
                     return
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/settings_tabs_media.py:_notify_vault_activity fallo ignorado: %r", exc)
                 continue
 
     def _emit_tmdb_key_state(self, has_key: bool) -> None:
@@ -370,15 +376,15 @@ class MediaTabMixin:
             self._update_tmdb_buttons("locked")
             try:
                 self.refresh_migration_state(has_key=False)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/settings_tabs_media.py:refresh_tmdb_status fallo ignorado: %r", exc)
             # refresh_migration_state oculta por desbloqueo; forzar oculto
             try:
                 self.migration_label.setVisible(False)
                 self.btn_migrate.setVisible(False)
                 self.btn_migrate.setEnabled(False)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/settings_tabs_media.py:refresh_tmdb_status fallo ignorado: %r", exc)
             return
         try:
             has_key = store.has_key()  # noqa: SLF001 - única consulta permitida
@@ -390,17 +396,18 @@ class MediaTabMixin:
                 self.migration_label.setVisible(False)
                 self.btn_migrate.setVisible(False)
                 self.btn_migrate.setEnabled(False)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/settings_tabs_media.py:refresh_tmdb_status fallo ignorado: %r", exc)
             return
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_media.py:refresh_tmdb_status fallo ignorado: %r", exc)
             label.setText(TMDB_STATUS_ERROR)
             label.setToolTip("")
             self._update_tmdb_buttons("error")
             try:
                 self.refresh_migration_state(has_key=None)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/settings_tabs_media.py:refresh_tmdb_status fallo ignorado: %r", exc)
             return
         if has_key:
             label.setText(TMDB_STATUS_OK)
@@ -411,8 +418,8 @@ class MediaTabMixin:
         label.setToolTip("")
         try:
             self.refresh_migration_state(has_key=has_key)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_media.py:refresh_tmdb_status fallo ignorado: %r", exc)
 
     def refresh_migration_state(self, has_key: bool | None = None) -> None:
         """2E.3.7: oferta voluntaria según desbloqueo + detección + bóveda.
@@ -433,7 +440,8 @@ class MediaTabMixin:
         if has_key is None:
             try:
                 has_key = bool(store.has_key())
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/settings_tabs_media.py:refresh_migration_state fallo ignorado: %r", exc)
                 mig_label.setText(TMDB_STATUS_ERROR)
                 mig_label.setVisible(True)
                 mig_btn.setVisible(False)
@@ -447,7 +455,8 @@ class MediaTabMixin:
             )
 
             detection = detect_legacy_key(CONFIG_FILE)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_media.py:refresh_migration_state fallo ignorado: %r", exc)
             mig_label.setText(TMDB_STATUS_ERROR)
             mig_label.setVisible(True)
             mig_btn.setVisible(False)
@@ -480,7 +489,8 @@ class MediaTabMixin:
         """L2 best-effort: purga window/ocio/tasks si son accesibles."""
         try:
             from core.config import purge_legacy_key_from_memory
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_media.py:_purge_shared_config_memory fallo ignorado: %r", exc)
             return
         try:
             win = self.window()
@@ -489,18 +499,18 @@ class MediaTabMixin:
                 for attr in ("config",):
                     try:
                         targets.append(getattr(win, attr))
-                    except Exception:
-                        pass
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("ui/settings_tabs_media.py:_purge_shared_config_memory fallo ignorado: %r", exc)
                 for tab in ("ocio_tab", "tasks_tab"):
                     try:
                         tab_obj = getattr(win, tab, None)
                         if tab_obj is not None:
                             targets.append(getattr(tab_obj, "config", None))
-                    except Exception:
-                        pass
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("ui/settings_tabs_media.py:_purge_shared_config_memory fallo ignorado: %r", exc)
             purge_legacy_key_from_memory(*targets)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_media.py:_purge_shared_config_memory fallo ignorado: %r", exc)
 
     def _offer_delete_plaintext_backups(self, backup_path) -> None:
         """Ofrece borrar TODAS las copias pre-migración en claro (M3).
@@ -516,7 +526,8 @@ class MediaTabMixin:
                 {backup_path,
                  *backup_path.parent.glob("config.json.pre-migration-*.bak")}
             )
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_media.py:_offer_delete_plaintext_backups fallo ignorado: %r", exc)
             candidates = [backup_path]
         names = "\n".join(f"• {c.name}" for c in candidates)
         answer = QMessageBox.question(
@@ -535,7 +546,8 @@ class MediaTabMixin:
         for candidate in candidates:
             try:
                 candidate.unlink(missing_ok=True)
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/settings_tabs_media.py:_offer_delete_plaintext_backups fallo ignorado: %r", exc)
                 failed.append(str(candidate))
         if failed:
             QMessageBox.warning(
@@ -554,7 +566,8 @@ class MediaTabMixin:
         try:
             from core.config import CONFIG_FILE
             from core.tmdb_legacy_migration import MigrationStatus
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_media.py:_on_migrate_legacy_key fallo ignorado: %r", exc)
             return
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Icon.Warning)
@@ -576,12 +589,14 @@ class MediaTabMixin:
             return
         try:
             from core.tmdb_legacy_migration import migrate_legacy_key
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_media.py:_on_migrate_legacy_key fallo ignorado: %r", exc)
             QMessageBox.critical(self, "Migración", "No se pudo iniciar.")
             return
         try:
             result = migrate_legacy_key(self._vault, store, CONFIG_FILE)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_media.py:_on_migrate_legacy_key fallo ignorado: %r", exc)
             QMessageBox.critical(
                 self, "Migración", "No se pudo completar. No se ha modificado nada."
             )
@@ -592,28 +607,28 @@ class MediaTabMixin:
             self.refresh_tmdb_status()
             try:
                 self._emit_tmdb_key_state(True)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/settings_tabs_media.py:_on_migrate_legacy_key fallo ignorado: %r", exc)
             detail = ""
             try:
                 if result.backup_path is not None:
                     detail = f"\nCopia: {result.backup_path.name}"
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/settings_tabs_media.py:_on_migrate_legacy_key fallo ignorado: %r", exc)
             warn = ""
             try:
                 if result.durability_warning:
                     warn = f"\n{result.durability_warning}"
                 elif result.protection_warning:
                     warn = f"\n{result.protection_warning}"
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/settings_tabs_media.py:_on_migrate_legacy_key fallo ignorado: %r", exc)
             resumed = ""
             try:
                 if result.resumed:
                     resumed = " (recuperación: la bóveda ya la contenía)"
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/settings_tabs_media.py:_on_migrate_legacy_key fallo ignorado: %r", exc)
             self._tmdb_flash(f"Clave migrada a la bóveda.{resumed}")
             # La copia pre-migración conserva la clave antigua en claro:
             # se avisa expresamente y se ofrece borrarla ahora (si el
@@ -621,7 +636,8 @@ class MediaTabMixin:
             backup_path = None
             try:
                 backup_path = result.backup_path
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/settings_tabs_media.py:_on_migrate_legacy_key fallo ignorado: %r", exc)
                 backup_path = None
             if backup_path is not None:
                 QMessageBox.information(
@@ -667,8 +683,8 @@ class MediaTabMixin:
                 if result.backup_path is not None:
                     extra = f"\nCopia: {result.backup_path.name}"
                     failed_backup = result.backup_path
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/settings_tabs_media.py:_on_migrate_legacy_key fallo ignorado: %r", exc)
             QMessageBox.critical(
                 self, "Migración", f"No se pudo completar.{extra}"
             )
@@ -678,8 +694,8 @@ class MediaTabMixin:
                 self._offer_delete_plaintext_backups(failed_backup)
         try:
             self._tmdb_flash("Migración no completada.", DANGER)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_media.py:_on_migrate_legacy_key fallo ignorado: %r", exc)
 
     def _prompt_tmdb_key(self, is_replace: bool = False) -> str | None:
         """Pide la clave con entrada oculta. ``None`` si el usuario cancela."""
@@ -702,7 +718,8 @@ class MediaTabMixin:
         except VaultLockedError:
             self.refresh_tmdb_status()
             return
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_media.py:_on_tmdb_save fallo ignorado: %r", exc)
             self.refresh_tmdb_status()
             QMessageBox.critical(
                 self,
@@ -741,7 +758,8 @@ class MediaTabMixin:
                 self, "Clave TMDB", "La bóveda está bloqueada."
             )
             return
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_media.py:_on_tmdb_save fallo ignorado: %r", exc)
             self.refresh_tmdb_status()
             QMessageBox.critical(
                 self,
@@ -788,7 +806,8 @@ class MediaTabMixin:
                 self, "Clave TMDB", "La bóveda está bloqueada."
             )
             return
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_media.py:_on_tmdb_delete fallo ignorado: %r", exc)
             self.refresh_tmdb_status()
             QMessageBox.critical(
                 self,
@@ -858,8 +877,8 @@ class MediaTabMixin:
                 self.media_status.setText(
                     f"Sin carpeta de {label} configurada."
                 )
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/settings_tabs_media.py:_clear_media_folder fallo ignorado: %r", exc)
             return
         if self._save_media(**{key: ""}):
             if edit is not None:
@@ -883,7 +902,8 @@ class MediaTabMixin:
             if widget is None:
                 return []
             return [str(widget.item(i).text()) for i in range(widget.count())]
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_media.py:_current_downloads fallo ignorado: %r", exc)
             return []
 
     def _sync_downloads_list(self, folders: Any) -> None:
@@ -891,7 +911,8 @@ class MediaTabMixin:
             from core.config import sanitize_download_folders
 
             clean = sanitize_download_folders(folders)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_media.py:_sync_downloads_list fallo ignorado: %r", exc)
             clean = []
         widget = getattr(self, "downloads_list", None)
         if widget is None:
@@ -900,13 +921,13 @@ class MediaTabMixin:
             widget.blockSignals(True)
             widget.clear()
             widget.addItems(clean)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_media.py:_sync_downloads_list fallo ignorado: %r", exc)
         finally:
             try:
                 widget.blockSignals(False)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/settings_tabs_media.py:_sync_downloads_list fallo ignorado: %r", exc)
 
     def _browse_downloads(self) -> None:
         current = self._current_downloads()
@@ -932,7 +953,8 @@ class MediaTabMixin:
             return
         try:
             row = widget.currentRow()
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_media.py:_remove_downloads_selected fallo ignorado: %r", exc)
             return
         if row < 0:
             return
@@ -991,7 +1013,8 @@ class MediaTabMixin:
                     for _root_fn in (get_config_dir, get_data_dir):
                         try:
                             _root = _P(str(_root_fn())).resolve()
-                        except Exception:
+                        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                            logger.debug("ui/settings_tabs_media.py:_save_media fallo ignorado: %r", exc)
                             continue
                         try:
                             resolved.relative_to(_root)
@@ -1003,13 +1026,14 @@ class MediaTabMixin:
                             return False
                         except ValueError:
                             pass
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_media.py:_save_media fallo ignorado: %r", exc)
         try:
             from core.config import update_media_preferences
 
             fresh, _res = update_media_preferences(**kwargs)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_media.py:_save_media fallo ignorado: %r", exc)
             try:
                 from core.config import load_config as _load
 
@@ -1017,8 +1041,8 @@ class MediaTabMixin:
                 if isinstance(persisted, dict):
                     self._emit_fresh(persisted)
                     self._refresh_from_config(persisted)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/settings_tabs_media.py:_save_media fallo ignorado: %r", exc)
             QMessageBox.warning(
                 self,
                 "Ajustes",
@@ -1044,16 +1068,16 @@ class MediaTabMixin:
                     )
                 ):
                     self._ocio._restore_folders()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/settings_tabs_media.py:_save_media fallo ignorado: %r", exc)
             # Salida de audio: aplicarla en caliente al reproductor.
             if "audio_output" in kwargs:
                 try:
                     player = getattr(self._ocio, "_player_widget", None)
                     if player is not None:
                         player.set_audio_output(kwargs["audio_output"])
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/settings_tabs_media.py:_save_media fallo ignorado: %r", exc)
         return True
 
     def _on_scan_startup_toggled(self, checked: bool) -> None:
@@ -1065,8 +1089,8 @@ class MediaTabMixin:
         if checked and self._ocio is not None:
             try:
                 self._ocio._start_scan()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/settings_tabs_media.py:_on_scan_startup_toggled fallo ignorado: %r", exc)
 
     def _on_download_posters_toggled(self, checked: bool) -> None:
         if not self._save_media(download_posters=bool(checked)):
@@ -1078,7 +1102,8 @@ class MediaTabMixin:
             return
         try:
             started = self._ocio._start_scan()
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_media.py:_trigger_scan fallo ignorado: %r", exc)
             return
         # Fase 1 (F2): no dejar «Escaneando…» congelado si nada se inició
         # (otro escaneo en curso o sin carpetas configuradas).
@@ -1094,8 +1119,8 @@ class MediaTabMixin:
                     "Sin carpetas configuradas. Elige primero "
                     "dónde están tus películas y series."
                 )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_media.py:_trigger_scan fallo ignorado: %r", exc)
 
     def _on_scan_now(self) -> None:
         if self._ocio is None:
@@ -1103,7 +1128,8 @@ class MediaTabMixin:
             return
         try:
             started = self._ocio._start_scan()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_media.py:_on_scan_now fallo ignorado: %r", exc)
             self.media_status.setText(f"No se pudo iniciar el escaneo: {exc}")
             return
         try:
@@ -1118,8 +1144,8 @@ class MediaTabMixin:
                     "Sin carpetas configuradas. Elige primero "
                     "dónde están tus películas y series."
                 )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_media.py:_on_scan_now fallo ignorado: %r", exc)
 
     def _on_posters_now(self) -> None:
         if self._ocio is None:
@@ -1129,12 +1155,12 @@ class MediaTabMixin:
         # evitar modales anidados; la descarga sigue en Ocio.
         try:
             self.accept()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_media.py:_on_posters_now fallo ignorado: %r", exc)
         try:
             self._ocio._download_missing_posters()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_media.py:_on_posters_now fallo ignorado: %r", exc)
 
     def _refresh_media_from_config(self, cfg: dict[str, Any]) -> None:
         media = cfg.get("media")
@@ -1144,12 +1170,12 @@ class MediaTabMixin:
         self.series_edit.setText(str(media.get("series_folder") or ""))
         try:
             self.music_edit.setText(str(media.get("music_folder") or ""))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_media.py:_refresh_media_from_config fallo ignorado: %r", exc)
         try:
             self._sync_downloads_list(media.get("download_folders", []))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_media.py:_refresh_media_from_config fallo ignorado: %r", exc)
         self.chk_scan_startup.setChecked(bool(media.get("scan_on_startup", True)))
         self.chk_download_posters.setChecked(
             bool(media.get("download_posters", True))
