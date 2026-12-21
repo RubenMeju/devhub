@@ -27,6 +27,15 @@ updates:
       - dependency-name: "shiboken6"
         versions: [">=6.13"]
     groups:
+      # El trío PySide6 debe moverse JUNTO: un bump solo de
+      # Essentials deja shiboken6/Addons en la versión anterior y pip
+      # no resuelve (PR #12, 2026-12-21). Grupo sin filtro de tipo:
+      # debe poder subir de línea (6.11.3 -> 6.12.1) en un solo PR.
+      pyside6:
+        patterns:
+          - "PySide6_Essentials"
+          - "PySide6_Addons"
+          - "shiboken6"
       dev-tools:
         patterns:
           - "pytest"
