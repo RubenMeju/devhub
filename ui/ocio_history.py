@@ -1,0 +1,727 @@
+"""Subsistema de ``OcioTab`` (Fase C, troceo de dioses).
+
+Extraidos tal cual de ``ui.ocio_tab``: mismos metodos y
+contratos; ``OcioTab`` compone este mixin y la API publica
+(senal ``scan_state_changed`` incluida) no cambia.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from PySide6.QtWidgets import (
+    QMessageBox,
+)
+
+from core import media_manager as _media_manager_module
+from core.history_progress import (
+    build_history_entries,
+    find_next_episode,
+    movie_progress,
+    next_label,
+    parse_history_episode,
+    series_line,
+    series_tracking,
+)
+from core.media_manager import (
+    show_key,
+)
+from ui.history_card import format_history_date
+from ui.ocio_workers import (
+    _DETACHED_WORKERS,  # noqa: F401 - re-export (tests: mod._DETACHED_WORKERS)
+    )
+
+
+class OcioHistoryMixin:
+    def _watched_paths(self, limit: int = 5000) -> set[str]:
+        # S1: solo rutas -> camino barato sin overlay TMDB ni ids.
+        try:
+            history_paths = getattr(self._media_manager, "history_paths", None)
+            if callable(history_paths):
+                return history_paths(limit=limit)
+            return {str(r.get("path") or "") for r in self._media_manager.get_history(limit=limit)}
+        except Exception:
+            return set()
+
+    def _first_unwatched_episode(self, show: dict[str, Any]) -> dict[str, Any] | None:
+        # "Continuar" desde Inicio debe reanudar el episodio a medias
+        # (p. ej. S07E24) antes que el primer episodio nunca abierto
+        # (p. ej. S01E07). El episodio en curso ya está en el historial
+        # y la lógica anterior lo saltaba siempre.
+        seasons: dict[int, list[dict[str, Any]]] = show.get("seasons") or {}
+        ordered: list[dict[str, Any]] = []
+        for season in sorted(seasons):
+            ordered.extend(seasons[season])
+        try:
+            from core.history_progress import select_resume_episode
+
+            return select_resume_episode(ordered, self._watched_paths())
+        except Exception:
+            pass
+        watched = self._watched_paths()
+        for ep in ordered:
+            if str(ep.get("path") or "") not in watched:
+                return ep
+        return ordered[0] if ordered else None
+
+    def _history_record_for(self, path: str) -> dict[str, Any] | None:
+        """Registro previo del historial para ``path`` (o ``None``).
+
+        Fase 1: lectura directa sin overlay TMDB ni ordenación (el
+        resume solo necesita path/progreso/duración/marca restart);
+        antes se leía el historial completo dos veces por apertura.
+        S2: flush previo — un guardado encolado aún sin aplicar no
+        debe dejar el resume obsoleto (flush sin pendientes = no-op).
+        """
+        if not path:
+            return None
+        self._flush_pending_saves()
+        try:
+            records = None
+            reader = getattr(self._media_manager, "_history_records", None)
+            if callable(reader):
+                records = reader()
+            if records is None:
+                records = self._media_manager.get_history(limit=5000)
+            for record in records or []:
+                if str(record.get("path") or "") == path:
+                    return dict(record)
+        except Exception:
+            return None
+        return None
+
+    def _resume_position_ms(
+        self, item: dict[str, Any], _record: Any = ...
+    ) -> int | None:
+        """Posición anterior guardada, o ``None`` para empezar de cero."""
+        path = str(item.get("path") or "")
+        if not path:
+            return None
+        # H6: tras Detener expreso, la siguiente vez empieza desde cero.
+        try:
+            if path in getattr(self, "_restart_paths", ()):
+                return None
+        except Exception:
+            pass
+        record = self._history_record_for(path) if _record is ... else _record
+        if record is None:
+            return None
+        # Fase 1: Detener expreso persistido en el propio historial
+        # (sobrevive al reinicio de la app, no solo a la sesión).
+        try:
+            if record.get("restart"):
+                return None
+        except Exception:
+            pass
+        try:
+            progress = int(record.get("progress_ms") or 0)
+        except (TypeError, ValueError):
+            return None
+        if progress <= 0:
+            return None
+        try:
+            duration = record.get("duration_ms")
+            duration_n = int(duration) if duration is not None else None
+        except (TypeError, ValueError):
+            duration_n = None
+        if duration_n and duration_n > 0 and progress / duration_n >= 0.95:
+            return None  # ya vista: reiniciar desde el principio
+        return progress
+
+    def _known_duration_ms(
+        self, item: dict[str, Any], _record: Any = ...
+    ) -> int | None:
+        """Duración válida anterior (H1: no destruirla al reabrir)."""
+        record = (
+            self._history_record_for(str(item.get("path") or ""))
+            if _record is ...
+            else _record
+        )
+        if record is None:
+            return None
+        try:
+            duration = record.get("duration_ms")
+            duration_n = int(duration) if duration is not None else None
+        except (TypeError, ValueError):
+            return None
+        return duration_n if duration_n and duration_n > 0 else None
+
+    def _next_for_player(self, item: dict[str, Any]) -> dict[str, Any] | None:
+        """Siguiente episodio / canción para el reproductor."""
+        if item.get("kind") == "music":
+            try:
+                queue = getattr(self, "_music_queue", None) or []
+                pos = int(getattr(self, "_music_queue_pos", -1) or -1)
+                if not getattr(self, "_music_queue_active", False):
+                    return None
+                # Sincronizar posición con el item actual (por si se abrió
+                # directo sin pasar por _play_music_track).
+                try:
+                    cur = str(item.get("path") or "")
+                    for i, t in enumerate(queue):
+                        if isinstance(t, dict) and str(t.get("path") or "") == cur:
+                            pos = i
+                            self._music_queue_pos = i
+                            break
+                except Exception:
+                    pass
+                nxt = pos + 1
+                if 0 <= nxt < len(queue) and isinstance(queue[nxt], dict):
+                    out = dict(queue[nxt])
+                    if not out.get("poster") and out.get("cover"):
+                        out["poster"] = out["cover"]
+                    return out
+            except Exception:
+                pass
+            return None
+        if item.get("kind") != "series":
+            return None
+        try:
+            record = {
+                "path": str(item.get("path") or ""),
+                "title": str(item.get("title") or ""),
+                "subtitle": str(item.get("episode_label") or item.get("subtitle") or ""),
+            }
+            nxt, _known = self._find_next_episode(record)
+            if not nxt:
+                return None
+            out = dict(nxt)
+            # Póster para la tarjeta del siguiente (Fase 4, solo lectura):
+            # si el episodio no trae, resolver el de la serie.
+            try:
+                if not out.get("poster"):
+                    poster = self._resolve_history_poster(
+                        {"path": out.get("path") or record.get("path") or "",
+                         "title": out.get("title") or record.get("title") or "",
+                         "kind": "series"}
+                    )
+                    if poster:
+                        out["poster"] = poster
+            except Exception:
+                pass
+            return out
+        except Exception:
+            return None
+
+    def _queue_mark_watched(self, **kwargs: Any) -> None:
+        """Guardado de progreso en fondo (S2): encola en vez de escribir
+        el JSON entero en el hilo GUI. Las lecturas críticas hacen
+        flush antes (``_history_record_for`` / ``_load_history``)."""
+        queue = getattr(self._media_manager, "queue_mark_watched", None)
+        if callable(queue):
+            queue(**kwargs)
+        else:  # managers de test sin cola: comportamiento síncrono
+            self._media_manager.mark_watched(**kwargs)
+
+    def _flush_pending_saves(self) -> None:
+        flush = getattr(self._media_manager, "flush_pending_saves", None)
+        if callable(flush):
+            try:
+                flush()
+            except Exception:
+                pass
+
+    def _history_item_path(self, item: dict[str, Any]) -> str:
+        try:
+            return str((item or {}).get("path") or "")
+        except Exception:
+            return ""
+
+    def _reload_history_views(self) -> None:
+        """Recarga Últimos vistos + Home + marcas de series (best-effort)."""
+        try:
+            self._load_history()
+        except Exception:
+            pass
+        try:
+            if self._active_series_dialog is not None:
+                self._active_series_dialog.refresh_watched(
+                    self._watched_paths()
+                )
+        except Exception:
+            pass
+
+    def _snapshot_history_records(self, paths: Any) -> list[dict[str, Any]]:
+        """Copia exacta de los registros para poder deshacer."""
+        snapshot: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for raw in paths or []:
+            path = str(raw or "")
+            if not path or path in seen:
+                continue
+            seen.add(path)
+            record = None
+            try:
+                record = self._history_record_for(path)
+            except Exception:
+                record = None
+            if record is not None:
+                snapshot.append(dict(record))
+        return snapshot
+
+    def _show_history_undo(self, records: list[dict[str, Any]], message: str) -> None:
+        try:
+            stack = getattr(self, "_home_stack", None)
+            page = getattr(stack, "history_page", None) if stack is not None else None
+            if page is not None and hasattr(page, "show_undo"):
+                page.show_undo([dict(r) for r in records], str(message))
+                return
+        except Exception:
+            pass
+        try:
+            self.show_toast(str(message))
+        except Exception:
+            pass
+
+    def _on_history_restart(self, item: dict[str, Any]) -> None:
+        """«Reiniciar progreso»: borra el registro (con Deshacer).
+
+        Acción explícita del usuario: la próxima reproducción de ese
+        contenido empieza desde cero. Sin modal: la barra de
+        Deshacer de la página permite recuperar el snapshot exacto.
+        No toca ningún otro registro.
+        """
+        path = self._history_item_path(item)
+        if not path:
+            return
+        snapshot = self._snapshot_history_records([path])
+        try:
+            removed = bool(self._media_manager.delete_history_entry(path))
+        except Exception:
+            return
+        if removed:
+            try:
+                self._restart_paths.discard(path)
+            except Exception:
+                pass
+            self._reload_history_views()
+            if snapshot:
+                self._show_history_undo(snapshot, "Progreso reiniciado")
+
+    def _on_history_delete(self, records: Any) -> None:
+        """«Quitar del historial»: borra registros en lote (con Deshacer)."""
+        try:
+            items = [dict(r) for r in (records or []) if isinstance(r, dict)]
+        except Exception:
+            return
+        # Las tarjetas emiten registros o ítems con ``path``; forma
+        # tolerante si llega un único dict.
+        if isinstance(records, dict):
+            items = [dict(records)]
+        paths = [str(it.get("path") or "") for it in items if it.get("path")]
+        if not paths:
+            return
+        snapshot = self._snapshot_history_records(paths)
+        if not snapshot:
+            snapshot = [dict(it) for it in items if it.get("path")]
+        try:
+            removed = int(self._media_manager.delete_history_entries(paths) or 0)
+        except Exception:
+            # Fallback por si un manager antiguo no tiene el lote.
+            removed = 0
+            for path in paths:
+                try:
+                    if self._media_manager.delete_history_entry(path):
+                        removed += 1
+                except Exception:
+                    continue
+        if not removed:
+            return
+        for path in paths:
+            try:
+                self._restart_paths.discard(path)
+            except Exception:
+                pass
+        self._reload_history_views()
+        message = (
+            "Serie quitada del historial" if removed > 1 else "Quitado del historial"
+        )
+        if snapshot:
+            self._show_history_undo(snapshot, message)
+
+    def _on_history_restore(self, records: Any) -> None:
+        """Deshacer: restaura el snapshot conservando fecha/progreso."""
+        try:
+            items = [dict(r) for r in (records or []) if isinstance(r, dict) and r.get("path")]
+        except Exception:
+            return
+        if not items:
+            return
+        try:
+            self._media_manager.restore_history_entries(items)
+        except Exception:
+            return
+        for it in items:
+            try:
+                self._restart_paths.discard(str(it.get("path") or ""))
+            except Exception:
+                pass
+        self._reload_history_views()
+
+    def _on_history_mark_seen(self, item: dict[str, Any]) -> None:
+        """«Marcar como visto»: fija el progreso a la duración conocida.
+
+        Solo cuando el historial conserva una duración válida (> 0);
+        sin duración conocida no se inventa ningún «visto» y se informa.
+        """
+        path = self._history_item_path(item)
+        if not path:
+            return
+        record = self._history_record_for(path)
+        duration: int | None = None
+        if record is not None:
+            try:
+                raw = record.get("duration_ms")
+                duration = int(raw) if raw is not None else None
+            except (TypeError, ValueError):
+                duration = None
+        if duration is None or duration <= 0:
+            try:
+                QMessageBox.information(
+                    self,
+                    "Marcar como visto",
+                    "Este contenido no tiene una duración conocida, "
+                    "así que no se puede marcar como visto sin inventar datos.",
+                )
+            except Exception:
+                pass
+            return
+        snapshot = [dict(record)] if record is not None else []
+        try:
+            self._media_manager.mark_watched(
+                path=path,
+                title=str((item or {}).get("title") or (record or {}).get("title") or ""),
+                kind=str((item or {}).get("kind") or (record or {}).get("kind") or "movie"),
+                progress_ms=int(duration),
+                duration_ms=int(duration),
+                year=(item or {}).get("year", (record or {}).get("year")),
+                subtitle=(item or {}).get("episode_label")
+                or (item or {}).get("subtitle")
+                or (record or {}).get("subtitle"),
+            )
+        except Exception:
+            return
+        self._reload_history_views()
+        if snapshot:
+            self._show_history_undo(snapshot, "Marcado como visto")
+
+    def _rebuild_history_library_index(self) -> None:
+        """Index the scanned library by path and show for history enrichment."""
+        by_path: dict[str, dict[str, Any]] = {}
+        by_show: dict[str, list[dict[str, Any]]] = {}
+        for ep in self._series_episodes or []:
+            path = str(ep.get("path") or "")
+            if path:
+                by_path[path] = ep
+            key = str(ep.get("show_key") or "")
+            if key:
+                by_show.setdefault(key, []).append(ep)
+        for movie in getattr(self.movies_grid, "_all_items", []) or []:
+            path = str(movie.get("path") or "")
+            if path and path not in by_path:
+                by_path[path] = movie
+        # Descargadas: rellenan huecos (póster/next) sin desplazar a la
+        # biblioteca: solo entran rutas y (show, temporada, episodio) nuevos.
+        try:
+            known_eps = {
+                (
+                    str(ep.get("show_key") or ""),
+                    ep.get("season"),
+                    ep.get("episode"),
+                )
+                for eps in by_show.values()
+                for ep in eps
+                if isinstance(ep, dict)
+            }
+        except Exception:
+            known_eps = set()
+        for item in getattr(self, "_downloads_items", None) or []:
+            if not isinstance(item, dict):
+                continue
+            path = str(item.get("path") or "")
+            if path and path not in by_path:
+                by_path[path] = item
+            if item.get("kind") == "series":
+                try:
+                    key = (
+                        str(item.get("show_key") or ""),
+                        item.get("season"),
+                        item.get("episode"),
+                    )
+                except Exception:
+                    continue
+                if key not in known_eps:
+                    known_eps.add(key)
+                    show_key = str(item.get("show_key") or "")
+                    if show_key:
+                        by_show.setdefault(show_key, []).append(item)
+        self._history_lib_by_path = by_path
+        self._history_lib_by_show = by_show
+
+    def _resolve_history_poster(self, record: dict[str, Any]) -> str | None:
+        """Resolve a history poster using only existing on-disk caches.
+
+        Order: image next to the file (or its cached download) first,
+        then the library/show poster already in memory, then the
+        downloaded series poster. Read-only: never touches the network
+        (no ``TMDBClient``/``PosterDownloader`` calls here).
+        """
+        path = str(record.get("path") or "")
+        kind = record.get("kind", "movie")
+        if path and path in self._history_poster_cache:
+            return self._history_poster_cache[path]
+
+        poster: str | None = None
+        if path:
+            try:
+                if Path(path).is_file():
+                    poster = _media_manager_module._find_poster(Path(path))  # noqa: SLF001 - reuse existing lookup
+            except Exception:
+                poster = None
+        if poster is None:
+            known = self._history_lib_by_path.get(path) if path else None
+            if known and known.get("poster"):
+                poster = str(known["poster"])
+        if poster is None and kind == "series":
+            title = str(record.get("title") or "")
+            if title:
+                try:
+                    poster = _media_manager_module.downloaded_show_poster(show_key(title))
+                except Exception:
+                    poster = None
+        if path:
+            self._history_poster_cache[path] = poster
+        return poster
+
+    def _find_next_episode(self, record: dict[str, Any]) -> tuple[dict[str, Any] | None, bool]:
+        """Locate the real next episode for a series history record.
+
+        Returns ``(next_episode_or_None, library_known)``. Matching is
+        robust: by exact file path first, then by exact normalized show
+        key plus (season, episode) — similar titles never get mixed.
+        The next file must exist on disk, otherwise ``None`` is returned
+        (no skipping to a later episode, nothing invented).
+        """
+        episodes = self._series_episodes or []
+        if not episodes:
+            return None, False
+
+        rec_path = str(record.get("path") or "")
+        candidates: list[dict[str, Any]] = []
+        current: dict[str, Any] | None = None
+        library_known = False
+
+        if rec_path and rec_path in self._history_lib_by_path:
+            lib_ep = self._history_lib_by_path[rec_path]
+            key = str(lib_ep.get("show_key") or "")
+            if key and key in self._history_lib_by_show:
+                candidates = self._history_lib_by_show[key]
+                library_known = True
+                current = {
+                    "season": lib_ep.get("season"),
+                    "episode": lib_ep.get("episode"),
+                    "path": rec_path,
+                }
+        if not library_known:
+            try:
+                key = show_key(str(record.get("title") or ""))
+            except Exception:
+                key = ""
+            if key and key in self._history_lib_by_show:
+                candidates = self._history_lib_by_show[key]
+                library_known = True
+                parsed = parse_history_episode(record)
+                if parsed is not None:
+                    current = {
+                        "season": parsed["season"],
+                        "episode": parsed["episode"],
+                        "path": rec_path,
+                    }
+
+        if not library_known or current is None:
+            return None, library_known
+        nxt = find_next_episode(current, candidates)
+        if nxt is None:
+            return None, True
+        nxt_path = str(nxt.get("path") or "")
+        if not nxt_path or not Path(nxt_path).is_file():
+            return None, True
+        return nxt, True
+
+    def _history_display(self, record: dict[str, Any]) -> dict[str, Any]:
+        """Enrich a raw history record for :class:`HistoryCard` rendering."""
+        kind = str(record.get("kind") or "movie")
+        title = str(record.get("title") or "Sin título")
+        try:
+            _exists = bool(record.get("path")) and Path(str(record.get("path"))).is_file()
+        except Exception:
+            _exists = False
+        display: dict[str, Any] = {
+            "item": record,
+            "title": title,
+            "kind": kind,
+            "year": record.get("year"),
+            "date_text": format_history_date(record.get("watched_at")),
+            "file_exists": _exists,
+            "poster": self._resolve_history_poster(record),
+            "progress": movie_progress(
+                record.get("progress_ms"),
+                record.get("duration_ms"),
+                record.get("watched_at"),
+            ),
+            "series": None,
+            "next_item": None,
+        }
+        if kind == "series":
+            parsed = parse_history_episode(record)
+            has_info = parsed is not None
+            next_ep, library_known = self._find_next_episode(record)
+            tracking = series_tracking(has_info, next_ep, library_known)
+            info: dict[str, Any] = {"tracking": tracking, "has_info": has_info}
+            if parsed is not None:
+                info["season"] = parsed["season"]
+                info["episode"] = parsed["episode"]
+                info["episode_title"] = parsed.get("episode_title")
+                info["line"] = series_line(parsed["season"], parsed["episode"])
+            if next_ep is not None:
+                try:
+                    info["next_text"] = next_label(int(next_ep.get("season")), int(next_ep.get("episode")))
+                except (TypeError, ValueError):
+                    info["next_text"] = None
+                display["next_item"] = next_ep
+            display["series"] = info
+        return display
+
+    def _load_history(self) -> None:
+        # Rediseño: se cargan las entradas conservadas (tope de disco
+        # 5000) y la vista pagina 50 a la vez; ya no se recorta en
+        # silencio a ``history_limit`` (ese ajuste queda como
+        # compatibilidad de Ajustes). Una sola renderización: la
+        # página visible del stack; la lista legacy oculta solo se
+        # alimenta si el stack no está listo (fallback pre-Fase 1).
+        # S2: aplicar guardados encolados antes de leer (no-op si la
+        # cola está vacía; durante la reproducción el llamante ya
+        # retorna antes de llegar aquí vía la guarda de página).
+        self._flush_pending_saves()
+        try:
+            history = self._media_manager.get_history(limit=5000)
+        except Exception:
+            history = []
+        self._rebuild_history_library_index()
+        displays = [self._history_display(record) for record in history]
+        try:
+            entries = build_history_entries(displays)
+        except Exception:
+            entries = []
+        self._history_entries = entries
+        rendered = False
+        try:
+            stack = getattr(self, "_home_stack", None)
+            page = getattr(stack, "history_page", None) if stack is not None else None
+            if page is not None:
+                if hasattr(page, "set_entries"):
+                    page.set_entries(entries)
+                else:
+                    page.set_items(displays)
+                rendered = True
+        except (RuntimeError, AttributeError):
+            rendered = False
+        if not rendered:
+            try:
+                self.history_list.set_items(displays)
+            except Exception:
+                pass
+        # El Home ya no consume el historial (sin "Vistos recientemente"):
+        # solo re-renderiza sus filas (biblioteca + Novedades).
+        # Con vídeo abierto se omite ese re-render: es el tramo más caro
+        # (reenumera la biblioteca y toca Novedades) y la página del
+        # reproductor ni lo muestra. Al volver (_hide_player) se recarga
+        # de todos modos porque ya estamos en la biblioteca.
+        try:
+            stack = getattr(self, "view_stack", None)
+            page = getattr(self, "player_page", None)
+            playing_page = (
+                stack is not None
+                and page is not None
+                and stack.currentWidget() is page
+                and getattr(self, "_player_item", None) is not None
+            )
+        except Exception:
+            playing_page = False
+        if playing_page:
+            return
+        try:
+            self._refresh_home()
+        except Exception:
+            pass
+
+    def _clear_history(self, scope: Any = "all") -> None:
+        """Limpiar por ámbitos desde el menú ⋯ de Historial (con Deshacer).
+
+        ``scope="seen"`` borra solo los registros en estado «vista»
+        (>=95 % con duración real); cualquier otro valor borra todo.
+        El botón legacy de la pestaña oculta pasa ``checked`` (bool)
+        como argumento: se trata como «all», comportamiento anterior.
+        """
+        try:
+            all_records = list(self._media_manager.get_history(limit=5000) or [])
+        except Exception:
+            all_records = []
+        if str(scope or "") == "seen":
+            selected = [
+                r
+                for r in all_records
+                if movie_progress(
+                    r.get("progress_ms"), r.get("duration_ms"), r.get("watched_at")
+                ).get("state")
+                == "vista"
+            ]
+            title = "Limpiar vistos"
+            noun = "entradas ya vistas"
+        else:
+            selected = list(all_records)
+            title = "Limpiar historial"
+            noun = "todo el historial de visionado"
+        if not selected:
+            try:
+                self.show_toast("No hay nada que limpiar.")
+            except Exception:
+                pass
+            return
+        count = len(selected)
+        try:
+            answer = QMessageBox.question(
+                self,
+                title,
+                f"¿Borrar {count} {'entrada' if count == 1 else 'entradas'} "
+                f"({noun})?\nPodrás deshacerlo durante unos segundos.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        except (RuntimeError, AttributeError, TypeError):
+            pass
+        snapshot = [dict(r) for r in selected]
+        paths = [str(r.get("path") or "") for r in selected if r.get("path")]
+        try:
+            if str(scope or "") == "seen":
+                removed = int(self._media_manager.delete_history_entries(paths) or 0)
+            else:
+                removed = int(self._media_manager.clear_history() or 0)
+        except Exception:
+            return
+        if not removed:
+            return
+        for path in paths:
+            try:
+                self._restart_paths.discard(path)
+            except Exception:
+                pass
+        self._load_history()
+        try:
+            self._refresh_home()
+        except Exception:
+            pass
+        self._show_history_undo(snapshot, "Historial borrado")

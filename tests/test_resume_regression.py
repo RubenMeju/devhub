@@ -365,7 +365,7 @@ class RestartConsumeTests(_IsolatedEnv):
             # Primera reapertura con éxito (player simulado): reinicia...
             player = SimpleNamespace(_item=None, open_item=mock.Mock(return_value=True))
             tab._player_widget = player
-            with mock.patch.object(ocio_mod, "has_multimedia", return_value=True):
+            with mock.patch("ui.ocio_player_bridge.has_multimedia", return_value=True):
                 self.assertTrue(tab._open_in_player(dict(item)))
             player.open_item.assert_called_once()
             _first_resume = player.open_item.call_args.kwargs.get("resume_ms")
@@ -395,7 +395,7 @@ class RestartConsumeTests(_IsolatedEnv):
             tab._on_player_stopped(dict(item))
             player = SimpleNamespace(_item=None, open_item=mock.Mock(return_value=False))
             tab._player_widget = player
-            with mock.patch.object(ocio_mod, "has_multimedia", return_value=True):
+            with mock.patch("ui.ocio_player_bridge.has_multimedia", return_value=True):
                 # open_item gestionó el error: no hay fallback, pero tampoco
                 # se consumió el reinicio (la apertura no tuvo éxito).
                 self.assertTrue(tab._open_in_player(dict(item)))
@@ -497,7 +497,7 @@ class ExternalPathTests(_IsolatedEnv):
             clip = str(self._write_fake("peli.mp4"))
             self._seed(tab, clip, 120000, 300000)
             item = {"path": clip, "title": "Peli", "kind": "movie"}
-            with mock.patch.object(ocio_mod, "has_multimedia", return_value=False):
+            with mock.patch("ui.ocio_player_bridge.has_multimedia", return_value=False):
                 tab._open_media_file = mock.Mock(return_value=True)  # type: ignore[method-assign]
                 tab._play_item(dict(item))
             tab._open_media_file.assert_called_once_with(clip)
@@ -513,7 +513,7 @@ class ExternalPathTests(_IsolatedEnv):
         try:
             clip = str(self._write_fake("nueva.mp4"))
             item = {"path": clip, "title": "Nueva", "kind": "movie"}
-            with mock.patch.object(ocio_mod, "has_multimedia", return_value=False):
+            with mock.patch("ui.ocio_player_bridge.has_multimedia", return_value=False):
                 tab._open_media_file = mock.Mock(return_value=True)  # type: ignore[method-assign]
                 tab._play_item(dict(item))
             (record,) = tab._media_manager.get_history()

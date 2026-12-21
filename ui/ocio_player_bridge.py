@@ -1,0 +1,889 @@
+"""Subsistema de ``OcioTab`` (Fase C, troceo de dioses).
+
+Extraidos tal cual de ``ui.ocio_tab``: mismos metodos y
+contratos; ``OcioTab`` compone este mixin y la API publica
+(senal ``scan_state_changed`` incluida) no cambia.
+"""
+
+from __future__ import annotations
+
+import os
+import time
+from pathlib import Path
+from typing import Any
+
+from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import (
+    QMessageBox,
+    QVBoxLayout,
+    QWidget,
+)
+
+from core.config import update_media_preferences
+from ui.player_helpers import has_multimedia
+from ui.player_widget import PlayerWidget
+from ui.ocio_workers import (
+    _DETACHED_WORKERS,  # noqa: F401 - re-export (tests: mod._DETACHED_WORKERS)
+    )
+
+
+class OcioPlayerBridgeMixin:
+    def _on_card_clicked(self, item: dict[str, Any]) -> None:
+        # Música por cantante: la tarjeta abre su ficha con álbumes;
+        # el álbum abre su ficha; la pista suelta reproduce.
+        if isinstance(item, dict) and item.get("kind") == "musicartist":
+            self._open_music_artist_dialog(dict(item))
+            return
+        if isinstance(item, dict) and item.get("kind") == "musicdir":
+            self._open_music_folder_dialog(dict(item))
+            return
+        if isinstance(item, dict) and item.get("kind") == "music":
+            self._play_music_track(dict(item))
+            return
+        # Estreno TMDB externo: solo ficha informativa + tráiler.
+        if isinstance(item, dict) and item.get("external"):
+            self._open_external_detail(item)
+            return
+        if "seasons" in item:
+            self._open_series_dialog(item)
+            return
+
+        from ui.media_detail_dialog import MediaDetailDialog
+
+        # H-2C-03: durante el drenaje no se resuelve TMDB; la ficha abre
+        # en modo local sin crear workers.
+        registry = getattr(self, "_worker_registry", None)
+        if registry is not None and registry.is_draining:
+            tmdb, status = None, "locked"
+        else:
+            tmdb, status = self._tmdb_context_or_none()
+
+        try:
+            dialog = MediaDetailDialog(
+                item=item,
+                tmdb=tmdb,
+                tmdb_status=status,
+                parent=self,
+                worker_registry=getattr(self, "_worker_registry", None),
+            )
+            dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            dialog.play_requested.connect(self._on_card_double_clicked)
+            dialog.poster_redownload_requested.connect(self._on_redownload_poster)
+            try:
+                dialog.send_to_movies_requested.connect(
+                    lambda it: self._on_send_download(it, "movies")
+                )
+                dialog.send_to_series_requested.connect(
+                    lambda it: self._on_send_download(it, "series")
+                )
+            except (AttributeError, RuntimeError):
+                pass
+            dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            self._open_detail_dialogs.append(dialog)
+            try:
+                dialog.exec()
+            finally:
+                try:
+                    self._open_detail_dialogs.remove(dialog)
+                except ValueError:
+                    pass
+                # La ficha es modal: si se lanzó la reproducción desde ella,
+                # el showEvent del player ocurrió con el modal aún abierto y
+                # la OSD embebida (seek + botones + pantalla completa) quedó
+                # oculta. Re-sincronizar al cerrarse la deja visible al acto
+                # (el sondeo de respaldo también la recuperaría a los ~500ms).
+                try:
+                    player = getattr(self, "_player_widget", None)
+                    if player is not None:
+                        player._sync_emb_overlay()
+                except Exception:
+                    pass
+        except Exception as exc:
+            QMessageBox.critical(self, "Error", f"No se pudo abrir la ficha: {exc}")
+
+    def _open_external_detail(self, item: dict[str, Any]) -> None:
+        """Ficha de solo lectura para un estreno TMDB (info + tráiler).
+
+        Los datos ya vienen resueltos por la caché de Novedades; no hay
+        fetch ni reproducción. Si la bóveda está desbloqueada y hay
+        clave, el diálogo puede mostrar el tráiler ya resuelto en fondo.
+        """
+        from ui.media_detail_dialog import MediaDetailDialog
+
+        try:
+            details = dict(item)
+            dialog = MediaDetailDialog(
+                item=item,
+                tmdb=None,
+                tmdb_status="ok",
+                parent=self,
+                worker_registry=getattr(self, "_worker_registry", None),
+                external_details=details,
+            )
+            dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            self._open_detail_dialogs.append(dialog)
+            try:
+                dialog.exec()
+            finally:
+                try:
+                    self._open_detail_dialogs.remove(dialog)
+                except ValueError:
+                    pass
+        except Exception as exc:
+            QMessageBox.critical(self, "Error", f"No se pudo abrir la ficha: {exc}")
+
+    def _open_series_dialog(self, show: dict[str, Any]) -> None:
+        from ui.series_dialog import SeriesDetailDialog
+
+        # H-2C-03: durante el drenaje no se resuelve TMDB; la ficha abre
+        # en modo local sin crear workers.
+        registry = getattr(self, "_worker_registry", None)
+        if registry is not None and registry.is_draining:
+            tmdb, status = None, "locked"
+        else:
+            tmdb, status = self._tmdb_context_or_none()
+
+        try:
+            dialog = SeriesDetailDialog(
+                show=show,
+                tmdb=tmdb,
+                tmdb_status=status,
+                watched_paths=self._watched_paths(),
+                parent=self,
+                worker_registry=getattr(self, "_worker_registry", None),
+            )
+            dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            dialog.play_requested.connect(self._on_series_dialog_play)
+            dialog.poster_redownload_requested.connect(self._on_redownload_poster)
+            try:
+                dialog.send_requested.connect(
+                    lambda it: self._on_send_download(it, "series")
+                )
+            except (AttributeError, RuntimeError):
+                pass
+            try:
+                dialog.send_show_requested.connect(self._on_send_show)
+            except (AttributeError, RuntimeError):
+                pass
+            self._active_series_dialog = dialog
+            self._series_pending_play = None
+            # Modal más grande y centrada sobre la ventana principal
+            # (en lugar de dejar la posición al gestor de ventanas).
+            try:
+                win = self.window()
+            except Exception:
+                win = None
+            if win is not None:
+                try:
+                    avail = win.geometry()
+                    dw = max(960, min(1200, int(avail.width() * 0.82)))
+                    dh = max(680, min(860, int(avail.height() * 0.86)))
+                    dialog.resize(dw, dh)
+                    frame = dialog.frameGeometry()
+                    frame.moveCenter(avail.center())
+                    dialog.move(frame.topLeft())
+                except Exception:
+                    pass
+            # Velo oscuro tras la modal: enfoca la ficha atenuando lo
+            # que queda debajo (ventana principal completa). El diálogo
+            # es una ventana top-level y queda por encima del velo.
+            backdrop = None
+            try:
+                host = win or self
+                backdrop = QWidget(host)
+                backdrop.setObjectName("seriesDialogDim")
+                backdrop.setStyleSheet(
+                    "QWidget#seriesDialogDim { background-color: rgba(0, 0, 0, 185); }"
+                )
+                try:
+                    backdrop.setGeometry(host.rect())
+                except Exception:
+                    pass
+                backdrop.show()
+                backdrop.raise_()
+            except Exception:
+                backdrop = None
+            try:
+                dialog.exec()
+            finally:
+                self._active_series_dialog = None
+                try:
+                    if backdrop is not None:
+                        backdrop.hide()
+                        backdrop.deleteLater()
+                except Exception:
+                    pass
+            pending = getattr(self, "_series_pending_play", None)
+            self._series_pending_play = None
+            if isinstance(pending, dict) and pending:
+                # Tras el cierre: una sola petición de reproducción.
+                self._play_item(pending)
+        except Exception as exc:
+            self._active_series_dialog = None
+            QMessageBox.critical(self, "Error", f"No se pudo abrir la ficha: {exc}")
+
+    def _on_series_dialog_play(self, item: dict[str, Any]) -> None:
+        """Ver en la ficha de serie: cierra el diálogo y reproduce tras el cierre.
+
+        El diálogo se abre con ``exec()`` (bucle modal): aceptar aquí y
+        reproducir después evita reentradas y dobles reproducciones.
+        Si el archivo no existe, no se cierra: ``_play_item`` muestra el
+        aviso actual con el diálogo aún abierto.
+        """
+        try:
+            target = dict(item) if isinstance(item, dict) else {}
+        except Exception:
+            target = {}
+        if "seasons" in target:
+            try:
+                episode = self._first_unwatched_episode(target)
+            except Exception:
+                episode = None
+            if episode is None:
+                return
+            target = dict(episode)
+        try:
+            path = str(target.get("path") or "")
+        except Exception:
+            path = ""
+        if path and not Path(path).is_file():
+            self._play_item(target)
+            return
+        self._series_pending_play = target
+        dlg = getattr(self, "_active_series_dialog", None)
+        if dlg is not None:
+            try:
+                dlg.accept()
+            except Exception:
+                pass
+
+    def _on_card_double_clicked(self, item: dict[str, Any]) -> None:
+        # Estreno externo: el doble-clic abre la misma ficha informativa.
+        if isinstance(item, dict) and item.get("external"):
+            self._open_external_detail(item)
+            return
+        if "seasons" in item:
+            episode = self._first_unwatched_episode(item)
+            if episode is None:
+                return
+            self._play_item(episode)
+            return
+        if isinstance(item, dict) and item.get("kind") == "musicartist":
+            self._play_music_artist(dict(item))
+            return
+        if isinstance(item, dict) and item.get("kind") == "musicdir":
+            tracks = [dict(t) for t in (item.get("tracks") or []) if isinstance(t, dict)]
+            if tracks:
+                self._play_music_folder(dict(item))
+            return
+        if isinstance(item, dict) and item.get("kind") == "music":
+            self._play_music_track(dict(item))
+            return
+        self._play_item(item)
+
+    def _on_play_requested(self, item: dict[str, Any]) -> None:
+        self._play_item(item)
+
+    def _open_media_file(self, path: str) -> bool:
+        """Open a media file with the system default app (multiplataforma Qt).
+
+        Fallback externo cuando el reproductor integrado no está disponible
+        (sin Qt Multimedia o reproducción sin registro). Solo lanza el
+        reproductor externo; registrar el visionado es responsabilidad de
+        :meth:`_play_item`.
+        """
+        file_path = Path(path)
+        if not file_path.is_file():
+            return False
+        try:
+            opened = QDesktopServices.openUrl(QUrl.fromLocalFile(str(file_path)))
+        except Exception:
+            opened = False
+        if not opened:
+            # Fallback por SO: os.startfile (Windows) / xdg-open (Linux).
+            try:
+                from core.platform_utils import is_windows, launch_detached
+
+                if is_windows():
+                    os.startfile(str(file_path))  # noqa: S606
+                else:
+                    launch_detached(["xdg-open", str(file_path)])
+                opened = True
+            except Exception:
+                opened = False
+        return bool(opened)
+
+    def _play_item(self, item: dict[str, Any], *, record_watched: bool = True) -> None:
+        path = item.get("path")
+        if not path:
+            return
+        # Al reproducir vídeo/serie fuera de la cola musical, la cola deja
+        # de estar activa (evita un "siguiente" musical fantasma).
+        try:
+            if item.get("kind") != "music" and getattr(self, "_music_queue_active", False):
+                # Solo se desactiva si el item no pertenece a la cola actual.
+                cur_paths = {
+                    str(t.get("path") or "")
+                    for t in (getattr(self, "_music_queue", None) or [])
+                    if isinstance(t, dict)
+                }
+                if str(path) not in cur_paths:
+                    self._music_queue_active = False
+        except Exception:
+            pass
+        file_path = Path(path)
+        if not file_path.is_file():
+            try:
+                QMessageBox.information(
+                    self,
+                    "Reproducir",
+                    "El archivo ya no existe o fue eliminado de la biblioteca.",
+                )
+            except Exception:
+                pass
+            return
+
+        # Ruta integrada (Fase 14.1/H3): reproductor dentro de DevHub.
+        # Solo para reproducciones con registro; la vista previa sin
+        # registro (record_watched=False) y los entornos sin Qt Multimedia
+        # conservan la apertura externa histórica.
+        # Con Multimedia disponible NO hay fallback externo: si el player
+        # no abre el archivo, el error ya fue mostrado al usuario y se
+        # vuelve a la biblioteca sin registros espurios ni diálogos dobles.
+        # Player lazy: la primera reproducción construye el widget; si
+        # la construcción fallara se conserva el fallback externo.
+        if record_watched and has_multimedia() and self._ensure_player_widget() is not None:
+            try:
+                handled = self._open_in_player(item)
+            except Exception:
+                try:
+                    QMessageBox.warning(
+                        self, "Reproductor", "No se pudo abrir el archivo."
+                    )
+                except Exception:
+                    pass
+                return
+            if handled:
+                return
+            return
+
+        self._open_media_file(str(file_path))
+        if not record_watched:
+            return
+
+        # R3: el reproductor externo no informa de su posición; abrir con
+        # él no debe destruir el progreso guardado por el reproductor
+        # integrado. Si ya existe registro con progreso, se re-marca con
+        # sus mismos valores (solo refresca recencia/metadatos); la guarda
+        # anti-degradado de MediaManager.mark_watched lo protege además.
+        # Record in history (episodes keep their SxxExx label as subtitle;
+        # item["title"] already holds the show name, official one if known).
+        prev_progress = 0
+        prev_duration: int | None = None
+        try:
+            prev = self._history_record_for(str(file_path))
+        except Exception:
+            prev = None
+        if prev is not None:
+            try:
+                prev_progress = int(prev.get("progress_ms") or 0)
+            except (TypeError, ValueError):
+                prev_progress = 0
+            try:
+                raw_duration = prev.get("duration_ms")
+                prev_duration = int(raw_duration) if raw_duration is not None else None
+            except (TypeError, ValueError):
+                prev_duration = None
+        self._queue_mark_watched(
+            path=str(file_path),
+            title=item.get("title", ""),
+            kind=item.get("kind", "movie"),
+            progress_ms=prev_progress if prev_progress > 0 else 0,
+            duration_ms=prev_duration,
+            year=item.get("year"),
+            subtitle=(
+                item.get("episode_label")
+                if item.get("kind") == "series"
+                else (item.get("subtitle") or item.get("artist"))
+                if item.get("kind") == "music"
+                else None
+            ),
+        )
+
+        # Refresh history cards and any open series dialog marks
+        self._load_history()
+        if self._active_series_dialog is not None:
+            try:
+                self._active_series_dialog.refresh_watched(self._watched_paths())
+            except Exception:
+                pass
+
+    def _ensure_player_widget(self) -> PlayerWidget | None:
+        """Devuelve el reproductor integrado, creándolo en el primer uso.
+
+        Perezoso a propósito: `PlayerWidget` tarda ~230 ms en construirse
+        y la inmensa mayoría de sesiones no reproduce nada; construirlo
+        en `_build_ui` penalizaba cada arranque. Idempotente: si ya
+        existe (creado aquí o inyectado por tests) se devuelve tal cual
+        sin re-conectar señales. Ante fallo de construcción devuelve
+        `None` (el llamante aplica el fallback externo de siempre).
+        Nunca lanza.
+        """
+        player = getattr(self, "_player_widget", None)
+        if player is not None:
+            return player
+        try:
+            page = getattr(self, "player_page", None)
+            widget = PlayerWidget(parent=page)
+        except Exception:
+            self._player_widget = None
+            return None
+        try:
+            widget.back_requested.connect(self._hide_player)
+            widget.save_progress.connect(self._on_player_save)
+            widget.error_message.connect(self._on_player_error)
+            widget.next_requested.connect(self._on_player_next)
+            widget.stopped.connect(self._on_player_stopped)
+            try:
+                widget.file_dropped.connect(self._on_external_file_dropped)
+            except Exception:
+                pass
+            try:
+                widget.audio_output_changed.connect(
+                    self._on_player_audio_output
+                )
+            except Exception:
+                pass
+            # Volumen persistido (media.volume): el slider emite muchos
+            # valores seguidos al arrastrar; se guarda con debounce.
+            try:
+                if getattr(self, "_player_volume_timer", None) is None:
+                    self._player_volume_pending: int | None = None
+                    self._player_volume_timer = QTimer(self)
+                    self._player_volume_timer.setSingleShot(True)
+                    self._player_volume_timer.setInterval(500)
+                    self._player_volume_timer.timeout.connect(
+                        self._save_player_volume_pending
+                    )
+            except Exception:
+                pass
+            try:
+                widget.volume_changed.connect(self._on_player_volume)
+            except Exception:
+                pass
+            # Instalación en la página del reproductor (su layout se
+            # creó en _build_ui; si falta —p. ej. tabs sintéticas de
+            # test—, se crea aquí sin márgenes).
+            if page is not None:
+                layout = page.layout()
+                if layout is None:
+                    layout = QVBoxLayout(page)
+                    layout.setContentsMargins(0, 0, 0, 0)
+                    layout.setSpacing(0)
+                layout.addWidget(widget, 1)
+        except Exception:
+            try:
+                widget.deleteLater()
+            except Exception:
+                pass
+            self._player_widget = None
+            return None
+        self._player_widget = widget
+        return widget
+
+    def _open_in_player(self, item: dict[str, Any]) -> bool:
+        """Cede el item al reproductor integrado.
+
+        Devuelve ``True`` cuando el player se encarga (abierto con éxito
+        o error ya notificado al usuario): el llamante no debe abrir
+        nada externamente. Solo devuelve ``False`` sin player o sin
+        Qt Multimedia, único caso con fallback externo permitido (H3).
+
+        R1: la orden de reinicio (``_restart_paths``, puesta por Detener
+        expreso) se consume UNA sola vez: si la apertura tiene éxito, la
+        ruta sale del conjunto para que el progreso nuevo posterior
+        vuelva a reanudarse. Sin éxito se conserva (el reinicio sigue
+        pendiente).
+        """
+        if not has_multimedia():
+            return False
+        player = self._ensure_player_widget()
+        if player is None:
+            return False
+        # H4: guardar el contenido actual antes de cambiar, sin ceros
+        # espurios, y drenar sus señales pendientes mientras están
+        # suprimidas por _stopping.
+        try:
+            if getattr(player, "_item", None):
+                player.stop_and_save()
+                try:
+                    from PySide6.QtCore import QCoreApplication
+
+                    QCoreApplication.sendPostedEvents(player, 0)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        # Fase 1: una sola lectura del historial por apertura (antes
+        # dos completas, cada una con overlay TMDB por registro).
+        _record = self._history_record_for(str(item.get("path") or ""))
+        resume_ms = self._resume_position_ms(item, _record)
+        known_ms = self._known_duration_ms(item, _record)
+        next_item = self._next_for_player(item)
+        try:
+            from core.config import sanitize_autoplay_next
+
+            media = self.config.get("media")
+            raw = media.get("autoplay_next") if isinstance(media, dict) else None
+            player.set_autoplay_enabled(sanitize_autoplay_next(raw))
+        except Exception:
+            pass
+        # Salida de audio recordada (auriculares/monitor/sistema).
+        try:
+            from core.config import sanitize_audio_output
+
+            media = self.config.get("media")
+            raw_out = media.get("audio_output") if isinstance(media, dict) else None
+            player.set_audio_output(sanitize_audio_output(raw_out))
+        except Exception:
+            pass
+        # Volumen recordado (media.volume).
+        try:
+            from core.config import sanitize_player_volume
+
+            media = self.config.get("media")
+            raw_vol = media.get("volume") if isinstance(media, dict) else None
+            setter = getattr(player, "set_volume_percent", None)
+            if callable(setter):
+                setter(sanitize_player_volume(raw_vol))
+        except Exception:
+            pass
+        try:
+            opened = bool(
+                player.open_item(
+                    item,
+                    resume_ms=resume_ms,
+                    next_item=next_item,
+                    known_duration_ms=known_ms,
+                )
+            )
+        except Exception as exc:
+            try:
+                QMessageBox.warning(
+                    self, "Reproductor", f"No se pudo abrir el archivo: {exc}"
+                )
+            except Exception:
+                pass
+            return True
+        if not opened:
+            # open_item ya emitió error_message (diálogo único): no fallback.
+            return True
+        # R1: reinicio consumido: la próxima vez este contenido ya puede
+        # volver a reanudarse desde el progreso nuevo que genere.
+        try:
+            self._restart_paths.discard(str(item.get("path") or ""))
+        except Exception:
+            pass
+        self._player_item = dict(item)
+        try:
+            self.view_stack.setCurrentWidget(self.player_page)
+        except Exception:
+            pass
+        return True
+
+    def _on_player_save(self, payload: dict[str, Any]) -> None:
+        """Persiste el progreso notificado por el reproductor (con throttling).
+
+        Nunca corrompe el historial: cualquier fallo se ignora y se
+        conserva el contenido anterior de ``media_history.json``.
+        H5: el guardado persiste siempre, pero la reconstrucción visual
+        de Últimos vistos se limita en el tiempo (al volver se refresca).
+        """
+        try:
+            self._queue_mark_watched(
+                path=str(payload.get("path") or ""),
+                title=str(payload.get("title") or ""),
+                kind=str(payload.get("kind") or "movie"),
+                progress_ms=payload.get("progress_ms", 0),
+                duration_ms=payload.get("duration_ms"),
+                year=payload.get("year"),
+                subtitle=payload.get("subtitle"),
+                restart=bool(payload.get("restart")),
+            )
+        except Exception:
+            return
+        now = time.monotonic()
+        last = getattr(self, "_history_ui_last_ms", None)
+        try:
+            if last is not None and (now - float(last)) < 30.0:
+                return  # solo persistido; la vista ya está al día o al volver
+        except (TypeError, ValueError):
+            pass
+        self._history_ui_last_ms = now
+        # Modo cine: mientras el reproductor está en pantalla NO se
+        # reconstruye el historial (caro: relee el archivo, reindexa la
+        # biblioteca y recrea hasta 200 tarjetas en el hilo GUI; el
+        # vídeo tropezaba con el audio perfecto). El progreso ya quedó
+        # persistido arriba; al volver, _hide_player recarga todo.
+        try:
+            _stack = getattr(self, "view_stack", None)
+            _page = getattr(self, "player_page", None)
+            if (
+                _stack is not None
+                and _page is not None
+                and _stack.currentWidget() is _page
+                and getattr(self, "_player_item", None) is not None
+            ):
+                return
+        except Exception:
+            pass
+        try:
+            self._load_history()
+        except Exception:
+            pass
+        try:
+            if self._active_series_dialog is not None:
+                self._active_series_dialog.refresh_watched(self._watched_paths())
+        except Exception:
+            pass
+
+    def _on_player_stopped(self, item: dict[str, Any]) -> None:
+        """Detener expreso (H6): la próxima vez ese contenido reinicia."""
+        try:
+            path = str(item.get("path") or "")
+            if path:
+                self._restart_paths.add(path)
+        except Exception:
+            pass
+
+    def _on_player_error(self, message: str) -> None:
+        try:
+            QMessageBox.warning(self, "Reproductor", str(message))
+        except Exception:
+            pass
+        try:
+            self._hide_player()
+        except Exception:
+            pass
+
+    def _on_player_next(self, next_item: dict[str, Any]) -> None:
+        """El usuario pulsa «Reproducir siguiente»: decisión manual explícita."""
+        try:
+            nxt = dict(next_item) if isinstance(next_item, dict) else {}
+            if nxt.get("kind") == "music" and getattr(self, "_music_queue_active", False):
+                try:
+                    queue = getattr(self, "_music_queue", None) or []
+                    for i, t in enumerate(queue):
+                        if isinstance(t, dict) and str(t.get("path") or "") == str(nxt.get("path") or ""):
+                            self._music_queue_pos = i
+                            break
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        self._play_item(dict(next_item))
+
+    def _on_player_volume(self, value: int) -> None:
+        """El usuario cambió el volumen: persistir ``media.volume``.
+
+        Con debounce de 500 ms (el slider emite por cada paso al
+        arrastrar). Nunca muestra diálogos ni toca la reproducción;
+        ante fallo de escritura conserva el comportamiento en memoria.
+        """
+        try:
+            from core.config import sanitize_player_volume
+
+            percent = sanitize_player_volume(value)
+        except Exception:
+            return
+        self._player_volume_pending = percent
+        timer = getattr(self, "_player_volume_timer", None)
+        if timer is not None:
+            try:
+                timer.start()
+                return
+            except Exception:
+                pass
+        self._save_player_volume_pending()
+
+    def _save_player_volume_pending(self) -> None:
+        pending = getattr(self, "_player_volume_pending", None)
+        if pending is None:
+            return
+        self._player_volume_pending = None
+        try:
+            fresh, _res = update_media_preferences(volume=int(pending))
+            self._notify_config_fresh(fresh)
+        except Exception:
+            pass
+
+    def _on_player_audio_output(self, pref: str) -> None:
+        """El usuario eligió salida de audio: persistir la preferencia.
+
+        Nunca muestra diálogos ni toca la reproducción (el player ya
+        conmutó en caliente). Ante fallo de escritura se conserva el
+        comportamiento en memoria y se realinea al estado persistido.
+        """
+        try:
+            fresh, _res = update_media_preferences(audio_output=pref)
+            self._notify_config_fresh(fresh)
+        except Exception:
+            pass
+
+    def _on_external_file_dropped(self, path: str) -> None:
+        """Slot de ``PlayerWidget.file_dropped``: reproduce el archivo."""
+        try:
+            self.play_external_file(str(path))
+        except Exception:
+            pass
+
+    def play_external_file(self, path: str) -> bool:
+        """Reproduce un archivo de vídeo/audio arrastrado desde el explorador.
+
+        Construye el item mínimo (título limpio + año + detección de
+        episodio / artista-título) y lo cede a :meth:`_play_item`, que ya
+        gestiona el reproductor integrado, el historial y el cambio de vista.
+        Devuelve ``True`` si se inició la reproducción. Nunca lanza.
+        """
+        try:
+            from ui.player_helpers import build_dropped_item, is_supported_media_path
+        except Exception:
+            build_dropped_item = None  # type: ignore[assignment]
+            is_supported_media_path = None  # type: ignore[assignment]
+        try:
+            if not path:
+                return False
+            if callable(is_supported_media_path) and not is_supported_media_path(path):
+                return False
+            if not Path(path).is_file():
+                return False
+            item = build_dropped_item(path) if callable(build_dropped_item) else {
+                "path": str(path),
+                "title": Path(path).stem,
+                "kind": "movie",
+            }
+            self._play_item(dict(item))
+            return True
+        except Exception:
+            return False
+
+    def dragEnterEvent(self, event) -> None:  # noqa: N802 - Qt API
+        try:
+            from ui.player_helpers import extract_dropped_video_path
+
+            if extract_dropped_video_path(event.mimeData()) is not None:
+                event.acceptProposedAction()
+                return
+        except Exception:
+            pass
+        try:
+            super().dragEnterEvent(event)
+        except Exception:
+            try:
+                event.ignore()
+            except Exception:
+                pass
+
+    def dragMoveEvent(self, event) -> None:  # noqa: N802 - Qt API
+        try:
+            from ui.player_helpers import extract_dropped_video_path
+
+            if extract_dropped_video_path(event.mimeData()) is not None:
+                event.acceptProposedAction()
+                return
+        except Exception:
+            pass
+        try:
+            super().dragMoveEvent(event)
+        except Exception:
+            try:
+                event.ignore()
+            except Exception:
+                pass
+
+    def dropEvent(self, event) -> None:  # noqa: N802 - Qt API
+        try:
+            from ui.player_helpers import extract_dropped_video_path
+
+            path = extract_dropped_video_path(event.mimeData())
+        except Exception:
+            path = None
+        if not path:
+            try:
+                event.ignore()
+            except Exception:
+                pass
+            return
+        try:
+            event.acceptProposedAction()
+        except Exception:
+            pass
+        # Si el drop cayó sobre el reproductor, su propio dropEvent ya
+        # emitió ``file_dropped`` y esto sería duplicado: OcioTab solo
+        # reproduce aquí cuando el reproductor no lo gestionó (p. ej.
+        # arrastrado a la biblioteca). Detectarlo es barato: si el
+        # reproductor ya tiene ese path como item actual, no repetir.
+        try:
+            current = getattr(getattr(self, "_player_widget", None), "_item", None) or {}
+            if str(current.get("path") or "") == str(path):
+                return
+        except Exception:
+            pass
+        try:
+            self.play_external_file(str(path))
+        except Exception:
+            pass
+
+    def save_player_progress(self) -> None:
+        """Guardado pasivo del progreso (Fase 3: pestaña/minimizar).
+
+        Persiste la posición actual sin detener la reproducción, sin
+        destruir la sesión ni conmutar el ``VideoOutput``. Nunca lanza
+        ni muestra diálogos.
+        """
+        try:
+            player = getattr(self, "_player_widget", None)
+            if player is None or getattr(player, "_item", None) is None:
+                return
+            save = getattr(player, "save_progress_now", None)
+            if callable(save):
+                save()
+        except Exception:
+            pass
+
+    def _hide_player(self) -> None:
+        """Detiene, guarda y vuelve a la vista de biblioteca/historial."""
+        player = getattr(self, "_player_widget", None)
+        if player is not None:
+            try:
+                player.stop_and_save()
+            except Exception:
+                pass
+        self._player_item = None
+        try:
+            self.view_stack.setCurrentWidget(self.library_page)
+        except Exception:
+            pass
+        try:
+            self._load_history()
+        except Exception:
+            pass
+
+    def _on_next_requested(self, next_item: dict[str, Any]) -> None:
+        """Abre el siguiente episodio en el reproductor integrado.
+
+        Usa el mismo flujo que «Reproducir»: con Qt Multimedia disponible
+        se abre dentro de DevHub y se registra el progreso como cualquier
+        reproducción normal; sin Multimedia conserva el fallback externo.
+        """
+        path = str(next_item.get("path") or "")
+        if not path or not Path(path).is_file():
+            QMessageBox.information(
+                self,
+                "Siguiente episodio",
+                "El archivo del siguiente episodio ya no está disponible.",
+            )
+            self._load_history()
+            return
+        self._play_item(dict(next_item))

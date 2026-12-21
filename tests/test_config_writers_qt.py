@@ -218,11 +218,11 @@ class OcioFallbackTests(unittest.TestCase):
         persisted = {"media": {"movies_folder": "PERSISTIDA"}}
         with (
             mock.patch(
-                "ui.ocio_tab.update_media_preferences",
+                "ui.ocio_scan.update_media_preferences",
                 side_effect=ConfigWriteError("fallo ficticio"),
             ),
             mock.patch("core.config.load_config", return_value=persisted),
-            mock.patch("ui.ocio_tab.QMessageBox"),
+            mock.patch("ui.ocio_scan.QMessageBox"),
         ):
             ok = tab._save_media_config("movies_folder", "NUEVA")
         self.assertFalse(ok)
@@ -239,11 +239,11 @@ class OcioFallbackTests(unittest.TestCase):
                 return_value="/tmp/ficticio-nuevo",
             ),
             mock.patch(
-                "ui.ocio_tab.update_media_preferences",
+                "ui.ocio_scan.update_media_preferences",
                 side_effect=ConfigWriteError("fallo ficticio"),
             ),
             mock.patch("core.config.load_config", return_value={"media": {}}),
-            mock.patch("ui.ocio_tab.QMessageBox"),
+            mock.patch("ui.ocio_scan.QMessageBox"),
             mock.patch.object(tab, "_start_scan") as scan,
         ):
             tab._select_movies_folder()
@@ -270,7 +270,7 @@ class OcioFallbackTests(unittest.TestCase):
                 return_value="/tmp/ficticio-nuevo",
             ),
             mock.patch(
-                "ui.ocio_tab.update_media_preferences",
+                "ui.ocio_scan.update_media_preferences",
                 return_value=(copy.deepcopy(fresh), res),
             ),
             mock.patch.object(tab, "_start_scan") as scan,
@@ -328,7 +328,7 @@ class OcioRealignRealDiskTests(unittest.TestCase):
             window, tab = self._make_wired_trio(initial)
             with (
                 mock.patch.object(C, "CONFIG_FILE", cfg),
-                mock.patch("ui.ocio_tab.QMessageBox") as message_box,
+                mock.patch("ui.ocio_scan.QMessageBox") as message_box,
             ):
                 ok = tab._save_media_config("movies_folder", "NUEVA-REAL")
             self.assertTrue(
@@ -349,11 +349,11 @@ class OcioRealignRealDiskTests(unittest.TestCase):
         window, tab = self._make_wired_trio(initial)
         with (
             mock.patch(
-                "ui.ocio_tab.update_media_preferences",
+                "ui.ocio_scan.update_media_preferences",
                 side_effect=ConfigWriteError("fallo ficticio"),
             ),
             mock.patch("core.config.load_config", return_value=persisted),
-            mock.patch("ui.ocio_tab.QMessageBox"),
+            mock.patch("ui.ocio_scan.QMessageBox"),
         ):
             ok = tab._save_media_config("movies_folder", "NUEVA")
         self.assertFalse(ok)
@@ -380,7 +380,7 @@ class OcioRealignRealDiskTests(unittest.TestCase):
             )
             with (
                 mock.patch.object(C, "CONFIG_FILE", cfg),
-                mock.patch("ui.ocio_tab.QMessageBox") as message_box,
+                mock.patch("ui.ocio_scan.QMessageBox") as message_box,
             ):
                 ok = tab._save_media_config("custom_key", "custom-val")
             self.assertTrue(

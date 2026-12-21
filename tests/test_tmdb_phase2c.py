@@ -901,16 +901,16 @@ class OcioIntegrationTests(unittest.TestCase):
             manager.lock()
             tab, mod = self._bare_ocio(store)
             with (
-                mock.patch.object(
-                    mod, "update_media_preferences",
+                mock.patch(
+                    "ui.ocio_scan.update_media_preferences",
                     side_effect=AssertionError("no debe guardar config"),
                 ),
                 mock.patch(
                     "core.config.update_config",
                     side_effect=AssertionError("no debe guardar config"),
                 ),
-                mock.patch.object(
-                    mod.QMessageBox, "information", return_value=None
+                mock.patch(
+                    "ui.ocio_posters.QMessageBox.information", return_value=None
                 ),
             ):
                 tab._download_missing_posters()

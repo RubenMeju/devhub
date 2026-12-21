@@ -1,0 +1,909 @@
+"""Subsistema de ``OcioTab`` (Fase C, troceo de dioses).
+
+Extraidos tal cual de ``ui.ocio_tab``: mismos metodos y
+contratos; ``OcioTab`` compone este mixin y la API publica
+(senal ``scan_state_changed`` incluida) no cambia.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from PySide6.QtWidgets import (
+    QFileDialog,
+    QMessageBox,
+)
+
+from core.config import update_media_preferences
+from core.media_manager import (
+    PARTIAL_PREFIX,
+    MediaScanThread,
+    build_series_groups,
+)
+from ui.ocio_workers import (
+    _DETACHED_WORKERS,  # noqa: F401 - re-export (tests: mod._DETACHED_WORKERS)
+    )
+
+
+class OcioScanMixin:
+    def _restore_folders(self) -> None:
+        from core.config import sanitize_download_folders
+
+        media_config = self.config.get("media", {})
+        if not isinstance(media_config, dict):
+            media_config = {}
+        movies_folder = media_config.get("movies_folder", "")
+        series_folder = media_config.get("series_folder", "")
+        music_folder = media_config.get("music_folder", "")
+        try:
+            download_folders = sanitize_download_folders(media_config.get("download_folders", []))
+        except Exception:
+            download_folders = []
+
+        if movies_folder:
+            self.movies_folder_label.setText(f"Películas: {movies_folder}")
+        else:
+            self.movies_folder_label.setText("Películas: —")
+
+        if series_folder:
+            self.series_folder_label.setText(f"Series: {series_folder}")
+        else:
+            self.series_folder_label.setText("Series: —")
+
+        # Banner discreto solo cuando no hay nada configurado
+        try:
+            banner = getattr(self, "_folders_banner", None)
+            btn = getattr(self, "_btn_banner_settings", None)
+            if banner is not None:
+                if not movies_folder and not series_folder and not music_folder and not download_folders:
+                    banner.setText(
+                        "Sin carpetas configuradas. Abre Ajustes para elegir "
+                        "dónde están tus películas, series, música y descargas."
+                    )
+                    banner.setVisible(True)
+                    if btn is not None:
+                        btn.setVisible(True)
+                else:
+                    banner.setVisible(False)
+                    if btn is not None:
+                        btn.setVisible(False)
+        except Exception:
+            pass
+
+    def _select_movies_folder(self) -> None:
+        current = self.movies_folder_label.text().replace("Películas: ", "").replace("—", "")
+        start_dir = Path(current).expanduser() if current else Path.home()
+        folder = QFileDialog.getExistingDirectory(
+            self,
+            "Seleccionar carpeta de películas",
+            str(start_dir),
+            QFileDialog.Option.ShowDirsOnly | QFileDialog.Option.DontResolveSymlinks,
+        )
+        if not folder:
+            return
+
+        previous = self.movies_folder_label.text()
+        self.movies_folder_label.setText(f"Películas: {folder}")
+        if not self._save_media_config("movies_folder", folder):
+            # M-1: fallo de persistencia: restaurar etiqueta y no escanear
+            # una ruta que no quedó guardada.
+            self.movies_folder_label.setText(previous)
+            return
+        self._start_scan()
+
+    def _select_series_folder(self) -> None:
+        current = self.series_folder_label.text().replace("Series: ", "").replace("—", "")
+        start_dir = Path(current).expanduser() if current else Path.home()
+        folder = QFileDialog.getExistingDirectory(
+            self,
+            "Seleccionar carpeta de series",
+            str(start_dir),
+            QFileDialog.Option.ShowDirsOnly | QFileDialog.Option.DontResolveSymlinks,
+        )
+        if not folder:
+            return
+
+        previous = self.series_folder_label.text()
+        self.series_folder_label.setText(f"Series: {folder}")
+        if not self._save_media_config("series_folder", folder):
+            self.series_folder_label.setText(previous)
+            return
+        self._start_scan()
+
+    def _save_media_config(self, key: str, value: Any) -> bool:
+        """Parcial vía update_media_preferences (sin dict obsoleto).
+
+        Retorna True si se persistió; False si falló (M-1: la etiqueta y
+        el escaneo los decide el llamante; aquí se realinea la memoria
+        al valor persistido y se avisa sin afirmar éxito).
+
+        M-1a: en ambos casos se notifica ``_on_config_fresh`` para que el
+        propietario (MainWindow) realinee window/ocio/tasks al mismo
+        objeto y no quede ninguna copia obsoleta.
+        """
+        try:
+            if key == "movies_folder":
+                _fresh, _res = update_media_preferences(
+                    movies_folder=value
+                )
+            elif key == "series_folder":
+                _fresh, _res = update_media_preferences(
+                    series_folder=value
+                )
+            elif key == "music_folder":
+                _fresh, _res = update_media_preferences(
+                    music_folder=value
+                )
+            else:
+                from core.config import update_config as _uc
+
+                def _mut(c: dict[str, Any], _k: str = key, _v: Any = value) -> None:
+                    # M-1b: mutador explícito, sin `or` secuencial.
+                    media = c.get("media")
+                    if not isinstance(media, dict):
+                        media = {}
+                        c["media"] = media
+                    media[_k] = _v
+
+                _fresh, _res = _uc(_mut)
+            self.config = _fresh
+            self._notify_config_fresh(_fresh)
+            return True
+        except Exception:
+            pass
+        # M-1: no fingir guardado; realinear al valor persistido.
+        try:
+            from core.config import load_config as _load
+
+            persisted = _load()
+            if isinstance(persisted, dict):
+                self.config = persisted
+                self._notify_config_fresh(persisted)
+        except Exception:
+            pass
+        try:
+            QMessageBox.warning(
+                self,
+                "Carpeta multimedia",
+                "No se pudo guardar la carpeta. "
+                "Se mantiene el último valor guardado.",
+            )
+        except Exception:
+            pass
+        return False
+
+    def maybe_start_scan_on_startup(self) -> bool:
+        """Escaneo de arranque diferido (lo programa MainWindow tras
+        mostrar la ventana). Respeta ``scan_on_startup`` y la presencia
+        de carpetas; idempotente (no-op si ya hay un escaneo en curso,
+        en cierre o sin nada que escanear). Nunca lanza."""
+        try:
+            if self._is_closing() or self._is_scanning:
+                return False
+            from core.config import sanitize_download_folders
+
+            media_config = self.config.get("media", {})
+            if not isinstance(media_config, dict):
+                media_config = {}
+            if not media_config.get("scan_on_startup", True):
+                return False
+            try:
+                download_folders = sanitize_download_folders(
+                    media_config.get("download_folders", [])
+                )
+            except Exception:
+                download_folders = []
+            if not (
+                media_config.get("movies_folder", "")
+                or media_config.get("series_folder", "")
+                or media_config.get("music_folder", "")
+                or download_folders
+            ):
+                return False
+            return bool(self._start_scan())
+        except Exception:
+            return False
+
+    def _emit_scan_state(self) -> None:
+        """Avisa a la ventana si hay escaneo (vídeo o música) en curso.
+        Best-effort: nunca lanza ni toca la UI de Ocio."""
+        try:
+            active = bool(getattr(self, "_is_scanning", False))
+            if not active:
+                thread = getattr(self, "_music_thread", None)
+                if thread is not None:
+                    try:
+                        active = bool(thread.isRunning())
+                    except (RuntimeError, AttributeError):
+                        active = False
+            text = ""
+            label = getattr(self, "scan_label", None)
+            if label is not None:
+                try:
+                    text = str(label.text() or "")
+                except (RuntimeError, AttributeError):
+                    text = ""
+            self.scan_state_changed.emit(active, text)
+        except (RuntimeError, AttributeError, TypeError):
+            pass
+
+    def _start_scan(self) -> bool:
+        """Inicia el escaneo si no hay otro en curso (Fase 1, F2).
+
+        Retorna True si se inició un worker, False si no (ya en curso o
+        sin carpetas). Los llamantes (Ajustes) usan el retorno para no
+        dejar «Escaneando…» congelado cuando nada se inició.
+
+        Cadena: películas → series → descargas (una fase por carpeta;
+        las descargas autodetectan peli/episodio con kind=None).
+        """
+        if self._is_scanning:
+            self._set_scan_busy_note()
+            return False
+        if self._is_closing():
+            return False
+
+        from core.config import sanitize_download_folders
+
+        media_config = self.config.get("media", {})
+        if not isinstance(media_config, dict):
+            media_config = {}
+
+        movies_folder = media_config.get("movies_folder", "")
+        series_folder = media_config.get("series_folder", "")
+        music_folder = media_config.get("music_folder", "")
+        try:
+            download_folders = sanitize_download_folders(
+                media_config.get("download_folders", [])
+            )
+        except Exception:
+            download_folders = []
+
+        if not movies_folder and not series_folder and not music_folder and not download_folders:
+            self._set_scan_no_folders_note()
+            return False
+
+        self._is_scanning = True
+        self.btn_scan.setEnabled(False)
+        self.btn_scan.setText("Escaneando...")
+        self.progress_bar.setVisible(False)
+        self.progress_label.setText("")
+        self._set_scan_spinning(True, tip="Escaneando bibliotecas…")
+
+        # Cola de fases: la biblioteca nunca se limpia al iniciar (H6).
+        queue: list[tuple[Path, str]] = []
+        if movies_folder and series_folder:
+            self._scan_mode = "both"
+            self._movies_folder = Path(movies_folder)
+            self._series_folder = Path(series_folder)
+            queue.append((Path(movies_folder), "movies"))
+            queue.append((Path(series_folder), "series"))
+        elif movies_folder:
+            self._scan_target = Path(movies_folder)
+            self._scan_mode = "movies"
+            queue.append((Path(movies_folder), "movies"))
+        elif series_folder:
+            self._scan_target = Path(series_folder)
+            self._scan_mode = "series"
+            queue.append((Path(series_folder), "series"))
+        else:
+            self._scan_mode = "downloads"
+        for folder in download_folders:
+            try:
+                queue.append((Path(str(folder)).expanduser(), "downloads"))
+            except Exception:
+                continue
+        if not queue:
+            # Solo música: no hay fases de vídeo, pero sí escaneo musical.
+            try:
+                started_music = bool(self._start_music_scan(music_folder))
+            except Exception:
+                started_music = False
+            self._is_scanning = False
+            self.btn_scan.setEnabled(True)
+            self.btn_scan.setText("🔄 Escanear bibliotecas")
+            self.progress_bar.setVisible(False)
+            if not started_music:
+                self._set_scan_spinning(False)
+            self._emit_scan_state()
+            return started_music
+
+        # H6: no se limpia la biblioteca anterior al iniciar. Los grids
+        # solo se actualizan al recibir resultados (éxito: reemplazo;
+        # parcial: fusión sin duplicados). Ante fallo se conserva todo.
+
+        # Start scanning
+        self._pending_partial = None
+        self._scan_movies_seen = 0
+        self._scan_series_seen = 0
+        self._scan_downloads_seen = 0
+        self._scan_queue = queue[1:]
+        try:
+            self._btn_scan_retry.setVisible(False)
+        except RuntimeError:
+            pass
+        first_folder, first_mode = queue[0]
+        self._scan_one(first_folder, first_mode)
+        # Música: hilo independiente en paralelo (no bloquea vídeo).
+        try:
+            self._start_music_scan(music_folder)
+        except Exception:
+            pass
+        self._emit_scan_state()
+        return True
+
+    def _scan_one(self, folder: Path, mode: str) -> None:
+        # Descargas: kind=None (autodetecta peli/episodio por nombre).
+        kind = "movie" if mode == "movies" else ("series" if mode == "series" else None)
+        # No sobrescribir un worker en marcha: retirarlo y conservar la
+        # referencia hasta finished evita destruir un QThread en run().
+        old = getattr(self, "_scan_thread", None)
+        try:
+            if old is not None and old.isRunning():
+                retired = getattr(self, "_retired_scan_threads", None)
+                if not isinstance(retired, list):
+                    retired = []
+                    self._retired_scan_threads = retired
+                try:
+                    old.requestInterruption()
+                except Exception:
+                    pass
+                retired.append(old)
+                try:
+                    old.finished.connect(lambda _r=retired, _t=old: _r.remove(_t) if _t in _r else None)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        thread = MediaScanThread(self._media_manager, folder, kind=kind, parent=self)
+        if not self._track_worker(thread):
+            try:
+                thread.setParent(None)
+                thread.deleteLater()
+            except RuntimeError:
+                pass
+            self._scan_thread = None
+            self._is_scanning = False
+            try:
+                self._set_scan_spinning(False)
+                self.btn_scan.setEnabled(True)
+                self.btn_scan.setText("🔄 Escanear bibliotecas")
+            except RuntimeError:
+                pass
+            self._emit_scan_state()
+            return
+        self._scan_thread = thread
+        self._scan_current_mode = mode
+        self._scan_current_folder = folder
+        self._scan_thread.progress.connect(self._on_scan_progress)
+        self._scan_thread.scan_completed.connect(
+            lambda e: self._on_scan_completed(e, mode)
+        )
+        self._scan_thread.start()
+
+    def _start_music_scan(self, music_folder: str) -> bool:
+        """Escanea la carpeta musical sin bloquear el escaneo de vídeo."""
+        if not music_folder or self._is_closing():
+            return False
+        old = getattr(self, "_music_thread", None)
+        try:
+            if old is not None and old.isRunning():
+                return False
+        except RuntimeError:
+            self._music_thread = None
+        try:
+            from core.music_manager import MusicScanThread
+
+            thread = MusicScanThread(music_folder, parent=self)
+        except Exception:
+            return False
+        if not self._track_worker(thread):
+            try:
+                thread.setParent(None)
+                thread.deleteLater()
+            except RuntimeError:
+                pass
+            return False
+        self._music_thread = thread
+        try:
+            self._scan_current_music_folder = str(music_folder)
+        except Exception:
+            pass
+        try:
+            thread.progress.connect(self._on_music_progress)
+        except RuntimeError:
+            pass
+        try:
+            thread.scan_completed.connect(self._on_music_completed)
+        except RuntimeError:
+            pass
+        try:
+            self._set_scan_spinning(True, tip="Escaneando música…")
+        except Exception:
+            pass
+        try:
+            thread.start()
+        except RuntimeError:
+            self._music_thread = None
+            return False
+        return True
+
+    def _on_music_progress(self, files_seen: int, tracks_found: int) -> None:
+        try:
+            self._set_scan_spinning(True, tip=f"Escaneando música… {files_seen} archivos")
+            base = (self.scan_label.text() or "").strip()
+            if "🎵" not in base:
+                suffix = f" · 🎵 {tracks_found} canciones"
+                self.scan_label.setText(f"{base}{suffix}" if base else f"🎵 {tracks_found} canciones")
+        except RuntimeError:
+            pass
+
+    def _on_music_completed(self, error: str | None) -> None:
+        thread = getattr(self, "_music_thread", None)
+        results = getattr(thread, "results", None) if thread is not None else None
+        self._music_thread = None
+        if self._is_closing():
+            return
+        if error:
+            try:
+                self.scan_label.setText(f"No se pudo escanear música: {error}")
+            except RuntimeError:
+                pass
+            self._emit_scan_state()
+            return
+        tracks = [dict(t) for t in (results or []) if isinstance(t, dict)]
+        self._music_items = tracks
+        try:
+            from core.music_manager import build_music_groups, build_music_library
+        except Exception:
+            build_music_groups = None  # type: ignore[assignment]
+            build_music_library = None  # type: ignore[assignment]
+        groups: list[dict[str, Any]] = []
+        artists: list[dict[str, Any]] = []
+        try:
+            try:
+                from pathlib import Path as _P
+
+                _root = _P(str(getattr(self, "_scan_current_music_folder", None) or "")).name
+            except Exception:
+                _root = ""
+            if callable(build_music_library):
+                lib = build_music_library(tracks, root_name=_root or "Música")
+                artists = [dict(a) for a in (lib.get("artists") or []) if isinstance(a, dict)]
+                groups = [dict(g) for g in (lib.get("albums") or []) if isinstance(g, dict)]
+            elif callable(build_music_groups):
+                groups = build_music_groups(tracks, root_name=_root or "Música")
+        except Exception:
+            groups = []
+            artists = []
+        self._music_groups = groups
+        self._music_artists = artists
+        try:
+            self.music_grid.set_items(artists or groups or tracks)
+        except RuntimeError:
+            pass
+        try:
+            self._refresh_home_music()
+        except Exception:
+            pass
+        try:
+            base = (self.scan_label.text() or "").strip()
+            if tracks:
+                extra = f"🎵 {len(tracks)} canciones"
+                if "🎵" not in base:
+                    self.scan_label.setText(f"{base} · {extra}" if base else extra)
+                    self.scan_label.setToolTip(extra)
+        except RuntimeError:
+            pass
+        self._emit_scan_state()
+
+    def _refresh_home_music(self) -> None:
+        """Refresca solo el modelo musical del Home (sin rebuild completo)."""
+        try:
+            self._rebuild_home_rows()
+        except Exception:
+            pass
+
+    def _shows_count(self, episodes: list[dict[str, Any]] | None = None) -> int:
+        """Número de series (shows) a partir de la lista de episodios.
+
+        El escáner devuelve un dict por capítulo; la parrilla agrupa
+        por serie con ``build_series_groups``. Contar la lista plana
+        daría capítulos (p. ej. 1777) en vez de series (p. ej. 13).
+        """
+        eps = episodes if episodes is not None else getattr(self, "_series_episodes", None) or []
+        try:
+            return len(build_series_groups([e for e in eps if isinstance(e, dict)]))
+        except Exception:
+            return 0
+
+    def _on_scan_progress(self, files_seen: int, movies_count: int, series_count: int) -> None:
+        # El progreso vive en la TopBar: spinner + conteo, sin barra azul.
+        # ``series_count`` del worker son CAPÍTULOS vistos hasta ahora
+        # (el escáner emite un dict por episodio), no series: se rotula
+        # como episodios para no confundir. Se suman los acumulados de
+        # las fases anteriores. La fase de descargas suma a su propio
+        # contador (no infla películas/episodios de la biblioteca).
+        current_mode = getattr(self, "_scan_current_mode", None)
+        if current_mode == "downloads":
+            try:
+                movies_total = int(getattr(self, "_scan_movies_seen", 0) or 0)
+            except (TypeError, ValueError):
+                movies_total = 0
+            try:
+                episodes_total = int(getattr(self, "_scan_series_seen", 0) or 0)
+            except (TypeError, ValueError):
+                episodes_total = 0
+        else:
+            try:
+                movies_total = int(getattr(self, "_scan_movies_seen", 0) or 0) + int(movies_count or 0)
+            except (TypeError, ValueError):
+                movies_total = int(movies_count or 0)
+            try:
+                episodes_total = int(getattr(self, "_scan_series_seen", 0) or 0) + int(series_count or 0)
+            except (TypeError, ValueError):
+                episodes_total = int(series_count or 0)
+        try:
+            downloads_total = int(getattr(self, "_scan_downloads_seen", 0) or 0) + int(movies_count or 0) + int(series_count or 0)
+        except (TypeError, ValueError):
+            downloads_total = int(movies_count or 0) + int(series_count or 0)
+        self._set_scan_spinning(True, tip=f"Escaneando… {files_seen} archivos")
+        text = f"{movies_total} películas · {episodes_total} episodios"
+        if downloads_total:
+            text += f" · {downloads_total} descargadas"
+        self.scan_label.setText(text)
+
+    def _retry_scan(self) -> None:
+        """Reintento explícito tras fallo o aviso parcial (Fase 1, F2).
+
+        Nunca duplica workers: si ya hay uno activo solo informa.
+        """
+        if self._is_scanning:
+            self._set_scan_busy_note()
+            return
+        self._start_scan()
+
+    def _set_scan_busy_note(self) -> None:
+        """Avisa de que ya hay un escaneo en curso (sin tocar el progreso)."""
+        try:
+            self.scan_label.setText("Ya hay un escaneo en curso…")
+        except RuntimeError:
+            pass
+
+    def _set_scan_no_folders_note(self) -> None:
+        """Indica cómo configurar carpetas en vez de terminar en silencio."""
+        try:
+            # Texto corto en la TopBar (el bloque derecho es de ancho fijo):
+            # el detalle largo vive en el banner + tooltip, sin saltos.
+            self.scan_label.setText("Sin carpetas. Abre Ajustes.")
+            self.scan_label.setToolTip(
+                "Abre Ajustes para elegir dónde están tus películas, "
+                "series, música y descargas."
+            )
+        except RuntimeError:
+            pass
+        try:
+            banner = getattr(self, "_folders_banner", None)
+            btn = getattr(self, "_btn_banner_settings", None)
+            if banner is not None:
+                banner.setText(
+                    "Sin carpetas configuradas. Abre Ajustes para elegir "
+                    "dónde están tus películas, series, música y descargas."
+                )
+                banner.setVisible(True)
+            if btn is not None:
+                btn.setVisible(True)
+        except RuntimeError:
+            pass
+
+    def _tick_spinner(self) -> None:
+        """Avanza un paso del spinner de actividad de la TopBar."""
+        try:
+            frames = getattr(self, "_spinner_frames", None) or ["⟳"]
+            self._spinner_frame = (getattr(self, "_spinner_frame", 0) + 1) % len(frames)
+            spinner = getattr(self, "_scan_spinner", None)
+            timer = getattr(self, "_spinner_timer", None)
+            # El spinner reserva su hueco siempre (ancho fijo): solo anima
+            # cuando el timer está activo, sin mostrar/ocultar el widget
+            # (evita saltos de 22 px en la fila de conteo).
+            if spinner is not None and timer is not None and timer.isActive():
+                spinner.setText(frames[self._spinner_frame])
+        except RuntimeError:
+            pass
+
+    def _set_scan_spinning(self, active: bool, tip: str = "") -> None:
+        """Activa o para el spinner junto al conteo (TopBar).
+
+        El widget NUNCA se oculta: su ancho (18 px fijos) queda siempre
+        reservado dentro del bloque derecho de ancho fijo, así activar o
+        parar el spinner no desplaza ni el conteo ni los botones de la
+        TopBar. En reposo solo se vacía el texto.
+        """
+        try:
+            spinner = getattr(self, "_scan_spinner", None)
+            timer = getattr(self, "_spinner_timer", None)
+            if spinner is None:
+                return
+            if active:
+                frames = getattr(self, "_spinner_frames", None) or ["⟳"]
+                spinner.setText(frames[0])
+                if tip:
+                    spinner.setToolTip(tip)
+                    self.scan_label.setToolTip(tip)
+                try:
+                    spinner.setVisible(True)
+                except RuntimeError:
+                    pass
+                if timer is not None and not timer.isActive():
+                    try:
+                        timer.start()
+                    except RuntimeError:
+                        pass
+            else:
+                if timer is not None:
+                    try:
+                        timer.stop()
+                    except RuntimeError:
+                        pass
+                spinner.setText("")
+                spinner.setToolTip("")
+        except RuntimeError:
+            pass
+
+    def _scan_summary_text(self, movies: int, series: int, partial: bool = False) -> str:
+        """Resumen persistente del último escaneo (solo conteos).
+
+        ``series`` es número de SERIES (shows, p. ej. 13), no de
+        capítulos. El detalle de episodios va en el tooltip
+        (ver ``_series_tooltip``).
+        """
+        base = (
+            f"{movies} película{'s' if movies != 1 else ''} · "
+            f"{series} serie{'s' if series != 1 else ''}"
+        )
+        if partial:
+            return f"⚠ Escaneo parcial: {base}"
+        return base
+
+    @staticmethod
+    def _series_tooltip(shows: int, episodes: int, note: str = "") -> str:
+        """Detalle para el tooltip: capítulos agrupados en series."""
+        if shows > 0:
+            tip = f"{episodes} episodio{'s' if episodes != 1 else ''} en {shows} serie{'s' if shows != 1 else ''}"
+        else:
+            tip = ""
+        if note:
+            tip = f"{tip} ({note})" if tip else note
+        return tip
+
+    def _on_scan_completed(
+        self,
+        error: str | None,
+        mode: str,
+    ) -> None:
+        # Los resultados viajan por atributo del hilo, no por la señal
+        # (ver MediaScanThread): leer antes de encadenar el siguiente
+        # escaneo, que sustituye self._scan_thread.
+        if self._is_closing():
+            try:
+                self._is_scanning = False
+            except Exception:
+                pass
+            self._emit_scan_state()
+            return
+        thread = self._scan_thread
+        results = getattr(thread, "results", None) if thread is not None else None
+        if error is None and results is None:
+            error = "Escaneo sin resultados (hilo interrumpido)."
+
+        # Aviso parcial: conserva resultados válidos (prefijo PARTIAL_PREFIX).
+        partial_note: str | None = None
+        if isinstance(error, str) and error.startswith(PARTIAL_PREFIX):
+            partial_note = error[len(PARTIAL_PREFIX):].strip() or "algunas carpetas no se pudieron leer"
+            error = None
+
+        # Error en fase de descargas: no aborta la biblioteca; se anota
+        # y se continúa con la siguiente carpeta (o se finaliza).
+        if error and mode == "downloads":
+            note = str(error).strip() or "no se pudo leer una carpeta de descargas"
+            pending = getattr(self, "_pending_partial", None)
+            self._pending_partial = f"{pending}; {note}" if pending else note
+            queue = list(getattr(self, "_scan_queue", None) or [])
+            if queue:
+                next_folder, next_mode = queue[0]
+                self._scan_queue = queue[1:]
+                try:
+                    self.scan_label.setText("Descargas parciales… continuando…")
+                except RuntimeError:
+                    pass
+                self._scan_one(next_folder, next_mode)
+                return
+            # Sin más fases: finaliza con lo acumulado hasta ahora.
+            error = None
+            partial_note = None
+
+        # Handle errors
+        if error:
+            self.progress_bar.setVisible(False)
+            self.progress_label.setText("")
+            self._set_scan_spinning(False)
+            try:
+                self.scan_label.setText(f"No se pudo escanear: {error}")
+                self._btn_scan_retry.setVisible(True)
+            except RuntimeError:
+                pass
+            self.btn_scan.setEnabled(True)
+            self.btn_scan.setText("🔄 Escanear bibliotecas")
+            self._is_scanning = False
+            self._pending_partial = None
+            # En fallo se conserva lo ya conocido: las series son shows,
+            # no capítulos (ver _shows_count).
+            self._last_scan = {
+                "movies": getattr(self, "_scan_movies_seen", 0),
+                "series": self._shows_count(),
+                "episodes": len(getattr(self, "_series_episodes", None) or []),
+                "at": datetime.now().isoformat(timespec="seconds"),
+                "error": str(error),
+                "partial": False,
+                "note": "",
+            }
+            self._emit_scan_state()
+            return
+
+        movies: list[dict[str, Any]] = results[0] if results else []
+        series: list[dict[str, Any]] = results[1] if results else []
+        self._scan_movies_seen = getattr(self, "_scan_movies_seen", 0) + (len(movies) if mode in ("movies", "both") else 0)
+        self._scan_series_seen = getattr(self, "_scan_series_seen", 0) + (len(series) if mode in ("series", "both") else 0)
+
+        # H6: la vista solo se actualiza con resultados en mano. Éxito
+        # completo: reemplazo (lo eliminado desaparece). Parcial: fusión
+        # sin duplicados (lo anterior no comprobado se conserva). Las
+        # películas y las series nunca se mezclan: cada fase toca su grid.
+        movies_partial = partial_note is not None
+        if mode in ("movies", "both"):
+            if movies_partial:
+                self.movies_grid.add_items(movies)
+            else:
+                self.movies_grid.set_items(movies)
+        series_pending = getattr(self, "_pending_partial", None)
+        if mode in ("series", "both"):
+            if partial_note is None and not series_pending:
+                self._series_episodes = list(series)
+            else:
+                for item in series:
+                    if item not in self._series_episodes:
+                        self._series_episodes.append(item)
+            self._refresh_series_grid()
+        if mode == "downloads":
+            combined = list(movies) + list(series)
+            # Solo cine/series: fuera vídeos de juegos, samples y trailers.
+            try:
+                from core.downloads_service import is_excluded_download
+
+                roots = [getattr(self, "_scan_current_folder", None) or ""]
+                combined = [
+                    item for item in combined
+                    if not (
+                        isinstance(item, dict)
+                        and is_excluded_download(item.get("path") or "", roots)
+                    )
+                ]
+            except Exception:
+                pass
+            for item in combined:
+                if isinstance(item, dict):
+                    item["source"] = "downloads"
+            self._scan_downloads_seen = getattr(self, "_scan_downloads_seen", 0) + len(combined)
+            if partial_note is None and not series_pending:
+                if not getattr(self, "_scan_downloads_accumulating", False):
+                    # Primera fase de descargas sin aviso: reemplazo.
+                    self._scan_downloads_accumulating = True
+                    self._downloads_items = list(combined)
+                else:
+                    for item in combined:
+                        if item not in self._downloads_items:
+                            self._downloads_items.append(item)
+            else:
+                self._scan_downloads_accumulating = True
+                for item in combined:
+                    if item not in self._downloads_items:
+                        self._downloads_items.append(item)
+
+        # Fases encadenadas (cola): películas → series → descargas.
+        queue = list(getattr(self, "_scan_queue", None) or [])
+        if queue:
+            if partial_note:
+                self._pending_partial = partial_note
+            next_folder, next_mode = queue[0]
+            self._scan_queue = queue[1:]
+            try:
+                if next_mode == "downloads":
+                    self.scan_label.setText("Biblioteca lista… escaneando descargas…")
+                    self._set_scan_spinning(True, tip="Escaneando descargas…")
+                elif mode == "movies":
+                    self.scan_label.setText("Películas listas… escaneando series…")
+                    self._set_scan_spinning(True, tip="Escaneando series…")
+            except RuntimeError:
+                pass
+            # Refresh incremental: el Inicio/«Continuar viendo» refleja
+            # esta fase ya, sin esperar al final de la cadena (antes
+            # todo aparecía de golpe al terminar la última fase). Lo
+            # no escaneado aún conserva lo anterior (H6): películas ya
+            # están en movies_grid y las series anteriores siguen en
+            # _series_episodes hasta que llegue su fase.
+            try:
+                self._refresh_home()
+            except Exception:
+                pass
+            self._emit_scan_state()
+            self._scan_one(next_folder, next_mode)
+            return
+        try:
+            self._scan_downloads_accumulating = False
+        except Exception:
+            pass
+
+        # Scan completed: reset UI state, keep persistent summary (F2).
+        # ``total_series`` son SERIES (shows agrupados, p. ej. 13), no
+        # capítulos: el escáner devuelve un dict por episodio.
+        notes = []
+        if getattr(self, "_pending_partial", None):
+            notes.append(self._pending_partial)
+            self._pending_partial = None
+        if partial_note:
+            notes.append(partial_note)
+        combined_note = "; ".join(n for n in notes if n)
+        is_partial = bool(combined_note)
+        total_movies = getattr(self, "_scan_movies_seen", 0)
+        total_episodes = len(getattr(self, "_series_episodes", None) or [])
+        total_shows = self._shows_count()
+        total_downloads = len(getattr(self, "_downloads_items", None) or [])
+        total_music = len(getattr(self, "_music_items", None) or [])
+        try:
+            text = self._scan_summary_text(total_movies, total_shows, is_partial)
+            if total_downloads:
+                text += f" · {total_downloads} descargada{'s' if total_downloads != 1 else ''}"
+            if total_music:
+                text += f" · 🎵 {total_music}"
+            if is_partial and combined_note:
+                text += f" ({combined_note})"
+            self.scan_label.setText(text)
+            self.scan_label.setToolTip(
+                self._series_tooltip(total_shows, total_episodes, combined_note if is_partial else "")
+            )
+            self._btn_scan_retry.setVisible(is_partial)
+        except RuntimeError:
+            pass
+        self.progress_bar.setVisible(False)
+        self.progress_label.setText("")
+        # No apagar el spinner si la música sigue escaneando en paralelo.
+        try:
+            _music_running = bool(
+                getattr(self, "_music_thread", None) is not None
+                and self._music_thread.isRunning()
+            )
+        except RuntimeError:
+            _music_running = False
+        if not _music_running:
+            self._set_scan_spinning(False)
+        self.btn_scan.setEnabled(True)
+        self.btn_scan.setText("🔄 Escanear bibliotecas")
+        self._is_scanning = False
+        self._last_scan = {
+            "movies": total_movies,
+            "series": total_shows,
+            "episodes": total_episodes,
+            "at": datetime.now().isoformat(timespec="seconds"),
+            "error": None,
+            "partial": is_partial,
+            "note": combined_note,
+        }
+        # The library is now known: refresh history cards so series can
+        # resolve posters and "next episode" actions.
+        try:
+            self._load_history()
+        except Exception:
+            pass
+        self._emit_scan_state()
