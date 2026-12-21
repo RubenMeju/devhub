@@ -33,13 +33,47 @@ include = ["core*", "ui*"]
 version = {attr = "core.version.__version__"}
 
 [tool.coverage.run]
-# Cobertura informativa en CI (job test-fast-linux con pytest-cov):
-# visibilidad de módulos sin cubrir, sin umbral bloqueante por ahora.
+# Cobertura en CI (job test-fast-linux con pytest-cov): ratchet con
+# fail_under (abajo). Medido 57% (core+ui, suite rápida) al fijarlo;
+# el umbral queda por debajo para absorber la varianza entre el
+# Python 3.12 local y el 3.10 de CI, y debe SUBIR al tocar módulos:
+# nunca bajarlo para hacer pasar un PR.
 source = ["core", "ui"]
 omit = ["tests/*", "*/__pycache__/*"]
 
 [tool.coverage.report]
 show_missing = true
+fail_under = 50
+
+[tool.ruff]
+# Gate bloqueante en CI (job test-fast-linux): errores de sintaxis y
+# pyflakes (nombres indefinidos, imports/variables muertas). Encontró
+# bugs latentes reales al activarse (imports muertos, un Any sin
+# importar, DANGER/bottom indefinidos en la UI).
+# BLE001 (except ciego) NO se activa aún a propósito: hay ~1,9k
+# `except Exception` deliberados de degradación elegante; se activará
+# por módulos cuando la Fase 3/5 los limpie, no en bloque.
+target-version = "py310"
+line-length = 100
+extend-exclude = ["venv", "dist", "build", "dist-installer"]
+
+[tool.ruff.lint]
+select = ["E9", "F"]
+
+[tool.ruff.lint.per-file-ignores]
+# Los imports deben ir tras las clases de excepción base (herencia
+# múltiple sobre errores de core.config_lock): moverlos rompería el orden.
+"core/tmdb_legacy_migration.py" = ["E402"]
+
+[tool.mypy]
+# Informativo por ahora (sin --strict): 71 errores conocidos en core
+# en módulos concretos (invarianza de list, opcionales). El job de CI
+# lo ejecuta sin bloquear; el objetivo es que baje hasta poder
+# activarlo como gate por módulo limpio, no subir el ruido.
+python_version = "3.10"
+ignore_missing_imports = true
+warn_unused_ignores = false
+exclude = ["venv/", "dist/", "build/"]
 
 [tool.pytest.ini_options]
 # Suite rápida/bloqueante:  pytest tests -m "not slow"

@@ -69,3 +69,14 @@ credentials.json
 *.orig
 *.tmp
 *~
+
+# Residuos de validación local y de cobertura
+squashfs-root/
+.coverage.*
+coverage.xml
+
+# Clave privada de firma Ed25519 de releases, en cualquiera de sus formas
+*.ed25519
+id_ed25519*
+*.key.b64
+signing_key*

@@ -162,6 +162,17 @@ class OcioShutdownTests(unittest.TestCase):
         from core.media_manager import MediaManager
         from ui.ocio_tab import OcioTab
 
+        # Aislar de QSettings del equipo: si la última sección real fue
+        # "stats", el constructor lanza un StatsLoader y el registro
+        # nace con 1 worker (además, conftest ya lo aísla bajo pytest;
+        # esto cubre `python -m unittest discover`, que ignora conftest).
+        try:
+            from PySide6.QtCore import QSettings
+
+            QSettings("DevHub", "DevHub").setValue("ocio/last_section", "home")
+        except Exception:
+            pass
+
         def _manager():
             return MediaManager(str(Path(tmp) / "history.json"))
 

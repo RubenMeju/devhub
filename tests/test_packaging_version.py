@@ -31,6 +31,27 @@ class PackagingVersionTests(unittest.TestCase):
         assert match is not None
         self.assertEqual(match.group(1), __version__)
 
+    def test_documented_current_version_matches(self) -> None:
+        """Toda mención a "la versión actual" fuera de la receta también
+        debe coincidir con core/version.py (README, BUILDING, manifiesto
+        y plantilla de issue decían 0.1.0/0.3.x con la fuente en 0.4.0).
+        """
+        from core.version import __version__
+
+        checks = {
+            "README.md": r"versión actual:\s*([0-9][^/\s]*)",
+            "docs/BUILDING.md": r"distribución\s+([0-9][^/\s]*)\s+\(fijadas\)",
+            "docs/DEPENDENCY-MANIFEST.md": r"DevHub\s+([0-9][^/\s]*)",
+            ".github/ISSUE_TEMPLATE/bug.yml": r'placeholder:\s*"([^"]+)"',
+        }
+        for relative, pattern in checks.items():
+            with self.subTest(file=relative):
+                text = (PROJECT_ROOT / relative).read_text(encoding="utf-8")
+                match = re.search(pattern, text)
+                self.assertIsNotNone(match, f"{pattern} no encontrado en {relative}")
+                assert match is not None
+                self.assertEqual(match.group(1), __version__, relative)
+
     def test_appimagebuilder_appinfo_version_matches_version(self) -> None:
         from core.version import __version__
 

@@ -242,7 +242,19 @@ def _teardown_tab(tab, app=None) -> None:
 
 
 def _clips_available() -> bool:
-    return pw.has_multimedia() and (CLIP_DIR / "clip_mp4.mp4").is_file()
+    """Hay backend y clip: el preexistente o uno sintetizado con ffmpeg.
+
+    Antes el clip debía existir ya en /tmp/devhub-player-test (en un
+    runner limpio toda la clase se saltaba en silencio). Ahora se
+    genera con lavfi (35 s) si ffmpeg está; sin ffmpeg sigue el skip,
+    pero con la razón correcta ("could not synthesize").
+    """
+    if not pw.has_multimedia():
+        return False
+    clip = CLIP_DIR / "clip_mp4.mp4"
+    if clip.is_file():
+        return True
+    return _make_long_clip(clip, seconds=35)
 
 
 def _make_tab(tmp: Path) -> ocio_mod.OcioTab:
@@ -417,7 +429,7 @@ class RealBackendCycleTests(_IsolatedEnv):
     def setUp(self) -> None:
         super().setUp()
         if not _clips_available():
-            self.skipTest("Qt Multimedia or /tmp/devhub-player-test clips unavailable")
+            self.skipTest("Qt Multimedia unavailable or test clip could not be synthesized (needs ffmpeg)")
 
     def _play_and_advance(self, tab: ocio_mod.OcioTab, clip: str, minimum: int) -> None:
         tab._play_item({"path": clip, "title": "Clip", "kind": "movie"})
@@ -545,7 +557,7 @@ class LongClipEvidenceTests(_IsolatedEnv):
     def setUp(self) -> None:
         super().setUp()
         if not _clips_available():
-            self.skipTest("Qt Multimedia or /tmp/devhub-player-test clips unavailable")
+            self.skipTest("Qt Multimedia unavailable or test clip could not be synthesized (needs ffmpeg)")
 
     def test_reopen_long_clip_at_two_minutes(self) -> None:
         tab = _make_tab(self.root)

@@ -1,0 +1,14 @@
+# Dependencias de DESARROLLO (tests). NO entran en el paquete distribuido:
+# la distribución se instala solo desde requirements.txt (pins exactos).
+#
+# Uso:
+#   pip install -r requirements.txt -r requirements-dev.txt
+#   python -m pytest tests -m "not slow" -q
+#
+# Las versiones coinciden con las fijadas en .github/workflows/release.yml
+# (job test-fast-linux) para que local y CI ejecuten la misma suite.
+pytest==9.2.0
+pytest-xdist==3.9.0
+pytest-cov==7.1.0
+ruff==0.14.10
+mypy==1.19.1

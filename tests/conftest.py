@@ -118,6 +118,49 @@ def _flush_deleted_widgets():  # type: ignore[no-untyped-def]
         pass
 
 
+@pytest.fixture(autouse=True)
+def _isolate_devhub_qsettings():  # type: ignore[no-untyped-def]
+    """Aísla las claves ``ocio/*`` de QSettings("DevHub", "DevHub").
+
+    En la máquina del desarrollador esas claves persisten de sesiones
+    reales (p. ej. ``ocio/last_section = "stats"``): construir un
+    ``OcioTab`` restaura la sección guardada y lanza su loader en
+    segundo plano, ensuciando el registro de workers que los tests de
+    cierre dan por vacío (3 fallos locales en test_ocio_shutdown; en
+    CI el runner limpio siempre restauraba "home" y pasaba).
+
+    Se guardan los valores previos del equipo, se fijan los defaults
+    deterministas ("home"/"list") durante el test y se restauran al
+    acabar, sin borrar ninguna otra clave.
+    """
+    keys = ("ocio/last_section", "ocio/history_mode")
+    defaults = {"ocio/last_section": "home", "ocio/history_mode": "list"}
+    saved: dict[str, object] = {}
+    settings = None
+    try:
+        from PySide6.QtCore import QSettings
+
+        settings = QSettings("DevHub", "DevHub")
+        for key in keys:
+            saved[key] = settings.value(key)  # None si no existe
+            settings.setValue(key, defaults[key])
+        settings.sync()
+    except Exception:
+        settings = None
+    yield
+    if settings is not None:
+        try:
+            for key in keys:
+                previous = saved.get(key)
+                if previous is None:
+                    settings.remove(key)
+                else:
+                    settings.setValue(key, previous)
+            settings.sync()
+        except Exception:
+            pass
+
+
 def pytest_collection_modifyitems(items) -> None:  # type: ignore[no-untyped-def]
     for item in items:
         module, cls = _module_and_class(item.nodeid)

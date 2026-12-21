@@ -1,12 +1,37 @@
 # Dependabot: PRs semanales para actions (fijadas por SHA en
-# release.yml) y paquetes pip (requirements.txt + herramientas de CI).
+# release.yml) y paquetes pip (requirements.txt + requirements-dev.txt).
+#
+# PySide6 >= 6.12 está bloqueado a propósito en pyproject.toml y
+# requirements.txt (bug SIGABRT en CPython 3.10, ver requirements.txt
+# §FASE FINAL): sin estos ignore, Dependabot abriría PRs que el
+# proyecto no puede fusionar, en bucle.
 version: 2
 updates:
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
   - package-ecosystem: "pip"
     directory: "/"
     schedule:
       interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    ignore:
+      - dependency-name: "PySide6_Essentials"
+        versions: [">=6.12"]
+      - dependency-name: "PySide6_Addons"
+        versions: [">=6.12"]
+      - dependency-name: "shiboken6"
+        versions: [">=6.12"]
+    groups:
+      dev-tools:
+        patterns:
+          - "pytest"
+          - "pytest-xdist"
+          - "pytest-cov"
+          - "ruff"
+          - "mypy"
+        update-types: ["minor", "patch"]
