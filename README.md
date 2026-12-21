@@ -280,7 +280,7 @@ devhub/
 ├── scripts/             # capture_screenshots.py (solo desarrollo: regenera docs/screenshots/)
 ├── assets/              # iconos propios (devhub.svg, devhub-*.png 16–256, devhub.ico)
 ├── licenses/            # textos LGPL-3.0-only y GPL-3.0-only
-├── tests/               # 78 ficheros test_*.py + conftest.py + helpers.py, 1.149 métodos (unittest; pytest recomendado)
+├── tests/               # 78 ficheros test_*.py + conftest.py + helpers.py, 1.153 métodos (unittest; pytest recomendado)
 ├── requirements.txt pyproject.toml
 ├── THIRD-PARTY-NOTICES.md
 └── LICENSE

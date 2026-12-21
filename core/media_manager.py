@@ -22,6 +22,7 @@ import threading
 
 from core.filelock import fdopen_owning, file_lock
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -1342,11 +1343,24 @@ def _find_poster(video_path: Path) -> str | None:
     return downloaded_poster(item_id)
 
 
+@lru_cache(maxsize=8192)
+def _stable_id_str(path_str: str) -> str:
+    """ID estable para una ruta ya en texto (cacheado por cadena).
+
+    ``Path.resolve()`` por registro dominaba el coste de
+    ``get_history`` (medido: ~160 ms por 5000 entradas frente a
+    ~9 ms del parse JSON — S1, auditoría 2026-12). La caché por
+    cadena de entrada es segura salvo re-apuntado de symlinks en
+    caliente (acotada a 8192; un reinicio recalcula todo).
+    """
+    abspath = str(Path(path_str).resolve()).lower()
+    return hashlib.sha1(abspath.encode("utf-8")).hexdigest()[:ID_LENGTH]
+
+
 def _stable_id(video_path: Path) -> str:
     """Return a stable hash ID based on the lowercase absolute path.
     Unlike hash(), this works the same on every Python start."""
-    abspath = str(video_path.resolve()).lower()
-    return hashlib.sha1(abspath.encode("utf-8")).hexdigest()[:ID_LENGTH]
+    return _stable_id_str(str(video_path))
 
 
 def _build_id(video_path: Path) -> str:
@@ -2155,9 +2169,21 @@ class MediaManager:
 
         Entries are overlaid with cached TMDB titles so old rows also show
         the official name once posters/details have been downloaded.
+
+        S1 (auditoría 2026-12): se ordena y recorta ANTES del overlay
+        TMDB (el overlay no afecta a la clave de ordenación), así un
+        ``limit`` pequeño no paga el recorrido completo. Los ids se
+        calculan vía la caché de ``_stable_id_str``.
         """
         records = self._history_records()
-        # Una foto TMDB para todo el historial (antes: un lock por registro).
+        records.sort(
+            key=lambda record: record.get("watched_at") or "",
+            reverse=True,
+        )
+        records = records[: max(0, int(limit))]
+        if not records:
+            return records
+        # Una foto TMDB para el tramo devuelto (antes: lock por registro).
         _tmdb_snapshot = _tmdb_cache_snapshot()
         for record in records:
             path = record.get("path")
@@ -2173,11 +2199,27 @@ class MediaManager:
                     record["title"] = official
                 if cached.get("year") is not None:
                     record["year"] = cached["year"]
+        return records
+
+    def history_paths(self, limit: int = HISTORY_MAX_ENTRIES) -> set[str]:
+        """Rutas del historial sin overlay TMDB (barato: parse + strings).
+
+        Para consumidores que solo necesitan el conjunto de rutas
+        (marcas de visto en Ocio): antes pagaban el recorrido completo
+        de ``get_history`` (overlay + ids) solo para extraer ``path``.
+        """
+        try:
+            records = self._history_records()
+        except Exception:  # noqa: BLE001 - degradar a vacío, nunca lanzar
+            return set()
         records.sort(
             key=lambda record: record.get("watched_at") or "",
             reverse=True,
         )
-        return records[: max(0, int(limit))]
+        return {
+            str(r.get("path") or "")
+            for r in records[: max(0, int(limit))]
+        }
 
     def mark_watched(
         self,

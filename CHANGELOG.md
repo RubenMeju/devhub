@@ -5,6 +5,13 @@ La versión actual vive en `core/version.py`.
 
 ## [No publicado]
 
+- **Rendimiento (S1, re-auditoría):** `get_history` ya no paga
+  `Path.resolve()`+SHA-1 por registro en cada llamada — `_stable_id`
+  cachea por cadena (lru 8192) y el overlay TMDB se aplica solo
+  sobre el tramo tras ordenar/recortar. Medido con 5000 entradas:
+  `get_history(200)` ~160→13 ms (caliente), `get_history(5000)`
+  ~157→41 ms. Nuevo `MediaManager.history_paths()` barato (solo
+  rutas) para las marcas de visto de Ocio (~10 ms frente a ~157 ms).
 - **Auditoría 2026-12, Fase 2 (oleada 3):** movido
   `core/weather_cache.py` → `ui/weather_cache.py` (wrapper Qt puro;
   `core/` queda con 10 módulos con import Qt top-level); eliminado
@@ -15,7 +22,7 @@ La versión actual vive en `core/version.py`.
   unificado el patrón detach-on-close en `ui/worker_detach.py`
   (antes triplicado en ocio/settings/docker_logs; la unión además
   libera al instante si el hilo ya había terminado). Baseline mypy
-  en `core`: 71 → 67 errores. Tests: 78 ficheros / 1.149 métodos.
+  en `core`: 71 → 67 errores. Tests: 78 ficheros / 1.153 métodos (con S1).
 - **Auditoría 2026-12, estabilización pre-Fase 2:** `SyncWorker` ya
   no puede morir sin emitir señal (try envolvente en `run()`; antes
   un `OSError` de `load_safe()` dejaba la pestaña sin sync hasta

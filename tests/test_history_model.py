@@ -277,6 +277,60 @@ class MediaManagerBatchTests(unittest.TestCase):
         self.assertEqual(self.mgr.restore_history_entries([]), 0)
         self.assertEqual(self.mgr.restore_history_entries([{"sin": "path"}]), 0)
 
+    # S1 (auditoría 2026-12): slice antes del overlay + ids cacheados.
+
+    def test_get_history_limit_returns_newest(self) -> None:
+        for i, day in enumerate(("01", "03", "02")):
+            self.mgr.mark_watched(
+                f"/m/{i}.mkv", f"T{i}", "movie",
+                watched_at=f"2026-01-{day}T10:00:00+00:00",
+            )
+        newest = self.mgr.get_history(limit=2)
+        self.assertEqual([r["path"] for r in newest], ["/m/1.mkv", "/m/2.mkv"])
+
+    def test_get_history_overlay_applies_within_slice(self) -> None:
+        from unittest import mock as _mock
+
+        import core.media_manager as mm
+
+        for i, day in enumerate(("01", "02")):
+            self.mgr.mark_watched(
+                f"/m/{i}.mkv", f"Local{i}", "movie",
+                watched_at=f"2026-02-{day}T10:00:00+00:00",
+            )
+        official = {
+            mm._stable_id(Path("/m/1.mkv")): {"title": "Oficial", "year": 1999}
+        }
+        with _mock.patch.object(
+            mm, "_tmdb_cache_snapshot", return_value=official):
+            top = self.mgr.get_history(limit=1)
+        self.assertEqual(top[0]["title"], "Oficial")
+        self.assertEqual(top[0]["year"], 1999)
+
+    def test_history_paths_cheap_and_limited(self) -> None:
+        for i, day in enumerate(("01", "03", "02")):
+            self.mgr.mark_watched(
+                f"/m/{i}.mkv", f"T{i}", "movie",
+                watched_at=f"2026-03-{day}T10:00:00+00:00",
+            )
+        self.assertEqual(
+            self.mgr.history_paths(limit=2), {"/m/1.mkv", "/m/2.mkv"})
+        self.assertEqual(
+            self.mgr.history_paths(limit=10),
+            {"/m/0.mkv", "/m/1.mkv", "/m/2.mkv"},
+        )
+
+    def test_stable_id_cached_and_consistent(self) -> None:
+        import core.media_manager as mm
+
+        mm._stable_id_str.cache_clear()
+        first = mm._stable_id(Path("/media/../media/Peli.mkv"))
+        second = mm._stable_id(Path("/media/../media/Peli.mkv"))
+        self.assertEqual(first, second)
+        self.assertEqual(first, mm._stable_id_str("/media/../media/Peli.mkv"))
+        self.assertNotEqual(first, mm._stable_id(Path("/media/Otra.mkv")))
+        self.assertGreaterEqual(mm._stable_id_str.cache_info().hits, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

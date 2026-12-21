@@ -2484,7 +2484,11 @@ class OcioTab(QWidget):
     # Series grouping
     # ------------------------------------------------------------------
     def _watched_paths(self, limit: int = 5000) -> set[str]:
+        # S1: solo rutas -> camino barato sin overlay TMDB ni ids.
         try:
+            history_paths = getattr(self._media_manager, "history_paths", None)
+            if callable(history_paths):
+                return history_paths(limit=limit)
             return {str(r.get("path") or "") for r in self._media_manager.get_history(limit=limit)}
         except Exception:
             return set()
