@@ -19,7 +19,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from core import weather_cache as wcache  # noqa: E402
+from ui import weather_cache as wcache  # noqa: E402
 from core.weather_client import WeatherSnapshot  # noqa: E402
 
 _app = QApplication.instance() or QApplication([])

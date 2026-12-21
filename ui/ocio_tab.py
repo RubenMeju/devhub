@@ -66,10 +66,7 @@ from ui.ocio_workers import (
     _NovedadesFetchThread,
     _SinglePosterThread,
 )
-from ui.ocio_widgets import (
-    HistoryTableWidget,  # noqa: F401 - re-export legacy (tests/imports externos)
-    LibraryGridWidget,
-)
+from ui.ocio_widgets import LibraryGridWidget
 from ui.theme import (
     ACCENT,
     BORDER,
@@ -81,8 +78,6 @@ from ui.theme import (
     TEXT_MUTED,
 )
 
-
-PLACEHOLDER = "—"
 
 # Espera máxima a workers propios en cleanup() (ver _DETACHED_WORKERS
 # y _detach_running_worker en ui.ocio_workers).

@@ -9,6 +9,11 @@ El trabajo de red (``weather_client.fetch_current``) corre siempre en
 un QThread one-shot. La GUI solo recibe ``weather_ready(dict)`` /
 ``weather_failed(str)``. Ante un fallo se conservan los últimos datos
 válidos (los posee el widget/MainWindow; la caché no los borra).
+
+Fase 2 (auditoría 2026-12, oleada 3): movido desde
+``core/weather_cache.py`` — wrapper Qt (QObject+QThread) puro sobre
+``core.weather_client``; la persistencia atómica reutiliza helpers
+de ``core`` sin acoplar el módulo a Qt en ``core/``.
 """
 
 from __future__ import annotations

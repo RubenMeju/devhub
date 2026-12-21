@@ -5,6 +5,17 @@ La versión actual vive en `core/version.py`.
 
 ## [No publicado]
 
+- **Auditoría 2026-12, Fase 2 (oleada 3):** movido
+  `core/weather_cache.py` → `ui/weather_cache.py` (wrapper Qt puro;
+  `core/` queda con 10 módulos con import Qt top-level); eliminado
+  dead code verificado sin referencias: `GenreChip`,
+  `MediaCardDelegate`, `KpiChip`, `StatStrip`, `FilterPanel`,
+  `OpencodeTopZone`, `PosterDownloadProgressWidget`, la tabla legacy
+  `HistoryTableWidget` y el dataclass `MediaItem` (−~460 líneas) ;
+  unificado el patrón detach-on-close en `ui/worker_detach.py`
+  (antes triplicado en ocio/settings/docker_logs; la unión además
+  libera al instante si el hilo ya había terminado). Baseline mypy
+  en `core`: 71 → 67 errores. Tests: 78 ficheros / 1.149 métodos.
 - **Auditoría 2026-12, estabilización pre-Fase 2:** `SyncWorker` ya
   no puede morir sin emitir señal (try envolvente en `run()`; antes
   un `OSError` de `load_safe()` dejaba la pestaña sin sync hasta
@@ -19,7 +30,7 @@ La versión actual vive en `core/version.py`.
   radios: «forzar re-descarga» podía no aplicarse) — corregido para
   leer el estado real del radio; corregido un test vacuo de pausa
   de latencia (contaba la excepción, no las llamadas).
-  Tests: 78 ficheros / 1.150 métodos.
+  Tests: 78 ficheros / 1.149 métodos (con la oleada 3).
 - **Auditoría 2026-12, Fase 2 (oleada 1):** eliminados
   `GaugeCircle`/`CircularGauge` (muertos, sustituidos por `KpiCard`);
   roto el ciclo `player_widget <-> player_overlay/seek_slider`

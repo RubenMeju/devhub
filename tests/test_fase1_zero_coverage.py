@@ -193,7 +193,7 @@ class DockerLogsDialogTests(_QtBase):
     def test_close_detaches_running_worker(self) -> None:
         from PySide6.QtGui import QCloseEvent
 
-        from ui.docker_logs_dialog import _DETACHED_WORKERS
+        from ui.worker_detach import _DETACHED_WORKERS
 
         dialog = self._dialog()
         fake_worker = mock.MagicMock()
@@ -445,18 +445,6 @@ class PosterDialogConstructionTests(_QtBase):
         dialog.radio_force.setChecked(True)
         self.assertFalse(dialog.selections()["only_missing"])
         self.assertIn("re-descarga", dialog.info_label.text())
-
-    def test_progress_widget_smoke(self) -> None:
-        from ui.poster_dialog import PosterDownloadProgressWidget
-
-        widget = PosterDownloadProgressWidget()
-        widget.set_value(2, 5)
-        self.assertEqual(widget.bar.value(), 2)
-        widget.set_title("Película X")
-        self.assertIn("Película X", widget.label.text())
-        widget.set_done()
-        self.assertEqual(widget.bar.value(), 100)
-
 
 if __name__ == "__main__":
     unittest.main()

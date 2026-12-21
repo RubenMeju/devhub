@@ -660,8 +660,3 @@ class MediaCard(QFrame):
         return self._item_id
 
 
-class MediaCardDelegate(QWidget):
-    """Internal helper - not used directly, kept for potential grid layout optimisation."""
-
-    def __init__(self, parent: QWidget | None = None):
-        super().__init__(parent)

@@ -718,6 +718,3 @@ class MediaDetailDialog(QDialog):
         self.accept()
 
 
-class GenreChip(QLabel):
-    """Chips de género reutilizables."""
-    pass

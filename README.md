@@ -250,7 +250,7 @@ devhub/
 │   ├── monitor.py drives_info.py storage_info.py  # CPU/RAM/GPU/Docker + discos (caché en ui/drives_worker.py)
 │   ├── netstats.py docker_actions.py  # red local (sonda TCP en ui/latency_probe.py) + control Docker
 │   ├── watch_sessions.py stats.py  # sesiones de visionado + estadísticas locales
-│   ├── weather_client.py weather_cache.py  # meteorología Open-Meteo (solo lectura)
+│   ├── weather_client.py  # meteorología Open-Meteo (caché en ui/weather_cache.py)
 │   ├── task_manager.py  # modelo de tareas manuales (headless)
 │   ├── vault_manager.py vault_backup.py  # bóveda Fernet + PBKDF2 + backups
 │   ├── media_manager.py image_pipeline.py row_model.py  # escaneo y agrupado de pelis/series + historial + caché TMDB
@@ -280,7 +280,7 @@ devhub/
 ├── scripts/             # capture_screenshots.py (solo desarrollo: regenera docs/screenshots/)
 ├── assets/              # iconos propios (devhub.svg, devhub-*.png 16–256, devhub.ico)
 ├── licenses/            # textos LGPL-3.0-only y GPL-3.0-only
-├── tests/               # 78 ficheros test_*.py + conftest.py + helpers.py, 1.150 métodos (unittest; pytest recomendado)
+├── tests/               # 78 ficheros test_*.py + conftest.py + helpers.py, 1.149 métodos (unittest; pytest recomendado)
 ├── requirements.txt pyproject.toml
 ├── THIRD-PARTY-NOTICES.md
 └── LICENSE

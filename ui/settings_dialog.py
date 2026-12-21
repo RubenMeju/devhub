@@ -50,6 +50,7 @@ from core.vault_manager import VaultLockedError
 from ui.settings_nav import SettingsNav
 from ui.theme import DANGER, TEXT_MUTED
 from ui.vault_dialogs import TmdbKeyInputDialog
+from ui.worker_detach import detach_running_worker as _detach_running_thread
 
 
 # Fase 2D.2-a: textos fijos de la tarjeta TMDB (solo consulta, sin clave).
@@ -118,39 +119,6 @@ class _PlaceSearchThread(QThread):
             self.search_ok.emit(payload)
         except RuntimeError:
             pass
-
-
-# Hilos desvinculados al cerrar Ajustes con trabajo en curso: con
-# WA_DeleteOnClose el diálogo se destruye al cerrar y no debe arrastrar
-# a un QThread hijo todavía en marcha («Destroyed while running»).
-# La referencia fuerte los conserva hasta `finished`.
-_DETACHED_THREADS: set[QThread] = set()
-
-
-def _detach_running_thread(thread: QThread, *signals: Any) -> None:
-    """Desconecta resultados, desparenta y libera al terminar."""
-    _DETACHED_THREADS.add(thread)
-    for signal in signals:
-        try:
-            signal.disconnect()
-        except (RuntimeError, TypeError):
-            pass
-
-    def _release(_ref: QThread = thread) -> None:
-        _DETACHED_THREADS.discard(_ref)
-        try:
-            _ref.deleteLater()
-        except RuntimeError:
-            pass
-
-    try:
-        thread.finished.connect(_release)
-    except (RuntimeError, TypeError):
-        pass
-    try:
-        thread.setParent(None)
-    except RuntimeError:
-        pass
 
 
 class _StorageInfoThread(QThread):

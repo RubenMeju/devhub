@@ -117,41 +117,6 @@ class StatusPillDelegate(QStyledItemDelegate):
         return size
 
 
-class KpiChip(QPushButton):
-    """Checkable status counter used as a quick filter.
-
-    Text is ``"<count> <label>"``; the tone is conveyed by the left
-    accent bar (no emoji, no colour-only meaning). ``tone`` is one of
-    ``info`` / ``success`` / ``warning`` / ``danger`` / ``neutral``.
-    """
-
-    def __init__(
-        self,
-        label: str,
-        count: int = 0,
-        tone: str = "neutral",
-        parent: QWidget | None = None,
-    ):
-        super().__init__(parent)
-        self._label = label
-        self.setObjectName("kpiChip")
-        self.setCheckable(True)
-        self.setSizePolicy(
-            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
-        )
-        self.set_tone(tone)
-        self.set_count(count)
-
-    def set_tone(self, tone: str) -> None:
-        self.setProperty("tone", tone)
-        self.style().unpolish(self)
-        self.style().polish(self)
-
-    def set_count(self, count: int) -> None:
-        self._count = int(count)
-        self.setText(f"{self._count}  {self._label}")
-
-
 class SectionSwitcher(QFrame):
     """Two-option segmented control replacing nested tab widgets."""
 
@@ -198,48 +163,6 @@ class SectionSwitcher(QFrame):
         if 0 <= position < len(self._buttons):
             self._buttons[position].setChecked(True)
             self.sectionChanged.emit(position)
-
-
-class StatStrip(QFrame):
-    """Single-row strip of ``value / caption`` statistics (no cards)."""
-
-    def __init__(self, parent: QWidget | None = None):
-        super().__init__(parent)
-        self.setObjectName("statStrip")
-        self._layout = QHBoxLayout(self)
-        self._layout.setContentsMargins(14, 8, 14, 8)
-        self._layout.setSpacing(14)
-
-    def set_stats(self, stats: Sequence[tuple[str, str, str]]) -> None:
-        """Replace content with ``(value, caption, tooltip)`` triples."""
-        while self._layout.count():
-            child = self._layout.takeAt(0)
-            widget = child.widget()
-            if widget is not None:
-                widget.deleteLater()
-        for position, (value, caption, tooltip) in enumerate(stats):
-            if position:
-                separator = QFrame()
-                separator.setObjectName("statSeparator")
-                separator.setFrameShape(QFrame.Shape.VLine)
-                separator.setFrameShadow(QFrame.Shadow.Plain)
-                separator.setFixedWidth(1)
-                self._layout.addWidget(separator)
-            cell = QVBoxLayout()
-            cell.setContentsMargins(0, 0, 0, 0)
-            cell.setSpacing(1)
-            value_label = QLabel(str(value))
-            value_label.setObjectName("statValue")
-            value_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            caption_label = QLabel(str(caption))
-            caption_label.setObjectName("statCaption")
-            caption_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            if tooltip:
-                value_label.setToolTip(tooltip)
-                caption_label.setToolTip(tooltip)
-            cell.addWidget(value_label)
-            cell.addWidget(caption_label)
-            self._layout.addLayout(cell, 1)
 
 
 class _SegmentedBar(QWidget):
@@ -575,44 +498,6 @@ class UsageMeter(QFrame):
         self.bar.update()
 
 
-class FilterPanel(QFrame):
-    """Collapsible container for secondary filters (project, code…)."""
-
-    clearRequested = Signal()
-
-    def __init__(self, parent: QWidget | None = None):
-        super().__init__(parent)
-        self.setObjectName("filterPanel")
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(12, 10, 12, 10)
-        outer.setSpacing(8)
-
-        self.grid = QHBoxLayout()
-        self.grid.setContentsMargins(0, 0, 0, 0)
-        self.grid.setSpacing(12)
-        outer.addLayout(self.grid)
-
-        footer = QHBoxLayout()
-        footer.setContentsMargins(0, 0, 0, 0)
-        footer.addStretch(1)
-        self.clear_button = QPushButton("Limpiar filtros")
-        self.clear_button.setObjectName("ghostButton")
-        self.clear_button.clicked.connect(self.clearRequested.emit)
-        footer.addWidget(self.clear_button)
-        outer.addLayout(footer)
-
-    def add_filter(self, caption: str, widget: QWidget) -> None:
-        """Append a ``caption + widget`` pair to the panel row."""
-        cell = QVBoxLayout()
-        cell.setContentsMargins(0, 0, 0, 0)
-        cell.setSpacing(4)
-        label = QLabel(caption)
-        label.setObjectName("sectionCaption")
-        cell.addWidget(label)
-        cell.addWidget(widget)
-        self.grid.addLayout(cell, 1)
-
-
 class EmptyState(QWidget):
     """Centered empty/filtered-out placeholder with optional action."""
 
@@ -688,56 +573,3 @@ def sample_combo(items: Sequence[str]) -> QComboBox:
     return combo
 
 
-class OpencodeTopZone(QFrame):
-    """Two-column top zone for the OpenCode section (Fase 2).
-
-    Holds a pre-built ``left`` widget (subscription consumption) and a
-    ``right`` widget (activity status/summary/cost) separated by a 1 px
-    divider. Below ``breakpoint`` px the single box layout switches from
-    horizontal to vertical via ``setDirection``: widgets are never
-    recreated, moved or reset, so filters, selection and data survive
-    every orientation change.
-    """
-
-    def __init__(
-        self,
-        left: QWidget,
-        right: QWidget,
-        breakpoint: int = 940,
-        parent: QWidget | None = None,
-    ):
-        super().__init__(parent)
-        self.setObjectName("opencodeTop")
-        self._breakpoint = int(breakpoint)
-        self._narrow = False
-
-
-        self._layout = QHBoxLayout(self)
-        self._layout.setContentsMargins(12, 10, 12, 10)
-        self._layout.setSpacing(10)
-        self._layout.addWidget(left, 11)
-        self._divider = QFrame()
-        self._divider.setObjectName("statSeparator")
-        self._divider.setFrameShape(QFrame.Shape.VLine)
-        self._divider.setFrameShadow(QFrame.Shadow.Plain)
-        self._divider.setFixedWidth(1)
-        self._layout.addWidget(self._divider)
-        self._layout.addWidget(right, 10)
-        self._box = self._layout
-
-    def is_narrow(self) -> bool:
-        return self._narrow
-
-    def set_narrow(self, narrow: bool) -> None:
-        narrow = bool(narrow)
-        if narrow == self._narrow:
-            return
-        self._narrow = narrow
-        from PySide6.QtWidgets import QBoxLayout
-
-        self._box.setDirection(
-            QBoxLayout.Direction.TopToBottom
-            if narrow
-            else QBoxLayout.Direction.LeftToRight
-        )
-        self._divider.setVisible(not narrow)

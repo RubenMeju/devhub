@@ -21,7 +21,6 @@ import tempfile
 import threading
 
 from core.filelock import fdopen_owning, file_lock
-from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
@@ -1299,35 +1298,6 @@ def _as_optional_float(value: Any) -> float | None:
         return float(value)
     except (TypeError, ValueError):
         return None
-
-
-@dataclass
-class MediaItem:
-    """One video found on disk, with its cleaned metadata."""
-
-    id: str
-    path: str
-    title: str
-    kind: str  # "movie" | "series"
-    folder: str
-    poster: str | None = None
-    progress_ms: int | None = None
-    duration_ms: int | None = None
-    watched_at: str | None = None
-    extra: dict[str, Any] = field(default_factory=dict)
-
-    def as_dict(self) -> dict[str, Any]:
-        return {
-            "id": self.id,
-            "path": self.path,
-            "title": self.title,
-            "kind": self.kind,
-            "folder": self.folder,
-            "poster": self.poster,
-            "progress_ms": self.progress_ms,
-            "duration_ms": self.duration_ms,
-            "watched_at": self.watched_at,
-        }
 
 
 class MediaError(Exception):

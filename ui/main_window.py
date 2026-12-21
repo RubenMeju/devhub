@@ -242,8 +242,8 @@ class MainWindow(QMainWindow):
                 pass
         # Meteorología: caché TTL propia (Open-Meteo, sin API key), fuera
         # del ciclo de 1,5 s del monitor y sin bloquear la GUI
-        # (ver core/weather_cache.py).
-        from core.weather_cache import WeatherCache
+        # (ver ui/weather_cache.py).
+        from ui.weather_cache import WeatherCache
 
         self.weather_cache = WeatherCache(parent=self)
         try:

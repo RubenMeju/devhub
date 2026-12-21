@@ -16,36 +16,8 @@ from typing import Any
 from PySide6.QtCore import QObject, QThread, Signal
 from PySide6.QtWidgets import QWidget
 
-# Referencias fuertes a workers desvinculados en marcha: evita que
-# Python/Qt destruya un QThread todavía en ejecución. Se liberan
-# solos al llegar ``finished``.
-_DETACHED_WORKERS: set[QThread] = set()
-
-
-def _detach_running_worker(worker: QThread) -> None:
-    """Desvincula un worker en marcha y lo libera solo al terminar."""
-    _DETACHED_WORKERS.add(worker)
-
-    def _release(_worker_ref: QThread = worker) -> None:
-        _DETACHED_WORKERS.discard(_worker_ref)
-        try:
-            _worker_ref.deleteLater()
-        except RuntimeError:
-            pass
-
-    try:
-        worker.setParent(None)
-    except RuntimeError:
-        pass
-    try:
-        worker.finished.connect(_release)
-    except (RuntimeError, TypeError):
-        pass
-    try:
-        if not worker.isRunning():
-            _release()
-    except RuntimeError:
-        pass
+from ui.worker_detach import _DETACHED_WORKERS  # noqa: F401 - re-export (tests)
+from ui.worker_detach import detach_running_worker as _detach_running_worker  # noqa: F401 - re-export (ocio_tab)
 
 
 class _SinglePosterThread(QThread):
