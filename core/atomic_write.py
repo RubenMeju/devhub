@@ -121,6 +121,52 @@ def atomic_write_bytes(
     return _finish_replace(temp_path, dest, parent)
 
 
+def atomic_copy_file_no_overwrite(
+    src: Path | str, dest: Path | str, *, mode: int = 0o600
+) -> Path:
+    """Como ``atomic_copy_file`` pero FALLA si ``dest`` ya existe.
+
+    El temporal se publica con ``os.link`` (mismo directorio): crear
+    el enlace es atómico y falla con ``FileExistsError`` si el destino
+    apareció mientras se copiaba, así que "nunca sobrescribir" se
+    cumple también ante carreras, no solo con un ``exists()`` previo.
+    """
+    src = Path(src)
+    dest = Path(dest)
+    parent = ensure_private_parent(dest)
+    try:
+        src_stat = src.stat()
+    except OSError:
+        src_stat = None
+
+    def _copy(handle: object) -> None:
+        with open(src, "rb") as source_handle:
+            shutil.copyfileobj(
+                source_handle, handle, _COPY_CHUNK_BYTES  # type: ignore[arg-type]
+            )
+
+    temp_path = _write_to_temp(parent, _copy, mode)
+    try:
+        os.link(temp_path, dest)
+    except BaseException:
+        try:
+            temp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    try:
+        temp_path.unlink(missing_ok=True)
+    except OSError:
+        pass
+    fsync_parent_dir(parent)
+    if src_stat is not None:
+        try:
+            os.utime(dest, (src_stat.st_atime, src_stat.st_mtime))
+        except OSError:
+            pass
+    return dest
+
+
 def atomic_copy_file(
     src: Path | str, dest: Path | str, *, mode: int = 0o600
 ) -> Path:

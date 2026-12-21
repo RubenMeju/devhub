@@ -11,7 +11,6 @@ Nunca tocan ~/.config, ~/.local/share ni %APPDATA%. Verifican:
 
 from __future__ import annotations
 
-import json
 import os
 import stat
 import sys
@@ -142,6 +141,46 @@ class MigrationTests(unittest.TestCase):
             report = migrate_legacy_to_new(directory, directory, directory, directory)
             self.assertFalse(report["migrated"])
             self.assertEqual(report["reason"], "same_dirs_noop")
+
+    def test_symlinked_source_file_is_skipped(self) -> None:
+        if os.name == "nt":
+            self.skipTest("symlinks POSIX")
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            legacy_data, legacy_config = _make_legacy(base)
+            outside = base / "outside.json"
+            outside.write_text('{"secreto": "fuera del arbol"}', encoding="utf-8")
+            # tasks.json pasa a ser un enlace a fuera del árbol legacy.
+            (legacy_data / "tasks.json").unlink()
+            os.symlink(outside, legacy_data / "tasks.json")
+            new_data = base / "new_data"
+            new_config = base / "new_config"
+
+            report = migrate_legacy_to_new(
+                legacy_data, legacy_config, new_data, new_config
+            )
+            statuses = {e["file"]: e["status"] for e in report["files"]}
+            self.assertEqual(statuses["tasks.json"], "skipped_symlink")
+            self.assertFalse((new_data / "tasks.json").exists())
+
+    def test_run_helper_marks_completion_and_skips_second_pass(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            legacy_data, legacy_config = _make_legacy(base)
+            new_data = base / "new_data"
+            new_config = base / "new_config"
+
+            first = run_legacy_migration_if_needed(
+                legacy_data_dir=legacy_data, legacy_config_dir=legacy_config,
+                new_data_dir=new_data, new_config_dir=new_config,
+            )
+            self.assertIsNotNone(first)
+            self.assertTrue((new_data / "migration_completed.json").is_file())
+            second = run_legacy_migration_if_needed(
+                legacy_data_dir=legacy_data, legacy_config_dir=legacy_config,
+                new_data_dir=new_data, new_config_dir=new_config,
+            )
+            self.assertIsNone(second)
 
     def test_run_helper_noop_when_same(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

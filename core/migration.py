@@ -25,12 +25,24 @@ import hashlib
 import json
 import os
 import shutil
+import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from core.atomic_write import atomic_copy_file, atomic_write_bytes
+from core.atomic_write import (
+    atomic_copy_file,
+    atomic_copy_file_no_overwrite,
+    atomic_write_bytes,
+)
+from core.filelock import file_lock
+
+# Serializa la migración entre hilos (este proceso) y entre procesos
+# (file_lock sobre new_data/.migration.lock). Sin esto, dos pasadas
+# concurrentes pueden decidir con exists() y pisarse al copiar.
+_MIGRATION_THREAD_LOCK = threading.Lock()
+MIGRATION_MARKER_NAME = "migration_completed.json"
 
 VAULT_NAME = "vault.enc"
 CONFIG_NAME = "config.json"
@@ -62,16 +74,30 @@ def _ensure_private_dir(directory: Path) -> None:
             pass
 
 
-def _copy_verified(src: Path, dst: Path) -> str:
+def _copy_verified(src: Path, dst: Path, *, no_overwrite: bool = False) -> str:
     """Copia src->dst de forma atómica y verifica SHA256.
 
     Retorna el hash. Lanza OSError/IOError. Atómica vía
     ``core.atomic_write`` (Fase 4): si la copia se interrumpe, el
     temporal se limpia y ``dst`` ni aparece (o conserva su contenido
-    previo), nunca un fichero truncado a medias.
+    previo), nunca un fichero truncado a medias. Con ``no_overwrite``
+    la publicación usa ``os.link``: si el destino aparece durante la
+    copia se lanza ``FileExistsError`` en vez de sobrescribir.
     """
     _ensure_private_dir(dst.parent)
-    atomic_copy_file(src, dst)
+    if no_overwrite:
+        atomic_copy_file_no_overwrite(src, dst)
+    else:
+        atomic_copy_file(src, dst)
+    if dst.name == VAULT_NAME:
+        # La copia migrada de la bóveda nace con ACL solo-usuario en
+        # Windows (atomic_write ignora el modo ahí); best-effort.
+        try:
+            from core.platform_utils import secure_vault_file
+
+            secure_vault_file(dst)
+        except Exception:
+            pass
     src_hash = file_sha256(src)
     dst_hash = file_sha256(dst)
     if src_hash != dst_hash:
@@ -88,6 +114,15 @@ def _migrate_one_file(
 ) -> None:
     """Migra un fichero según las reglas. Nunca sobrescribe destino."""
     name = src.name
+    # Un symlink en el árbol legacy copiaría contenido de fuera del
+    # árbol (o escribiría fuera vía un padre enlazado): se salta.
+    try:
+        if src.is_symlink():
+            entry_log.append({"file": name, "status": "skipped_symlink"})
+            state["identical"] += 1
+            return
+    except OSError:
+        pass
     if not src.is_file():
         entry_log.append({"file": name, "status": "source_missing"})
         return
@@ -96,8 +131,10 @@ def _migrate_one_file(
 
     if not dst.exists():
         # Backup no necesario (dst no existe), copiar + verificar.
+        # no_overwrite: si otro proceso crea dst en la ventana, la
+        # copia falla cerrada (copy_error) en vez de pisarlo.
         try:
-            dst_hash = _copy_verified(src, dst)
+            dst_hash = _copy_verified(src, dst, no_overwrite=True)
         except OSError as exc:
             entry_log.append({
                 "file": name, "status": "copy_error", "error": str(exc),
@@ -153,7 +190,7 @@ def _migrate_one_file(
             counter += 1
             alt = dst.with_name(f"{dst.name}.migrated-from-legacy.{counter}")
         try:
-            alt_hash = _copy_verified(src, alt)
+            alt_hash = _copy_verified(src, alt, no_overwrite=True)
         except OSError as exc:
             entry_log.append({
                 "file": name, "status": "copy_error", "error": str(exc),
@@ -173,6 +210,29 @@ def _migrate_one_file(
 
 
 def migrate_legacy_to_new(
+    legacy_data_dir: Path | str,
+    legacy_config_dir: Path | str,
+    new_data_dir: Path | str,
+    new_config_dir: Path | str,
+) -> dict[str, Any]:
+    """Migración serializada (hilo + proceso) sobre la implementación.
+
+    El lock de fichero vive en ``new_data/.migration.lock``; tomarlo
+    dos veces en el mismo proceso desde dos hilos lo serializa antes
+    el lock de hilo, y dos procesos se excluyen vía ``flock``/msvcrt.
+    """
+    new_data = Path(new_data_dir)
+    new_config = Path(new_config_dir)
+    with _MIGRATION_THREAD_LOCK:
+        _ensure_private_dir(new_data)
+        _ensure_private_dir(new_config)
+        with file_lock(new_data / ".migration.lock"):
+            return _migrate_legacy_to_new_unlocked(
+                legacy_data_dir, legacy_config_dir, new_data, new_config
+            )
+
+
+def _migrate_legacy_to_new_unlocked(
     legacy_data_dir: Path | str,
     legacy_config_dir: Path | str,
     new_data_dir: Path | str,
@@ -252,7 +312,13 @@ def migrate_legacy_to_new(
         src_posters = legacy_data / POSTERS_DIRNAME
         dst_posters = new_data / POSTERS_DIRNAME
         if src_posters.is_dir():
-            if not dst_posters.exists():
+            # Con symlinks dentro, copytree los seguiría fuera del
+            # árbol: en ese caso se usa la fusión fichero a fichero,
+            # que salta los enlaces uno a uno.
+            _tree_has_symlink = any(
+                p.is_symlink() for p in src_posters.rglob("*")
+            )
+            if not dst_posters.exists() and not _tree_has_symlink:
                 # Árbol vía temporal + os.replace: una interrupción ya
                 # no deja un árbol de pósters parcial visible en el
                 # destino (huérfano temporal limpiado en el except).
@@ -351,4 +417,39 @@ def run_legacy_migration_if_needed(
         return None
     if not legacy_data.is_dir() and not legacy_config.is_dir():
         return None
-    return migrate_legacy_to_new(legacy_data, legacy_config, new_data, new_config)
+    # Marcador de completada: ensure_directories() se llama en cada
+    # guardado de config; sin marcador, la migración (hashes + informe)
+    # se repetía entera para siempre. Solo se marca si la pasada acabó
+    # sin errores ni intervención pendiente; si no, se reintenta.
+    marker = new_data / MIGRATION_MARKER_NAME
+    try:
+        if marker.is_file():
+            done = json.loads(marker.read_text(encoding="utf-8"))
+            if (
+                done.get("legacy_data_dir") == str(legacy_data)
+                and done.get("legacy_config_dir") == str(legacy_config)
+            ):
+                return None
+    except Exception:
+        pass
+    report = migrate_legacy_to_new(legacy_data, legacy_config, new_data, new_config)
+    if not report.get("errors") and not report.get("needs_user_intervention"):
+        try:
+            _ensure_private_dir(new_data)
+            atomic_write_bytes(
+                marker,
+                (
+                    json.dumps(
+                        {
+                            "legacy_data_dir": str(legacy_data),
+                            "legacy_config_dir": str(legacy_config),
+                            "migrated": True,
+                        },
+                        ensure_ascii=False,
+                    )
+                    + "\n"
+                ).encode("utf-8"),
+            )
+        except Exception:
+            pass
+    return report
