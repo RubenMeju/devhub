@@ -13,6 +13,8 @@ import os
 import stat
 import sys
 import tempfile
+import time
+import traceback
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -74,6 +76,27 @@ def _child_save_synced(path_str: str, pairs: list, mine, theirs) -> int:
     return 0
 
 
+def _read_text_with_retry(path_str: str) -> str:
+    """Lectura cruda para el lector hijo, con reintentos acotados.
+
+    En Windows, abrir el caché mientras otro proceso lo reemplaza
+    (``os.replace``) o lo escanea el AV puede denegarse
+    transitoriamente (WinError 5/13). Este lector va deliberadamente
+    SIN el ``file_lock`` de la caché, así que la apertura se reintenta
+    (50x20 ms); solo ``PermissionError``: el JSON resultante se valida
+    fuera, así que un JSON parcial sigue fallando el test. Gemelo del
+    helper homónimo en ``test_vault_p2`` (mismo flake en CI Windows).
+    """
+    for attempt in range(50):
+        try:
+            return Path(path_str).read_text(encoding="utf-8")
+        except PermissionError:
+            if attempt == 49:
+                raise
+            time.sleep(0.02)
+    raise AssertionError("inalcanzable")  # pragma: no cover
+
+
 def _child_read_loop(path_str: str, rounds: int, queue) -> None:
     """Lee en bucle; cualquier JSON parcial/incoherente se reporta."""
     import core.media_manager as m
@@ -83,13 +106,13 @@ def _child_read_loop(path_str: str, rounds: int, queue) -> None:
     try:
         for _ in range(rounds):
             m.get_tmdb_record("base")
-            raw = Path(path_str).read_text(encoding="utf-8")
+            raw = _read_text_with_retry(path_str)
             data = json.loads(raw)
             if not isinstance(data, dict):
                 queue.put("raiz-no-dict")
                 return
-    except Exception as exc:  # noqa: BLE001
-        queue.put(f"{type(exc).__name__}: {exc}")
+    except Exception:  # noqa: BLE001
+        queue.put(traceback.format_exc())
         return
     queue.put(None)
 

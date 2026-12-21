@@ -15,6 +15,8 @@ import stat
 import sys
 import tempfile
 import threading
+import time
+import traceback
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -124,6 +126,28 @@ def _child_add_nowait(path_str: str, password: str, service: str) -> int:
     return 0
 
 
+def _read_text_with_retry(path_str: str) -> str:
+    """Lectura cruda para el lector hijo, con reintentos acotados.
+
+    En Windows, abrir ``vault.enc`` mientras otro proceso lo reemplaza
+    (``os.replace`` + ACL NTFS en ``_save``) o lo escanea el AV puede
+    denegarse transitoriamente (WinError 5/13). Es el mismo fenómeno
+    que ``VaultManager._read_envelope`` ya reintenta (10x50 ms); aquí
+    se da un presupuesto algo mayor (50x20 ms) porque este lector va
+    deliberadamente SIN ``file_lock``. Solo se reintenta
+    ``PermissionError`` al abrir/leer: el JSON resultante se valida
+    fuera, así que un JSON parcial sigue fallando el test.
+    """
+    for attempt in range(50):
+        try:
+            return Path(path_str).read_text(encoding="utf-8")
+        except PermissionError:
+            if attempt == 49:
+                raise
+            time.sleep(0.02)
+    raise AssertionError("inalcanzable")  # pragma: no cover
+
+
 def _child_read_loop(path_str: str, password: str, rounds: int, queue) -> None:
     """Lee en bucle; cualquier JSON parcial/incoherente se reporta."""
     from core.vault_manager import VaultManager
@@ -133,11 +157,11 @@ def _child_read_loop(path_str: str, password: str, rounds: int, queue) -> None:
         manager.unlock(password)
         for _ in range(rounds):
             manager.list_entries()
-            raw = Path(path_str).read_text(encoding="utf-8")
+            raw = _read_text_with_retry(path_str)
             envelope = json.loads(raw)
             assert isinstance(envelope, dict) and envelope.get("token")
-    except Exception as exc:  # noqa: BLE001
-        queue.put(f"{type(exc).__name__}: {exc}")
+    except Exception:  # noqa: BLE001
+        queue.put(traceback.format_exc())
         return
     queue.put(None)
 
@@ -350,6 +374,13 @@ class VaultMultiprocessP2Tests(unittest.TestCase):
                 self.fail("hijo no terminó (interbloqueo)")
         errors = [queue.get(timeout=30) for _ in readers]
         self.assertEqual(errors, [None, None])
+        # El return de los hijos spawn se descarta (exitcode 0 aunque
+        # devuelvan 1): la prueba real de que los escritores guardaron
+        # es el estado final en disco.
+        services = self._services()
+        self.assertIn("svc-base", services)
+        self.assertIn("svc-w0", services)
+        self.assertIn("svc-w1", services)
 
     # -- 7-9. integridad: corrupto / indescifrable / lectura ------------
     def test_corrupt_envelope_preserved_bytewise(self) -> None:
