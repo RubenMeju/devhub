@@ -3748,7 +3748,7 @@ class OcioTab(QWidget):
                 prev_duration = int(raw_duration) if raw_duration is not None else None
             except (TypeError, ValueError):
                 prev_duration = None
-        self._media_manager.mark_watched(
+        self._queue_mark_watched(
             path=str(file_path),
             title=item.get("title", ""),
             kind=item.get("kind", "movie"),
@@ -3954,9 +3954,12 @@ class OcioTab(QWidget):
         Fase 1: lectura directa sin overlay TMDB ni ordenación (el
         resume solo necesita path/progreso/duración/marca restart);
         antes se leía el historial completo dos veces por apertura.
+        S2: flush previo — un guardado encolado aún sin aplicar no
+        debe dejar el resume obsoleto (flush sin pendientes = no-op).
         """
         if not path:
             return None
+        self._flush_pending_saves()
         try:
             records = None
             reader = getattr(self._media_manager, "_history_records", None)
@@ -4084,6 +4087,24 @@ class OcioTab(QWidget):
         except Exception:
             return None
 
+    def _queue_mark_watched(self, **kwargs: Any) -> None:
+        """Guardado de progreso en fondo (S2): encola en vez de escribir
+        el JSON entero en el hilo GUI. Las lecturas críticas hacen
+        flush antes (``_history_record_for`` / ``_load_history``)."""
+        queue = getattr(self._media_manager, "queue_mark_watched", None)
+        if callable(queue):
+            queue(**kwargs)
+        else:  # managers de test sin cola: comportamiento síncrono
+            self._media_manager.mark_watched(**kwargs)
+
+    def _flush_pending_saves(self) -> None:
+        flush = getattr(self._media_manager, "flush_pending_saves", None)
+        if callable(flush):
+            try:
+                flush()
+            except Exception:
+                pass
+
     def _on_player_save(self, payload: dict[str, Any]) -> None:
         """Persiste el progreso notificado por el reproductor (con throttling).
 
@@ -4093,7 +4114,7 @@ class OcioTab(QWidget):
         de Últimos vistos se limita en el tiempo (al volver se refresca).
         """
         try:
-            self._media_manager.mark_watched(
+            self._queue_mark_watched(
                 path=str(payload.get("path") or ""),
                 title=str(payload.get("title") or ""),
                 kind=str(payload.get("kind") or "movie"),
@@ -4764,6 +4785,10 @@ class OcioTab(QWidget):
         # compatibilidad de Ajustes). Una sola renderización: la
         # página visible del stack; la lista legacy oculta solo se
         # alimenta si el stack no está listo (fallback pre-Fase 1).
+        # S2: aplicar guardados encolados antes de leer (no-op si la
+        # cola está vacía; durante la reproducción el llamante ya
+        # retorna antes de llegar aquí vía la guarda de página).
+        self._flush_pending_saves()
         try:
             history = self._media_manager.get_history(limit=5000)
         except Exception:
@@ -5272,6 +5297,15 @@ class OcioTab(QWidget):
                 player.shutdown()
             except Exception:
                 pass
+        # S2: aplicar y detener la cola de guardados de historial
+        # (el shutdown del reproductor pudo encolar el último progreso).
+        try:
+            shutdown_saves = getattr(
+                self._media_manager, "shutdown_saves", None)
+            if callable(shutdown_saves):
+                shutdown_saves()
+        except Exception:
+            pass
         # Fase 2C (C2/H-2C-02): cerrar fichas abiertas (sus closeEvent
         # abortan los fetch threads) y pedir cancelación cooperativa
         # antes de esperar (sin terminate, sin esperas indefinidas).

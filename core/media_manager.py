@@ -1764,12 +1764,99 @@ def _scan_public_name(folder: Path) -> str:
     return name or "la carpeta"
 
 
+def _build_mark_record(
+    path: str,
+    title: str,
+    kind: str,
+    *,
+    progress_ms: int | None = None,
+    duration_ms: int | None = None,
+    watched_at: str | None = None,
+    year: int | None = None,
+    subtitle: str | None = None,
+    restart: bool = False,
+) -> dict[str, Any]:
+    """Registro de historial normalizado (misma forma que mark_watched)."""
+    record: dict[str, Any] = {
+        "path": path,
+        "title": title,
+        "kind": kind,
+        "progress_ms": _as_optional_int(progress_ms) or 0,
+        "duration_ms": _as_optional_int(duration_ms),
+        "watched_at": watched_at or now_iso(),
+    }
+    parsed_year = _as_optional_int(year)
+    if parsed_year is not None:
+        record["year"] = parsed_year
+    if subtitle:
+        record["subtitle"] = str(subtitle)
+    if restart:
+        record["restart"] = True
+    return record
+
+
+def _apply_mark_record(
+    items: list[dict[str, Any]], record: dict[str, Any]
+) -> dict[str, Any]:
+    """Aplica un registro sobre ``items`` in-place; devuelve el resultado.
+
+    Misma semántica histórica de ``mark_watched`` (anti-guardado-vacío
+    R2 y limpieza de la marca restart en guardados normales).
+    """
+    path = record.get("path")
+    new_progress = _as_optional_int(record.get("progress_ms")) or 0
+    new_duration = _as_optional_int(record.get("duration_ms"))
+    restart = bool(record.get("restart"))
+    for existing in items:
+        if existing.get("path") == path:
+            if new_progress == 0 and new_duration is None:
+                old_progress = _as_optional_int(existing.get("progress_ms")) or 0
+                if old_progress > 0:
+                    record["progress_ms"] = old_progress
+                    record["duration_ms"] = _as_optional_int(
+                        existing.get("duration_ms")
+                    )
+            if not restart and not (new_progress == 0 and new_duration is None):
+                # Un guardado normal rehabilita el resume: la
+                # marca de Detener solo vive hasta la reapertura.
+                # El guardado vacío inicial (0, None) no la toca:
+                # aún no hay reproducción nueva que reanudar.
+                existing.pop("restart", None)
+            existing.update(record)
+            return dict(existing)
+    items.insert(0, record)
+    return dict(record)
+
+
+def _prune_history_items(items: list[dict[str, Any]]) -> None:
+    """Poda acotada (Fase 1): conserva las HISTORY_MAX_ENTRIES más
+    recientes por watched_at; solo actúa al superar el tope."""
+    try:
+        if len(items) > HISTORY_MAX_ENTRIES:
+            items.sort(
+                key=lambda r: str(r.get("watched_at") or ""),
+                reverse=True,
+            )
+            del items[HISTORY_MAX_ENTRIES:]
+    except Exception:  # noqa: BLE001 - la poda nunca rompe el guardado
+        pass
+
+
 class MediaManager:
     """Scan a media folder and keep a JSON watch history."""
 
     def __init__(self, history_path: Path | str | None = None):
         self.path = Path(history_path) if history_path is not None else Path(MEDIA_HISTORY_FILE)
         self._thread_lock = _local_lock(self.path)
+        # Cola de guardados en fondo (S2): el worker aplica los
+        # mark_watched encolados por lotes (un solo rewrite+fsync por
+        # lote) fuera del hilo GUI. Ver queue_mark_watched.
+        self._save_pending: list[dict[str, Any]] = []
+        self._save_cond = threading.Condition()
+        self._save_event = threading.Event()
+        self._save_thread: threading.Thread | None = None
+        self._save_stop = False
+        self._save_applying = False
 
     # ------------------------------------------------------------------
     # History low level IO
@@ -2159,6 +2246,11 @@ class MediaManager:
     # History API
     # ------------------------------------------------------------------
     def _history_records(self) -> list[dict[str, Any]]:
+        # S2: toda lectura ve los guardados encolados ya aplicados
+        # (flush sin pendientes = no-op inmediato; el worker aplica
+        # por lotes en ~decenas de ms). Sin esto, un resume/stats
+        # podría leer un progreso obsoleto tras un guardado reciente.
+        self.flush_pending_saves()
         try:
             return self._read_unlocked(repair=True).get("items", [])
         except MediaHistoryError:
@@ -2254,65 +2346,123 @@ class MediaManager:
         guardado normal posterior la elimina (el contenido vuelve a
         ser reanudable desde el progreso que genere).
         """
-        new_progress = _as_optional_int(progress_ms) or 0
-        new_duration = _as_optional_int(duration_ms)
-        record = {
-            "path": path,
-            "title": title,
-            "kind": kind,
-            "progress_ms": new_progress,
-            "duration_ms": new_duration,
-            "watched_at": watched_at or now_iso(),
-        }
-        parsed_year = _as_optional_int(year)
-        if parsed_year is not None:
-            record["year"] = parsed_year
-        if subtitle:
-            record["subtitle"] = str(subtitle)
-
-        if restart:
-            record["restart"] = True
+        record = _build_mark_record(
+            path, title, kind,
+            progress_ms=progress_ms, duration_ms=duration_ms,
+            watched_at=watched_at, year=year, subtitle=subtitle,
+            restart=restart,
+        )
 
         def mutation(items: list[dict[str, Any]]) -> dict[str, Any]:
-            result: dict[str, Any] | None = None
-            for existing in items:
-                if existing.get("path") == path:
-                    if new_progress == 0 and new_duration is None:
-                        old_progress = _as_optional_int(existing.get("progress_ms")) or 0
-                        if old_progress > 0:
-                            record["progress_ms"] = old_progress
-                            record["duration_ms"] = _as_optional_int(
-                                existing.get("duration_ms")
-                            )
-                    if not restart and not (new_progress == 0 and new_duration is None):
-                        # Un guardado normal rehabilita el resume: la
-                        # marca de Detener solo vive hasta la reapertura.
-                        # El guardado vacío inicial (0, None) no la toca:
-                        # aún no hay reproducción nueva que reanudar.
-                        existing.pop("restart", None)
-                    existing.update(record)
-                    result = dict(existing)
-                    break
-            if result is None:
-                items.insert(0, record)
-                result = dict(record)
-            # Poda acotada (Fase 1): conserva las HISTORY_MAX_ENTRIES más
-            # recientes por watched_at; solo actúa al superar el tope.
-            try:
-                if len(items) > HISTORY_MAX_ENTRIES:
-                    items.sort(
-                        key=lambda r: str(r.get("watched_at") or ""),
-                        reverse=True,
-                    )
-                    del items[HISTORY_MAX_ENTRIES:]
-            except Exception:
-                pass
+            result = _apply_mark_record(items, record)
+            _prune_history_items(items)
             return result
 
         return self._mutate(mutation)
 
+    # -- Guardados en segundo plano (S2) --------------------------------
+    # mark_watched síncrono reescribe el JSON entero + fsync (~28 ms
+    # con 5000 entradas): en el hilo GUI cada ≥7 s de reproducción
+    # era un hitch visible. La cola conserva el ORDEN de llegada
+    # (sin coalescing: fusionar dos guardados de la misma ruta antes
+    # de aplicar el primero rompería la protección anti-vacío R2) y
+    # el worker aplica el lote con UN solo _mutate. Las lecturas
+    # críticas deben llamar flush_pending_saves() antes de leer;
+    # _history_records ya lo hace por defecto.
+
+    def queue_mark_watched(
+        self,
+        path: str,
+        title: str,
+        kind: str,
+        *,
+        progress_ms: int | None = None,
+        duration_ms: int | None = None,
+        watched_at: str | None = None,
+        year: int | None = None,
+        subtitle: str | None = None,
+        restart: bool = False,
+    ) -> None:
+        """Encola un guardado de progreso sin bloquear al llamante."""
+        record = _build_mark_record(
+            path, title, kind,
+            progress_ms=progress_ms, duration_ms=duration_ms,
+            watched_at=watched_at, year=year, subtitle=subtitle,
+            restart=restart,
+        )
+        with self._save_cond:
+            self._save_pending.append(record)
+            if self._save_thread is None or not self._save_thread.is_alive():
+                self._save_stop = False
+                self._save_thread = threading.Thread(
+                    target=self._save_worker_loop,
+                    name="media-history-saves",
+                    daemon=True,
+                )
+                self._save_thread.start()
+        self._save_event.set()
+
+    def _apply_mark_records(self, records: list[dict[str, Any]]) -> int:
+        def mutation(items: list[dict[str, Any]]) -> int:
+            for record in records:
+                _apply_mark_record(items, record)
+            _prune_history_items(items)
+            return len(records)
+
+        return self._mutate(mutation)
+
+    def _save_worker_loop(self) -> None:
+        while True:
+            self._save_event.wait()
+            self._save_event.clear()
+            with self._save_cond:
+                if self._save_stop and not self._save_pending:
+                    return
+                batch = list(self._save_pending)
+                self._save_pending.clear()
+                self._save_applying = True
+            try:
+                if batch:
+                    self._apply_mark_records(batch)
+            except Exception as exc:  # noqa: BLE001 - el worker nunca muere
+                _logger.debug(
+                    "guardado en fondo falló (%s); lote descartado",
+                    type(exc).__name__,
+                )
+            finally:
+                with self._save_cond:
+                    self._save_applying = False
+                    self._save_cond.notify_all()
+
+    def flush_pending_saves(self, timeout_s: float = 10.0) -> bool:
+        """Espera a que la cola de guardados se aplique. True si quedó vacía."""
+        with self._save_cond:
+            thread = self._save_thread
+            if thread is None:
+                return True
+            if thread is threading.current_thread():
+                return False  # el propio worker no puede esperarse
+            self._save_event.set()
+            return bool(self._save_cond.wait_for(
+                lambda: not self._save_pending and not self._save_applying,
+                timeout=timeout_s,
+            ))
+
+    def shutdown_saves(self, timeout_s: float = 10.0) -> None:
+        """Aplica lo pendiente y detiene el worker (reutilizable tras esto)."""
+        self.flush_pending_saves(timeout_s=timeout_s)
+        with self._save_cond:
+            self._save_stop = True
+            thread = self._save_thread
+            self._save_thread = None
+        self._save_event.set()
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout_s)
+
     def clear_history(self) -> int:
         """Remove every history entry and return how many were dropped."""
+        # Orden con la cola de guardados: primero lo encolado (S2).
+        self.flush_pending_saves()
 
         def mutation(items: list[dict[str, Any]]) -> int:
             removed = len(items)
@@ -2322,6 +2472,8 @@ class MediaManager:
         return self._mutate(mutation)
 
     def delete_history_entry(self, path: str) -> bool:
+        self.flush_pending_saves()
+
         def mutation(items: list[dict[str, Any]]) -> bool:
             for index, item in enumerate(items):
                 if item.get("path") == path:
@@ -2338,6 +2490,7 @@ class MediaManager:
         la limpieza por ámbitos de la vista de Historial. Devuelve el
         número de entradas realmente eliminadas.
         """
+        self.flush_pending_saves()
         try:
             wanted = {str(p) for p in (paths or []) if p}
         except Exception:
@@ -2363,6 +2516,7 @@ class MediaManager:
         (``HISTORY_MAX_ENTRIES``) que ``mark_watched``. Devuelve cuántos
         registros se aplicaron.
         """
+        self.flush_pending_saves()
         try:
             incoming = [
                 dict(r) for r in (records or []) if isinstance(r, dict) and r.get("path")

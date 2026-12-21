@@ -36,9 +36,10 @@ version = {attr = "core.version.__version__"}
 # Cobertura en CI (job test-fast-linux con pytest-cov): ratchet con
 # fail_under (abajo). Medido 57% solo-líneas al fijarlo (50); con
 # branch=true (Fase 1) la suite rápida mide 58% combinado y el umbral
-# sube a 55. Queda ~3pt de margen para la varianza Python 3.12 local
-# vs 3.10 de CI, y debe SUBIR al tocar módulos: nunca bajarlo para
-# hacer pasar un PR. Mínimos por fichero: scripts/check_file_coverage.py.
+# sube a 55; tras S1/S2 (59% medido) sube a 56. Queda ~3pt de margen
+# para la varianza Python 3.12 local vs 3.10 de CI, y debe SUBIR al
+# tocar módulos: nunca bajarlo para hacer pasar un PR. Mínimos por
+# fichero: scripts/check_file_coverage.py.
 source = ["core", "ui"]
 omit = ["tests/*", "*/__pycache__/*"]
 # Fase 1 (auditoría 2026-12): cobertura de ramas además de líneas;
@@ -47,7 +48,7 @@ branch = true
 
 [tool.coverage.report]
 show_missing = true
-fail_under = 55
+fail_under = 56
 
 [tool.ruff]
 # Gate bloqueante en CI (job test-fast-linux): errores de sintaxis y

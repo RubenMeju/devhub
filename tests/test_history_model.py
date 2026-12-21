@@ -245,6 +245,7 @@ class MediaManagerBatchTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.mgr = MediaManager(history_path=str(Path(self._tmp.name) / "h.json"))
+        self.addCleanup(self.mgr.shutdown_saves)
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
@@ -319,6 +320,66 @@ class MediaManagerBatchTests(unittest.TestCase):
             self.mgr.history_paths(limit=10),
             {"/m/0.mkv", "/m/1.mkv", "/m/2.mkv"},
         )
+
+    # S2 (auditoría 2026-12): cola de guardados en segundo plano.
+
+    def test_queue_applies_in_order_last_wins(self) -> None:
+        # Sin coalescing (S2): dos guardados de la misma ruta se
+        # aplican en orden; el último reflejado es el que queda.
+        self.mgr.queue_mark_watched(
+            "/m/a.mkv", "A", "movie", progress_ms=1000, duration_ms=9000)
+        self.mgr.queue_mark_watched(
+            "/m/a.mkv", "A", "movie", progress_ms=2000, duration_ms=9000)
+        self.mgr.queue_mark_watched(
+            "/m/b.mkv", "B", "movie", progress_ms=10, duration_ms=100)
+        self.assertTrue(self.mgr.flush_pending_saves(timeout_s=5))
+        by_path = {r["path"]: r for r in self.mgr.get_history(limit=10)}
+        self.assertEqual(by_path["/m/a.mkv"]["progress_ms"], 2000)
+        self.assertEqual(by_path["/m/b.mkv"]["progress_ms"], 10)
+
+    def test_queue_vacuous_save_preserves_existing_progress(self) -> None:
+        self.mgr.mark_watched(
+            "/m/a.mkv", "A", "movie", progress_ms=5000, duration_ms=9000)
+        self.mgr.queue_mark_watched(
+            "/m/a.mkv", "A", "movie", progress_ms=0, duration_ms=None)
+        self.assertTrue(self.mgr.flush_pending_saves(timeout_s=5))
+        rec = self.mgr.get_history(limit=10)[0]
+        self.assertEqual(rec["progress_ms"], 5000)
+        self.assertEqual(rec["duration_ms"], 9000)
+
+    def test_queue_seed_then_vacuous_preserves_progress(self) -> None:
+        # Regresión S2: seed encolado SIN drenar + vacuo encolado no
+        # debe degradar (el worker aplica en orden, no fusiona).
+        self.mgr.queue_mark_watched(
+            "/m/a.mkv", "A", "movie", progress_ms=120000, duration_ms=300000)
+        self.mgr.queue_mark_watched(
+            "/m/a.mkv", "A", "movie", progress_ms=0, duration_ms=None)
+        self.assertTrue(self.mgr.flush_pending_saves(timeout_s=5))
+        rec = self.mgr.get_history(limit=10)[0]
+        self.assertEqual(rec["progress_ms"], 120000)
+        self.assertEqual(rec["duration_ms"], 300000)
+
+    def test_delete_flushes_queue_first(self) -> None:
+        self.mgr.queue_mark_watched(
+            "/m/a.mkv", "A", "movie", progress_ms=100, duration_ms=900)
+        self.assertTrue(self.mgr.delete_history_entry("/m/a.mkv"))
+        self.assertEqual(self.mgr.get_history(limit=10), [])
+
+    def test_shutdown_applies_pending_and_queue_restarts(self) -> None:
+        self.mgr.queue_mark_watched(
+            "/m/a.mkv", "A", "movie", progress_ms=42, duration_ms=100)
+        self.mgr.shutdown_saves(timeout_s=5)
+        self.assertEqual(
+            self.mgr.get_history(limit=10)[0]["progress_ms"], 42)
+        # Tras shutdown, la cola puede volver a arrancar el worker.
+        self.mgr.queue_mark_watched(
+            "/m/a.mkv", "A", "movie", progress_ms=43, duration_ms=100)
+        self.assertTrue(self.mgr.flush_pending_saves(timeout_s=5))
+        self.assertEqual(
+            self.mgr.get_history(limit=10)[0]["progress_ms"], 43)
+
+    def test_flush_without_saves_is_true(self) -> None:
+        self.assertTrue(self.mgr.flush_pending_saves(timeout_s=1))
 
     def test_stable_id_cached_and_consistent(self) -> None:
         import core.media_manager as mm

@@ -5,6 +5,14 @@ La versión actual vive en `core/version.py`.
 
 ## [No publicado]
 
+- **Rendimiento (S2, re-auditoría):** los guardados de progreso del
+  reproductor ya no reescriben el historial en el hilo GUI cada ≥7 s
+  (~28 ms con 5000 entradas). `MediaManager.queue_mark_watched`
+  encola en orden (sin fusionar: fusionar rompía la protección
+  anti-vacío) y un worker daemon aplica el lote con un solo
+  rewrite+fsync; `_history_records` (base de toda lectura) hace
+  flush previo, igual que delete/clear/restore y el `cleanup` de
+  OcioTab. El guardado manual «Marcar como visto» sigue síncrono.
 - **Rendimiento (S1, re-auditoría):** `get_history` ya no paga
   `Path.resolve()`+SHA-1 por registro en cada llamada — `_stable_id`
   cachea por cadena (lru 8192) y el overlay TMDB se aplica solo
@@ -22,7 +30,7 @@ La versión actual vive en `core/version.py`.
   unificado el patrón detach-on-close en `ui/worker_detach.py`
   (antes triplicado en ocio/settings/docker_logs; la unión además
   libera al instante si el hilo ya había terminado). Baseline mypy
-  en `core`: 71 → 67 errores. Tests: 78 ficheros / 1.153 métodos (con S1).
+  en `core`: 71 → 67 errores. Tests: 78 ficheros / 1.159 métodos (con S1+S2).
 - **Auditoría 2026-12, estabilización pre-Fase 2:** `SyncWorker` ya
   no puede morir sin emitir señal (try envolvente en `run()`; antes
   un `OSError` de `load_safe()` dejaba la pestaña sin sync hasta
