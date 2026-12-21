@@ -9,7 +9,7 @@
 # contenga exactamente las versiones documentadas en docs/BUILDING.md y
 # THIRD-PARTY-NOTICES.md. Versiones verificadas en el venv de desarrollo
 # (venv/bin/python -c "from PySide6 import QtCore; print(QtCore.qVersion())"
-#  == 6.11.3; psutil 7.2.2; cryptography 50.0.2; cffi 2.1.1; pycparser 3.12).
+#  == 6.11.3; psutil 7.2.2; cryptography 51.0.1; cffi 2.1.1; pycparser 3.12).
 #
 # FASE FINAL (2026-11-21): PySide6 fijado en 6.11.3. La 6.12.0 pierde una
 # referencia de True por emisión Qt→Python y por disconnect(callable)

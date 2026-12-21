@@ -25,7 +25,7 @@ hashes oficiales de PyPI (solo metadatos JSON, sin descargar ruedas).
 | shiboken6 | 6.11.3 | idem (METADATA local + PyPI) | https://pypi.org/project/shiboken6/6.11.3/ (dependencia de Essentials) | transitiva (pin explícito) | <3.16,>=3.10 | `shiboken6-6.11.3-cp310-abi3-manylinux_2_34_x86_64.whl` | descarga PyPI ✓ `e601c957011345c741b88f661a12486f478db881d6777bdf37e3dc7a8d3387c6` |
 | Qt | 6.11.3 | idem (elegido LGPL-3.0-only) | dentro del wheel de Essentials; fuentes en `docs/BUILDING.md` §2 | incluida | — | (`QtCore.qVersion()==6.11.3` en bundle) | n/a (parte de Essentials) |
 | psutil | 7.2.2 | `BSD-3-Clause` (METADATA local) | https://pypi.org/project/psutil/7.2.2/ | directa | >=3.6 | `psutil-7.2.2-cp36-abi3-manylinux2010_x86_64.manylinux_2_12_x86_64.manylinux_2_28_x86_64.whl` | copia local ✓ `076a2d2f923fd4821644f5ba89f059523da90dc9014e85f8e45a5774ca5bc6f9` |
-| cryptography | 50.0.2 | `Apache-2.0 OR BSD-3-Clause` (License-Expression local) | https://pypi.org/project/cryptography/50.0.2/ | directa | >=3.9 (!=3.9.0/3.9.1) | `cryptography-50.0.2-cp39-abi3-manylinux_2_34_x86_64.whl` (selección según registro de construcción Fase 2) | hash oficial `1981f1db4630889b9ef7803fadef12b056f428cb6b85c27ba57b774793b6093c`; **copia local exacta no disponible** (caché con variantes oficiales distintas: `cp311-abi3-manylinux_2_34` y `cp39-abi3-manylinux_2_28`) |
+| cryptography | 51.0.1 | `Apache-2.0 OR BSD-3-Clause` (License-Expression local) | https://pypi.org/project/cryptography/51.0.1/ | directa | >=3.9 (!=3.9.0/3.9.1) | `cryptography-51.0.1-cp39-abi3-manylinux_2_34_x86_64.whl` (selección según registro de construcción Fase 2) | hash oficial `0555f595f0c11827b2560d7f426cb8e7f149647fea4c51c459145864aca46d4c`; **copia local exacta no disponible** (caché con variantes oficiales distintas: `cp311-abi3-manylinux_2_34` y `cp39-abi3-manylinux_2_28`) |
 | cffi | 2.1.1 | `MIT-0` (License-Expression local) | https://pypi.org/project/cffi/2.1.1/ (transitiva de cryptography) | transitiva | >=3.10 | `cffi-2.1.1-cp310-cp310-manylinux2014_x86_64.manylinux_2_17_x86_64.whl` | copia local ✓ `194cffa889098ced9976c3fc6340305e43f6303657d298da55366907c05c22d6` |
 | pycparser | 3.11 | `BSD-3-Clause` (License-Expression de la rueda) | https://pypi.org/project/pycparser/3.11/ (transitiva de cffi) | transitiva | >=3.10 | `pycparser-3.11-py3-none-any.whl` (pura Python, sin plataforma) | copia local ✓ `51d5a8ba2be0bbe440b99d2112604c95bbbc3c2748a64260186c541e1729cd80` |
 
@@ -46,7 +46,7 @@ Notas:
 Python 3.12, tests Qt ejecutados con PySide6 6.11.3/Qt 6.11.3
 (`PYTHONPATH=/tmp/pylibs6113` verificado: los tres paquetes 6.11.3;
 el `venv` aún lleva 6.12.0 y NO se usa para validar Qt) + psutil 7.2.2/
-cryptography 50.0.2/cffi 2.1.1/**pycparser 3.12**. Herramientas: pip,
+cryptography 51.0.1/cffi 2.1.1/**pycparser 3.12**. Herramientas: pip,
 PyInstaller, appimage-builder, appimagetool, Inno Setup 6,
 pytest/unittest. Nada de esto entra en los paquetes.
 

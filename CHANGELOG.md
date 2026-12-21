@@ -5,6 +5,16 @@ La versión actual vive en `core/version.py`.
 
 ## [No publicado]
 
+- **Dependencias (Dependabot, 9 PRs mergeados):** `cryptography`
+  50.0.2 → 51.0.1 (probado con la suite de bóveda/actualizador;
+  manifiesto y tablas de distribución sincronizados, hash PyPI de
+  la rueda cp39/manylinux_2_34 actualizado), `ruff` 0.14.10 → 0.17.8
+  (limpio), `mypy` 1.19.1 → 2.5.0 (66 errores en core; eran 67),
+  `setuptools` (build-system) ≥61 → ≥84.2.1, y actions de CI
+  fijadas por SHA: checkout 5→7.0.1, setup-python 5.6→7.1.0,
+  upload-artifact 4→7.0.2, download-artifact 4→8.0.2,
+  action-gh-release 2→3.0.6 (inputs verificados contra el
+  `action.yml` de cada versión destino).
 - **Troceo de dioses (Fase C):** `SettingsDialog` (3.993 → ~670 líneas),
   `PlayerWidget` (5.126 → ~2.700) y `OcioTab` (5.436 → ~2.000) pasan a
   componerse por mixins extraídos tal cual a módulos por subsistema:

@@ -99,7 +99,8 @@ select = ["E9", "F", "BLE001"]
 "core/watch_sessions.py" = ["BLE001"]
 
 [tool.mypy]
-# Informativo por ahora (sin --strict): 67 errores conocidos en core
+# Informativo por ahora (sin --strict): 66 errores conocidos en core
+# (medido con mypy 2.5.0, 2026-12-21; eran 67 con 1.19.1)
 # en módulos concretos (invarianza de list, opcionales). El job de CI
 # lo ejecuta sin bloquear; el objetivo es que baje hasta poder
 # activarlo como gate por módulo limpio, no subir el ruido.

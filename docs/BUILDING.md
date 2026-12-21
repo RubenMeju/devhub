@@ -20,7 +20,7 @@ Manifiesto con procedencias y hashes: `docs/DEPENDENCY-MANIFEST.md`.
 | Qt | 6.11.3 (`QtCore.qVersion()`) | LGPL-3.0-only (elegido) | dentro de los wheels de Essentials/Addons |
 | FFmpeg (bundled Qt) | la que informe el backend en runtime (wheel 6.11.3: `libavcodec.so.61`, `libavformat.so.61`, `libavutil.so.59`, `libswresample.so.5`, `libswscale.so.8`) | LGPL-2.1-or-later (build LGPL de Qt) | dentro del wheel de Addons (`libav*.so`) |
 | psutil | 7.2.2 | BSD-3-Clause | `pip install psutil==7.2.2` |
-| cryptography | 50.0.2 | Apache-2.0 OR BSD-3-Clause | `pip install cryptography==50.0.2` |
+| cryptography | 51.0.1 | Apache-2.0 OR BSD-3-Clause | `pip install cryptography==51.0.1` |
 | cffi (transitiva de cryptography) | 2.1.1 | MIT-0 | `pip install cffi==2.1.1` |
 | pycparser (transitiva de cffi, distribución) | 3.11 | BSD-3-Clause | `pip install pycparser==3.11` |
 
@@ -116,7 +116,7 @@ El "código fuente correspondiente" es el de los proyectos originales.
   - https://download.qt.io/official_releases/qt/6.11/
   - Licencias en Qt: https://doc.qt.io/qt-6/licensing.html
 - psutil 7.2.2: https://github.com/giampaolo/psutil (etiqueta release-7.2.2)
-- cryptography 50.0.2: https://github.com/pyca/cryptography
+- cryptography 51.0.1: https://github.com/pyca/cryptography
 - cffi 2.1.1: https://github.com/python-cffi/cffi
 - pycparser 3.11 (distribución) / 3.12 (desarrollo):
   https://github.com/eliben/pycparser

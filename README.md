@@ -104,7 +104,7 @@ Lo comparto públicamente por si le resulta útil a alguien más. Eres libre de 
 | `PySide6_Addons` | 6.11.3 |
 | `shiboken6` | 6.11.3 |
 | `psutil` | 7.2.2 |
-| `cryptography` | 50.0.2 |
+| `cryptography` | 51.0.1 |
 | `cffi` | 2.1.1 |
 | `pycparser` | 3.11 |
  

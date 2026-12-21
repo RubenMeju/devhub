@@ -130,10 +130,10 @@ en la documentación del binario (este fichero cumple ese requisito).
 
 ## 4. cryptography (Apache-2.0 OR BSD-3-Clause, redistribuida)
 
-- cryptography 50.0.2 — primitivas criptográficas (Fernet para la bóveda).
+- cryptography 51.0.1 — primitivas criptográficas (Fernet para la bóveda).
   Autor: The Python Cryptographic Authority and individual contributors.
   Licencia: Apache-2.0 OR BSD-3-Clause (a elección).
-  Origen binario: `pip install cryptography==50.0.2`.
+  Origen binario: `pip install cryptography==51.0.1`.
   Origen fuente: https://github.com/pyca/cryptography
   PyPI: https://pypi.org/project/cryptography/
   Textos: ver `licenses/` del paquete `cryptography` instalado o
@@ -198,7 +198,7 @@ en `README.md`.
 - https://pypi.org/project/PySide6-Essentials/6.11.3/ (licencia declarada)
 - https://www.gnu.org/licenses/lgpl-3.0.html / gpl-3.0.html
   (textos en `licenses/`, descargados de https://www.gnu.org/licenses/)
-- METADATA local de `pyside6_essentials-6.11.3`, `psutil-7.2.2`, `cryptography-50.0.2`
+- METADATA local de `pyside6_essentials-6.11.3`, `psutil-7.2.2`, `cryptography-51.0.1`
   (entorno de validación 6.11.3)
 
 Nota: este documento es informativo y no constituye asesoramiento
