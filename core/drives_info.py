@@ -11,10 +11,14 @@ interfaz lo muestra como «—» / «No disponible» vía
 
 from __future__ import annotations
 
+import logging
+
 import os
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -124,7 +128,8 @@ def _is_windows() -> bool:
         from core.platform_utils import is_windows
 
         return bool(is_windows())
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/drives_info.py:_is_windows fallo ignorado: %r", exc)
         return os.name == "nt"
 
 
@@ -147,8 +152,8 @@ def _read_linux_label(device: str) -> str | None:
                 continue
     except OSError:
         pass
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/drives_info.py:_read_linux_label fallo ignorado: %r", exc)
     return None
 
 
@@ -175,8 +180,8 @@ def _read_windows_label(mount: str) -> str | None:
         if ok:
             name = volume_name.value.strip()
             return name or None
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/drives_info.py:_read_windows_label fallo ignorado: %r", exc)
     return None
 
 
@@ -191,7 +196,8 @@ def _is_excluded(partition: Any, windows: bool) -> bool:
         fstype = str(getattr(partition, "fstype", "") or "").lower()
         mount = str(getattr(partition, "mountpoint", "") or "")
         opts = str(getattr(partition, "opts", "") or "").lower()
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/drives_info.py:_is_excluded fallo ignorado: %r", exc)
         return True
     if fstype in EXCLUDED_FSTYPES:
         return True
@@ -215,7 +221,8 @@ def _looks_removable(partition: Any, windows: bool) -> bool | None:
         mount = str(getattr(partition, "mountpoint", "") or "")
         opts = str(getattr(partition, "opts", "") or "").lower()
         fstype = str(getattr(partition, "fstype", "") or "").lower()
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/drives_info.py:_looks_removable fallo ignorado: %r", exc)
         return None
     if windows:
         if "removable" in opts:
@@ -232,8 +239,8 @@ def _looks_removable(partition: Any, windows: bool) -> bool | None:
                     return True
                 if drive_type in (3, 6):
                     return False
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/drives_info.py:_looks_removable fallo ignorado: %r", exc)
         return None
     for prefix in REMOVABLE_MOUNT_PREFIXES:
         if mount.startswith(prefix):
@@ -261,7 +268,8 @@ def collect_drives(
     """
     try:
         import psutil
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/drives_info.py:<módulo> fallo ignorado: %r", exc)
         return []
     windows = _is_windows()
     if partitions_fn is None:
@@ -272,7 +280,8 @@ def collect_drives(
         label_fn = _default_label_fn
     try:
         partitions = list(partitions_fn(all=False))
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/drives_info.py:<módulo> fallo ignorado: %r", exc)
         return []
     drives: list[DriveInfo] = []
     for part in partitions:
@@ -281,7 +290,8 @@ def collect_drives(
             mount = str(getattr(part, "mountpoint", "") or "")
             fstype = str(getattr(part, "fstype", "") or "")
             opts = str(getattr(part, "opts", "") or "")
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/drives_info.py:<módulo> fallo ignorado: %r", exc)
             continue
         if not device or not mount:
             continue
@@ -304,7 +314,8 @@ def collect_drives(
             info.error = str(exc) if str(exc) else "No accesible"
             drives.append(info)
             continue
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/drives_info.py:<módulo> fallo ignorado: %r", exc)
             if windows and "cdrom" in opts.lower():
                 continue
             info.available = False
@@ -340,7 +351,8 @@ def collect_drives(
         try:
             label = label_fn(device, mount)
             info.label = str(label) if label else None
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/drives_info.py:<módulo> fallo ignorado: %r", exc)
             info.label = None
         drives.append(info)
     drives.sort(key=lambda d: d.mount.lower())
@@ -358,7 +370,8 @@ def usage_text(drive: DriveInfo) -> str:
     """Texto «ocupado / total (pct%)» o «—» si se desconoce."""
     try:
         from core.storage_info import format_bytes
-    except Exception:  # pragma: no cover - degradado sin import
+    except Exception as exc:  # pragma: no cover - degradado sin import  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/drives_info.py:usage_text fallo ignorado: %r", exc)
         def format_bytes(num: Any) -> str:  # type: ignore[no-redef]
             return "—" if num is None else str(num)
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from PySide6.QtCore import QPoint, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import (
@@ -18,6 +20,7 @@ from PySide6.QtWidgets import (
 from ui.theme import ACCENT, BORDER, SURFACE, SURFACE_HOVER, TEXT
 
 
+logger = logging.getLogger(__name__)
 class Sparkline(QWidget):
     """Minigráfica multiserie con escala común al pico de la ventana.
 
@@ -121,8 +124,8 @@ class Sparkline(QWidget):
                         painter.drawEllipse(width - 6, height - 6, 4, 4)
                         painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.end()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/widgets.py:paintEvent fallo ignorado: %r", exc)
             return
         try:
             painter = QPainter(self)
@@ -155,8 +158,8 @@ class Sparkline(QWidget):
                 painter.setPen(QPen(color, 1.6))
                 painter.drawPolyline(points)
             painter.end()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/widgets.py:paintEvent fallo ignorado: %r", exc)
 
 
 class KpiCard(QFrame):
@@ -257,8 +260,8 @@ class KpiCard(QFrame):
             style = widget.style()
             style.unpolish(widget)
             style.polish(widget)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/widgets.py:_repolish fallo ignorado: %r", exc)
 
     def set_metrics(
         self, value: float | None, detail: str, subdetail: str = ""
@@ -302,8 +305,8 @@ class KpiCard(QFrame):
         # en el tooltip y en la descripción accesible (abajo).
         try:
             self.detail_label.setToolTip(detail_text)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/widgets.py:<módulo> fallo ignorado: %r", exc)
         state_text = {"ok": "", "warn": "aviso", "crit": "crítico"}[level]
         bits = [self._title]
         bits.append(
@@ -315,8 +318,8 @@ class KpiCard(QFrame):
             bits.append(state_text)
         try:
             self.setAccessibleDescription(", ".join(bits))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/widgets.py:<módulo> fallo ignorado: %r", exc)
 
 
 # (GaugeCircle/CircularGauge eliminados en Fase 2: sustituidos por

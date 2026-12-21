@@ -8,6 +8,8 @@ progreso y botón de reproducción.
 
 from __future__ import annotations
 
+import logging
+
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +34,7 @@ from ui.media_detail_dialog import MediaDetailFetchThread
 from ui.theme import ACCENT, ACCENT_HOVER, BG, BORDER, BORDER_LIGHT, SUCCESS, SURFACE, SURFACE_ALT, SURFACE_HOVER, TEXT, TEXT_MUTED
 
 
+logger = logging.getLogger(__name__)
 def _episode_state(ep: dict[str, Any], watched_paths: set[str]) -> tuple[str, int | None]:
     """(etiqueta, percent|None) para un episodio.
 
@@ -51,8 +54,8 @@ def _episode_state(ep: dict[str, Any], watched_paths: set[str]) -> tuple[str, in
             return (f"Continuar · {percent}%", percent)
         if state == "vista":
             return ("✓ Visto", percent if isinstance(percent, int) else None)
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/series_dialog.py:_episode_state fallo ignorado: %r", exc)
     if str(ep.get("path") or "") in watched_paths:
         return ("✓ Visto", None)
     return ("· Sin ver", None)
@@ -243,7 +246,8 @@ class SeriesDetailDialog(QDialog):
         try:
             seasons = show.get("seasons") or {}
             self._seasons_sorted: list[int] = sorted(seasons)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/series_dialog.py:<módulo> fallo ignorado: %r", exc)
             self._seasons_sorted = []
         self._current_season: int | None = None
         self._season_buttons: dict[int, QPushButton] = {}
@@ -476,7 +480,8 @@ class SeriesDetailDialog(QDialog):
             resume = self._first_unwatched()
             if resume is not None and resume.get("season") in self._seasons_sorted:
                 initial = int(resume.get("season"))
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/series_dialog.py:_build_ui fallo ignorado: %r", exc)
             initial = None
         if initial is None and self._seasons_sorted:
             initial = self._seasons_sorted[0]
@@ -497,7 +502,8 @@ class SeriesDetailDialog(QDialog):
         for season in self._seasons_sorted:
             try:
                 count = len(seasons.get(season) or [])
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/series_dialog.py:_build_season_pills fallo ignorado: %r", exc)
                 count = 0
             pill = QPushButton(f"T{season} · {count}" if count else f"T{season}")
             pill.setToolTip(f"Temporada {season} ({count} episodios)")
@@ -515,8 +521,8 @@ class SeriesDetailDialog(QDialog):
             self.season_count_label.setText(
                 f"{len(self._seasons_sorted)} temporadas · {total} episodios"
             )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/series_dialog.py:_update_season_count fallo ignorado: %r", exc)
 
     def _set_season(self, season: int | None, rebuild_pills: bool = True) -> None:
         if season is None:
@@ -556,7 +562,8 @@ class SeriesDetailDialog(QDialog):
         resume = None
         try:
             resume = self._first_unwatched()
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/series_dialog.py:_rebuild_episode_list fallo ignorado: %r", exc)
             resume = None
         resume_path = str((resume or {}).get("path") or "")
         for ep in self._episodes_of_current():
@@ -595,15 +602,16 @@ class SeriesDetailDialog(QDialog):
         # en curso ya estaba en ``_watched_paths`` y se saltaba).
         try:
             from core.history_progress import select_resume_episode
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/series_dialog.py:_first_unwatched fallo ignorado: %r", exc)
             select_resume_episode = None  # type: ignore[assignment]
         try:
             if callable(select_resume_episode):
                 return select_resume_episode(
                     self._ordered_episodes(), self._watched_paths
                 )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/series_dialog.py:_first_unwatched fallo ignorado: %r", exc)
         for ep in self._ordered_episodes():
             if str(ep.get("path") or "") not in self._watched_paths:
                 return ep
@@ -621,7 +629,8 @@ class SeriesDetailDialog(QDialog):
             from core.history_progress import episode_in_progress as _in_prog
 
             resuming = bool(_in_prog(ep))
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/series_dialog.py:_update_continue_button fallo ignorado: %r", exc)
             # Fallback sin helper: a medias se detecta por progreso.
             try:
                 from core.history_progress import movie_progress as _mp
@@ -634,7 +643,8 @@ class SeriesDetailDialog(QDialog):
                     ).get("state")
                     == "en_progreso"
                 )
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/series_dialog.py:_update_continue_button fallo ignorado: %r", exc)
                 resuming = str(ep.get("path") or "") not in self._watched_paths
         # En progreso -> "Continuar"; primer visionado o re-visionado ->
         # "Ver". Antes la etiqueta se decidía solo por pertenencia al

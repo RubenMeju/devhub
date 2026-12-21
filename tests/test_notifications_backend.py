@@ -16,6 +16,17 @@ from core import platform_utils as pu  # noqa: E402
 
 
 class NotificationsLinuxTests(unittest.TestCase):
+    def setUp(self) -> None:
+        # send() lee la config REAL (notifications.enabled): sin este
+        # parche el resultado depende del host (un usuario con las
+        # notificaciones desactivadas haría fallar estos tests).
+        patcher = mock.patch(
+            "core.config.load_config",
+            return_value={"notifications": {"enabled": True, "expire_ms": 8000}},
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def tearDown(self) -> None:
         nt.set_tray_notifier(None)
 
@@ -35,6 +46,14 @@ class NotificationsLinuxTests(unittest.TestCase):
 
 
 class NotificationsWindowsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        patcher = mock.patch(
+            "core.config.load_config",
+            return_value={"notifications": {"enabled": True, "expire_ms": 8000}},
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def tearDown(self) -> None:
         nt.set_tray_notifier(None)
 

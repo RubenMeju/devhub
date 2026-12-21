@@ -1,0 +1,9 @@
+# Hooks locales de DevHub. Instalar con: pip install pre-commit && pre-commit install
+# El gate completo (tests, cobertura, tipos) vive en CI (.github/workflows/release.yml)
+# y en el Makefile. Aquí solo lo rápido y determinista: ruff.
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.8
+    hooks:
+      - id: ruff-check
+        args: [--force-exclude]

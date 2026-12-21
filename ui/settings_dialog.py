@@ -15,6 +15,8 @@ diálogo nunca la muestra ni la lee en claro (solo ``has_key()``).
 
 from __future__ import annotations
 
+import logging
+
 from pathlib import Path
 from typing import Any, Callable
 
@@ -44,6 +46,7 @@ from ui.settings_tabs_vault import VaultTabMixin
 
 
 
+logger = logging.getLogger(__name__)
 class SettingsDialog(
     QDialog,
     MediaTabMixin,
@@ -152,8 +155,8 @@ class SettingsDialog(
         self._refresh_from_config(self._config)
         try:
             self.refresh_tmdb_status()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_dialog.py:<módulo> fallo ignorado: %r", exc)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.button(QDialogButtonBox.StandardButton.Close).setText("Cerrar")
@@ -200,8 +203,8 @@ class SettingsDialog(
         # desbloqueado/bloqueado desde la pestaña Bóveda).
         try:
             self.refresh_tmdb_status()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_dialog.py:showEvent fallo ignorado: %r", exc)
 
     def show_tab(self, name: str) -> bool:
         """Selecciona una pestaña por nombre (alias incluidos)."""
@@ -214,11 +217,11 @@ class SettingsDialog(
                     if target == "Mantenimiento":
                         try:
                             self._refresh_storage()
-                        except Exception:
-                            pass
+                        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                            logger.debug("ui/settings_dialog.py:show_tab fallo ignorado: %r", exc)
                     return True
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_dialog.py:show_tab fallo ignorado: %r", exc)
         return False
 
     # ------------------------------------------------------------------
@@ -311,8 +314,8 @@ class SettingsDialog(
         try:
             self.tabs.setCurrentWidget(self._maintenance_tab)
             self._refresh_storage()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_dialog.py:show_maintenance fallo ignorado: %r", exc)
 
     # ------------------------------------------------------------------
     # Carga / refresco
@@ -323,7 +326,8 @@ class SettingsDialog(
         if not isinstance(cfg, dict) and self._ocio is not None:
             try:
                 cfg = self._ocio.config
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/settings_dialog.py:refresh fallo ignorado: %r", exc)
                 cfg = None
         if not isinstance(cfg, dict):
             cfg = self._config
@@ -380,8 +384,8 @@ class SettingsDialog(
             try:
                 if w is not None:
                     w.blockSignals(block)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/settings_dialog.py:_block_signals fallo ignorado: %r", exc)
 
     def _emit_fresh(self, fresh: dict[str, Any]) -> None:
         self._config = fresh
@@ -389,14 +393,14 @@ class SettingsDialog(
         if cb is not None:
             try:
                 cb(fresh)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/settings_dialog.py:_emit_fresh fallo ignorado: %r", exc)
         # Mantener Ocio al día aunque el callback falle
         if self._ocio is not None:
             try:
                 self._ocio.config = fresh
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/settings_dialog.py:_emit_fresh fallo ignorado: %r", exc)
 
     # ------------------------------------------------------------------
     # Multimedia: carpetas y preferencias
@@ -464,8 +468,8 @@ class SettingsDialog(
             row = combo.findData(value)
             if row >= 0:
                 combo.setCurrentIndex(row)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_dialog.py:_select_combo_value fallo ignorado: %r", exc)
 
     @staticmethod
     def _combo_value(combo: QComboBox, fallback: str) -> str:
@@ -473,8 +477,8 @@ class SettingsDialog(
             data = combo.currentData()
             if isinstance(data, str) and data:
                 return data
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_dialog.py:_combo_value fallo ignorado: %r", exc)
         return fallback
 
 
@@ -554,7 +558,8 @@ class SettingsDialog(
             from core.config import get_data_dir
 
             return get_data_dir()
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_dialog.py:_data_dir_resolved fallo ignorado: %r", exc)
             return None
 
     def _vault_path_resolved(self) -> Path | None:
@@ -564,7 +569,8 @@ class SettingsDialog(
             from core.config import VAULT_FILE
 
             return VAULT_FILE
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_dialog.py:_vault_path_resolved fallo ignorado: %r", exc)
             return None
 
 
@@ -662,6 +668,6 @@ def open_settings(
     )
     try:
         dlg.exec()
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/settings_dialog.py:<módulo> fallo ignorado: %r", exc)
     return dlg

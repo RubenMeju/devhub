@@ -11,6 +11,8 @@ Security model
 
 from __future__ import annotations
 
+import logging
+
 import base64
 import contextlib
 import json
@@ -45,6 +47,7 @@ from core.vault_envelope import (  # noqa: E402
     VAULT_VERSION,
 )
 
+logger = logging.getLogger(__name__)
 KDF_ITERATIONS = 600_000
 MIN_MASTER_PASSWORD_LENGTH = 8
 
@@ -214,12 +217,14 @@ class VaultManager:
         try:
             from core import vault_backup as _backup
             from core.config import load_config
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/vault_manager.py:_run_auto_backup_best_effort fallo ignorado: %r", exc)
             return
         try:
             try:
                 config = load_config()
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/vault_manager.py:_run_auto_backup_best_effort fallo ignorado: %r", exc)
                 config = None
             enabled, count = _backup.get_backup_settings(config)
             result = _backup.create_backup(
@@ -227,7 +232,8 @@ class VaultManager:
                 fernet=self._fernet,
             )
             self._last_backup = result
-        except Exception as exc:  # defensa en profundidad: jamás al CRUD
+        except Exception as exc:  # defensa en profundidad: jamás al CRUD  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/vault_manager.py:_run_auto_backup_best_effort fallo ignorado: %r", exc)
             try:
                 from core.vault_backup import BackupResult as _BR
 
@@ -235,8 +241,8 @@ class VaultManager:
                     status="failed", reason="hook",
                     detail=f"error interno del backup: {type(exc).__name__}"[:300],
                 )
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/vault_manager.py:_run_auto_backup_best_effort fallo ignorado: %r", exc)
 
     # ------------------------------------------------------------------
     # State
@@ -374,7 +380,8 @@ class VaultManager:
                 "sesión actual. Bloquea y desbloquea de nuevo antes de "
                 "guardar; no se ha modificado nada."
             ) from exc
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/vault_manager.py:_reload_state_under_lock fallo ignorado: %r", exc)
             raise VaultCorruptedError(
                 "No se pudo descifrar la bóveda."
             ) from exc
@@ -526,8 +533,8 @@ class VaultManager:
                     from core.platform_utils import secure_vault_file
 
                     secure_vault_file(temp_path)
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("core/vault_manager.py:_save fallo ignorado: %r", exc)
             _replace_with_retry(temp_path, self.vault_path)
             self._fsync_parent_dir(parent)
         except OSError as exc:
@@ -541,7 +548,8 @@ class VaultManager:
             from core.platform_utils import secure_vault_file
 
             protected, message = secure_vault_file(self.vault_path)
-        except Exception as exc:  # defensa: el guardado YA fue correcto
+        except Exception as exc:  # defensa: el guardado YA fue correcto  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/vault_manager.py:_save fallo ignorado: %r", exc)
             protected, message = False, f"Error al proteger vault.enc: {exc}"
         self._protection_ok = protected
         self._protection_message = message
@@ -579,7 +587,8 @@ class VaultManager:
                         "Ya existe una bóveda. Desbloquéala para continuar."
                     )
                 self._save()
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/vault_manager.py:create fallo ignorado: %r", exc)
             # Fuera del bloqueo: ``lock()`` toma ``_persist_gate``
             # (no reentrante) y no puede llamarse teniéndolo.
             self.lock()
@@ -594,7 +603,8 @@ class VaultManager:
             plaintext = fernet.decrypt(token)
         except InvalidToken as exc:
             raise WrongMasterPasswordError("Contraseña maestra incorrecta.") from exc
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/vault_manager.py:unlock fallo ignorado: %r", exc)
             raise VaultCorruptedError(f"No se pudo descifrar la bóveda: {exc}") from exc
 
         try:
@@ -663,7 +673,8 @@ class VaultManager:
                     self._salt = new_salt
                     self._iterations = KDF_ITERATIONS
                     self._save()
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/vault_manager.py:unlock fallo ignorado: %r", exc)
                 # ``lock()`` no puede llamarse aquí dentro (el gate
                 # no es reentrante); basta restaurar los atributos.
                 # ``previous`` None = ni siquiera se entro al bloqueo:
@@ -785,7 +796,8 @@ class VaultManager:
             if self.vault_path.is_file():
                 try:
                     result = _backup.create_backup(self.vault_path)
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("core/vault_manager.py:<módulo> fallo ignorado: %r", exc)
                     raise VaultError(
                         "No se pudo crear la copia previa; "
                         "restauración abortada."
@@ -863,8 +875,8 @@ class VaultManager:
         # bump invalida snapshots entregados: TMDB, cachés de la UI).
         try:
             self.lock()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/vault_manager.py:<módulo> fallo ignorado: %r", exc)
         try:
             del candidate_fernet
             del plaintext
@@ -969,7 +981,8 @@ class VaultManager:
             from core.platform_utils import secure_vault_file
 
             protected, message = secure_vault_file(self.vault_path)
-        except Exception as exc:  # defensa: la sustitución YA fue correcta
+        except Exception as exc:  # defensa: la sustitución YA fue correcta  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/vault_manager.py:_atomic_write_bytes fallo ignorado: %r", exc)
             protected, message = False, f"Error al proteger vault.enc: {exc}"
         self._protection_ok = protected
         self._protection_message = message
@@ -1065,7 +1078,8 @@ class VaultManager:
             self._credentials = list(self._credentials) + [entry]
             try:
                 self._save()
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/vault_manager.py:add_entry fallo ignorado: %r", exc)
                 self._credentials = old_credentials
                 self._app_data = old_app_data
                 self._salt = old_salt
@@ -1104,7 +1118,8 @@ class VaultManager:
                 self._credentials = fresh
                 try:
                     self._save()
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("core/vault_manager.py:update_entry fallo ignorado: %r", exc)
                     self._credentials = old_credentials
                     self._app_data = old_app_data
                     self._salt = old_salt
@@ -1131,7 +1146,8 @@ class VaultManager:
                 self._credentials = fresh
                 try:
                     self._save()
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("core/vault_manager.py:delete_entry fallo ignorado: %r", exc)
                     self._credentials = old_credentials
                     self._app_data = old_app_data
                     self._salt = old_salt
@@ -1255,7 +1271,8 @@ class VaultManager:
             section["updated_at"] = _now()
             try:
                 self._save()
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/vault_manager.py:set_tmdb_api_key fallo ignorado: %r", exc)
                 self._app_data = old_app_data
                 self._credentials = old_credentials
                 self._salt = old_salt
@@ -1290,7 +1307,8 @@ class VaultManager:
                 self._app_data.pop(self.TMDB_APP_SECTION, None)
             try:
                 self._save()
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/vault_manager.py:delete_tmdb_api_key fallo ignorado: %r", exc)
                 self._app_data = old_app_data
                 self._credentials = old_credentials
                 self._salt = old_salt

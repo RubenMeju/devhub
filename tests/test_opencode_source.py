@@ -540,5 +540,33 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(sessions, [])
 
 
+class SqlAllowlistTests(unittest.TestCase):
+    """Los identificadores interpolados deben pasar la allowlist cerrada."""
+
+    def test_safe_select_accepts_allowlisted(self) -> None:
+        self.assertTrue(src._is_safe_select(["id"]))
+        self.assertTrue(src._is_safe_select(["id", "title"], "time_updated"))
+        self.assertTrue(src._is_safe_select(["id"], "id"))
+
+    def test_safe_select_rejects_foreign_identifiers(self) -> None:
+        self.assertFalse(src._is_safe_select([]))
+        self.assertFalse(src._is_safe_select(["id; DROP TABLE session"]))
+        self.assertFalse(src._is_safe_select(["id", "data"]))
+        self.assertFalse(src._is_safe_select(["id"], "title DESC; --"))
+
+    def test_column_names_rejects_unknown_table(self) -> None:
+        conn = sqlite3.connect(":memory:")
+        try:
+            self.assertEqual(
+                src._sqlite_column_names(conn, "session; DROP TABLE x"),
+                set(),
+            )
+            self.assertEqual(src._sqlite_column_names(conn, "missing"), set())
+            conn.execute("CREATE TABLE session (id TEXT)")
+            self.assertEqual(src._sqlite_column_names(conn, "session"), {"id"})
+        finally:
+            conn.close()
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -8,6 +8,8 @@ modified: it is strictly informational. ``Esc`` closes the dialog
 
 from __future__ import annotations
 
+import logging
+
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QDialog,
@@ -23,6 +25,7 @@ from ui.shortcuts import shortcut_list
 from ui.theme import TEXT_MUTED
 
 
+logger = logging.getLogger(__name__)
 class ShortcutsHelpDialog(QDialog):
     """Read-only table with every registered application shortcut."""
 
@@ -85,5 +88,5 @@ def show_shortcuts_help(parent: QWidget | None = None) -> None:
     """Open the shortcuts help dialog (best-effort, never raises)."""
     try:
         ShortcutsHelpDialog(parent).exec()
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/shortcuts_help_dialog.py:show_shortcuts_help fallo ignorado: %r", exc)

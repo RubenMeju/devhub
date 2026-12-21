@@ -42,16 +42,34 @@ THRESHOLDS: dict[str, float] = {
     "ui/player_idle.py": 36.0,
     "ui/settings_tabs_playback.py": 47.0,
     "ui/settings_tabs_appearance.py": 48.0,
+    # Fase 3 (2026-12): SingleInstanceTests en la suite rápida con
+    # nombre de socket único por test (uuid); medido 81% combinado.
+    "core/singleinstance.py": 60.0,
+    # Fase 3-P0 (2026-12): tests directos nuevos (downloads_service,
+    # mixins de Ocio, settings_tabs_vault). Medido en suite rápida:
+    # downloads 76,0 / posters 52,3 / music 53,2 / send 52,9 /
+    # workers 72,0 / settings_vault 81,8 (combinado líneas+ramas);
+    # umbrales con margen para la varianza 3.10-CI vs 3.12-local.
+    "core/downloads_service.py": 60.0,
+    "ui/ocio_posters.py": 40.0,
+    "ui/ocio_music.py": 40.0,
+    "ui/ocio_send.py": 40.0,
+    "ui/ocio_workers.py": 58.0,
+    "ui/settings_tabs_vault.py": 65.0,
+    # Fase 3-P1 (2026-12): player_tracks directo, pestañas
+    # mantenimiento/general/actualizaciones y smoke de arranque.
+    # Medido combinado: tracks 59,3 / maintenance 66,9 / general 78,1 /
+    # updates 81,6 / about 55,7 (vía smoke + atribución en rápida).
+    "ui/player_tracks.py": 45.0,
+    "ui/settings_tabs_maintenance.py": 52.0,
+    "ui/settings_tabs_general.py": 62.0,
+    "ui/settings_tabs_updates.py": 65.0,
+    "ui/about.py": 42.0,
 }
 
 #: Ficheros exentos del mínimo (con motivo; el ratchet del 1 % tampoco
 #: les aplica). Sacar de aquí al cubrirlos en la suite rápida.
-EXEMPT: dict[str, str] = {
-    # Cubierto por SingleInstanceTests en la suite lenta: excluido del
-    # gate rápido por colisión del socket global bajo xdist
-    # (ver SLOW_CLASSES en tests/conftest.py).
-    "core/singleinstance.py": "suite lenta (xdist: socket global)",
-}
+EXEMPT: dict[str, str] = {}
 
 _COND_RE = re.compile(r"\((\d+)/(\d+)\)")
 

@@ -12,10 +12,13 @@ es un wrapper QThread puro (la lógica de sonda sigue en
 
 from __future__ import annotations
 
+import logging
+
 import threading
 
 from PySide6.QtCore import QThread, Signal
 
+logger = logging.getLogger(__name__)
 PROBE_INTERVAL_S = 5.0
 PROBE_TIMEOUT_S = 1.0
 
@@ -54,42 +57,44 @@ class LatencyProbe(QThread):
         """Suspende el sondeo (modo cine) sin parar el hilo. Nunca lanza."""
         try:
             self._paused = True
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/latency_probe.py:pause fallo ignorado: %r", exc)
 
     def resume(self) -> None:
         """Reanuda el sondeo tras una pausa. Nunca lanza."""
         try:
             self._paused = False
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/latency_probe.py:resume fallo ignorado: %r", exc)
 
     @property
     def is_paused(self) -> bool:
         try:
             return bool(self._paused)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/latency_probe.py:is_paused fallo ignorado: %r", exc)
             return False
 
     def stop(self) -> None:
         """Pide parada y espera como máximo ~3 s. Nunca lanza."""
         try:
             self._stop_event.set()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/latency_probe.py:stop fallo ignorado: %r", exc)
         try:
             self.wait(3000)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/latency_probe.py:stop fallo ignorado: %r", exc)
 
     def run(self) -> None:  # noqa: N802 - Qt API
         try:
             from core.netstats import probe_tcp
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/latency_probe.py:run fallo ignorado: %r", exc)
             try:
                 self.latency_failed.emit("Sonda no disponible.")
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/latency_probe.py:run fallo ignorado: %r", exc)
             return
         while not self._stop_event.is_set():
             if self._paused:
@@ -100,14 +105,16 @@ class LatencyProbe(QThread):
                 continue
             try:
                 ms, _error = probe_tcp(self._host, self._port, self._timeout)
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/latency_probe.py:run fallo ignorado: %r", exc)
                 ms = None
             try:
                 self.latency_ready.emit(ms)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/latency_probe.py:run fallo ignorado: %r", exc)
             try:
                 if self._stop_event.wait(self._interval):
                     break
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/latency_probe.py:run fallo ignorado: %r", exc)
                 break

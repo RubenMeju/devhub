@@ -38,8 +38,6 @@ SLOW_MODULES = frozenset({
     "test_tmdb_cache_p1",
     # Backend multimedia real + generación de clips con ffmpeg.
     "test_resume_sync",
-    # Validación del bundle empaquetado, no lógica de la app.
-    "test_about_attribution",
     # Stress con cientos de placeholders (documenta un SIGABRT del
     # wheel cp310): útil en serie, ruido en paralelo.
     "test_placeholder_stress",
@@ -51,9 +49,6 @@ SLOW_CLASSES = frozenset({
     # único fichero con backend real que queda tras la poda Fase 0).
     ("test_resume_sync", "RealBackendCycleTests"),
     ("test_resume_sync", "LongClipEvidenceTests"),
-    # Nombre global fijo (devhub-single-instance): dos workers xdist
-    # en paralelo colisionarían al escuchar el mismo socket.
-    ("test_tray_singleinstance", "SingleInstanceTests"),
 })
 
 

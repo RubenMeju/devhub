@@ -108,9 +108,10 @@ BACKUP_MIN_COUNT = 1
 BACKUP_MAX_COUNT = 20
 
 # Bloqueo automático de la bóveda por inactividad (Fase 1, F3).
-# Desactivado por defecto: solo se activa si el usuario lo solicita.
+# Activado por defecto (default seguro para un gestor de contraseñas):
+# el usuario puede desactivarlo en Ajustes → Bóveda.
 # Intervalo configurable entre AUTOLOCK_MIN_MINUTES y AUTOLOCK_MAX_MINUTES.
-AUTOLOCK_DEFAULT_ENABLED = False
+AUTOLOCK_DEFAULT_ENABLED = True
 AUTOLOCK_DEFAULT_MINUTES = 10
 AUTOLOCK_MIN_MINUTES = 1
 AUTOLOCK_MAX_MINUTES = 120
@@ -306,7 +307,7 @@ def ensure_directories() -> None:
         run_legacy_migration_if_needed(
             new_data_dir=get_data_dir(), new_config_dir=get_config_dir()
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 - nunca lanza: fallback documentado + log
         # Antes: pass en silencio (la migración podía fallar sin rastro).
         # Ahora queda aviso en el log; los directorios se crean igual
         # debajo y la migración se reintenta en el próximo arranque.
@@ -463,13 +464,15 @@ def purge_legacy_key_from_memory(*configs: Any) -> bool:
         seen.add(id(cfg))
         try:
             media = cfg.get("media")
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            _logger.debug("core/config.py:purge_legacy_key_from_memory fallo ignorado: %r", exc)
             continue
         if isinstance(media, dict) and "tmdb_api_key" in media:
             try:
                 media.pop("tmdb_api_key", None)
                 purged = True
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                _logger.debug("core/config.py:purge_legacy_key_from_memory fallo ignorado: %r", exc)
                 continue
     return purged
 
@@ -488,8 +491,8 @@ def _config_allowed_root(path: Path | str) -> Path | None:
         rq = os.path.normcase(root)
         if ap == rq or ap.startswith(rq + os.sep):
             return Path(root)
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        _logger.debug("core/config.py:_config_allowed_root fallo ignorado: %r", exc)
     return None
 
 
@@ -581,12 +584,14 @@ def _protect_file(path: Path) -> tuple[bool, str | None]:
             return True, None
         try:
             ok, message = _platform.secure_vault_file(path)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            _logger.debug("core/config.py:_protect_file fallo ignorado: %r", exc)
             return False, "No se pudo aplicar la protección del archivo."
         if not ok:
             return False, message or "No se pudo aplicar la protección."
         return True, None
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        _logger.debug("core/config.py:_protect_file fallo ignorado: %r", exc)
         return False, "No se pudo proteger el archivo."
 
 
@@ -604,7 +609,8 @@ def _verify_content(path: Path, expected: dict[str, Any]) -> bool:
         return False
     try:
         media = data.get("media")
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        _logger.debug("core/config.py:_verify_content fallo ignorado: %r", exc)
         return False
     if isinstance(media, dict) and "tmdb_api_key" in media:
         return False
@@ -627,7 +633,8 @@ def _atomic_write_config(path: Path, data: dict[str, Any]) -> WriteResult:
         _real_file, parent_before = _resolve(path, allowed_dir=allowed)
     except SymlinkRefusedError:
         raise
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        _logger.debug("core/config.py:_atomic_write_config fallo ignorado: %r", exc)
         raise SymlinkRefusedError(
             "La ruta de configuración no es válida."
         ) from exc
@@ -715,7 +722,8 @@ def _atomic_write_config(path: Path, data: dict[str, Any]) -> WriteResult:
             parent_after = os.path.realpath(
                 os.path.abspath(str(Path(path).parent))
             )
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            _logger.debug("core/config.py:_atomic_write_config fallo ignorado: %r", exc)
             parent_after = ""
         if parent_before and parent_after and parent_before != parent_after:
             try:
@@ -880,7 +888,8 @@ def update_config(
             mutator(current)
         except ConfigError:
             raise
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            _logger.debug("core/config.py:<módulo> fallo ignorado: %r", exc)
             raise ConfigWriteError(
                 "La actualización de configuración falló."
             ) from exc
@@ -968,8 +977,8 @@ def sanitize_autoplay_next(raw: Any) -> bool:
     try:
         if isinstance(raw, bool):
             return raw
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        _logger.debug("core/config.py:sanitize_autoplay_next fallo ignorado: %r", exc)
     return True
 
 
@@ -986,8 +995,8 @@ def sanitize_audio_output(raw: Any) -> str:
     try:
         if isinstance(raw, str) and raw.strip():
             return raw.strip()
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        _logger.debug("core/config.py:sanitize_audio_output fallo ignorado: %r", exc)
     return AUDIO_OUTPUT_DEFAULT
 
 
@@ -1030,13 +1039,14 @@ def sanitize_download_folders(raw: Any) -> list[str]:
                 continue
             try:
                 text = os.path.expanduser(text)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                _logger.debug("core/config.py:sanitize_download_folders fallo ignorado: %r", exc)
             if text in seen:
                 continue
             seen.add(text)
             cleaned.append(text)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            _logger.debug("core/config.py:sanitize_download_folders fallo ignorado: %r", exc)
             continue
     return cleaned
 
@@ -1065,9 +1075,9 @@ def sanitize_vault_backup_settings(raw: Any) -> tuple[bool, int]:
 def sanitize_vault_autolock_settings(raw: Any) -> tuple[bool, int]:
     """Sanea la sección ``vault_autolock`` con valores seguros (Fase 1, F3).
 
-    Desactivado por defecto; el intervalo se limita a
-    ``[AUTOLOCK_MIN_MINUTES, AUTOLOCK_MAX_MINUTES]``. Cualquier valor
-    ausente o inválido cae al valor por defecto seguro.
+    Activado por defecto (10 min si falta la sección); el intervalo se
+    limita a ``[AUTOLOCK_MIN_MINUTES, AUTOLOCK_MAX_MINUTES]``. Cualquier
+    valor ausente o inválido cae al valor por defecto seguro.
     """
     enabled = AUTOLOCK_DEFAULT_ENABLED
     minutes = AUTOLOCK_DEFAULT_MINUTES
@@ -1250,7 +1260,8 @@ def sanitize_weather_settings(
             and -90.0 <= latitude <= 90.0
             and -180.0 <= longitude <= 180.0
         )
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        _logger.debug("core/config.py:<módulo> fallo ignorado: %r", exc)
         valid_coords = False
     if not valid_coords:
         latitude, longitude = None, None

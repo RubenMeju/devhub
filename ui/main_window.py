@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from PySide6.QtCore import QEvent, Qt, QTimer, qWarning
@@ -24,6 +25,8 @@ from ui.ocio_tab import OcioTab
 from ui.tasks_tab import TasksTab
 from ui.vault_tab import VaultTab
 from ui.widgets import TitleBar
+
+logger = logging.getLogger(__name__)
 
 
 class MainWindow(QMainWindow):
@@ -67,8 +70,8 @@ class MainWindow(QMainWindow):
         outer.addWidget(self.title_bar)
         try:
             self.title_bar.settings_requested.connect(self.open_settings)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:<módulo> fallo ignorado: %r", exc)
 
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
@@ -141,8 +144,8 @@ class MainWindow(QMainWindow):
             self.tabs.setTabToolTip(
                 self.tabs.indexOf(self.ocio_tab), "Ocio (Ctrl+4)"
             )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:<módulo> fallo ignorado: %r", exc)
         self._install_shortcuts()
 
         self._tasks_tab_index = self.tabs.indexOf(self.tasks_tab)
@@ -277,20 +280,20 @@ class MainWindow(QMainWindow):
         # si no hay ubicación configurada no se consulta nada.
         try:
             self._refresh_weather(force=False)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:<módulo> fallo ignorado: %r", exc)
         # Primera carga de unidades al arrancar (una sola vez: el
         # Dashboard es la pestaña inicial y no dispara
         # currentChanged por sí solo).
         try:
             self.request_drives_refresh(force=True)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:<módulo> fallo ignorado: %r", exc)
         # Sonda de latencia TCP (Fase C, opt-in): solo si hay host.
         try:
             self._refresh_network()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:<módulo> fallo ignorado: %r", exc)
 
         self._size_grip = QSizeGrip(self)
         self._size_grip.setFixedSize(16, 16)
@@ -326,16 +329,16 @@ class MainWindow(QMainWindow):
         """Programa el escaneo de arranque de Ocio (no bloquea)."""
         try:
             QTimer.singleShot(0, self._deferred_ocio_scan)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:start_ocio_scan fallo ignorado: %r", exc)
 
     def _deferred_ocio_scan(self) -> None:
         if getattr(self, "_shutting_down", False):
             return
         try:
             self.ocio_tab.maybe_start_scan_on_startup()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:_deferred_ocio_scan fallo ignorado: %r", exc)
 
     def _on_ocio_scan_state(self, active: bool, _text: str = "") -> None:
         """Marca/desmarca la pestaña Ocio mientras escanea. Nunca lanza."""
@@ -343,8 +346,8 @@ class MainWindow(QMainWindow):
             index = self.tabs.indexOf(self.ocio_tab)
             if index >= 0:
                 self.tabs.setTabText(index, "Ocio ⟳" if active else "Ocio")
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:_on_ocio_scan_state fallo ignorado: %r", exc)
 
     def check_updates_manual(self) -> None:
         """Comprobación bajo demanda (bandeja / Acerca de)."""
@@ -381,7 +384,8 @@ class MainWindow(QMainWindow):
             from PySide6.QtGui import QKeySequence, QShortcut
 
             from ui.shortcuts import FORBIDDEN_SEQUENCES
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:_install_shortcuts fallo ignorado: %r", exc)
             return
         if getattr(self, "_shortcuts_installed", False):
             return
@@ -408,16 +412,17 @@ class MainWindow(QMainWindow):
                 shortcut.setAutoRepeat(False)
                 try:
                     shortcut.setAccessibleName(f"Atajo {sequence}")
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/main_window.py:_install_shortcuts fallo ignorado: %r", exc)
                 try:
                     shortcut.activated.connect(slot)
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/main_window.py:_install_shortcuts fallo ignorado: %r", exc)
                     continue
                 self._app_shortcuts.append(shortcut)
             self._shortcuts_installed = True
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:_install_shortcuts fallo ignorado: %r", exc)
 
     def _goto_tab(self, name: str) -> None:
         """Lleva el foco a una pestaña por nombre lógico (no-op si falta)."""
@@ -432,8 +437,8 @@ class MainWindow(QMainWindow):
             return
         try:
             self.tabs.setCurrentWidget(tab)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:_goto_tab fallo ignorado: %r", exc)
 
     def _refresh_current_tab(self) -> None:
         """Ctrl+R contextual: delega en la acción visible con su feedback.
@@ -445,39 +450,40 @@ class MainWindow(QMainWindow):
         """
         try:
             current = self.tabs.currentWidget()
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:_refresh_current_tab fallo ignorado: %r", exc)
             return
         try:
             if current is getattr(self, "ocio_tab", None):
                 try:
                     self.ocio_tab._start_scan()
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/main_window.py:_refresh_current_tab fallo ignorado: %r", exc)
             elif current is getattr(self, "tasks_tab", None):
                 try:
                     self.tasks_tab._refresh_opencode(manual=True)
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/main_window.py:_refresh_current_tab fallo ignorado: %r", exc)
                 try:
                     self.tasks_tab._fetch_usage()
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/main_window.py:_refresh_current_tab fallo ignorado: %r", exc)
             elif current is getattr(self, "dashboard_tab", None):
                 try:
                     self.dashboard_tab._request_update()
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/main_window.py:_refresh_current_tab fallo ignorado: %r", exc)
                 try:
                     self.request_drives_refresh(force=True)
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/main_window.py:_refresh_current_tab fallo ignorado: %r", exc)
             elif current is getattr(self, "vault_tab", None):
                 try:
                     self.vault_tab.sync_vault_view()
-                except Exception:
-                    pass
-        except Exception:
-            pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/main_window.py:_refresh_current_tab fallo ignorado: %r", exc)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:_refresh_current_tab fallo ignorado: %r", exc)
 
     def _lock_vault_only(self) -> None:
         """Ctrl+L: bloquea la bóveda si está desbloqueada; nunca desbloquea."""
@@ -487,12 +493,13 @@ class MainWindow(QMainWindow):
                 unlocked = unlocked()
             if not bool(unlocked):
                 return
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:_lock_vault_only fallo ignorado: %r", exc)
             return
         try:
             self.vault_tab.lock_vault()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:_lock_vault_only fallo ignorado: %r", exc)
 
     def _show_shortcuts_help(self) -> None:
         """F1: abre la ayuda de atajos (solo lectura, sin estado)."""
@@ -500,8 +507,8 @@ class MainWindow(QMainWindow):
             from ui.shortcuts_help_dialog import show_shortcuts_help
 
             show_shortcuts_help(self)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:_show_shortcuts_help fallo ignorado: %r", exc)
 
     def request_drives_refresh(self, force: bool = False) -> None:
         """Pide unidades al DrivesCache (sirve caché o lanza un fetch).
@@ -513,20 +520,20 @@ class MainWindow(QMainWindow):
             cache = getattr(self, "drives_cache", None)
             if cache is not None:
                 cache.request(force=bool(force))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:request_drives_refresh fallo ignorado: %r", exc)
 
     def _on_drives_ready(self, drives: list) -> None:
         try:
             self.dashboard_tab.refresh_drives(drives if isinstance(drives, list) else [])
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:_on_drives_ready fallo ignorado: %r", exc)
 
     def _on_drives_failed(self, message: str) -> None:
         try:
             self.dashboard_tab.set_drives_error(str(message))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:_on_drives_failed fallo ignorado: %r", exc)
 
     def set_video_hd_mode(self, active: bool) -> None:
         """Suspende/reanuda el trabajo de fondo durante el modo cine.
@@ -553,7 +560,8 @@ class MainWindow(QMainWindow):
             if thread is not None:
                 try:
                     thread.set_paused(active)
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/main_window.py:set_video_hd_mode fallo ignorado: %r", exc)
                     # Hilos antiguos sin set_paused (tests/stubs):
                     # degradar a la vieja relajación de cadencia.
                     try:
@@ -564,8 +572,8 @@ class MainWindow(QMainWindow):
                                 self.config.get("monitor_interval_ms"), 1500
                             )
                             thread.set_interval_ms(base)
-                    except Exception:
-                        pass
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("ui/main_window.py:set_video_hd_mode fallo ignorado: %r", exc)
             probe = getattr(self, "latency_probe", None)
             if probe is not None:
                 try:
@@ -573,21 +581,21 @@ class MainWindow(QMainWindow):
                         probe.pause()
                     else:
                         probe.resume()
-                except Exception:
-                    pass
-        except Exception:
-            pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/main_window.py:set_video_hd_mode fallo ignorado: %r", exc)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:set_video_hd_mode fallo ignorado: %r", exc)
 
     def _on_dashboard_refresh_requested(self) -> None:
         """«Actualizar ahora»: refresca las unidades junto al monitor."""
         try:
             self.request_drives_refresh(force=True)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:_on_dashboard_refresh_requested fallo ignorado: %r", exc)
         try:
             self._refresh_weather(force=True)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:_on_dashboard_refresh_requested fallo ignorado: %r", exc)
 
     # ------------------------------------------------------------------
     # Meteorología (Open-Meteo, pasiva: la tarjeta solo pinta)
@@ -598,7 +606,8 @@ class MainWindow(QMainWindow):
             from core.config import sanitize_weather_settings
 
             return sanitize_weather_settings(self.config.get("weather"))
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:_weather_prefs fallo ignorado: %r", exc)
             return (False, "", None, None, 30, True, True, True, True)
 
     def _net_prefs(self) -> tuple[bool, str, int]:
@@ -607,7 +616,8 @@ class MainWindow(QMainWindow):
             from core.config import sanitize_network_settings
 
             return sanitize_network_settings(self.config.get("network"))
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:_net_prefs fallo ignorado: %r", exc)
             return (False, "", 443)
 
     def _refresh_network(self) -> None:
@@ -615,7 +625,8 @@ class MainWindow(QMainWindow):
         si el opt-in está desactivado o no hay host."""
         try:
             enabled, host, port = self._net_prefs()
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:_refresh_network fallo ignorado: %r", exc)
             enabled, host, port = False, "", 443
         old = getattr(self, "latency_probe", None)
         try:
@@ -637,7 +648,8 @@ class MainWindow(QMainWindow):
             probe.latency_ready.connect(self._on_latency_ready)
             self.latency_probe = probe
             probe.start()
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:_refresh_network fallo ignorado: %r", exc)
             try:
                 self.dashboard_tab.set_latency(None, False)
             except (RuntimeError, AttributeError):
@@ -668,65 +680,68 @@ class MainWindow(QMainWindow):
         )
         try:
             self.dashboard_tab.set_weather_visible(True)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:_paint_weather_state fallo ignorado: %r", exc)
         try:
             self.dashboard_tab.set_weather_fields(show_p, show_h, show_w)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:_paint_weather_state fallo ignorado: %r", exc)
         if not enabled:
             try:
                 self.dashboard_tab.set_weather_disabled()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/main_window.py:_paint_weather_state fallo ignorado: %r", exc)
             return
         cache = getattr(self, "weather_cache", None)
         if cache is None:
             return
         try:
             cache.set_ttl(minutes * 60)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:_paint_weather_state fallo ignorado: %r", exc)
         if lat is None or lon is None:
             try:
                 cache.clear_location()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/main_window.py:_paint_weather_state fallo ignorado: %r", exc)
             try:
                 self.dashboard_tab.set_weather_no_location()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/main_window.py:_paint_weather_state fallo ignorado: %r", exc)
             return
         try:
             cache.set_location(lat, lon, place)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:_paint_weather_state fallo ignorado: %r", exc)
         try:
             last = cache.last_snapshot()
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:_paint_weather_state fallo ignorado: %r", exc)
             last = None
         if isinstance(last, dict):
             try:
                 age = cache.last_age_s()
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/main_window.py:_paint_weather_state fallo ignorado: %r", exc)
                 age = None
             remaining: int | None = None
             try:
                 if age is not None:
                     remaining = max(0, int(round(minutes - age / 60.0)))
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/main_window.py:_paint_weather_state fallo ignorado: %r", exc)
                 remaining = None
             try:
                 self.dashboard_tab.set_weather_snapshot(
                     last, from_cache=True, next_update_min=remaining
                 )
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/main_window.py:_paint_weather_state fallo ignorado: %r", exc)
         else:
             try:
                 self.dashboard_tab.set_weather_loading()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/main_window.py:_paint_weather_state fallo ignorado: %r", exc)
 
     def _refresh_weather(self, force: bool = False) -> None:
         """Pinta el estado y, si procede, pide datos (sirve caché o un fetch).
@@ -738,8 +753,8 @@ class MainWindow(QMainWindow):
         enabled, _place, lat, lon, _minutes, _u, _p, _h, _w = self._weather_prefs()
         try:
             self._paint_weather_state()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:_refresh_weather fallo ignorado: %r", exc)
         if not enabled or lat is None or lon is None:
             if not enabled:
                 # No dejar un fetch huérfano pintando datos tras desactivar.
@@ -747,16 +762,16 @@ class MainWindow(QMainWindow):
                     cache = getattr(self, "weather_cache", None)
                     if cache is not None:
                         cache.abandon()
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/main_window.py:_refresh_weather fallo ignorado: %r", exc)
             return
         try:
             cache = getattr(self, "weather_cache", None)
             if cache is None:
                 return
             cache.request(force=bool(force))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:_refresh_weather fallo ignorado: %r", exc)
 
     def _on_weather_ready(self, snapshot: dict) -> None:
         try:
@@ -765,25 +780,25 @@ class MainWindow(QMainWindow):
             if cache is not None:
                 try:
                     from_cache = not bool(cache.is_fetching)
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/main_window.py:_on_weather_ready fallo ignorado: %r", exc)
             data = snapshot if isinstance(snapshot, dict) else None
             self.dashboard_tab.set_weather_snapshot(data, from_cache=from_cache)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:_on_weather_ready fallo ignorado: %r", exc)
 
     def _on_weather_failed(self, message: str) -> None:
         try:
             self.dashboard_tab.set_weather_error(str(message))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:_on_weather_failed fallo ignorado: %r", exc)
 
     def _on_weather_refresh_requested(self, force: bool = False) -> None:
         """Reintento de la tarjeta o «Actualizar ahora» del Dashboard."""
         try:
             self._refresh_weather(force=bool(force))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:_on_weather_refresh_requested fallo ignorado: %r", exc)
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
         super().resizeEvent(event)
@@ -825,7 +840,8 @@ class MainWindow(QMainWindow):
         """
         try:
             from ui.settings_dialog import SettingsDialog
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:<módulo> fallo ignorado: %r", exc)
             return
         try:
             dlg = SettingsDialog(
@@ -841,23 +857,24 @@ class MainWindow(QMainWindow):
                     self.ocio_tab.on_tmdb_key_state_changed,
                     Qt.ConnectionType.UniqueConnection,
                 )
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/main_window.py:<módulo> fallo ignorado: %r", exc)
                 try:
                     dlg.tmdbKeyStateChanged.connect(
                         self.ocio_tab.on_tmdb_key_state_changed
                     )
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/main_window.py:<módulo> fallo ignorado: %r", exc)
             dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
             target = initial_tab or ("Mantenimiento" if show_maintenance else None)
             if target:
                 try:
                     dlg.show_tab(target)
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/main_window.py:<módulo> fallo ignorado: %r", exc)
             dlg.exec()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:<módulo> fallo ignorado: %r", exc)
 
     def _on_tab_changed(self, index: int) -> None:
         # Fase 3: al abandonar Ocio con reproducción activa, guardado
@@ -869,14 +886,14 @@ class MainWindow(QMainWindow):
             if previous == ocio_index and index != ocio_index:
                 try:
                     self.ocio_tab.save_player_progress()
-                except Exception:
-                    pass
-        except Exception:
-            pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/main_window.py:_on_tab_changed fallo ignorado: %r", exc)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:_on_tab_changed fallo ignorado: %r", exc)
         try:
             self._previous_tab_index = int(index)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:_on_tab_changed fallo ignorado: %r", exc)
         if index == self._tasks_tab_index:
             self.tasks_tab.mark_seen()
         # Al entrar al Dashboard, refrescar unidades y meteorología
@@ -887,7 +904,8 @@ class MainWindow(QMainWindow):
                 try:
                     _prefs = self._weather_prefs()
                     _update_on_open = bool(_prefs[5])
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/main_window.py:_on_tab_changed fallo ignorado: %r", exc)
                     _update_on_open = True
                 if _update_on_open:
                     self._refresh_weather(force=False)
@@ -896,18 +914,18 @@ class MainWindow(QMainWindow):
                     # (cero red al entrar al Dashboard).
                     try:
                         self._paint_weather_state()
-                    except Exception:
-                        pass
-        except Exception:
-            pass
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("ui/main_window.py:_on_tab_changed fallo ignorado: %r", exc)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:_on_tab_changed fallo ignorado: %r", exc)
         # Sincroniza Bóveda al seleccionarla: si el gestor ya está
         # desbloqueado (p. ej. diálogo inicial) la vista no debe seguir
         # mostrando «Desbloquear bóveda». Sin diálogos ni red.
         try:
             if index == self.tabs.indexOf(self.vault_tab):
                 self.vault_tab.sync_vault_view()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:_on_tab_changed fallo ignorado: %r", exc)
 
     # ------------------------------------------------------------------
     # Bandeja / visibilidad
@@ -932,8 +950,8 @@ class MainWindow(QMainWindow):
         self.showMaximized()
         try:
             self.title_bar.sync_maximize_button()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:start_maximized fallo ignorado: %r", exc)
 
     def start_minimized(self) -> None:
         """Arranque con --minimized: solo bandeja si existe, si no ventana."""
@@ -962,19 +980,19 @@ class MainWindow(QMainWindow):
         for _tab in ("ocio_tab", "tasks_tab"):
             try:
                 getattr(self, _tab).config = fresh
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/main_window.py:_realign_config_refs fallo ignorado: %r", exc)
         # La configuración meteorológica vive en el mismo objeto: aplica
         # visibilidad/ubicación/TTL (sirve caché; sin fetch si está al día).
         try:
             self._refresh_weather(force=False)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:_realign_config_refs fallo ignorado: %r", exc)
         # La sonda de latencia es opt-in: arranca/para según Ajustes.
         try:
             self._refresh_network()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:_realign_config_refs fallo ignorado: %r", exc)
         # Intervalo del monitor: en vivo salvo en modo cine (allí el
         # hilo está pausado; el intervalo nuevo aplica al reanudar).
         try:
@@ -987,8 +1005,8 @@ class MainWindow(QMainWindow):
                 )
                 if interval > 0:
                     thread.set_interval_ms(interval)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:_realign_config_refs fallo ignorado: %r", exc)
 
     def _on_ocio_config_fresh(self, fresh: dict) -> None:
         """M-1a: callback inyectado en OcioTab.
@@ -999,8 +1017,8 @@ class MainWindow(QMainWindow):
         """
         try:
             self._realign_config_refs(fresh)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:_on_ocio_config_fresh fallo ignorado: %r", exc)
 
     def save_autostart_state(self, enabled: bool) -> bool:
         """Persiste autostart (update_config). Retorna False si falló.
@@ -1017,13 +1035,14 @@ class MainWindow(QMainWindow):
             )
             self._realign_config_refs(_fresh)
             return True
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:save_autostart_state fallo ignorado: %r", exc)
             try:
                 from core.config import load_config as _load
 
                 self._realign_config_refs(_load())
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/main_window.py:save_autostart_state fallo ignorado: %r", exc)
             return False
 
     def _maybe_tray_hint(self) -> None:
@@ -1037,7 +1056,8 @@ class MainWindow(QMainWindow):
                 lambda c: c.__setitem__("tray_hint_shown", True)
             )
             self._realign_config_refs(_fresh)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:_maybe_tray_hint fallo ignorado: %r", exc)
             # M-1: no fingir guardado; realinear a disco y reintentar
             # en el próximo cierre (el diálogo informativo no afirma
             # persistencia).
@@ -1045,8 +1065,8 @@ class MainWindow(QMainWindow):
                 from core.config import load_config as _load
 
                 self._realign_config_refs(_load())
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/main_window.py:_maybe_tray_hint fallo ignorado: %r", exc)
             self._tray_hint_shown = False
         from PySide6.QtWidgets import QMessageBox
 
@@ -1354,15 +1374,15 @@ class MainWindow(QMainWindow):
                     title_bar = getattr(self, "title_bar", None)
                     if title_bar is not None:
                         title_bar.sync_maximize_button()
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/main_window.py:changeEvent fallo ignorado: %r", exc)
                 if self.isMinimized():
                     try:
                         self.ocio_tab.save_player_progress()
-                    except Exception:
-                        pass
-        except Exception:
-            pass
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("ui/main_window.py:changeEvent fallo ignorado: %r", exc)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:changeEvent fallo ignorado: %r", exc)
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API
         if self._shutting_down or self._deferred_quit:

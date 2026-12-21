@@ -18,6 +18,8 @@ de ``core`` sin acoplar el módulo a Qt en ``core/``.
 
 from __future__ import annotations
 
+import logging
+
 import json
 import os
 import tempfile
@@ -34,6 +36,7 @@ from core.weather_client import (
     validate_coords,
 )
 
+logger = logging.getLogger(__name__)
 CACHE_VERSION = 2
 CACHE_FILENAME = "weather_cache.json"
 
@@ -84,7 +87,8 @@ class WeatherFetchThread(QThread):
             except RuntimeError:
                 pass
             return
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/weather_cache.py:run fallo ignorado: %r", exc)
             try:
                 self.failed.emit(str(exc) or "No se pudo obtener el pronóstico.")
             except RuntimeError:
@@ -147,7 +151,8 @@ class WeatherCache(QObject):
         """
         try:
             lat, lon = validate_coords(latitude, longitude)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/weather_cache.py:set_location fallo ignorado: %r", exc)
             return False
         changed = (lat != self._lat) or (lon != self._lon)
         self._lat = lat
@@ -177,8 +182,8 @@ class WeatherCache(QObject):
         try:
             self._generation += 1
             self._fetching = False
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/weather_cache.py:abandon fallo ignorado: %r", exc)
 
     def set_ttl(self, ttl_s: float) -> None:
         try:
@@ -201,14 +206,16 @@ class WeatherCache(QObject):
             return None
         try:
             return dict(self._snapshot)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/weather_cache.py:cached fallo ignorado: %r", exc)
             return None
 
     def last_snapshot(self) -> dict | None:
         """Últimos datos válidos aunque el TTL haya vencido (o None)."""
         try:
             return dict(self._snapshot) if isinstance(self._snapshot, dict) else None
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/weather_cache.py:last_snapshot fallo ignorado: %r", exc)
             return None
 
     def last_age_s(self) -> float | None:
@@ -217,7 +224,8 @@ class WeatherCache(QObject):
             if not isinstance(self._snapshot, dict):
                 return None
             return max(0.0, time.monotonic() - self._snapshot_at)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/weather_cache.py:last_age_s fallo ignorado: %r", exc)
             return None
 
     def request(self, force: bool = False) -> bool:
@@ -304,14 +312,14 @@ class WeatherCache(QObject):
         except (UnicodeDecodeError, ValueError):
             try:
                 self._backup_corrupt()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/weather_cache.py:_read_disk_if_fresh fallo ignorado: %r", exc)
             return None
         if not isinstance(document, dict):
             try:
                 self._backup_corrupt()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/weather_cache.py:_read_disk_if_fresh fallo ignorado: %r", exc)
             return None
         try:
             version = int(document.get("version") or 0)
@@ -344,7 +352,8 @@ class WeatherCache(QObject):
             from core.weather_client import WeatherSnapshot
 
             WeatherSnapshot.from_dict(snapshot)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/weather_cache.py:_read_disk_if_fresh fallo ignorado: %r", exc)
             return None
         return dict(snapshot)
 
@@ -398,7 +407,8 @@ class WeatherCache(QObject):
             from core.weather_client import WeatherSnapshot
 
             WeatherSnapshot.from_dict(snapshot)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/weather_cache.py:_read_disk_legacy fallo ignorado: %r", exc)
             return None
         return dict(snapshot)
 
@@ -411,7 +421,8 @@ class WeatherCache(QObject):
             from core.platform_utils import is_windows
 
             windows = is_windows()
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/weather_cache.py:_write_disk fallo ignorado: %r", exc)
             windows = False
         if not windows:
             try:
@@ -495,11 +506,12 @@ class WeatherCache(QObject):
         try:
             if generation is not None and generation != self._generation:
                 return  # fetch abandonado (p. ej. se desactivó la función)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/weather_cache.py:_on_ok fallo ignorado: %r", exc)
         try:
             data = dict(payload) if isinstance(payload, dict) else {}
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/weather_cache.py:_on_ok fallo ignorado: %r", exc)
             data = {}
         if not data:
             return
@@ -507,8 +519,8 @@ class WeatherCache(QObject):
         self._snapshot_at = time.monotonic()
         try:
             self._write_disk(data)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/weather_cache.py:_on_ok fallo ignorado: %r", exc)
         try:
             self.weather_ready.emit(dict(data))
         except RuntimeError:
@@ -518,8 +530,8 @@ class WeatherCache(QObject):
         try:
             if generation is not None and generation != self._generation:
                 return  # fetch abandonado (p. ej. se desactivó la función)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/weather_cache.py:_on_failed fallo ignorado: %r", exc)
         text = str(message or "").strip() or "No se pudo obtener el pronóstico."
         if text.startswith("RATE_LIMIT:"):
             self._backoff_until = time.monotonic() + RATE_LIMIT_BACKOFF_S

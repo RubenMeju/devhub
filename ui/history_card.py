@@ -21,6 +21,8 @@ Los placeholders usan un solo ``fillRect`` con degradado cacheado
 
 from __future__ import annotations
 
+import logging
+
 from collections import OrderedDict
 from datetime import datetime
 from functools import partial
@@ -60,6 +62,7 @@ from ui.theme import (
     placeholder_gradient,
 )
 
+logger = logging.getLogger(__name__)
 POSTER_WIDTH = 84
 POSTER_HEIGHT = 126
 CARD_MIN_HEIGHT = 132
@@ -77,7 +80,8 @@ def format_history_date(value: str | None) -> str:
     try:
         dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
         return dt.strftime("%d/%m/%Y %H:%M")
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/history_card.py:format_history_date fallo ignorado: %r", exc)
         return PLACEHOLDER
 
 
@@ -91,7 +95,8 @@ def _poster_pixmap(poster_path: str | None) -> QPixmap | None:
         return cached
     try:
         pixmap = QPixmap(poster_path)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/history_card.py:_poster_pixmap fallo ignorado: %r", exc)
         return None
     if pixmap.isNull():
         return None
@@ -170,8 +175,8 @@ def _as_entry(display: dict[str, Any]) -> dict[str, Any]:
         built = build_history_entries([display])
         if built:
             return built[0]
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/history_card.py:_as_entry fallo ignorado: %r", exc)
     item = display.get("item") or {} if isinstance(display, dict) else {}
     return {
         "entry_id": str(item.get("path") or ""),
@@ -221,7 +226,8 @@ def action_text_for(display: dict[str, Any]) -> str:
                 item.get("duration_ms"),
                 item.get("watched_at"),
             ).get("state")
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/history_card.py:action_text_for fallo ignorado: %r", exc)
             state = None
     return "▶ Continuar viendo" if state == "en_progreso" else "▶ Reproducir"
 
@@ -338,8 +344,8 @@ class HistoryCard(QFrame):
         if service is not None and token:
             try:
                 service.cancel(token)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/history_card.py:_cancel_image_request fallo ignorado: %r", exc)
 
     def _bind_poster(self) -> None:
         label = getattr(self, "_poster_label", None)
@@ -364,7 +370,8 @@ class HistoryCard(QFrame):
         self._image_box = box
         try:
             dpr = float(self.devicePixelRatioF())
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/history_card.py:_bind_poster fallo ignorado: %r", exc)
             dpr = 1.0
         try:
             token = self._image_service.request(
@@ -377,7 +384,8 @@ class HistoryCard(QFrame):
                 receiver=self,
                 callback=partial(self._on_pipeline_image, box, item_id, generation),
             )
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/history_card.py:_bind_poster fallo ignorado: %r", exc)
             token = None
         box["token"] = token
         self._image_token = token
@@ -421,8 +429,8 @@ class HistoryCard(QFrame):
                 f"{title}, {entry.get('state_label') or kind}"
             )
             self.setToolTip(f"{title}\nDoble clic para reproducir")
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/history_card.py:_build_ui fallo ignorado: %r", exc)
 
         outer = QHBoxLayout(self)
         outer.setContentsMargins(10, 8, 10, 8)
@@ -608,8 +616,8 @@ class HistoryCard(QFrame):
         self._btn_menu.setToolTip("Más acciones")
         try:
             self._btn_menu.setAccessibleName(f"Más acciones para {title}")
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/history_card.py:_build_ui fallo ignorado: %r", exc)
         self._btn_menu.clicked.connect(
             lambda _c=False: self._show_menu(self._btn_menu, self._entry)
         )
@@ -735,8 +743,8 @@ class HistoryCard(QFrame):
             self.expanded_toggled.emit(
                 str(self._entry.get("entry_id") or ""), bool(self._expanded)
             )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/history_card.py:_toggle_expanded fallo ignorado: %r", exc)
 
     def set_expanded(self, expanded: bool) -> None:
         if bool(expanded) != self._expanded:
@@ -838,7 +846,8 @@ class HistoryCard(QFrame):
 
         try:
             anchor_pos = anchor.mapToGlobal(anchor.rect().bottomRight())
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/history_card.py:_show_menu fallo ignorado: %r", exc)
             anchor_pos = self.mapToGlobal(self.rect().topRight())
         menu.exec(anchor_pos)
 
@@ -853,8 +862,8 @@ class HistoryCard(QFrame):
                 self._activate_primary()
                 event.accept()
                 return
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/history_card.py:keyPressEvent fallo ignorado: %r", exc)
         super().keyPressEvent(event)
 
     def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802 - Qt API
@@ -868,8 +877,8 @@ class HistoryCard(QFrame):
         if event.button() == Qt.MouseButton.LeftButton:
             try:
                 self.setFocus(Qt.FocusReason.MouseFocusReason)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/history_card.py:mouseReleaseEvent fallo ignorado: %r", exc)
             event.accept()
             return
         super().mouseReleaseEvent(event)
@@ -909,7 +918,8 @@ class HistoryListWidget(QScrollArea):
         for card in self._cards:
             try:
                 card.set_image_service(service)
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/history_card.py:set_image_service fallo ignorado: %r", exc)
                 continue
 
     def set_date_headings(self, enabled: bool) -> None:
@@ -925,10 +935,11 @@ class HistoryListWidget(QScrollArea):
                     card.setFocus(Qt.FocusReason.OtherFocusReason)
                     try:
                         card.set_expanded(True)
-                    except Exception:
-                        pass
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("ui/history_card.py:focus_entry fallo ignorado: %r", exc)
                     return True
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/history_card.py:focus_entry fallo ignorado: %r", exc)
                 continue
         return False
 
@@ -938,7 +949,8 @@ class HistoryListWidget(QScrollArea):
                 try:
                     if str(card._entry.get("entry_id") or "") == str(entry_id or ""):
                         return card
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/history_card.py:card_for_entry fallo ignorado: %r", exc)
                     continue
         return None
 
@@ -949,7 +961,8 @@ class HistoryListWidget(QScrollArea):
         if preserve_scroll:
             try:
                 saved = int(self.verticalScrollBar().value())
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/history_card.py:<módulo> fallo ignorado: %r", exc)
                 saved = 0
         self._clear()
         if not displays:
@@ -991,15 +1004,15 @@ class HistoryListWidget(QScrollArea):
             try:
                 if str(card._entry.get("entry_id") or "") in self._expanded_ids:
                     card.set_expanded(True)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/history_card.py:<módulo> fallo ignorado: %r", exc)
         self.layout.addStretch(1)
         if preserve_scroll and saved:
             def _restore(value=saved) -> None:
                 try:
                     self.verticalScrollBar().setValue(value)
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/history_card.py:_restore fallo ignorado: %r", exc)
 
             QTimer.singleShot(0, _restore)
 
@@ -1013,31 +1026,33 @@ class HistoryListWidget(QScrollArea):
                 continue
             try:
                 card.unbind()
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/history_card.py:cancel_image_requests fallo ignorado: %r", exc)
                 continue
             if service is not None:
                 try:
                     cancel = getattr(service, "cancel_for_receiver", None)
                     if callable(cancel):
                         cancel(card)
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/history_card.py:cancel_image_requests fallo ignorado: %r", exc)
                     continue
 
     def _clear(self) -> None:
         for widget in self._cards:
             try:
                 self.layout.removeWidget(widget)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/history_card.py:_clear fallo ignorado: %r", exc)
             if isinstance(widget, HistoryCard):
                 try:
                     widget.unbind()
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/history_card.py:_clear fallo ignorado: %r", exc)
             try:
                 widget.deleteLater()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/history_card.py:_clear fallo ignorado: %r", exc)
         self._cards.clear()
         self._headings.clear()
         while self.layout.count():
@@ -1045,8 +1060,8 @@ class HistoryListWidget(QScrollArea):
             if child is not None and child.widget() is not None:
                 try:
                     child.widget().deleteLater()
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/history_card.py:_clear fallo ignorado: %r", exc)
 
     def _on_card_expanded(self, entry_id: str, expanded: bool) -> None:
         if expanded:
@@ -1055,8 +1070,8 @@ class HistoryListWidget(QScrollArea):
             self._expanded_ids.discard(str(entry_id or ""))
         try:
             self.entry_expanded.emit(str(entry_id or ""), bool(expanded))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/history_card.py:_on_card_expanded fallo ignorado: %r", exc)
 
 
 def _date_bucket(value: Any) -> str:
@@ -1065,13 +1080,15 @@ def _date_bucket(value: Any) -> str:
         from core.history_progress import _parse_dt
 
         dt = _parse_dt(value)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/history_card.py:_date_bucket fallo ignorado: %r", exc)
         dt = None
     if dt is None:
         return ""
     try:
         local = dt.astimezone()
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/history_card.py:_date_bucket fallo ignorado: %r", exc)
         local = dt
     today = datetime.now().astimezone().date()
     delta = (today - local.date()).days

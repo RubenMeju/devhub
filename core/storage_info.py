@@ -18,6 +18,8 @@ Safety rules (hard requirements):
 
 from __future__ import annotations
 
+import logging
+
 import json
 import os
 from pathlib import Path
@@ -31,6 +33,7 @@ STORAGE_FILES: tuple[tuple[str, str, str, str], ...] = (
     ("tmdb_cache", "Caché TMDB", "data", "media_tmdb_cache.json"),
 )
 
+logger = logging.getLogger(__name__)
 POSTERS_DIRNAME = "media_posters"
 BACKUPS_DIRNAME = "vault_backups"
 CORRUPT_GLOB = "*.corrupt-*"
@@ -115,12 +118,14 @@ def collect_storage_info(
     if config_dir is None:
         try:
             config_dir = _config.get_config_dir()
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/storage_info.py:<módulo> fallo ignorado: %r", exc)
             config_dir = None
     if data_dir is None:
         try:
             data_dir = _config.get_data_dir()
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/storage_info.py:<módulo> fallo ignorado: %r", exc)
             data_dir = None
     entries: list[dict[str, Any]] = []
     total = 0
@@ -219,7 +224,8 @@ def read_tmdb_cache_keys(
             from core.config import MEDIA_TMDB_CACHE_FILE
 
             cache_file = MEDIA_TMDB_CACHE_FILE
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/storage_info.py:<módulo> fallo ignorado: %r", exc)
             return {}
     try:
         data = json.loads(Path(cache_file).read_bytes().decode("utf-8"))
@@ -251,7 +257,8 @@ def referenced_poster_names(
                 from core.media_manager import show_poster_path
 
                 referenced.add(show_poster_path(key[5:]).name)
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/storage_info.py:<módulo> fallo ignorado: %r", exc)
                 continue
         else:
             referenced.add(f"{key}.jpg")
@@ -271,10 +278,11 @@ def referenced_poster_names(
             for raw in paths:
                 try:
                     referenced.add(f"{_stable_id(Path(raw))}.jpg")
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("core/storage_info.py:<módulo> fallo ignorado: %r", exc)
                     continue
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/storage_info.py:<módulo> fallo ignorado: %r", exc)
     return referenced
 
 
@@ -293,7 +301,8 @@ def find_orphan_posters(
             from core.config import MEDIA_POSTERS_DIR
 
             poster_dir = MEDIA_POSTERS_DIR
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/storage_info.py:<módulo> fallo ignorado: %r", exc)
             return []
     keep = set(referenced or set())
     try:
@@ -328,7 +337,8 @@ def clean_tmdb_cache(
             from core.config import MEDIA_TMDB_CACHE_FILE
 
             cache_file = MEDIA_TMDB_CACHE_FILE
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/storage_info.py:<módulo> fallo ignorado: %r", exc)
             return {"deleted": False, "freed_bytes": 0}
     path = Path(cache_file)
     try:
@@ -364,7 +374,8 @@ def clean_poster_files(
             from core.config import MEDIA_POSTERS_DIR
 
             poster_dir = MEDIA_POSTERS_DIR
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/storage_info.py:<módulo> fallo ignorado: %r", exc)
             return {"deleted": [], "freed_bytes": 0,
                     "refused": [str(f) for f in files]}
     try:

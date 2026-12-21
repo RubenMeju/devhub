@@ -9,12 +9,15 @@ settings_dialog) importan ya desde aquí.
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import Qt
 
 from ui.theme import player_icon_button_qss, player_solid_button_qss
+
+logger = logging.getLogger(__name__)
 
 
 # Intervalo mínimo entre escrituras periódicas de progreso (ms de reloj).
@@ -105,11 +108,13 @@ def format_fs_title(item: dict[str, Any] | None) -> str:
         return "Sin título"
     try:
         title = str(item.get("title") or "").strip() or "Sin título"
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/player_helpers.py:format_fs_title fallo ignorado: %r", exc)
         title = "Sin título"
     try:
         subtitle = str(item.get("episode_label") or item.get("subtitle") or "").strip()
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/player_helpers.py:format_fs_title fallo ignorado: %r", exc)
         subtitle = ""
     return f"{title} · {subtitle}" if subtitle else title
 
@@ -141,7 +146,8 @@ def has_multimedia() -> bool:
             import PySide6.QtMultimediaWidgets  # noqa: F401
 
             _HAS_MULTIMEDIA = True
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_helpers.py:has_multimedia fallo ignorado: %r", exc)
             _HAS_MULTIMEDIA = False
     return _HAS_MULTIMEDIA
 
@@ -152,7 +158,8 @@ def is_supported_video_path(path: str) -> bool:
         from core.media_manager import VIDEO_EXTENSIONS
 
         return Path(path).suffix.lower() in VIDEO_EXTENSIONS
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/player_helpers.py:is_supported_video_path fallo ignorado: %r", exc)
         return Path(path).suffix.lower() in {".mp4", ".mkv", ".avi", ".webm"}
 
 
@@ -162,7 +169,8 @@ def is_supported_audio_path(path: str) -> bool:
         from core.music_manager import AUDIO_EXTENSIONS
 
         return Path(path).suffix.lower() in AUDIO_EXTENSIONS
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/player_helpers.py:is_supported_audio_path fallo ignorado: %r", exc)
         return Path(path).suffix.lower() in {
             ".mp3", ".flac", ".ogg", ".m4a", ".wav", ".opus",
         }
@@ -172,7 +180,8 @@ def is_supported_media_path(path: str) -> bool:
     """Vídeo o audio reproducible (para drops y validación)."""
     try:
         return bool(is_supported_video_path(path) or is_supported_audio_path(path))
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/player_helpers.py:is_supported_media_path fallo ignorado: %r", exc)
         return False
 
 
@@ -189,19 +198,22 @@ def extract_dropped_video_path(mime_data) -> str | None:
         for url in mime_data.urls():
             try:
                 local = url.toLocalFile() if hasattr(url, "toLocalFile") else ""
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_helpers.py:extract_dropped_video_path fallo ignorado: %r", exc)
                 continue
             if not local:
                 continue
             try:
                 candidate = Path(local)
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_helpers.py:extract_dropped_video_path fallo ignorado: %r", exc)
                 continue
             if not candidate.is_file():
                 continue
             if is_supported_media_path(str(candidate)):
                 return str(candidate)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/player_helpers.py:extract_dropped_video_path fallo ignorado: %r", exc)
         return None
     return None
 
@@ -215,7 +227,8 @@ def build_dropped_item(path: str) -> dict[str, Any]:
     """Construye el item mínimo para reproducir un archivo arrastrado."""
     try:
         name = Path(path).name
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/player_helpers.py:build_dropped_item fallo ignorado: %r", exc)
         name = str(path)
     # Audio: kind="music" con artista/título separados.
     try:
@@ -224,7 +237,8 @@ def build_dropped_item(path: str) -> dict[str, Any]:
 
             try:
                 artist, title, year = parse_music_filename(path)
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_helpers.py:build_dropped_item fallo ignorado: %r", exc)
                 artist, title, year = "", Path(name).stem, None
             item: dict[str, Any] = {
                 "path": str(path),
@@ -237,8 +251,8 @@ def build_dropped_item(path: str) -> dict[str, Any]:
             if year is not None:
                 item["year"] = year
             return item
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/player_helpers.py:build_dropped_item fallo ignorado: %r", exc)
     title = name
     year = None
     try:
@@ -246,11 +260,12 @@ def build_dropped_item(path: str) -> dict[str, Any]:
 
         title = clean_title(name) or Path(name).stem
         year = extract_year(name)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/player_helpers.py:build_dropped_item fallo ignorado: %r", exc)
         try:
             title = Path(name).stem or name
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_helpers.py:build_dropped_item fallo ignorado: %r", exc)
     item: dict[str, Any] = {"path": str(path), "title": str(title), "kind": "movie"}
     if year is not None:
         item["year"] = year
@@ -262,7 +277,8 @@ def build_dropped_item(path: str) -> dict[str, Any]:
         if is_episode(name):
             try:
                 info = parse_episode(path)
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_helpers.py:build_dropped_item fallo ignorado: %r", exc)
                 info = {}
             season = info.get("season") if isinstance(info, dict) else None
             episode = info.get("episode") if isinstance(info, dict) else None
@@ -272,8 +288,8 @@ def build_dropped_item(path: str) -> dict[str, Any]:
                     item["episode_label"] = f"S{int(season):02d}E{int(episode):02d}"
                 except (TypeError, ValueError):
                     pass
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/player_helpers.py:build_dropped_item fallo ignorado: %r", exc)
     return item
 
 
@@ -298,7 +314,8 @@ def audio_device_id_str(device) -> str:
         if isinstance(raw, (bytes, bytearray)):
             try:
                 return bytes(raw).decode("utf-8", "ignore")
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_helpers.py:audio_device_id_str fallo ignorado: %r", exc)
                 return ""
         # QByteArray (PySide6) no es bytes/bytearray: su data() sí lo es.
         data_fn = getattr(raw, "data", None)
@@ -307,22 +324,25 @@ def audio_device_id_str(device) -> str:
                 data = data_fn()
                 if isinstance(data, (bytes, bytearray)) and bytes(data):
                     return bytes(data).decode("utf-8", "ignore")
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_helpers.py:audio_device_id_str fallo ignorado: %r", exc)
         to_string = getattr(raw, "toString", None)
         if callable(to_string):
             try:
                 return audio_device_id_str(to_string())
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_helpers.py:audio_device_id_str fallo ignorado: %r", exc)
                 return ""
         to_latin = getattr(raw, "toLatin1", None)
         if callable(to_latin):
             try:
                 return audio_device_id_str(bytes(to_latin()))
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_helpers.py:audio_device_id_str fallo ignorado: %r", exc)
                 return ""
         return str(raw)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/player_helpers.py:audio_device_id_str fallo ignorado: %r", exc)
         return ""
 
 
@@ -337,9 +357,10 @@ def audio_device_label(device) -> str:
         desc = device.description() if callable(getattr(device, "description", None)) else ""
         if isinstance(desc, str) and desc.strip():
             return desc.strip()
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/player_helpers.py:audio_device_label fallo ignorado: %r", exc)
     try:
         return audio_device_id_str(device)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/player_helpers.py:audio_device_label fallo ignorado: %r", exc)
         return ""

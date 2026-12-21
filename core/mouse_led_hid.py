@@ -41,9 +41,10 @@ lanzar excepciones nunca.
 
 from __future__ import annotations
 
+import logging
+
 import os
 import select
-import shlex
 import shutil
 import subprocess
 import threading
@@ -51,6 +52,7 @@ import time
 from pathlib import Path
 
 
+logger = logging.getLogger(__name__)
 VID_LOGITECH = 0x046D
 
 # PID -> variante. 0xC09D es la segunda revisión del Lightsync
@@ -158,7 +160,8 @@ def valid_saved_packet(packet: bytes | bytearray | None) -> bool:
             raw[0] == REPORT_ID
             and (raw[1], raw[2], raw[3]) in _KNOWN_HEADERS
         )
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/mouse_led_hid.py:valid_saved_packet fallo ignorado: %r", exc)
         return False
 
 
@@ -175,7 +178,8 @@ def _parse_hid_id(text: str) -> tuple[int, int, int] | None:
                 return None
             return int(parts[0], 16), int(parts[1], 16), int(parts[2], 16)
         return None
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/mouse_led_hid.py:_parse_hid_id fallo ignorado: %r", exc)
         return None
 
 
@@ -184,7 +188,8 @@ def _read_int_file(path: str) -> int | None:
     try:
         with open(path, "r", encoding="utf-8", errors="replace") as handle:
             return int(handle.read().strip(), 16)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/mouse_led_hid.py:_read_int_file fallo ignorado: %r", exc)
         return None
 
 
@@ -225,7 +230,8 @@ def find_g203_hidraw(
                 ifnum = _read_int_file(os.path.join(iface_dir, "bInterfaceNumber"))
                 sub = _read_int_file(os.path.join(iface_dir, "bInterfaceSubClass"))
                 proto = _read_int_file(os.path.join(iface_dir, "bInterfaceProtocol"))
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/mouse_led_hid.py:<módulo> fallo ignorado: %r", exc)
                 ifnum, sub, proto = None, None, None
             if sub == 0 and proto == 0:
                 return node, pid
@@ -235,7 +241,8 @@ def find_g203_hidraw(
             # conocida NO se elige a ciegas: escribir el report en la
             # interfaz boot sería ignorado o interferiría con el ratón.
         return fallback
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/mouse_led_hid.py:<módulo> fallo ignorado: %r", exc)
         return None
 
 
@@ -243,7 +250,8 @@ def hidraw_writable(node: str) -> bool:
     """True si se puede abrir el nodo para escritura. Nunca lanza."""
     try:
         return bool(node) and os.access(node, os.W_OK)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/mouse_led_hid.py:hidraw_writable fallo ignorado: %r", exc)
         return False
 
 
@@ -270,7 +278,8 @@ def hid_iocg_feature(length: int = REPORT_LEN) -> int:
 def _needs_prologue(pid: int) -> bool:
     try:
         return G203_PIDS.get(int(pid)) == "lightsync"
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/mouse_led_hid.py:_needs_prologue fallo ignorado: %r", exc)
         return True
 
 
@@ -289,7 +298,8 @@ def linux_write_mode(node: str, pid: int, packet: bytes) -> bool:
             linux_write_report(node, build_prologue_packet())
             time.sleep(PROLOGUE_SETTLE_S)
         return linux_write_report(node, packet)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/mouse_led_hid.py:linux_write_mode fallo ignorado: %r", exc)
         return False
 
 
@@ -337,7 +347,8 @@ def _drain_hidraw(fd: int, timeout_s: float = 0.2) -> None:
                 return
             if not chunk:
                 return
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/mouse_led_hid.py:_drain_hidraw fallo ignorado: %r", exc)
         return
 
 
@@ -372,14 +383,15 @@ def linux_write_report(node: str, packet: bytes) -> bool:
     except OSError as exc:
         _set_last_write_errno(exc.errno)
         return False
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/mouse_led_hid.py:linux_write_report fallo ignorado: %r", exc)
         return False
     finally:
         if fd is not None:
             try:
                 os.close(fd)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/mouse_led_hid.py:linux_write_report fallo ignorado: %r", exc)
 
 
 def linux_get_report(
@@ -406,9 +418,10 @@ def linux_get_report(
         finally:
             try:
                 os.close(fd)
-            except Exception:
-                pass
-    except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/mouse_led_hid.py:<módulo> fallo ignorado: %r", exc)
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/mouse_led_hid.py:<módulo> fallo ignorado: %r", exc)
         return None
 
 
@@ -490,9 +503,10 @@ def _windows_g203_paths() -> list[tuple[str, int]]:
         finally:
             try:
                 setupapi.SetupDiDestroyDeviceInfoList(devs)
-            except Exception:
-                pass
-    except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/mouse_led_hid.py:_windows_g203_paths fallo ignorado: %r", exc)
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/mouse_led_hid.py:_windows_g203_paths fallo ignorado: %r", exc)
         return []
 
 
@@ -503,7 +517,8 @@ def windows_find_g203() -> int | None:
         if not paths:
             return None
         return int(paths[0][1])
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/mouse_led_hid.py:windows_find_g203 fallo ignorado: %r", exc)
         return None
 
 
@@ -517,7 +532,8 @@ def windows_write_mode(pid: int, packet: bytes) -> bool:
             # PROLOGUE_SETTLE_S); sin verificar en hardware Windows.
             time.sleep(PROLOGUE_SETTLE_S)
         return windows_write_report(packet)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/mouse_led_hid.py:windows_write_mode fallo ignorado: %r", exc)
         return False
 
 
@@ -549,7 +565,8 @@ def windows_write_report(packet: bytes) -> bool:
                     0,
                     None,
                 )
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/mouse_led_hid.py:windows_write_report fallo ignorado: %r", exc)
                 continue
             if int(handle) == -1:
                 continue
@@ -557,15 +574,17 @@ def windows_write_report(packet: bytes) -> bool:
                 buf = ctypes.create_string_buffer(raw, len(raw))
                 if hid.HidD_SetOutputReport(handle, buf, len(raw)):
                     return True
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/mouse_led_hid.py:windows_write_report fallo ignorado: %r", exc)
                 continue
             finally:
                 try:
                     ctypes.windll.kernel32.CloseHandle(handle)
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("core/mouse_led_hid.py:windows_write_report fallo ignorado: %r", exc)
         return False
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/mouse_led_hid.py:windows_write_report fallo ignorado: %r", exc)
         return False
 
 
@@ -586,7 +605,8 @@ def rules_body() -> str:
                 f'TAG+="uaccess", GROUP="plugdev", MODE="0660"'
             )
         return "\n".join(lines) + "\n"
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/mouse_led_hid.py:rules_body fallo ignorado: %r", exc)
         return ""
 
 
@@ -599,7 +619,8 @@ def bundled_rules_path() -> Path | None:
         if candidate.is_file():
             return candidate
         return None
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/mouse_led_hid.py:bundled_rules_path fallo ignorado: %r", exc)
         return None
 
 
@@ -619,7 +640,8 @@ def udev_rules_ok() -> bool:
         except OSError:
             return False
         return current == rules_body()
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/mouse_led_hid.py:udev_rules_ok fallo ignorado: %r", exc)
         return False
 
 
@@ -638,8 +660,8 @@ def install_udev_rules(run_fn=None) -> bool:
         src = bundled_rules_path()
         if src is None:
             return False
-        # Contenido verificado ANTES de copiarlo como root: pkexec + cp
-        # instalaría cualquier regla que hubiera en el fichero del
+        # Contenido verificado ANTES de copiarlo como root: pkexec +
+        # install instalaría cualquier regla que hubiera en el fichero del
         # bundle (persistencia root vía RUN+= si el árbol de la app es
         # escribible). Solo se copia si coincide byte a byte con lo que
         # genera rules_body(); un symlink como origen tampoco vale.
@@ -650,26 +672,38 @@ def install_udev_rules(run_fn=None) -> bool:
                 return False
             if src.read_bytes() != rules_body().encode("utf-8"):
                 return False
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/mouse_led_hid.py:install_udev_rules fallo ignorado: %r", exc)
             return False
         if shutil.which("pkexec") is None:
             return False
-        script = (
-            f"cp -f {shlex.quote(str(src))} {shlex.quote(str(system_rules_path()))}"
-            f" && chmod 0644 {shlex.quote(str(system_rules_path()))}"
-            " && (udevadm control --reload-rules || /sbin/udevadm control --reload-rules)"
-            " && (udevadm trigger --subsystem-match=hidraw --action=change"
-            " || /sbin/udevadm trigger --subsystem-match=hidraw --action=change)"
-        )
+        # Sin shell: tres invocaciones pkexec con argv fijo (install
+        # copia + fija 0644 en una operación; luego udevadm). Cada
+        # llamada es binario+rutas literales, sin interpolación.
         launcher = run_fn or subprocess.Popen
-        launcher(  # noqa: S603 - argv fijo, rutas entrecomilladas
-            ["pkexec", "sh", "-c", script],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            close_fds=True,
-            start_new_session=True,
+        kwargs = {
+            "stdin": subprocess.DEVNULL,
+            "stdout": subprocess.DEVNULL,
+            "stderr": subprocess.DEVNULL,
+            "close_fds": True,
+            "start_new_session": True,
+        }
+        launcher(  # noqa: S603 - argv fijo, rutas literales
+            ["pkexec", "install", "-m", "0644", str(src),
+             str(system_rules_path())],
+            **kwargs,
+        )
+        udevadm = shutil.which("udevadm") or "/sbin/udevadm"
+        launcher(  # noqa: S603 - argv fijo
+            ["pkexec", udevadm, "control", "--reload-rules"],
+            **kwargs,
+        )
+        launcher(  # noqa: S603 - argv fijo
+            ["pkexec", udevadm, "trigger", "--subsystem-match=hidraw",
+             "--action=change"],
+            **kwargs,
         )
         return True
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/mouse_led_hid.py:install_udev_rules fallo ignorado: %r", exc)
         return False

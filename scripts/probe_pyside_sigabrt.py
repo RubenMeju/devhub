@@ -27,8 +27,17 @@ import PySide6  # noqa: E402
 
 
 def main() -> int:
+    # PySide6 6.12.1 no expone PySide6.__version__ (AttributeError);
+    # la versión de distribución sale de los metadatos del wheel.
+    from importlib.metadata import PackageNotFoundError
+    from importlib.metadata import version as _dist_version
+
+    try:
+        _pyside_version = _dist_version("PySide6_Essentials")
+    except PackageNotFoundError:
+        _pyside_version = getattr(PySide6, "__version__", "desconocida")
     print(
-        f"python={sys.version.split()[0]} PySide6={PySide6.__version__} "
+        f"python={sys.version.split()[0]} PySide6={_pyside_version} "
         f"Qt={QtCore.qVersion()}",
         flush=True,
     )

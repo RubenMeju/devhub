@@ -10,11 +10,14 @@ se implementa en una etapa posterior y documentada aparte.
 
 from __future__ import annotations
 
+import logging
+
 import os
 import shutil
 import subprocess
 from pathlib import Path
 
+logger = logging.getLogger(__name__)
 APP_NAME = "devhub"
 WIN_APP_DIR_NAME = "DevHub"
 
@@ -195,20 +198,23 @@ def open_path_in_explorer(path: Path | str) -> bool:
     """
     try:
         raw = str(path or "").strip()
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/platform_utils.py:open_path_in_explorer fallo ignorado: %r", exc)
         return False
     if not raw:
         return False
     try:
         target = str(Path(raw).expanduser())
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/platform_utils.py:open_path_in_explorer fallo ignorado: %r", exc)
         return False
     try:
         if not Path(target).exists():
             return False
     except OSError:
         return False
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/platform_utils.py:open_path_in_explorer fallo ignorado: %r", exc)
         return False
     try:
         from PySide6.QtCore import QUrl
@@ -216,8 +222,8 @@ def open_path_in_explorer(path: Path | str) -> bool:
 
         if bool(QDesktopServices.openUrl(QUrl.fromLocalFile(target))):
             return True
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/platform_utils.py:open_path_in_explorer fallo ignorado: %r", exc)
     try:
         if is_windows():
             import os as _os
@@ -226,7 +232,8 @@ def open_path_in_explorer(path: Path | str) -> bool:
             return True
         launch_detached(["xdg-open", target])
         return True
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/platform_utils.py:open_path_in_explorer fallo ignorado: %r", exc)
         return False
 
 
@@ -241,8 +248,8 @@ def set_windows_app_id(app_id: str = "devhub.devhub") -> None:
         import ctypes
 
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(app_id)
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/platform_utils.py:set_windows_app_id fallo ignorado: %r", exc)
 
 
 def secure_vault_file(path: Path) -> tuple[bool, str]:
@@ -273,7 +280,8 @@ def _secure_file_windows_acl(path: Path) -> tuple[bool, str]:
     try:
         import ctypes
         from ctypes import wintypes
-    except Exception as exc:  # pragma: no cover - import siempre existe en Win
+    except Exception as exc:  # pragma: no cover - import siempre existe en Win  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/platform_utils.py:_secure_file_windows_acl fallo ignorado: %r", exc)
         return False, f"ctypes no disponible: {exc}"
 
     try:
@@ -372,15 +380,16 @@ def _secure_file_windows_acl(path: Path) -> tuple[bool, str]:
             finally:
                 try:
                     ctypes.windll.kernel32.LocalFree(new_dacl)
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("core/platform_utils.py:_secure_file_windows_acl fallo ignorado: %r", exc)
             if res != 0:
                 return False, f"SetNamedSecurityInfoW falló (código {res})"
             return True, "ACL NTFS aplicada (solo usuario actual)"
         finally:
             try:
                 ctypes.windll.kernel32.CloseHandle(token)
-            except Exception:
-                pass
-    except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/platform_utils.py:_secure_file_windows_acl fallo ignorado: %r", exc)
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/platform_utils.py:_secure_file_windows_acl fallo ignorado: %r", exc)
         return False, f"No se pudo aplicar ACL NTFS: {exc}"

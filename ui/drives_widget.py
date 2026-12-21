@@ -9,6 +9,8 @@ la unidad. Sin QSS inline: solo ``objectName`` definidos en
 
 from __future__ import annotations
 
+import logging
+
 from typing import Any
 
 from PySide6.QtCore import Qt, Signal
@@ -30,6 +32,7 @@ from PySide6.QtWidgets import (
 from ui.theme import TEXT_MUTED
 
 
+logger = logging.getLogger(__name__)
 def _format_drive_size(num: Any) -> str:
     """Capacidad legible: enteros si >= 10, un decimal si < 10.
 
@@ -80,8 +83,8 @@ class DrivesWidget(QGroupBox):
         # Toda la fila abre la unidad: mano + hover lo hacen evidente.
         try:
             self.table.setCursor(Qt.CursorShape.PointingHandCursor)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/drives_widget.py:__init__ fallo ignorado: %r", exc)
         self.table.setAccessibleName("Almacenamiento por unidades")
         self.table.setToolTip("Clic en una unidad para abrirla en el explorador")
         self.table.setShowGrid(False)
@@ -98,8 +101,8 @@ class DrivesWidget(QGroupBox):
             vertical = self.table.verticalHeader()
             vertical.setDefaultSectionSize(32)
             vertical.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/drives_widget.py:__init__ fallo ignorado: %r", exc)
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
@@ -136,7 +139,8 @@ class DrivesWidget(QGroupBox):
         """Sustituye las filas (acepta DriveInfo o dicts). Nunca lanza."""
         try:
             rows = [self._as_dict(d) for d in (drives or [])]
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/drives_widget.py:set_drives fallo ignorado: %r", exc)
             rows = []
         self._drives = rows
         try:
@@ -156,10 +160,10 @@ class DrivesWidget(QGroupBox):
                 self.table.setAccessibleDescription(
                     f"{len(rows)} unidades detectadas"
                 )
-            except Exception:
-                pass
-        except Exception:
-            pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/drives_widget.py:set_drives fallo ignorado: %r", exc)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/drives_widget.py:set_drives fallo ignorado: %r", exc)
 
     def set_error(self, message: str) -> None:
         """Estado informativo ante fallo global (conserva filas)."""
@@ -167,15 +171,15 @@ class DrivesWidget(QGroupBox):
             text = str(message or "").strip() or "No se pudieron leer las unidades."
             self.status_label.setText(text)
             self.status_label.setVisible(True)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/drives_widget.py:set_error fallo ignorado: %r", exc)
 
     def clear_status(self) -> None:
         try:
             self.status_label.setText("")
             self.status_label.setVisible(False)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/drives_widget.py:clear_status fallo ignorado: %r", exc)
 
     @staticmethod
     def _as_dict(drive: Any) -> dict[str, Any]:
@@ -187,8 +191,8 @@ class DrivesWidget(QGroupBox):
                 data = to_dict()
                 if isinstance(data, dict):
                     return dict(data)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/drives_widget.py:_as_dict fallo ignorado: %r", exc)
         return {}
 
     # ------------------------------------------------------------------
@@ -261,8 +265,8 @@ class DrivesWidget(QGroupBox):
         bar.setToolTip(tooltip)
         try:
             bar.setAccessibleName(f"Uso de {unit_text}: {value}%")
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/drives_widget.py:_fill_row fallo ignorado: %r", exc)
         if not available:
             usage = "No disponible"
         elif percent is None:
@@ -290,8 +294,8 @@ class DrivesWidget(QGroupBox):
                 widget.setAttribute(
                     Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
                 )
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/drives_widget.py:_fill_row fallo ignorado: %r", exc)
         self.table.setCellWidget(row, 2, cell)
 
         free_item = item(free_text, tooltip=tooltip)
@@ -329,20 +333,22 @@ class DrivesWidget(QGroupBox):
 
             try:
                 opened = bool(open_path_in_explorer(mount))
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/drives_widget.py:open_drive fallo ignorado: %r", exc)
                 opened = False
             if opened:
                 self.clear_status()
                 try:
                     self.open_requested.emit(mount)
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/drives_widget.py:open_drive fallo ignorado: %r", exc)
                 return True
             self.set_error(f"No se pudo abrir {mount}.")
             return False
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/drives_widget.py:open_drive fallo ignorado: %r", exc)
             try:
                 self.set_error("No se pudo abrir la unidad.")
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/drives_widget.py:open_drive fallo ignorado: %r", exc)
             return False

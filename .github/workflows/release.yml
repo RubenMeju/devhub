@@ -85,6 +85,16 @@ jobs:
       - name: Ruff (gate bloqueante)
         run: python -m ruff check core ui main.py tests
 
+      - name: Ruff S (informativo)
+        continue-on-error: true
+        run: python -m ruff check --select S core ui main.py
+
+      - name: pip-audit (informativo)
+        continue-on-error: true
+        run: |
+          python -m pip install "pip-audit==2.7.3"
+          python -m pip_audit -r requirements.txt
+
       - name: MyPy (informativo, baseline en pyproject)
         continue-on-error: true
         run: python -m mypy core --ignore-missing-imports

@@ -99,8 +99,8 @@ class MetricsCollector:
                 except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
                     continue
             time.sleep(delay)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            _logger.debug("core/monitor.py:warmup fallo ignorado: %r", exc)
 
     # ------------------------------------------------------------------
     # Temperatures and GPU
@@ -124,7 +124,8 @@ class MetricsCollector:
     def _read_cpu_temp_once(self) -> float | None:
         try:
             sensors = psutil.sensors_temperatures()
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            _logger.debug("core/monitor.py:_read_cpu_temp_once fallo ignorado: %r", exc)
             return None
         if not sensors:
             return None
@@ -268,7 +269,8 @@ class MetricsCollector:
 
         try:
             iterator = psutil.process_iter(["pid", "name", "cpu_percent", "memory_info"])
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            _logger.debug("core/monitor.py:_get_top_processes fallo ignorado: %r", exc)
             return [], []
 
         for proc in iterator:
@@ -292,7 +294,8 @@ class MetricsCollector:
                     by_ram.append((name, pid, rss_gb))
             except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
                 continue
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                _logger.debug("core/monitor.py:_get_top_processes fallo ignorado: %r", exc)
                 continue
 
         by_cpu.sort(key=lambda item: item[2], reverse=True)
@@ -400,15 +403,15 @@ class MetricsCollector:
         de nuevo (Fase D: refresco tras una acción). Nunca lanza."""
         try:
             self._docker_last = 0.0
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            _logger.debug("core/monitor.py:invalidate_docker fallo ignorado: %r", exc)
 
     def invalidate_headset(self) -> None:
         """Olvida la caché de auriculares (forzar relectura). Nunca lanza."""
         try:
             self._headset_last = 0.0
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            _logger.debug("core/monitor.py:invalidate_headset fallo ignorado: %r", exc)
 
     def invalidate_gpu(self) -> None:
         """Olvida las cachés de GPU (métricas y top de procesos) para
@@ -419,8 +422,8 @@ class MetricsCollector:
             self._gpu_last = 0.0
             self._top_gpu_cache = None
             self._top_gpu_last = 0.0
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            _logger.debug("core/monitor.py:invalidate_gpu fallo ignorado: %r", exc)
 
     def invalidate_sensors(self) -> None:
         """Olvida la caché de temperatura de CPU (forzar relectura).
@@ -428,8 +431,8 @@ class MetricsCollector:
         try:
             self._temp_cached = False
             self._temp_last = 0.0
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            _logger.debug("core/monitor.py:invalidate_sensors fallo ignorado: %r", exc)
 
     def _get_headset_info(self) -> dict[str, Any]:
         """Batería Arctis Nova 5 con caché de ~30 s. Nunca lanza."""
@@ -445,14 +448,16 @@ class MetricsCollector:
             snapshot = get_headset_snapshot()
             if not isinstance(snapshot, dict):
                 snapshot = {}
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            _logger.debug("core/monitor.py:_get_headset_info fallo ignorado: %r", exc)
             snapshot = {}
         if not snapshot:
             try:
                 from core.headset_battery import empty_snapshot
 
                 snapshot = empty_snapshot("off")
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                _logger.debug("core/monitor.py:_get_headset_info fallo ignorado: %r", exc)
                 snapshot = {"available": False, "connected": False,
                             "percent": None, "device": "Arctis Nova 5",
                             "source": "none", "needs_tool": False}
@@ -470,8 +475,8 @@ class MetricsCollector:
                 snapshot.get("raw_status"),
                 snapshot.get("read_at"),
             )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            _logger.debug("core/monitor.py:_get_headset_info fallo ignorado: %r", exc)
         self._headset_cache = dict(snapshot)
         self._headset_last = now
         return dict(snapshot)
@@ -506,7 +511,8 @@ class MetricsCollector:
             result["error"] = "Docker no está instalado."
         except subprocess.TimeoutExpired:
             result["error"] = "Docker no respondió a tiempo."
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            _logger.debug("core/monitor.py:_get_docker_info fallo ignorado: %r", exc)
             result["error"] = f"No se pudo consultar Docker: {exc}"
         else:
             if proc.returncode != 0:
@@ -558,11 +564,13 @@ class MetricsCollector:
             try:
                 usage = psutil.disk_usage(anchor)
                 path = anchor
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                _logger.debug("core/monitor.py:_get_disk_metrics fallo ignorado: %r", exc)
                 try:
                     usage = psutil.disk_usage("/")
                     path = "/"
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    _logger.debug("core/monitor.py:_get_disk_metrics fallo ignorado: %r", exc)
                     return fallback
             try:
                 percent = max(0.0, min(100.0, float(usage.percent)))
@@ -581,7 +589,8 @@ class MetricsCollector:
                 "free_gb": free_gb,
                 "path": path,
             }
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            _logger.debug("core/monitor.py:_get_disk_metrics fallo ignorado: %r", exc)
             return fallback
 
     def _get_net_rates(self) -> dict[str, Any]:
@@ -597,7 +606,8 @@ class MetricsCollector:
                 collect_net_counters(), time.monotonic()
             )
             return {"down_bps": max(0.0, float(down)), "up_bps": max(0.0, float(up))}
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            _logger.debug("core/monitor.py:_get_net_rates fallo ignorado: %r", exc)
             return {"down_bps": 0.0, "up_bps": 0.0}
 
     # ------------------------------------------------------------------
@@ -681,7 +691,8 @@ class MonitorThread(QThread):
             return
         try:
             metrics = self._collector.collect()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            _logger.debug("core/monitor.py:_collect_once fallo ignorado: %r", exc)
             self.error.emit(f"Error al recopilar métricas: {exc}")
             return
         if self._running:
@@ -701,8 +712,8 @@ class MonitorThread(QThread):
         """
         try:
             self._interval_s = min(30.0, max(0.25, float(interval_ms) / 1000.0))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            _logger.debug("core/monitor.py:set_interval_ms fallo ignorado: %r", exc)
 
     def set_paused(self, paused: bool) -> None:
         """Suspende/reanuda la recolección (modo cine, hilo seguro).
@@ -716,14 +727,15 @@ class MonitorThread(QThread):
             self._paused = bool(paused)
             if not self._paused:
                 self._wake.set()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            _logger.debug("core/monitor.py:set_paused fallo ignorado: %r", exc)
 
     @property
     def is_paused(self) -> bool:
         try:
             return bool(self._paused)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            _logger.debug("core/monitor.py:is_paused fallo ignorado: %r", exc)
             return False
 
     def stop(self) -> None:

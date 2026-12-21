@@ -868,7 +868,8 @@ def _canonical_show_key(key: str) -> str:
     """Map a normalized key to its canonical alias (if any)."""
     try:
         return _SHOW_ALIASES.get(str(key or ""), str(key or ""))
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        _logger.debug("core/media_manager.py:_canonical_show_key fallo ignorado: %r", exc)
         return key
 
 
@@ -1241,7 +1242,8 @@ def build_series_groups(episodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     for e in eps
                     if isinstance(e, dict)
                 }
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                _logger.debug("core/media_manager.py:build_series_groups fallo ignorado: %r", exc)
                 member_keys = set()
             for alt in sorted(member_keys):
                 if alt == rep_key:
@@ -1622,7 +1624,8 @@ def _tmdb_cache_snapshot() -> dict[str, dict[str, Any]]:
                 for key, record in list(data.items())
                 if isinstance(record, dict)
             }
-    except Exception:  # pragma: no cover - degradación defensiva
+    except Exception as exc:  # pragma: no cover - degradación defensiva  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        _logger.debug("core/media_manager.py:_tmdb_cache_snapshot fallo ignorado: %r", exc)
         return {}
 
 
@@ -1838,8 +1841,8 @@ def _prune_history_items(items: list[dict[str, Any]]) -> None:
                 reverse=True,
             )
             del items[HISTORY_MAX_ENTRIES:]
-    except Exception:  # noqa: BLE001 - la poda nunca rompe el guardado
-        pass
+    except Exception as exc:  # noqa: BLE001 - la poda nunca rompe el guardado
+        _logger.debug("core/media_manager.py:_prune_history_items fallo ignorado: %r", exc)
 
 
 class MediaManager:
@@ -2091,8 +2094,8 @@ class MediaManager:
                         _low = name.lower()
                         if _low.endswith((".part", ".tmp", ".!ut", ".bc!")):
                             continue
-                    except Exception:
-                        pass
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        _logger.debug("core/media_manager.py:<módulo> fallo ignorado: %r", exc)
 
                     # Póster e id con memo por carpeta. El id resultante
                     # es idéntico a _stable_id (mismo hash de la ruta
@@ -2493,7 +2496,8 @@ class MediaManager:
         self.flush_pending_saves()
         try:
             wanted = {str(p) for p in (paths or []) if p}
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            _logger.debug("core/media_manager.py:delete_history_entries fallo ignorado: %r", exc)
             return 0
         if not wanted:
             return 0
@@ -2521,7 +2525,8 @@ class MediaManager:
             incoming = [
                 dict(r) for r in (records or []) if isinstance(r, dict) and r.get("path")
             ]
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            _logger.debug("core/media_manager.py:restore_history_entries fallo ignorado: %r", exc)
             return 0
         if not incoming:
             return 0
@@ -2545,8 +2550,8 @@ class MediaManager:
                         reverse=True,
                     )
                     del items[HISTORY_MAX_ENTRIES:]
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                _logger.debug("core/media_manager.py:mutation fallo ignorado: %r", exc)
             return applied
 
         return int(self._mutate(mutation) or 0)
@@ -2599,7 +2604,8 @@ class MediaScanThread(QThread):
             self.results = ([], [], str(exc.public_message))
             self.scan_completed.emit(self.results[2])
             return
-        except Exception as exc:  # pragma: no cover - defensive
+        except Exception as exc:  # pragma: no cover - defensive  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            _logger.debug("core/media_manager.py:run fallo ignorado: %r", exc)
             self.results = ([], [], f"Error al escanear la carpeta: {exc}")
             self.scan_completed.emit(self.results[2])
             return
@@ -2615,7 +2621,8 @@ class MediaScanThread(QThread):
                 first = str(errors[0]) if errors else "algunas carpetas no se pudieron leer"
                 extra = "" if len(errors) <= 1 else f" (+{len(errors) - 1} más)"
                 partial_msg = f"{PARTIAL_PREFIX} {first}{extra}"
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            _logger.debug("core/media_manager.py:run fallo ignorado: %r", exc)
             partial_msg = None
         self.results = (movies, series, partial_msg)
         self.scan_completed.emit(partial_msg)

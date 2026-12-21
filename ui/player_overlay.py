@@ -17,6 +17,8 @@ Sin dependencias externas; compatible PySide6 6.11.3.
 
 from __future__ import annotations
 
+import logging
+
 from PySide6.QtCore import QEasingCurve, QPropertyAnimation, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -39,6 +41,8 @@ from ui.theme import (
     player_slider_qss,
     player_volume_slider_qss,
 )
+
+logger = logging.getLogger("ui.player_widget")  # namespace histórico (Fase C)
 
 try:  # Opcional: paquetes sin QtMultimedia deben seguir importando.
     from PySide6.QtMultimediaWidgets import QVideoWidget
@@ -83,15 +87,16 @@ def _is_offscreen() -> bool:
         if app is not None:
             try:
                 return str(app.platformName()).lower() == "offscreen"
-            except Exception:
-                pass
-    except Exception:
-        pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_overlay.py:_is_offscreen fallo ignorado: %r", exc)
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/player_overlay.py:_is_offscreen fallo ignorado: %r", exc)
     try:
         import os as _os
 
         return str(_os.environ.get("QT_QPA_PLATFORM", "")).lower() == "offscreen"
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/player_overlay.py:_is_offscreen fallo ignorado: %r", exc)
         return False
 
 
@@ -99,18 +104,19 @@ def _stop_prop_anim(widget: QWidget, name: str) -> None:
     """Detiene y olvida una animación guardada en propiedad dinámica."""
     try:
         old = widget.property(name)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/player_overlay.py:_stop_prop_anim fallo ignorado: %r", exc)
         return
     if old is None:
         return
     try:
         try:
             old.stop()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:_stop_prop_anim fallo ignorado: %r", exc)
         widget.setProperty(name, None)
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/player_overlay.py:_stop_prop_anim fallo ignorado: %r", exc)
 
 
 def _fade_widget(
@@ -136,25 +142,28 @@ def _fade_widget(
             _stop_prop_anim(widget, "_fs_hide_anim")
             try:
                 hiding = bool(widget.property("_fs_hiding"))
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_overlay.py:<módulo> fallo ignorado: %r", exc)
                 hiding = False
             try:
                 visible = bool(widget.isVisible())
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_overlay.py:<módulo> fallo ignorado: %r", exc)
                 visible = False
             try:
                 opacity = float(widget.windowOpacity())
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_overlay.py:<módulo> fallo ignorado: %r", exc)
                 opacity = 1.0
             if _is_offscreen():
                 try:
                     widget.setProperty("_fs_hiding", False)
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_overlay.py:<módulo> fallo ignorado: %r", exc)
                 try:
                     widget.setWindowOpacity(1.0)
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_overlay.py:<módulo> fallo ignorado: %r", exc)
                 if not visible:
                     widget.setVisible(True)
                 return
@@ -164,7 +173,8 @@ def _fade_widget(
                     # una referencia a una animación ya terminada.
                     try:
                         _existing_done = widget.property("_fs_anim")
-                    except Exception:
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("ui/player_overlay.py:<módulo> fallo ignorado: %r", exc)
                         _existing_done = None
                     if _existing_done is not None:
                         try:
@@ -172,8 +182,8 @@ def _fade_widget(
                                 widget.setProperty("_fs_anim", None)
                             else:
                                 return
-                        except Exception:
-                            pass
+                        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                            logger.debug("ui/player_overlay.py:<módulo> fallo ignorado: %r", exc)
                     return
                 # Visible pero aún translúcido (fade-in en curso): NO
                 # reiniciar desde 0. Cada MouseMove llegaba aquí y
@@ -182,13 +192,15 @@ def _fade_widget(
                 # mostrar corriendo, dejarla terminar.
                 try:
                     _existing_show = widget.property("_fs_anim")
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_overlay.py:<módulo> fallo ignorado: %r", exc)
                     _existing_show = None
                 if _existing_show is not None:
                     try:
                         if _existing_show.state() == QPropertyAnimation.State.Running:
                             return
-                    except Exception:
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("ui/player_overlay.py:<módulo> fallo ignorado: %r", exc)
                         # Si no se puede saber el estado, no reiniciar:
                         # es más seguro dejar terminar que parpadear.
                         return
@@ -198,8 +210,8 @@ def _fade_widget(
                 start = max(0.0, min(1.0, opacity))
                 try:
                     widget.setProperty("_fs_hiding", False)
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_overlay.py:<módulo> fallo ignorado: %r", exc)
                 try:
                     _stop_prop_anim(widget, "_fs_anim")
                     anim = QPropertyAnimation(widget, b"windowOpacity", widget)
@@ -210,11 +222,12 @@ def _fade_widget(
                     anim.finished.connect(lambda: widget.setProperty("_fs_anim", None))
                     widget.setProperty("_fs_anim", anim)
                     anim.start()
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_overlay.py:<módulo> fallo ignorado: %r", exc)
                     try:
                         widget.setWindowOpacity(1.0)
-                    except Exception:
-                        pass
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("ui/player_overlay.py:<módulo> fallo ignorado: %r", exc)
                 return
             if visible and hiding:
                 # Interrumpe el fade-out: vuelve a opaco desde el nivel
@@ -225,12 +238,12 @@ def _fade_widget(
                 start = 0.0
                 try:
                     widget.setWindowOpacity(0.0)
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_overlay.py:<módulo> fallo ignorado: %r", exc)
             try:
                 widget.setProperty("_fs_hiding", False)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_overlay.py:<módulo> fallo ignorado: %r", exc)
             try:
                 _stop_prop_anim(widget, "_fs_anim")
                 anim = QPropertyAnimation(widget, b"windowOpacity", widget)
@@ -243,11 +256,12 @@ def _fade_widget(
                 anim.finished.connect(lambda: widget.setProperty("_fs_anim", None))
                 widget.setProperty("_fs_anim", anim)
                 anim.start()
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_overlay.py:<módulo> fallo ignorado: %r", exc)
                 try:
                     widget.setWindowOpacity(1.0)
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_overlay.py:<módulo> fallo ignorado: %r", exc)
             return
         # Ocultar.
         if _is_offscreen():
@@ -255,37 +269,39 @@ def _fade_widget(
             _stop_prop_anim(widget, "_fs_hide_anim")
             try:
                 widget.setProperty("_fs_hiding", False)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_overlay.py:<módulo> fallo ignorado: %r", exc)
             try:
                 widget.setWindowOpacity(1.0)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_overlay.py:<módulo> fallo ignorado: %r", exc)
             widget.setVisible(False)
             return
         try:
             visible = bool(widget.isVisible())
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:<módulo> fallo ignorado: %r", exc)
             visible = False
         if not visible:
             return
         try:
             if bool(widget.property("_fs_hiding")):
                 return  # fade-out ya en curso
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:<módulo> fallo ignorado: %r", exc)
         _stop_prop_anim(widget, "_fs_anim")
         _stop_prop_anim(widget, "_fs_hide_anim")
         try:
             widget.setProperty("_fs_hiding", True)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:<módulo> fallo ignorado: %r", exc)
         try:
             anim = QPropertyAnimation(widget, b"windowOpacity", widget)
             anim.setDuration(180)
             try:
                 anim.setStartValue(max(0.0, min(1.0, float(widget.windowOpacity() or 1.0))))
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_overlay.py:<módulo> fallo ignorado: %r", exc)
                 anim.setStartValue(1.0)
             anim.setEndValue(0.0)
             anim.setEasingCurve(QEasingCurve.Type.InCubic)
@@ -293,45 +309,47 @@ def _fade_widget(
             def _done() -> None:
                 try:
                     widget.setVisible(False)
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_overlay.py:_done fallo ignorado: %r", exc)
                 try:
                     widget.setWindowOpacity(1.0)
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_overlay.py:_done fallo ignorado: %r", exc)
                 try:
                     widget.setProperty("_fs_hiding", False)
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_overlay.py:_done fallo ignorado: %r", exc)
                 try:
                     widget.setProperty("_fs_hide_anim", None)
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_overlay.py:_done fallo ignorado: %r", exc)
                 try:
                     widget.setProperty("_fs_anim", None)
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_overlay.py:_done fallo ignorado: %r", exc)
 
             try:
                 anim.finished.connect(_done)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_overlay.py:<módulo> fallo ignorado: %r", exc)
             widget.setProperty("_fs_hide_anim", anim)
             anim.start()
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:<módulo> fallo ignorado: %r", exc)
             try:
                 widget.setProperty("_fs_hiding", False)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_overlay.py:<módulo> fallo ignorado: %r", exc)
             try:
                 widget.setVisible(False)
-            except Exception:
-                pass
-    except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_overlay.py:<módulo> fallo ignorado: %r", exc)
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/player_overlay.py:<módulo> fallo ignorado: %r", exc)
         try:
             widget.setVisible(bool(show))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:<módulo> fallo ignorado: %r", exc)
 
 
 def _mk_button(text: str, tooltip: str = "") -> QPushButton:
@@ -486,7 +504,8 @@ class ControlOverlay(QWidget):
             )
             if not tinted:
                 btn.setText(fallback_text or icon_name)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:<módulo> fallo ignorado: %r", exc)
             btn.setText(fallback_text or icon_name)
         return btn
 
@@ -688,35 +707,35 @@ class ControlOverlay(QWidget):
         self._vol_collapse.setInterval(600)
         try:
             self._vol_collapse.timeout.connect(self._collapse_volume)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:_build_ui fallo ignorado: %r", exc)
 
     # -- volumen fijo (antes colapsable en hover) -----------------------
     def _expand_volume(self) -> None:
         try:
             self._vol_collapse.stop()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:_expand_volume fallo ignorado: %r", exc)
         try:
             if not self.volume_slider.isVisible():
                 self.volume_slider.setVisible(True)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:_expand_volume fallo ignorado: %r", exc)
 
     def _collapse_volume(self) -> None:
         # No-op: el slider queda siempre visible para evitar saltos
         # de layout al aparecer en hover. Se mantiene por compat.
         try:
             self.volume_slider.setVisible(True)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:_collapse_volume fallo ignorado: %r", exc)
 
     def _schedule_vol_collapse(self) -> None:
         # No-op: no se programa ningún colapso.
         try:
             self._vol_collapse.stop()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:_schedule_vol_collapse fallo ignorado: %r", exc)
 
     def eventFilter(self, watched, event) -> bool:  # noqa: N802 (firma Qt)
         try:
@@ -730,11 +749,12 @@ class ControlOverlay(QWidget):
                 if etype == QEvent.Type.Leave:
                     self._schedule_vol_collapse()
                     return False
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:eventFilter fallo ignorado: %r", exc)
         try:
             return super().eventFilter(watched, event)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:eventFilter fallo ignorado: %r", exc)
             return False
 
     # -- animaciones (fade + slide, con fast-path offscreen) -----------
@@ -760,8 +780,8 @@ class ControlOverlay(QWidget):
         # pending), así un clic no hace dos setPosition.
         try:
             self.seek_requested.emit(int(self.seek_slider.value()))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:_on_slider_released fallo ignorado: %r", exc)
 
     def _on_volume_released(self) -> None:
         """Soltado del slider de VOLUMEN: solo fin de interacción."""
@@ -772,8 +792,8 @@ class ControlOverlay(QWidget):
         try:
             if self.seek_slider.isSliderDown() or self.volume_slider.isSliderDown():
                 return True
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:is_interacting fallo ignorado: %r", exc)
         return bool(self._interacting)
 
     # -- sincronización (llamadas desde PlayerWidget, sin señales) -----
@@ -788,16 +808,16 @@ class ControlOverlay(QWidget):
                 self.btn_play.setText("Pausar" if playing else "Reproducir")
             else:
                 self.btn_play.setText("")
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:set_playing fallo ignorado: %r", exc)
         if playing:
             self.btn_play.setToolTip("Pausar (Espacio o clic en el vídeo)")
         else:
             self.btn_play.setToolTip("Reproducir (Espacio o clic en el vídeo)")
         try:
             self.btn_play.setStyleSheet(_play_circle_style(bool(playing), 64))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:set_playing fallo ignorado: %r", exc)
 
     def set_status(self, text: str) -> None:
         """Etiqueta de estado (embebido siempre; FS solo con texto)."""
@@ -806,15 +826,15 @@ class ControlOverlay(QWidget):
             self.status_label.setText(message)
             if not self._embedded:
                 self.status_label.setVisible(bool(message))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:set_status fallo ignorado: %r", exc)
 
     def set_series_next_visible(self, visible: bool) -> None:
         """Muestra u oculta el botón de siguiente episodio."""
         try:
             self.btn_next.setVisible(bool(visible))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:set_series_next_visible fallo ignorado: %r", exc)
 
     def set_muted(self, muted: bool) -> None:
         from ui.icons import set_button_icon
@@ -826,14 +846,14 @@ class ControlOverlay(QWidget):
                 self.btn_mute.setText("Silenciar" if muted else "Sonido")
             else:
                 self.btn_mute.setText("")
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:set_muted fallo ignorado: %r", exc)
         try:
             self.btn_mute.setToolTip(
                 "Activar sonido (M)" if muted else "Silenciar / activar sonido (M)"
             )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:set_muted fallo ignorado: %r", exc)
 
     def _update_remaining(self, position_ms: int, duration_ms: int) -> None:
         try:
@@ -845,8 +865,8 @@ class ControlOverlay(QWidget):
                 label.setText(f"−{format_time_ms(rest)}")
             else:
                 label.setText("—")
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:_update_remaining fallo ignorado: %r", exc)
 
     def set_position(self, position_ms: int, duration_ms: int = 0) -> None:
         """Refleja posición/tiempos; bloquea señales para no realimentar."""
@@ -873,15 +893,15 @@ class ControlOverlay(QWidget):
                     self._update_remaining(
                         int(self.seek_slider.value()), int(duration_ms)
                     )
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_overlay.py:set_duration fallo ignorado: %r", exc)
             else:
                 self.seek_slider.setRange(0, 0)
                 self.time_total.setText("—")
                 try:
                     self.time_remaining.setText("—")
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_overlay.py:set_duration fallo ignorado: %r", exc)
         finally:
             self.seek_slider.blockSignals(blocked)
 
@@ -936,8 +956,8 @@ class TitleOverlay(QWidget):
         self.title_label.setWordWrap(False)
         try:
             self.title_label.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:_build_ui fallo ignorado: %r", exc)
         outer.addWidget(self.title_label, 1)
 
     def fade_in(self) -> None:
@@ -950,19 +970,21 @@ class TitleOverlay(QWidget):
         """Actualiza el texto (una línea, con elipsis si es largo)."""
         try:
             shown = str(text or "").strip() or "Sin título"
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:set_title fallo ignorado: %r", exc)
             shown = "Sin título"
         self.title_label.setText(shown)
         try:
             self.title_label.setToolTip(shown)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:set_title fallo ignorado: %r", exc)
 
     def title_text(self) -> str:
         """Texto completo (tooltip) para tests sin depender del elidido."""
         try:
             return str(self.title_label.toolTip() or self.title_label.text() or "")
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:title_text fallo ignorado: %r", exc)
             return ""
 
     def resizeEvent(self, event) -> None:  # noqa: N802 (firma Qt)
@@ -982,8 +1004,8 @@ class TitleOverlay(QWidget):
                 # Evitar bucles: blockSignals no necesario en QLabel,
                 # setText no emite señales que nos afecten.
                 self.title_label.setText(elided)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:resizeEvent fallo ignorado: %r", exc)
 
 
 class CenterFlashOverlay(QWidget):
@@ -1021,8 +1043,8 @@ class CenterFlashOverlay(QWidget):
         self._hold_timer.setSingleShot(True)
         try:
             self._hold_timer.timeout.connect(self._on_hold_tick)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:__init__ fallo ignorado: %r", exc)
         self._pop_anim = None
         self._fade_anim = None
         self._grow_anim = None
@@ -1030,7 +1052,8 @@ class CenterFlashOverlay(QWidget):
     def _apply_style(self, playing: bool) -> None:
         try:
             from ui.theme import center_flash_qss
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:_apply_style fallo ignorado: %r", exc)
             center_flash_qss = None  # type: ignore[assignment]
         try:
             if center_flash_qss is not None:
@@ -1045,8 +1068,8 @@ class CenterFlashOverlay(QWidget):
                     f" background-color: {bg}; border: {bd};"
                     f" border-radius: {self.FLASH_SIZE // 2}px; }}"
                 )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:_apply_style fallo ignorado: %r", exc)
 
     def _set_icon(self, playing: bool) -> None:
         try:
@@ -1059,15 +1082,15 @@ class CenterFlashOverlay(QWidget):
                 self.icon_label.setPixmap(icon.pixmap(self.ICON_PX, self.ICON_PX))
                 try:
                     self.icon_label.setText("")
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_overlay.py:_set_icon fallo ignorado: %r", exc)
                 return
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:_set_icon fallo ignorado: %r", exc)
         try:
             self.icon_label.setText(">" if playing else "||")
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:_set_icon fallo ignorado: %r", exc)
 
     def _stop_anims(self) -> None:
         for name in ("_pop_anim", "_fade_anim", "_grow_anim"):
@@ -1076,30 +1099,30 @@ class CenterFlashOverlay(QWidget):
                 if anim is not None:
                     try:
                         anim.stop()
-                    except Exception:
-                        pass
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("ui/player_overlay.py:_stop_anims fallo ignorado: %r", exc)
                     setattr(self, name, None)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_overlay.py:_stop_anims fallo ignorado: %r", exc)
         try:
             self._hold_timer.stop()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:_stop_anims fallo ignorado: %r", exc)
 
     def cancel(self) -> None:
         """Detiene la animación y oculta (llamadas rápidas / limpieza)."""
         try:
             self._stop_anims()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:cancel fallo ignorado: %r", exc)
         try:
             self.setVisible(False)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:cancel fallo ignorado: %r", exc)
         try:
             self.setWindowOpacity(1.0)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:cancel fallo ignorado: %r", exc)
 
     def flash(self, playing: bool) -> None:
         """Muestra el icono con pop + fade y se auto-oculta."""
@@ -1130,12 +1153,12 @@ class CenterFlashOverlay(QWidget):
             self.setVisible(True)
             try:
                 self.setWindowOpacity(0.0)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_overlay.py:flash fallo ignorado: %r", exc)
             try:
                 self.setGeometry(_rect(small))
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_overlay.py:flash fallo ignorado: %r", exc)
             try:
                 pop = QPropertyAnimation(self, b"geometry", self)
                 pop.setDuration(int(self.POP_MS))
@@ -1151,33 +1174,35 @@ class CenterFlashOverlay(QWidget):
                 fade_in.start()
                 self._pop_anim = pop
                 self._fade_anim = fade_in
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_overlay.py:flash fallo ignorado: %r", exc)
                 try:
                     self.setWindowOpacity(0.95)
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_overlay.py:flash fallo ignorado: %r", exc)
             try:
                 self._hold_timer.stop()
                 self._hold_timer.start(int(self.POP_MS + self.HOLD_MS))
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_overlay.py:flash fallo ignorado: %r", exc)
             self._flash_big = big
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:flash fallo ignorado: %r", exc)
 
     def _on_hold_tick(self) -> None:
         try:
             if _is_offscreen():
                 try:
                     self.setVisible(False)
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_overlay.py:_on_hold_tick fallo ignorado: %r", exc)
                 return
             base = self.geometry()
             cx, cy = base.center().x(), base.center().y()
             try:
                 big = int(getattr(self, "_flash_big", base.width() or self.FLASH_SIZE))
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_overlay.py:_on_hold_tick fallo ignorado: %r", exc)
                 big = int(self.FLASH_SIZE)
             try:
                 from PySide6.QtCore import QRect
@@ -1193,7 +1218,8 @@ class CenterFlashOverlay(QWidget):
                 fade.setDuration(int(self.FADE_MS))
                 try:
                     fade.setStartValue(float(self.windowOpacity() or 0.95))
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_overlay.py:_on_hold_tick fallo ignorado: %r", exc)
                     fade.setStartValue(0.95)
                 fade.setEndValue(0.0)
                 fade.setEasingCurve(QEasingCurve.Type.InCubic)
@@ -1201,12 +1227,12 @@ class CenterFlashOverlay(QWidget):
                 def _done() -> None:
                     try:
                         self.setVisible(False)
-                    except Exception:
-                        pass
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("ui/player_overlay.py:_done fallo ignorado: %r", exc)
                     try:
                         self.setWindowOpacity(1.0)
-                    except Exception:
-                        pass
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("ui/player_overlay.py:_done fallo ignorado: %r", exc)
                     # Restaura el tamaño base para el próximo flash.
                     try:
                         from PySide6.QtCore import QRect as _R
@@ -1215,29 +1241,31 @@ class CenterFlashOverlay(QWidget):
                         self.setGeometry(
                             _R(int(cx - s // 2), int(cy - s // 2), s, s)
                         )
-                    except Exception:
-                        pass
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("ui/player_overlay.py:_done fallo ignorado: %r", exc)
                     try:
                         self._fade_anim = None
                         self._grow_anim = None
-                    except Exception:
-                        pass
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("ui/player_overlay.py:_done fallo ignorado: %r", exc)
 
                 try:
                     fade.finished.connect(_done)
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_overlay.py:_on_hold_tick fallo ignorado: %r", exc)
                 grow.start()
                 fade.start()
                 self._grow_anim = grow
                 self._fade_anim = fade
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_overlay.py:_on_hold_tick fallo ignorado: %r", exc)
                 _fade_widget(self, show=False)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:_on_hold_tick fallo ignorado: %r", exc)
             try:
                 self.setVisible(False)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_overlay.py:_on_hold_tick fallo ignorado: %r", exc)
 
 
 class FullscreenWindow(QWidget):
@@ -1281,8 +1309,8 @@ class FullscreenWindow(QWidget):
         # showFullScreen() y Espacio/←/→/M quedaban muertos en FS.
         try:
             self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:__init__ fallo ignorado: %r", exc)
 
         self.video_widget: QWidget | None = None
         if HAS_VIDEO_WIDGET and QVideoWidget is not None:
@@ -1321,8 +1349,8 @@ class FullscreenWindow(QWidget):
                 w,
                 self.OVERLAY_HEIGHT,
             )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:place_overlay fallo ignorado: %r", exc)
 
     def place_title(self, title: TitleOverlay) -> None:
         """Título superior a ancho completo (degradado)."""
@@ -1332,8 +1360,8 @@ class FullscreenWindow(QWidget):
             title.setGeometry(
                 geo.x(), geo.y() + self.TITLE_MARGIN_TOP, w, self.TITLE_HEIGHT
             )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:place_title fallo ignorado: %r", exc)
 
     def place_flash(self, flash: CenterFlashOverlay) -> None:
         """Centra el flash gigante en la ventana fullscreen."""
@@ -1343,8 +1371,8 @@ class FullscreenWindow(QWidget):
             x = geo.x() + (max(320, geo.width()) - size) // 2
             y = geo.y() + (max(200, geo.height()) - size) // 2
             flash.setGeometry(x, y, size, size)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:place_flash fallo ignorado: %r", exc)
 
     def place_card(self, card: QWidget) -> None:
         """Tarjeta horizontal abajo a la derecha, sobre la barra inferior."""
@@ -1355,109 +1383,110 @@ class FullscreenWindow(QWidget):
             cw = min(int(self.CARD_WIDTH), max(280, w - 2 * self.CARD_MARGIN))
             try:
                 ch = int(card.sizeHint().height())
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_overlay.py:place_card fallo ignorado: %r", exc)
                 ch = 120
             ch = max(int(self.CARD_MIN_H), min(int(self.CARD_MAX_H), ch))
             x = geo.x() + w - cw - self.CARD_MARGIN
             y = geo.y() + max(0, h - self.OVERLAY_HEIGHT - ch - self.CARD_MARGIN)
             card.setGeometry(x, y, cw, ch)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:place_card fallo ignorado: %r", exc)
 
     def resizeEvent(self, event) -> None:  # noqa: N802 (firma Qt)
         super().resizeEvent(event)
         try:
             if self.overlay is not None and self.overlay.isVisible():
                 self.place_overlay(self.overlay)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:resizeEvent fallo ignorado: %r", exc)
         try:
             if self.title_overlay is not None and self.title_overlay.isVisible():
                 self.place_title(self.title_overlay)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:resizeEvent fallo ignorado: %r", exc)
         try:
             if self.flash_overlay is not None and self.flash_overlay.isVisible():
                 self.place_flash(self.flash_overlay)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:resizeEvent fallo ignorado: %r", exc)
         try:
             card = getattr(self, "card_overlay", None)
             if card is not None and card.isVisible():
                 self.place_card(card)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:resizeEvent fallo ignorado: %r", exc)
 
     def showEvent(self, event) -> None:  # noqa: N802 (firma Qt)
         super().showEvent(event)
         try:
             if self.overlay is not None and self.overlay.isVisible():
                 self.place_overlay(self.overlay)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:showEvent fallo ignorado: %r", exc)
         try:
             if self.title_overlay is not None and self.title_overlay.isVisible():
                 self.place_title(self.title_overlay)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:showEvent fallo ignorado: %r", exc)
         try:
             if self.flash_overlay is not None and self.flash_overlay.isVisible():
                 self.place_flash(self.flash_overlay)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:showEvent fallo ignorado: %r", exc)
         try:
             card = getattr(self, "card_overlay", None)
             if card is not None and card.isVisible():
                 self.place_card(card)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:showEvent fallo ignorado: %r", exc)
 
     def moveEvent(self, event) -> None:  # noqa: N802 (firma Qt)
         super().moveEvent(event)
         try:
             if self.overlay is not None and self.overlay.isVisible():
                 self.place_overlay(self.overlay)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:moveEvent fallo ignorado: %r", exc)
         try:
             if self.title_overlay is not None and self.title_overlay.isVisible():
                 self.place_title(self.title_overlay)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:moveEvent fallo ignorado: %r", exc)
         try:
             if self.flash_overlay is not None and self.flash_overlay.isVisible():
                 self.place_flash(self.flash_overlay)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:moveEvent fallo ignorado: %r", exc)
         try:
             card = getattr(self, "card_overlay", None)
             if card is not None and card.isVisible():
                 self.place_card(card)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:moveEvent fallo ignorado: %r", exc)
 
     # -- ratón ----------------------------------------------------------
     def mouseMoveEvent(self, event) -> None:  # noqa: N802 (firma Qt)
         super().mouseMoveEvent(event)
         try:
             self.mouse_moved.emit()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:mouseMoveEvent fallo ignorado: %r", exc)
 
     def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802
         super().mouseDoubleClickEvent(event)
         try:
             self.exit_requested.emit()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:mouseDoubleClickEvent fallo ignorado: %r", exc)
 
     def closeEvent(self, event) -> None:  # noqa: N802 (firma Qt)
         # Cierre por el gestor de ventanas (p. ej. Alt+F4): salir por la
         # vía oficial para que PlayerWidget detenga timers y restaure vídeo.
         try:
             self.exit_requested.emit()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:closeEvent fallo ignorado: %r", exc)
         super().closeEvent(event)
 
     # -- teclado ----------------------------------------------------------
@@ -1502,6 +1531,6 @@ class FullscreenWindow(QWidget):
                 self.key_action.emit("vol_delta")
                 event.accept()
                 return
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:keyPressEvent fallo ignorado: %r", exc)
         super().keyPressEvent(event)

@@ -39,7 +39,7 @@ class VaultTabMixin:
             )
         )
 
-        # Fase 1 (F3): bloqueo automático por inactividad (off por defecto).
+        # Fase 1 (F3): bloqueo automático por inactividad (on por defecto).
         self.chk_autolock = QCheckBox("Bloquear la bóveda automáticamente")
         self.chk_autolock.setToolTip(
             "Bloquea la bóveda tras un periodo sin actividad en ella"
@@ -296,7 +296,7 @@ class VaultTabMixin:
             self.refresh()
 
     def _refresh_vault_from_config(self, cfg: dict[str, Any]) -> None:
-        # Fase 1 (F3): saneado seguro, desactivado por defecto.
+        # Fase 1 (F3): saneado seguro (autolock activado por defecto).
         try:
             from core.config import sanitize_vault_autolock_settings
 

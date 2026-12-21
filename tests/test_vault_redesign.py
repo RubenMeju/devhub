@@ -86,6 +86,25 @@ class VaultRedesignTests(unittest.TestCase):
             tab._clear_clipboard_if_unchanged()
             self.assertEqual(clip.text(), "otra-cosa-del-usuario")
 
+    def test_lock_clears_only_our_clipboard_copy(self) -> None:
+        from PySide6.QtWidgets import QApplication
+
+        clip = QApplication.clipboard()
+        # Bloquear con nuestra copia vigente: se limpia.
+        with tempfile.TemporaryDirectory() as tmp:
+            _mgr, tab, entry = self._make_unlocked_tab(tmp)
+            tab._copy_password(entry["id"])
+            self.assertEqual(clip.text(), "secreto-demo")
+            tab.lock_vault()
+            self.assertEqual(clip.text(), "")
+        # Bloquear tras copiar otra cosa: no se destruye.
+        with tempfile.TemporaryDirectory() as tmp:
+            _mgr, tab, entry = self._make_unlocked_tab(tmp)
+            tab._copy_password(entry["id"])
+            clip.setText("no-tocar")
+            tab.lock_vault()
+            self.assertEqual(clip.text(), "no-tocar")
+
     # -- editar credencial ---------------------------------------------
     def test_edit_entry_updates_vault(self) -> None:
         from PySide6.QtWidgets import QDialog

@@ -14,10 +14,14 @@
 
 from __future__ import annotations
 
+import logging
+
 import socket
 from typing import Any
 
 #: Prefijos de interfaz que nunca se suman (minúsculas).
+logger = logging.getLogger(__name__)
+
 _IGNORED_PREFIXES = (
     "lo",
     "loopback",
@@ -40,7 +44,8 @@ def is_counted_interface(name: Any) -> bool:
     """True si la interfaz suma al total (puro, testeable)."""
     try:
         nic = str(name or "").strip()
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/netstats.py:is_counted_interface fallo ignorado: %r", exc)
         return False
     if not nic:
         return False
@@ -55,22 +60,26 @@ def collect_net_counters() -> dict[str, tuple[int, int]]:
     """{nic: (bytes_recv, bytes_sent)} filtrado. Nunca lanza."""
     try:
         import psutil
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/netstats.py:collect_net_counters fallo ignorado: %r", exc)
         return {}
     try:
         pernic = psutil.net_io_counters(pernic=True)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/netstats.py:collect_net_counters fallo ignorado: %r", exc)
         return {}
     if not pernic:
         return {}
     try:
         stats = psutil.net_if_stats()
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/netstats.py:collect_net_counters fallo ignorado: %r", exc)
         stats = {}
     counters: dict[str, tuple[int, int]] = {}
     try:
         items = list(pernic.items())
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/netstats.py:collect_net_counters fallo ignorado: %r", exc)
         return {}
     for nic, data in items:
         try:
@@ -83,7 +92,8 @@ def collect_net_counters() -> dict[str, tuple[int, int]]:
             recv = int(getattr(data, "bytes_recv", 0) or 0)
             sent = int(getattr(data, "bytes_sent", 0) or 0)
             counters[str(nic)] = (max(0, recv), max(0, sent))
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/netstats.py:collect_net_counters fallo ignorado: %r", exc)
             continue
     return counters
 
@@ -148,7 +158,8 @@ def format_rate(bytes_per_s: Any) -> str:
         if value < 1024.0 * 1024.0 * 1024.0:
             return f"{value / (1024.0 * 1024.0):.1f} MB/s"
         return f"{value / (1024.0 ** 3):.1f} GB/s"
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/netstats.py:format_rate fallo ignorado: %r", exc)
         return "-"
 
 
@@ -156,14 +167,16 @@ def validate_ping_target(host: Any, port: Any) -> tuple[str | None, str | None]:
     """Sanea host/puerto. Retorna ``(host, None)`` o ``(None, error)``."""
     try:
         cleaned = str(host or "").strip()
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/netstats.py:validate_ping_target fallo ignorado: %r", exc)
         return None, "Host no válido."
     if not cleaned or len(cleaned) > MAX_HOST_LEN:
         return None, "Host no válido."
     try:
         if any(ord(ch) < 32 or ch.isspace() for ch in cleaned):
             return None, "Host no válido."
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/netstats.py:validate_ping_target fallo ignorado: %r", exc)
         return None, "Host no válido."
     try:
         number = int(port)
@@ -199,16 +212,18 @@ def probe_tcp(
         return None, "Sin respuesta (timeout)."
     except OSError as exc:
         return None, f"No alcanzable: {exc.strerror or exc}"
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/netstats.py:<módulo> fallo ignorado: %r", exc)
         return None, f"Fallo de red: {exc}"
     finally:
         try:
             if sock is not None:
                 sock.close()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/netstats.py:<módulo> fallo ignorado: %r", exc)
     try:
         ms = (_time.monotonic() - start) * 1000.0
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/netstats.py:<módulo> fallo ignorado: %r", exc)
         return None, "No se pudo medir."
     return max(0.0, ms), None

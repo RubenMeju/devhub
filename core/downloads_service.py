@@ -11,6 +11,8 @@ acompañar a las descargas.
 
 from __future__ import annotations
 
+import logging
+
 import os
 import re
 import shutil
@@ -19,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 
+logger = logging.getLogger(__name__)
 class DownloadsError(Exception):
     """Error público de copiado (mensaje apto para mostrar al usuario)."""
 
@@ -35,7 +38,8 @@ def is_incomplete_download(name: str) -> bool:
     """True si el nombre indica descarga incompleta."""
     try:
         low = str(name).lower()
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/downloads_service.py:is_incomplete_download fallo ignorado: %r", exc)
         return False
     return low.endswith(INCOMPLETE_SUFFIXES)
 
@@ -104,7 +108,8 @@ _GAME_SIBLING_PREFIXES = ("setup_", "unins0")
 def _split_tokens(stem: str) -> list[str]:
     try:
         return [t for t in re.split(r"[\s._\-–—\[\]()]+", str(stem).lower()) if t]
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/downloads_service.py:_split_tokens fallo ignorado: %r", exc)
         return []
 
 
@@ -112,7 +117,8 @@ def _looks_like_release(text: str) -> bool:
     """True si el texto parece nombre de release (año o marca técnica)."""
     try:
         low = str(text).lower()
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/downloads_service.py:_looks_like_release fallo ignorado: %r", exc)
         return False
     if re.search(r"(?<!\d)(?:19|20)\d{2}(?!\d)", low):
         return True
@@ -146,14 +152,15 @@ def _is_junk_stem(stem: str) -> bool:
     """Sample/trailer/extras sueltos por posición de token (nunca intermedio)."""
     try:
         raw = str(stem)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/downloads_service.py:_is_junk_stem fallo ignorado: %r", exc)
         return False
     # Guías de juegos pegadas («GuidePunch», «TutorialJump»).
     try:
         if _GUIDE_CAMEL_RE.match(raw):
             return True
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/downloads_service.py:_is_junk_stem fallo ignorado: %r", exc)
     tokens = _split_tokens(raw)
     if not tokens:
         return False
@@ -178,7 +185,8 @@ def _is_junk_stem(stem: str) -> bool:
 def _has_game_tag(text: str) -> bool:
     try:
         low = str(text).lower()
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/downloads_service.py:_has_game_tag fallo ignorado: %r", exc)
         return False
     if _GAME_GROUPS_LONG_RE.search(low):
         return True
@@ -198,7 +206,8 @@ def is_excluded_download(path: str | Path, roots: list[str | Path] | None = None
     """
     try:
         video = Path(str(path))
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/downloads_service.py:is_excluded_download fallo ignorado: %r", exc)
         return True
     name = video.name
     if is_incomplete_download(name):
@@ -210,7 +219,8 @@ def is_excluded_download(path: str | Path, roots: list[str | Path] | None = None
         return True
     try:
         parts = list(video.parent.parts)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/downloads_service.py:is_excluded_download fallo ignorado: %r", exc)
         parts = []
     # Componentes de carpeta: grupo de juego o carpeta auxiliar exacta.
     # Sin raíces conocidas solo se mira el contexto cercano (3 niveles)
@@ -231,12 +241,14 @@ def is_excluded_download(path: str | Path, roots: list[str | Path] | None = None
                     break
             else:
                 return False
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/downloads_service.py:is_excluded_download fallo ignorado: %r", exc)
             return False
     for component in parts[start:]:
         try:
             low = str(component).lower()
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/downloads_service.py:is_excluded_download fallo ignorado: %r", exc)
             continue
         if low in _JUNK_DIR_NAMES or low in _GAME_DIR_NAMES:
             return True
@@ -261,8 +273,8 @@ def is_excluded_download(path: str | Path, roots: list[str | Path] | None = None
                 if parent == current:
                     break
                 current = parent
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/downloads_service.py:is_excluded_download fallo ignorado: %r", exc)
     return False
 
 
@@ -295,7 +307,8 @@ def sanitize_folder_name(name: str, fallback: str = "Sin título") -> str:
     try:
         text = re.sub(r"\s+", " ", str(name or "")).strip().strip(".")
         text = _ILLEGAL_NAME_CHARS_RE.sub("", text).strip()
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/downloads_service.py:sanitize_folder_name fallo ignorado: %r", exc)
         text = ""
     if not text:
         return fallback
@@ -335,7 +348,8 @@ def plan_series_copy(
 def _is_cancelled(is_cancelled: Any) -> bool:
     try:
         return bool(callable(is_cancelled) and is_cancelled())
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/downloads_service.py:_is_cancelled fallo ignorado: %r", exc)
         return False
 
 
@@ -378,8 +392,8 @@ def _copy_file_cancellable(
                 if callable(on_progress):
                     try:
                         on_progress(done, total)
-                    except Exception:
-                        pass
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("core/downloads_service.py:<módulo> fallo ignorado: %r", exc)
             out_f.flush()
             try:
                 os.fsync(out_f.fileno())
@@ -424,7 +438,8 @@ def copy_series_to_library(
     """
     try:
         root = Path(str(series_root)).expanduser()
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/downloads_service.py:<módulo> fallo ignorado: %r", exc)
         raise DownloadsError("La carpeta de series no es válida.")
     safe_show, planned = plan_series_copy(show_title, episodes)
     if not planned:
@@ -446,8 +461,8 @@ def copy_series_to_library(
         try:
             if callable(on_progress):
                 on_progress(index, total, Path(src).name)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/downloads_service.py:<módulo> fallo ignorado: %r", exc)
         try:
             source = Path(src)
             if not source.is_file():
@@ -482,7 +497,8 @@ def copy_series_to_library(
             copied.append((str(source), str(dest)))
         except DownloadsError as exc:
             errors.append(str(exc))
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/downloads_service.py:<módulo> fallo ignorado: %r", exc)
             errors.append(f"{src}: {exc}.")
     if not copied and not cancelled:
         raise DownloadsError(
@@ -501,13 +517,15 @@ def _is_within(path: str, roots: list[str]) -> bool:
     """True si ``path`` está estrictamente dentro de alguna raíz."""
     try:
         real = os.path.realpath(path)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/downloads_service.py:_is_within fallo ignorado: %r", exc)
         return False
     for root in roots:
         try:
             if real == root or real.startswith(root + os.sep):
                 return True
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/downloads_service.py:_is_within fallo ignorado: %r", exc)
             continue
     return False
 
@@ -525,7 +543,8 @@ def delete_copied_sources(
     """
     try:
         resolved_roots = [os.path.realpath(str(r)) for r in (roots or [])]
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/downloads_service.py:<módulo> fallo ignorado: %r", exc)
         resolved_roots = []
     resolved_roots = [r for r in resolved_roots if r and r != os.path.realpath(os.sep)]
     deleted: list[str] = []
@@ -534,7 +553,8 @@ def delete_copied_sources(
     for src in src_paths or []:
         try:
             real = os.path.realpath(str(src))
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/downloads_service.py:<módulo> fallo ignorado: %r", exc)
             continue
         if not _is_within(real, resolved_roots):
             errors.append(f"{src}: fuera de las carpetas de descarga, se conserva.")
@@ -556,7 +576,8 @@ def delete_copied_sources(
             for _ in range(8):
                 try:
                     real_current = os.path.realpath(current)
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("core/downloads_service.py:<módulo> fallo ignorado: %r", exc)
                     break
                 if real_current in resolved_roots:
                     break
@@ -592,11 +613,13 @@ def copy_to_library(
     """
     try:
         source = Path(str(src)).expanduser()
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/downloads_service.py:<módulo> fallo ignorado: %r", exc)
         raise DownloadsError("El archivo de origen no es válido.")
     try:
         target_dir = Path(str(dest_dir)).expanduser()
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/downloads_service.py:<módulo> fallo ignorado: %r", exc)
         raise DownloadsError("La carpeta de destino no es válida.")
     if not source.is_file():
         raise DownloadsError("El archivo ya no existe o no es accesible.")

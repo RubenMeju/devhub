@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +32,7 @@ from core.update_check import UpdateInfo
 from ui.update_worker import UpdateController
 
 
+logger = logging.getLogger(__name__)
 def _format_date(published_at: str | None) -> str:
     if not published_at:
         return "—"
@@ -163,7 +166,8 @@ class UpdateDialog(QDialog):
         try:
             from core import updater as _up
             from core.platform_utils import is_windows as _is_win
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/update_dialog.py:_can_auto_update fallo ignorado: %r", exc)
             return False
         if _is_win():
             return False

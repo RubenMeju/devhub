@@ -16,6 +16,8 @@ No function here reads or writes ``media_history.json``.
 
 from __future__ import annotations
 
+import logging
+
 import math
 import re
 import unicodedata
@@ -23,6 +25,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
+logger = logging.getLogger(__name__)
 COMPLETION_THRESHOLD = 0.95
 
 _SUBTITLE_RE = re.compile(
@@ -144,7 +147,8 @@ def parse_history_episode(record: Mapping[str, Any]) -> dict[str, Any] | None:
         from core.media_manager import parse_episode
 
         parsed = parse_episode(Path(path), Path(path).parent)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/history_progress.py:parse_history_episode fallo ignorado: %r", exc)
         return None
     season = parsed.get("season")
     episode = parsed.get("episode")
@@ -291,7 +295,8 @@ def episode_in_progress(ep: Mapping[str, Any]) -> bool:
             ep.get("watched_at"),
         ).get("state")
         return state == "en_progreso"
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/history_progress.py:episode_in_progress fallo ignorado: %r", exc)
         return False
 
 
@@ -332,12 +337,14 @@ def select_resume_episode(
     if watched_paths is not None:
         try:
             known = {str(p) for p in watched_paths if p is not None}
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/history_progress.py:<módulo> fallo ignorado: %r", exc)
             known = set()
         for ep in ordered:
             try:
                 path = str(ep.get("path") or "")
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/history_progress.py:<módulo> fallo ignorado: %r", exc)
                 continue
             if path and path not in known:
                 return dict(ep)
@@ -373,7 +380,8 @@ def _canonical_show_key(title: Any) -> str:
         from core.media_manager import show_key
 
         return str(show_key(str(title or "")) or "")
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/history_progress.py:_canonical_show_key fallo ignorado: %r", exc)
         return re.sub(r"[^a-z0-9]+", "", normalize_search_text(title))
 
 
@@ -411,7 +419,8 @@ def format_relative_date(value: Any, now: datetime | None = None) -> str:
         return "—"
     try:
         local = dt.astimezone()
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/history_progress.py:format_relative_date fallo ignorado: %r", exc)
         local = dt
     ref = now or datetime.now().astimezone()
     if ref.tzinfo is None:
@@ -419,7 +428,8 @@ def format_relative_date(value: Any, now: datetime | None = None) -> str:
     else:
         try:
             ref_local = ref.astimezone()
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/history_progress.py:format_relative_date fallo ignorado: %r", exc)
             ref_local = ref
     delta_days = (ref_local.date() - local.date()).days
     time_text = local.strftime("%H:%M")
@@ -523,7 +533,8 @@ def build_history_entries(
     """
     try:
         all_displays = [dict(d) for d in (displays or []) if isinstance(d, Mapping)]
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/history_progress.py:<módulo> fallo ignorado: %r", exc)
         return []
 
     groups: dict[str, list[dict[str, Any]]] = {}

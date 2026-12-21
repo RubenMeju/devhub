@@ -19,6 +19,8 @@ registry is unit-testable without a running DevHub instance.
 
 from __future__ import annotations
 
+import logging
+
 from typing import Any
 
 # Closed set: id, key sequence (QKeySequence syntax), target description.
@@ -88,6 +90,8 @@ SHORTCUTS: tuple[dict[str, str], ...] = (
 )
 
 #: Sequences that must never be registered (hard requirement).
+logger = logging.getLogger(__name__)
+
 FORBIDDEN_SEQUENCES = ("Ctrl+K",)
 
 
@@ -124,5 +128,6 @@ def is_text_edit_focused(widget: Any | None) -> bool:
             widget,
             (QLineEdit, QTextEdit, QPlainTextEdit, QAbstractSpinBox, QComboBox),
         )
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/shortcuts.py:is_text_edit_focused fallo ignorado: %r", exc)
         return False

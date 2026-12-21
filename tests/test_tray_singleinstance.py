@@ -131,7 +131,12 @@ class SingleInstanceTests(unittest.TestCase):
     # ("devhub-single-instance") puede estar ocupado por una instancia
     # real de DevHub en el equipo. Parchear el atributo del módulo (sin
     # tocar producción) aísla ambos tests sin interferir con la app viva.
-    _TEST_SERVER_NAME = "devhub-test-single-instance"
+    # Único por test (uuid): dos workers xdist en paralelo ya no
+    # colisionan y la clase corre en la suite rápida.
+    def setUp(self) -> None:
+        import uuid
+
+        self._server_name = f"devhub-test-{uuid.uuid4().hex}"
 
     def test_second_instance_raises_busy_then_release_allows_new(self) -> None:
         from unittest import mock
@@ -139,7 +144,7 @@ class SingleInstanceTests(unittest.TestCase):
         import core.singleinstance as _singleinstance
 
         with mock.patch.object(_singleinstance, "SERVER_NAME",
-                               self._TEST_SERVER_NAME):
+                               self._server_name):
             first = _singleinstance.SingleInstance()
             try:
                 with self.assertRaises(
@@ -159,7 +164,7 @@ class SingleInstanceTests(unittest.TestCase):
         import core.singleinstance as _singleinstance
 
         with mock.patch.object(_singleinstance, "SERVER_NAME",
-                               self._TEST_SERVER_NAME):
+                               self._server_name):
             first = _singleinstance.SingleInstance()
             try:
                 called: list[str] = []

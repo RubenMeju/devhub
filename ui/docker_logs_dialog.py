@@ -7,6 +7,8 @@ sistema, tema negro. Botones Actualizar y Copiar. La obtención corre en
 
 from __future__ import annotations
 
+import logging
+
 from typing import Any
 
 from PySide6.QtGui import QFontDatabase
@@ -25,6 +27,7 @@ from ui.theme import BORDER, SURFACE, TEXT, TEXT_MUTED
 from ui.worker_detach import detach_running_worker
 
 
+logger = logging.getLogger(__name__)
 class DockerLogsDialog(QDialog):
     """Muestra logs puntuales (``--tail N``, sin ``-f``)."""
 
@@ -57,8 +60,8 @@ class DockerLogsDialog(QDialog):
         try:
             mono = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
             self.text.setFont(mono)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/docker_logs_dialog.py:<módulo> fallo ignorado: %r", exc)
         self.text.setStyleSheet(
             f"QPlainTextEdit {{ background-color: {SURFACE}; "
             f"color: {TEXT}; border: 1px solid {BORDER}; border-radius: 8px; }}"
@@ -91,7 +94,8 @@ class DockerLogsDialog(QDialog):
         """Fija la lista conocida para validar el nombre."""
         try:
             self._known = set(known) if known is not None else None
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/docker_logs_dialog.py:set_known fallo ignorado: %r", exc)
             self._known = None
 
     def refresh_logs(self) -> None:
@@ -118,7 +122,8 @@ class DockerLogsDialog(QDialog):
             worker.finished.connect(worker.deleteLater)
             self._worker = worker
             worker.start()
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/docker_logs_dialog.py:refresh_logs fallo ignorado: %r", exc)
             try:
                 self.btn_refresh.setEnabled(True)
                 self.status_label.setText("No se pudieron pedir los logs.")
@@ -128,7 +133,8 @@ class DockerLogsDialog(QDialog):
     def _on_logs_finished(self, payload: dict) -> None:
         try:
             data = dict(payload or {})
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/docker_logs_dialog.py:_on_logs_finished fallo ignorado: %r", exc)
             data = {}
         try:
             self.btn_refresh.setEnabled(True)
@@ -162,5 +168,5 @@ class DockerLogsDialog(QDialog):
             if clipboard is not None:
                 clipboard.setText(self.text.toPlainText())
                 self.status_label.setText("Copiado al portapapeles.")
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/docker_logs_dialog.py:_copy_to_clipboard fallo ignorado: %r", exc)

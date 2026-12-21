@@ -5,6 +5,84 @@ La versión actual vive en `core/version.py`.
 
 ## [No publicado]
 
+- **Auditoría 2026-12, Fase 0 (guardarraíles):** `Makefile` con targets
+  `test-fast/lint/typecheck/env-check/metrics/audit`, `.pre-commit-config.yaml`
+  (ruff 0.17.8), `scripts/check_env_sync.py` (falla si el venv no coincide
+  con los pins de `requirements*.txt`) y `scripts/audit_metrics.py` (baseline
+  reproducible de `except Exception`/ratchet BLE001/tamaños/cobertura). CI:
+  pasos informativos nuevos ruff `S` y `pip-audit==2.7.3`.
+- **Auditoría 2026-12, Fase 1 (seguridad):** autolock de la bóveda
+  **activado por defecto a 10 min** (`AUTOLOCK_DEFAULT_ENABLED`; las configs
+  existentes sin la clave adoptan el nuevo default, opt-out en Ajustes →
+  Bóveda); bloquear/cerrar ya **no destruye contenido ajeno del
+  portapapeles** (solo se limpia si sigue siendo la copia de la Bóveda);
+  la regla udev del ratón se instala con `pkexec install` + `udevadm`
+  con argv fijo, **sin `sh -c`** (se conserva la verificación byte a byte
+  y el rechazo de symlinks); el updater solo añade bit ejecutable al
+  propietario; `core/opencode_source.py` valida columnas/orden/tablas
+  interpoladas en SQL contra allowlists cerradas (`_is_safe_select`).
+- **Auditoría 2026-12, Fase 2 (oleada player):** `ui/player_widget.py`,
+  `ui/player_overlay.py` y `ui/player_helpers.py` salen del ratchet BLE001
+  (también `ui/player_time.py`, sin capturas): los 247 `except Exception: pass`
+  silenciosos pasan a `logger.debug` + `# noqa: BLE001` justificado (patrón
+  B1: *nunca lanza: fallback documentado + log*), y los cuerpos con fallback
+  sin log ganan su línea de debug. `player_overlay`/`player_helpers` estrenan
+  logger. Silenciosos totales: 686 → 439 (`scripts/audit_metrics.py`).
+- **Auditoría 2026-12, Fase 2 (oleada dashboard/main_window):**
+  `ui/dashboard_tab.py` y `ui/main_window.py` salen del ratchet BLE001 con
+  logger propio nuevo (`logging.getLogger(__name__)`): 141 silenciosos
+  convertidos a `logger.debug` + `noqa` justificado (patrón B1). Totales:
+  silenciosos 439 → 298, entradas del ratchet 71 → 69.
+- **Auditoría 2026-12, Fase 2 (oleada 2C-UI):** toda la UI fuera del ratchet
+  BLE001 (44 entradas retiradas de `pyproject.toml`): 29 módulos transformados
+  con el patrón B1 (logger propio nuevo donde faltaba: *log debug + noqa
+  justificado*, incluidos los anidados en segunda pasada) y 15 ya limpios
+  (sin capturas o con noqa completo). Silenciosos restantes: 94, todos en
+  `core/`/`main.py` (oleada 2C-core). Quedan en el ratchet solo
+  `tests/*`, `main.py` y los módulos `core/*` pendientes.
+- **Auditoría 2026-12, Fase 2 (oleada 2C-core, cierre de Fase 2):** los 22
+  módulos `core/` restantes y `main.py` transformados con el patrón B1
+  (logger propio donde faltaba, respetando `_logger`/`logger` existentes;
+  en `main.py` los sitios de `_cli_early_exit` llevan solo `noqa` —sin
+  logger en scope— y en `tmdb_legacy_migration` el debug va **sin repr de
+  la excepción** por el contrato «ningún log incluye la clave»). Ratchet
+  BLE001 retirado de todo producción: solo quedan `tests/*` (exentos a
+  propósito) y el `E402` documentado de `tmdb_legacy_migration`. Silenciosos
+  `except: pass` restantes: 5, todos con `noqa` específico justificado
+  (`core/migration.py` ACL, `tmdb_worker_registry` cancelación,
+  `update_worker` caché, `main.py` CLI temprano; `scripts/audit_metrics.py`).
+- **Auditoría 2026-12, Fase 3-P0 (tests de los huecos):** nuevos
+  `tests/test_downloads_service.py` (27 tests; `downloads_service`
+  38% → 76% combinado), `tests/test_ocio_mixins.py` (42 tests directos
+  de posters/music/send/workers: 9%/10%/18%/28% → 52%/53%/53%/72%) y
+  `tests/test_settings_vault.py` (11 tests; 41% → 82%).
+  `SingleInstanceTests` pasa a la suite rápida con nombre de socket
+  único por test (uuid, sin colisión xdist; `singleinstance` 0% → 81%
+  en el gate rápido) y `test_about_attribution` se reclasifica a rápida
+  (lógica pura, sin spawn/ffmpeg). Umbrales por fichero nuevos en
+  `scripts/check_file_coverage.py`. **Bug real cazado por el test
+  nuevo:** `_advance_music_queue` usaba `pos or -1`, que convertía la
+  posición 0 en −1 y repetía la primera pista al avanzar; corregido a
+  centinela solo ante `None` (`ui/ocio_music.py`).
+- **Auditoría 2026-12, Fase 3-P1 (tests restantes):** smoke de arranque
+  (`tests/test_app_startup_smoke.py`, MainWindow real con las 4 pestañas
+  en la suite rápida); piloto **property-based** con `hypothesis==6.131.0`
+  (`tests/test_property_pilots.py`: sanitizers de config nunca lanzan y
+  cumplen rangos, parseo de nombres nunca lanza con año plausible,
+  `parse_envelope_dict` fail-closed —incl. 3 tests quirúrgicos que
+  cazó mutmut: kind por defecto, token vacío y salt base64 inválido—);
+  tests directos de `ui/player_tracks.py` (18,6% → 59,3% combinado,
+  backend fake), `settings_tabs_maintenance` (27% → 66,9%),
+  `settings_tabs_general` (→ 78,1%) y `settings_tabs_updates` (→ 81,6%),
+  con umbrales nuevos en `scripts/check_file_coverage.py`. Piloto
+  **mutation** (`mutmut==3.10.0`, `[tool.mutmut]` acotado a
+  `core/vault_envelope.py`): 115 mutantes, 75 muertos (65,2%); el resto
+  son casi todos textos de error. **Aislamiento:** los refresh directos
+  de Ajustes emitían toggles que escribían en la config real del host
+  (y `test_notifications_backend` dependía de ella): refresh envueltos
+  en fake `update_config`, `setValue` con señales bloqueadas y
+  `load_config` mockeado en notifications; verificado que la suite ya
+  no toca `~/.config/devhub/config.json`. Cobertura global 60,3% → 61,9%.
 - **Dependencias (Dependabot, 9 PRs mergeados):** `cryptography`
   50.0.2 → 51.0.1 (probado con la suite de bóveda/actualizador;
   manifiesto y tablas de distribución sincronizados, hash PyPI de

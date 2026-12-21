@@ -58,14 +58,12 @@ fail_under = 56
 # pyflakes (nombres indefinidos, imports/variables muertas). Encontró
 # bugs latentes reales al activarse (imports muertos, un Any sin
 # importar, DANGER/bottom indefinidos en la UI).
-# BLE001 (except ciego) ACTIVO con ratchet por fichero (Fase 1,
-# auditoría 2026-12): los ficheros FUERA de per-file-ignores deben
-# mantenerse limpios — estrechar tipos o `# noqa: BLE001` justificado
-# en el sitio (contrato "nunca lanza" / worker / cleanup). La lista de
-# ignores es la deuda pendiente (~0,85k `except Exception` en la ui
-# restante, ~0,4k en el resto de core/main; los 19 módulos de la Fase C
-# salieron en la oleada B1 2026-12-21 con log debug + noqa justificado):
-# al limpiar un fichero, SACA de la lista.
+# BLE001 (except ciego) ACTIVO (Fase 1, auditoría 2026-12): todo el
+# código de producción debe mantenerse limpio — estrechar tipos o
+# `# noqa: BLE001` justificado en el sitio (contrato "nunca lanza" /
+# worker / cleanup; patrón B1: log debug + noqa). Completado en las
+# oleadas 2A/2B/2C-UI/2C-core (2026-12): el ratchet quedó vacío salvo
+# tests/* (exentos a propósito) y el E402 documentado de abajo.
 target-version = "py310"
 line-length = 100
 extend-exclude = ["venv", "dist", "build", "dist-installer"]
@@ -76,83 +74,30 @@ select = ["E9", "F", "BLE001"]
 [tool.ruff.lint.per-file-ignores]
 # Los imports deben ir tras las clases de excepción base (herencia
 # múltiple sobre errores de core.config_lock): moverlos rompería el orden.
-"core/tmdb_legacy_migration.py" = ["E402", "BLE001"]
-# Ratchet BLE001: deuda pendiente por limpiar (sacar al migrar).
-# Fase B1 (2026-12-21): los 19 módulos nuevos de la Fase C quedan
-# FUERA del ratchet (BLE001 activo en ellos: catch + log/noqa justificado).
-"ui/__init__.py" = ["BLE001"]
-"ui/about.py" = ["BLE001"]
-"ui/dashboard_tab.py" = ["BLE001"]
-"ui/docker_logs_dialog.py" = ["BLE001"]
-"ui/docker_worker.py" = ["BLE001"]
-"ui/drives_widget.py" = ["BLE001"]
-"ui/drives_worker.py" = ["BLE001"]
-"ui/history_card.py" = ["BLE001"]
-"ui/history_view.py" = ["BLE001"]
-"ui/icons.py" = ["BLE001"]
-"ui/latency_probe.py" = ["BLE001"]
-"ui/main_window.py" = ["BLE001"]
-"ui/media_card.py" = ["BLE001"]
-"ui/media_detail_dialog.py" = ["BLE001"]
-"ui/music_artist_dialog.py" = ["BLE001"]
-"ui/music_folder_dialog.py" = ["BLE001"]
-"ui/next_episode_card.py" = ["BLE001"]
-"ui/ocio_empty.py" = ["BLE001"]
-"ui/ocio_home.py" = ["BLE001"]
-"ui/ocio_tab.py" = ["BLE001"]
-"ui/ocio_topbar.py" = ["BLE001"]
-"ui/ocio_widgets.py" = ["BLE001"]
-"ui/ocio_workers.py" = ["BLE001"]
-"ui/opencode_tab.py" = ["BLE001"]
-"ui/player_helpers.py" = ["BLE001"]
-"ui/player_overlay.py" = ["BLE001"]
-"ui/player_time.py" = ["BLE001"]
-"ui/player_widget.py" = ["BLE001"]
-"ui/poster_dialog.py" = ["BLE001"]
-"ui/rail_widget.py" = ["BLE001"]
-"ui/seek_slider.py" = ["BLE001"]
-"ui/series_dialog.py" = ["BLE001"]
-"ui/settings_dialog.py" = ["BLE001"]
-"ui/settings_nav.py" = ["BLE001"]
-"ui/shortcuts.py" = ["BLE001"]
-"ui/shortcuts_help_dialog.py" = ["BLE001"]
-"ui/stats_view.py" = ["BLE001"]
-"ui/tasks_components.py" = ["BLE001"]
-"ui/tasks_tab.py" = ["BLE001"]
-"ui/theme.py" = ["BLE001"]
-"ui/tmdb_worker_registry.py" = ["BLE001"]
-"ui/tray.py" = ["BLE001"]
-"ui/update_dialog.py" = ["BLE001"]
-"ui/update_worker.py" = ["BLE001"]
-"ui/vault_dialogs.py" = ["BLE001"]
-"ui/vault_tab.py" = ["BLE001"]
-"ui/weather_cache.py" = ["BLE001"]
-"ui/weather_widget.py" = ["BLE001"]
-"ui/widgets.py" = ["BLE001"]
-"ui/worker_detach.py" = ["BLE001"]
+"core/tmdb_legacy_migration.py" = ["E402"]
+# Ratchet BLE001 cerrado (oleadas 2A/2B/2C 2026-12): producción limpio.
+# Solo quedan los tests exentos a propósito.
 "tests/*" = ["BLE001"]
-"main.py" = ["BLE001"]
-"core/config.py" = ["BLE001"]
-"core/docker_actions.py" = ["BLE001"]
-"core/downloads_service.py" = ["BLE001"]
-"core/drives_info.py" = ["BLE001"]
-"core/headset_battery.py" = ["BLE001"]
-"core/history_progress.py" = ["BLE001"]
-"core/idle_inhibit.py" = ["BLE001"]
-"core/image_pipeline.py" = ["BLE001"]
-"core/media_manager.py" = ["BLE001"]
-"core/monitor.py" = ["BLE001"]
-"core/mouse_led.py" = ["BLE001"]
-"core/mouse_led_hid.py" = ["BLE001"]
-"core/music_manager.py" = ["BLE001"]
-"core/netstats.py" = ["BLE001"]
-"core/platform_utils.py" = ["BLE001"]
-"core/stats.py" = ["BLE001"]
-"core/storage_info.py" = ["BLE001"]
-"core/updater.py" = ["BLE001"]
-"core/vault_backup.py" = ["BLE001"]
-"core/vault_manager.py" = ["BLE001"]
-"core/watch_sessions.py" = ["BLE001"]
+
+[tool.mutmut]
+# Piloto Fase 3-P1 (2026-12): mutation testing acotado al núcleo puro
+# del envelope de la bóveda. Runner por defecto de mutmut (selecciona
+# por cobertura solo los tests que tocan cada mutante). Medido:
+# 115 mutantes, 75 muertos (65,2%); los supervivientes son casi todos
+# mutantes de texto de error (equivalentes a efectos prácticos).
+# Ampliar source_paths solo con corridas lentas/semana, nunca en el gate.
+source_paths = ["core", "ui"]
+only_mutate = ["core/vault_envelope.py"]
+also_copy = ["main.py", "bin", "scripts", "packaging", "assets", "licenses"]
+# Selección acotada al piloto: el stats con toda la suite es lento y
+# frágil en el entorno mutants/ (p. ej. notifications). Solo tests que
+# ejercitan el parser del envelope.
+pytest_add_cli_args_test_selection = [
+    "tests/test_property_pilots.py",
+    "tests/test_vault_corrupt_envelope.py",
+    "tests/test_vault_backup.py",
+    "tests/test_vault_rehash.py",
+]
 
 [tool.mypy]
 # Informativo por ahora (sin --strict): 66 errores conocidos en core

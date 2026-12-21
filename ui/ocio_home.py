@@ -11,6 +11,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from typing import Any
 
 from PySide6.QtCore import Qt, Signal
@@ -36,6 +38,7 @@ from ui.theme import (
 )
 
 
+logger = logging.getLogger(__name__)
 def cancel_stack_subscriptions(stack: Any, service: Any) -> int:
     """Cancela las suscripciones propias del stack de Ocio (Fase 1.1, P6).
 
@@ -137,13 +140,15 @@ def progress_percent(item: dict[str, Any]) -> int | None:
                             ):
                                 percent = int(info["percent"])
                                 best = percent if best is None else max(best, percent)
-                        except Exception:
+                        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                            logger.debug("ui/ocio_home.py:progress_percent fallo ignorado: %r", exc)
                             continue
             return best
         if item.get("kind") == "musicartist":
             try:
                 from core.history_progress import movie_progress as _mp
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_home.py:progress_percent fallo ignorado: %r", exc)
                 return None
             best = None
             candidates: list[dict[str, Any]] = []
@@ -165,14 +170,16 @@ def progress_percent(item: dict[str, Any]) -> int | None:
                     if info.get("state") == "en_progreso" and isinstance(info.get("percent"), int):
                         percent = int(info["percent"])
                         best = percent if best is None else max(best, percent)
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/ocio_home.py:progress_percent fallo ignorado: %r", exc)
                     continue
             return best
         if isinstance(item.get("tracks"), list):
             best = None
             try:
                 from core.history_progress import movie_progress as _mp
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_home.py:progress_percent fallo ignorado: %r", exc)
                 return None
             for track in (item.get("tracks") or []):
                 if not isinstance(track, dict):
@@ -186,7 +193,8 @@ def progress_percent(item: dict[str, Any]) -> int | None:
                     if info.get("state") == "en_progreso" and isinstance(info.get("percent"), int):
                         percent = int(info["percent"])
                         best = percent if best is None else max(best, percent)
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/ocio_home.py:progress_percent fallo ignorado: %r", exc)
                     continue
             return best
         from core.history_progress import movie_progress
@@ -196,8 +204,8 @@ def progress_percent(item: dict[str, Any]) -> int | None:
         )
         if info.get("state") == "en_progreso" and isinstance(info.get("percent"), int):
             return int(info["percent"])
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/ocio_home.py:progress_percent fallo ignorado: %r", exc)
     return None
 
 
@@ -642,6 +650,6 @@ class OcioStack(QStackedWidget):
                 pass
         try:
             total += int(self.history_page.alive_widgets())
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_home.py:alive_widgets fallo ignorado: %r", exc)
         return total

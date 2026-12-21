@@ -7,6 +7,8 @@ nº, título, artista y estado del historial.
 
 from __future__ import annotations
 
+import logging
+
 from typing import Any
 
 from PySide6.QtCore import Qt, Signal
@@ -24,6 +26,7 @@ from PySide6.QtWidgets import (
 from ui.theme import ACCENT, BG, BORDER, SURFACE, TEXT, TEXT_MUTED
 
 
+logger = logging.getLogger(__name__)
 def _track_state(track: dict[str, Any], watched_paths: set[str]) -> str:
     try:
         from core.history_progress import movie_progress
@@ -37,13 +40,13 @@ def _track_state(track: dict[str, Any], watched_paths: set[str]) -> str:
             return f"Continuar · {percent}%" if isinstance(percent, int) else "Continuar"
         if state == "vista":
             return "✓ Escuchada"
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/music_folder_dialog.py:_track_state fallo ignorado: %r", exc)
     try:
         if str(track.get("path") or "") in watched_paths:
             return "✓ Escuchada"
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/music_folder_dialog.py:_track_state fallo ignorado: %r", exc)
     return "· Sin escuchar"
 
 

@@ -130,8 +130,8 @@ class PlayerWidget(
         # (ver ``dragEnterEvent``/``dropEvent`` + señal ``file_dropped``).
         try:
             self.setAcceptDrops(True)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:__init__ fallo ignorado: %r", exc)
         self._item: dict[str, Any] | None = None
         self._next_item: dict[str, Any] | None = None
         self._player: Any | None = None
@@ -265,16 +265,16 @@ class PlayerWidget(
         self._inhibit_grace_timer.setInterval(INHIBIT_RELEASE_GRACE_MS)
         try:
             self._inhibit_grace_timer.setTimerType(Qt.TimerType.CoarseTimer)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:__init__ fallo ignorado: %r", exc)
         self._inhibit_grace_timer.timeout.connect(self._release_idle_inhibit_now)
         self._hide_timer = QTimer(self)
         self._hide_timer.setSingleShot(True)
         self._hide_timer.setInterval(HIDE_DELAY_MS)
         try:
             self._hide_timer.setTimerType(Qt.TimerType.CoarseTimer)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:__init__ fallo ignorado: %r", exc)
         self._hide_timer.timeout.connect(self._on_hide_timeout)
         # Sondeo de respaldo (B): periódico, solo muestra.
         # Activo exclusivamente en fullscreen; nunca oculta controles.
@@ -284,8 +284,8 @@ class PlayerWidget(
         self._poll_timer.setInterval(POLL_INTERVAL_MS)
         try:
             self._poll_timer.setTimerType(Qt.TimerType.CoarseTimer)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:__init__ fallo ignorado: %r", exc)
         self._poll_timer.timeout.connect(self._on_fs_poll)
         self._fs_last_cursor_pos = None
         # Overlay embebido: los mismos botones (mismo tamaño/estilo) pero
@@ -299,12 +299,12 @@ class PlayerWidget(
         self._emb_follow_timer.setInterval(500)
         try:
             self._emb_follow_timer.setTimerType(Qt.TimerType.CoarseTimer)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:__init__ fallo ignorado: %r", exc)
         try:
             self._emb_follow_timer.timeout.connect(self._on_emb_follow)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:__init__ fallo ignorado: %r", exc)
         # Vía única de seeks manuales (Fase 3): arrastre embebido/FS,
         # botones ±20 s, teclado en FS y flush al soltar convergen en
         # request_seek(). Estado anti-tormenta + timeout de resume.
@@ -315,18 +315,18 @@ class PlayerWidget(
         self._resume_timer.setInterval(RESUME_TIMEOUT_MS)
         try:
             self._resume_timer.setTimerType(Qt.TimerType.CoarseTimer)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:__init__ fallo ignorado: %r", exc)
         try:
             self._resume_timer.timeout.connect(self._on_resume_timeout)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:__init__ fallo ignorado: %r", exc)
         # Sin filtros colgando: al morir el widget se retiran filtros,
         # se paran timers y se destruyen las ventanas fs/OSD.
         try:
             self.destroyed.connect(self._cleanup_fs)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:__init__ fallo ignorado: %r", exc)
 
         self._build_ui()
         if HAS_MULTIMEDIA:
@@ -367,7 +367,8 @@ class PlayerWidget(
         try:
             if not set_button_icon(btn, icon_name, size_px=icon_px):
                 btn.setText(fallback_text or icon_name)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:<módulo> fallo ignorado: %r", exc)
             btn.setText(fallback_text or icon_name)
         return btn
 
@@ -425,15 +426,15 @@ class PlayerWidget(
                 from PySide6.QtWidgets import QSizePolicy as _SP
 
                 self._video.setSizePolicy(_SP.Policy.Expanding, _SP.Policy.Expanding)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:_build_ui fallo ignorado: %r", exc)
             video_layout.addWidget(self._video)
         try:
             # El contenedor es fondo negro opaco: no necesita repintar
             # el fondo bajo el vídeo nativo en cada frame (X11).
             self.video_container.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_build_ui fallo ignorado: %r", exc)
         self.fallback_label = QLabel("")
         self.fallback_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.fallback_label.setWordWrap(True)
@@ -448,8 +449,8 @@ class PlayerWidget(
             self._next_card.play_requested.connect(self._on_next_clicked)
             self._next_card.cancel_requested.connect(self._on_next_cancel)
             self._next_card.dismissed.connect(self._on_next_dismissed)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_build_ui fallo ignorado: %r", exc)
         # La tarjeta vive en una fila propia justo encima de los
         # controles (se añade al layout tras la barra de progreso).
 
@@ -479,19 +480,19 @@ class PlayerWidget(
         if HAS_MULTIMEDIA and getattr(self, "_video", None) is not None:
             try:
                 self._install_track_menu(self._video)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:_build_ui fallo ignorado: %r", exc)
         # Clic central embebido (play/pausa estilo Netflix): mismo
         # eventFilter que en fullscreen, instalado una sola vez.
         try:
             self._install_fs_tracking(self.video_container)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_build_ui fallo ignorado: %r", exc)
         if getattr(self, "_video", None) is not None:
             try:
                 self._install_fs_tracking(self._video)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:_build_ui fallo ignorado: %r", exc)
 
         # Barra inferior ÚNICA compartida con fullscreen: se crea más
         # abajo, dentro de la OSD embebida (ControlOverlay embebido).
@@ -533,14 +534,15 @@ class PlayerWidget(
             self.time_remaining = _emb_bar.time_remaining
             self.status_label = _emb_bar.status_label
             self._connect_controls_bar(_emb_bar, embedded=True)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_build_ui fallo ignorado: %r", exc)
             # Sin barra embebida la ventana queda con vídeo + tarjeta;
             # PlayerWidget sigue siendo usable (sin controles OSD).
             self._emb_bar = None
         try:
             self._sync_emb_overlay()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_build_ui fallo ignorado: %r", exc)
 
         self.setStyleSheet(f"background-color: {BG};")
         # Atajo Esc para salir de pantalla completa.
@@ -550,7 +552,8 @@ class PlayerWidget(
             self._esc_shortcut = QShortcut(Qt.Key.Key_Escape, self)
             self._esc_shortcut.setContext(Qt.ShortcutContext.ApplicationShortcut)
             self._esc_shortcut.activated.connect(self.exit_fullscreen)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_build_ui fallo ignorado: %r", exc)
             self._esc_shortcut = None
         # Fase 1: atajos de reproducción también en modo embebido (antes
         # solo existían en la ventana FS y los tooltips prometían
@@ -568,8 +571,8 @@ class PlayerWidget(
             _app_inst = QApplication.instance()
             if _app_inst is not None:
                 _app_inst.installEventFilter(self)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_build_ui fallo ignorado: %r", exc)
 
     def _handle_player_key(self, action: str) -> bool:
         """Atajos embebidos del reproductor. Devuelve si actuó."""
@@ -579,7 +582,8 @@ class PlayerWidget(
             try:
                 if not self.isVisible():
                     return False
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:_handle_player_key fallo ignorado: %r", exc)
                 return False
             try:
                 from PySide6.QtWidgets import QApplication
@@ -588,8 +592,8 @@ class PlayerWidget(
 
                 if is_text_edit_focused(QApplication.focusWidget()):
                     return False
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:_handle_player_key fallo ignorado: %r", exc)
             if action == "play_toggle":
                 self.toggle_play()
             elif action == "seek_back":
@@ -611,7 +615,8 @@ class PlayerWidget(
             else:
                 return False
             return True
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_handle_player_key fallo ignorado: %r", exc)
             return False
 
     def _build_player(self) -> None:
@@ -622,13 +627,13 @@ class PlayerWidget(
         try:
             _vol = getattr(self, "_volume_percent", 70)
             self._audio.setVolume(max(0.0, min(1.0, int(_vol) / 100.0)))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_build_player fallo ignorado: %r", exc)
         try:
             self._player.setAudioOutput(self._audio)
             self._player.setVideoOutput(self._video)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_build_player fallo ignorado: %r", exc)
         # Conexiones únicas (no se reconectan por item).
         try:
             self._player.positionChanged.connect(self._on_position_changed)
@@ -640,7 +645,7 @@ class PlayerWidget(
             tracks_changed = getattr(self._player, "tracksChanged", None)
             if tracks_changed is not None:
                 tracks_changed.connect(self._on_tracks_changed)
-        except Exception:
+        except Exception:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.warning("player: no se pudieron conectar las señales del backend", exc_info=True)
         # Cambios de dispositivos (enchufar/desconectar auriculares):
         # seguir al sistema en modo "default" o re-elegir si el
@@ -652,12 +657,13 @@ class PlayerWidget(
             self._media_devices.audioOutputsChanged.connect(
                 self._on_audio_outputs_changed
             )
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_build_player fallo ignorado: %r", exc)
             self._media_devices = None
         try:
             self._apply_audio_output_pref()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_build_player fallo ignorado: %r", exc)
 
     def _show_unavailable(self) -> None:
         self.fallback_label.setText(
@@ -677,57 +683,57 @@ class PlayerWidget(
     def resizeEvent(self, event) -> None:  # noqa: N802 (firma Qt)
         try:
             super().resizeEvent(event)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:resizeEvent fallo ignorado: %r", exc)
         # Fase 4: ventanas pequeñas -> tarjeta compacta. Aislado.
         try:
             self._fit_next_card()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:resizeEvent fallo ignorado: %r", exc)
         # La OSD embebida es top-level: sigue la geometría del vídeo.
         try:
             self._sync_emb_overlay()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:resizeEvent fallo ignorado: %r", exc)
 
     def showEvent(self, event) -> None:  # noqa: N802 (firma Qt)
         try:
             super().showEvent(event)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:showEvent fallo ignorado: %r", exc)
         try:
             self._sync_emb_overlay()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:showEvent fallo ignorado: %r", exc)
 
     def hideEvent(self, event) -> None:  # noqa: N802 (firma Qt)
         try:
             super().hideEvent(event)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:hideEvent fallo ignorado: %r", exc)
         # Al ocultar la página (volver a biblioteca) la OSD no debe
         # quedar flotando sobre otras vistas.
         try:
             ov = getattr(self, "_emb_overlay", None)
             if ov is not None:
                 ov.setVisible(False)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:hideEvent fallo ignorado: %r", exc)
         try:
             if getattr(self, "_emb_follow_timer", None) is not None:
                 self._emb_follow_timer.stop()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:hideEvent fallo ignorado: %r", exc)
 
     def moveEvent(self, event) -> None:  # noqa: N802 (firma Qt)
         try:
             super().moveEvent(event)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:moveEvent fallo ignorado: %r", exc)
         try:
             self._sync_emb_overlay()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:moveEvent fallo ignorado: %r", exc)
 
     # ------------------------------------------------------------------
     # Arrastrar y soltar: soltar una película la reproduce de inmediato.
@@ -737,55 +743,58 @@ class PlayerWidget(
             if extract_dropped_video_path(event.mimeData()) is not None:
                 event.acceptProposedAction()
                 return
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:dragEnterEvent fallo ignorado: %r", exc)
         try:
             super().dragEnterEvent(event)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:dragEnterEvent fallo ignorado: %r", exc)
             try:
                 event.ignore()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:dragEnterEvent fallo ignorado: %r", exc)
 
     def dragMoveEvent(self, event) -> None:  # noqa: N802 (firma Qt)
         try:
             if extract_dropped_video_path(event.mimeData()) is not None:
                 event.acceptProposedAction()
                 return
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:dragMoveEvent fallo ignorado: %r", exc)
         try:
             super().dragMoveEvent(event)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:dragMoveEvent fallo ignorado: %r", exc)
             try:
                 event.ignore()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:dragMoveEvent fallo ignorado: %r", exc)
 
     def dropEvent(self, event) -> None:  # noqa: N802 (firma Qt)
         path: str | None = None
         try:
             path = extract_dropped_video_path(event.mimeData())
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:dropEvent fallo ignorado: %r", exc)
             path = None
         if not path:
             try:
                 event.ignore()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:dropEvent fallo ignorado: %r", exc)
             return
         try:
             event.acceptProposedAction()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:dropEvent fallo ignorado: %r", exc)
         # Se emite siempre: OcioTab reproduce (historial, resume y cambio
         # de vista). Si el widget vive fuera de Ocio (sin antecesor con
         # ``play_external_file``), él mismo abre el archivo para que
         # empiece a sonar ya.
         try:
             self.file_dropped.emit(path)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:dropEvent fallo ignorado: %r", exc)
         try:
             ancestor = self.parentWidget()
             handled = False
@@ -797,12 +806,13 @@ class PlayerWidget(
                     break
                 try:
                     ancestor = ancestor.parentWidget()
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_widget.py:dropEvent fallo ignorado: %r", exc)
                     break
             if not handled:
                 self.open_item(build_dropped_item(path))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:dropEvent fallo ignorado: %r", exc)
 
     # ------------------------------------------------------------------
     # Apertura / cierre
@@ -830,18 +840,18 @@ class PlayerWidget(
         # idempotente, nunca altera la apertura ni lanza.
         try:
             self._close_session()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:<módulo> fallo ignorado: %r", exc)
         # Fase 4: episodio nuevo: la cuenta cancelada no reabre segmento
         # y la tarjeta descartada se olvida (aislado, al inicio).
         try:
             self._reset_next_episode()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:<módulo> fallo ignorado: %r", exc)
         try:
             self.exit_fullscreen()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:<módulo> fallo ignorado: %r", exc)
         self._ended = False
         self._stopping = False
         # Toda restauración anterior queda cancelada: el nuevo item trae
@@ -859,13 +869,13 @@ class PlayerWidget(
         # Fase 4: rellenar la tarjeta con el nuevo siguiente (una vez).
         try:
             self._fill_next_cards()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:<módulo> fallo ignorado: %r", exc)
         # Fase A: nueva sesión de visionado (pura, sin tocar el guardado).
         try:
             self._start_session(dict(item))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:<módulo> fallo ignorado: %r", exc)
         self._refresh_series_buttons()
         self._refresh_file_buttons()
         path = str(item.get("path") or "")
@@ -878,7 +888,8 @@ class PlayerWidget(
             kind = str(item.get("kind") or "")
             is_series = kind == "series" and bool(subtitle)
             is_music = kind == "music" and bool(subtitle)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:<módulo> fallo ignorado: %r", exc)
             is_series = False
             is_music = False
         try:
@@ -890,7 +901,8 @@ class PlayerWidget(
                 self.title_series.setText(title if is_series else "")
                 self.title_series.setVisible(bool(is_series))
                 self.title_label.setText(subtitle if is_series else (title or "Sin título"))
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:<módulo> fallo ignorado: %r", exc)
             self.title_label.setText(f"{title} · {subtitle}" if subtitle else title)
         self._sync_fs_title()
         self._set_status_message("")
@@ -912,8 +924,8 @@ class PlayerWidget(
         # contextualleerá las pistas reales cuando el backend las informe.
         try:
             self._reset_track_combos()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:<módulo> fallo ignorado: %r", exc)
         if known_duration_ms is not None:
             try:
                 known = int(known_duration_ms)
@@ -945,13 +957,14 @@ class PlayerWidget(
             try:
                 self._stop_resume_timer()
                 self._resume_timer.start()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:<módulo> fallo ignorado: %r", exc)
         try:
             new_source = QUrl.fromLocalFile(path)
             try:
                 same_source = self._player.source() == new_source
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:<módulo> fallo ignorado: %r", exc)
                 same_source = False
             if same_source:
                 # Qt omite la recarga cuando la URL no cambia: sin este
@@ -959,16 +972,16 @@ class PlayerWidget(
                 # restauración quedaría bloqueada (ni seek, ni play).
                 try:
                     self._player.setSource(QUrl())
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_widget.py:<módulo> fallo ignorado: %r", exc)
             self._player.setSource(new_source)
             # Suprime el flash del autoplay inicial (embebido y FS).
             try:
                 import time as _st
 
                 self._fs_flash_suppress_until = _st.monotonic() + 1.0
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:<módulo> fallo ignorado: %r", exc)
             if self._seeking_resume:
                 # El backend aún no es seekeable: intentarlo ya sería
                 # prematuro; ``durationChanged`` / medio cargado lo
@@ -976,7 +989,8 @@ class PlayerWidget(
                 self._try_apply_resume()
             else:
                 self._player.play()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:<módulo> fallo ignorado: %r", exc)
             self.error_message.emit(f"No se pudo iniciar la reproducción: {exc}")
             return False
         # Registro de inicio (abierta, nunca vista por abrir): lo pide OcioTab.
@@ -997,13 +1011,14 @@ class PlayerWidget(
                     self.btn_play.setText("Pausar" if playing else "Reproducir")
                 else:
                     self.btn_play.setText("")
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:_refresh_play_button fallo ignorado: %r", exc)
                 self.btn_play.setText("Pausar" if playing else "Reproducir")
             self.btn_play.setToolTip(
                 "Pausar (Espacio)" if playing else "Reproducir (Espacio)"
             )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_refresh_play_button fallo ignorado: %r", exc)
 
     def _refresh_series_buttons(self) -> None:
         """Botón 'Siguiente' visible solo para series con siguiente conocido."""
@@ -1014,10 +1029,10 @@ class PlayerWidget(
             if self._fs_overlay is not None:
                 try:
                     self._fs_overlay.set_series_next_visible(show)
-                except Exception:
-                    pass
-        except Exception:
-            pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_widget.py:_refresh_series_buttons fallo ignorado: %r", exc)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_refresh_series_buttons fallo ignorado: %r", exc)
 
     def _refresh_file_buttons(self) -> None:
         """Habilita el botón de carpeta cuando hay un archivo en reproducción."""
@@ -1029,8 +1044,8 @@ class PlayerWidget(
                 self.btn_folder.setToolTip(f"Abrir la carpeta de:\n{path}")
             else:
                 self.btn_folder.setToolTip("Abrir la carpeta del archivo en el explorador")
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_refresh_file_buttons fallo ignorado: %r", exc)
 
     def _open_item_folder(self) -> None:
         """Abre la carpeta que contiene el archivo en el explorador del SO."""
@@ -1047,7 +1062,8 @@ class PlayerWidget(
             from PySide6.QtGui import QDesktopServices
 
             opened = bool(QDesktopServices.openUrl(QUrl.fromLocalFile(folder)))
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_open_item_folder fallo ignorado: %r", exc)
             opened = False
         if not opened:
             try:
@@ -1060,13 +1076,14 @@ class PlayerWidget(
                 else:
                     launch_detached(["xdg-open", folder])
                 opened = True
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:_open_item_folder fallo ignorado: %r", exc)
                 opened = False
         if not opened:
             try:
                 self._set_status_message("No se pudo abrir la carpeta del archivo.")
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:_open_item_folder fallo ignorado: %r", exc)
 
     def _emit_save(self, force: bool = False, *, restart: bool = False) -> None:
         """Emite ``save_progress`` con throttling salvo ``force=True``.
@@ -1102,7 +1119,8 @@ class PlayerWidget(
                 self._item_exists_check_ms = now_check
             if not self._item_exists_cache:
                 return
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_emit_save fallo ignorado: %r", exc)
             if not Path(path).is_file():
                 return
         now_wall = time.monotonic() * 1000.0
@@ -1137,7 +1155,7 @@ class PlayerWidget(
             payload["restart"] = True
         try:
             self.save_progress.emit(dict(payload))
-        except Exception:
+        except Exception:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.warning("player: no se pudo emitir save_progress", exc_info=True)
 
     def _set_status_message(self, text: str) -> None:
@@ -1150,14 +1168,14 @@ class PlayerWidget(
         """
         try:
             self.status_label.setText(str(text or ""))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_set_status_message fallo ignorado: %r", exc)
         try:
             overlay = getattr(self, "_fs_overlay", None)
             if overlay is not None:
                 overlay.set_status(str(text or ""))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_set_status_message fallo ignorado: %r", exc)
 
     def save_progress_now(self) -> None:
         """Guardado pasivo del progreso (Fase 3: pestaña/minimizar).
@@ -1176,10 +1194,10 @@ class PlayerWidget(
             # checkpoint en pausa se perdía si la app caía después.
             try:
                 self._flush_session_checkpoint()
-            except Exception:
-                pass
-        except Exception:
-            pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:save_progress_now fallo ignorado: %r", exc)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:save_progress_now fallo ignorado: %r", exc)
 
     # ------------------------------------------------------------------
     # Autoplay del siguiente episodio (Fase 4): preferencia, sin lógica.
@@ -1282,10 +1300,12 @@ class PlayerWidget(
             from core.config import sanitize_player_volume
 
             percent = sanitize_player_volume(value)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:set_volume_percent fallo ignorado: %r", exc)
             try:
                 percent = max(0, min(100, int(value)))  # type: ignore[arg-type]
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:set_volume_percent fallo ignorado: %r", exc)
                 percent = 70
         self._volume_percent = percent
         self._muted_before = percent / 100.0
@@ -1297,23 +1317,24 @@ class PlayerWidget(
                     slider.setValue(percent)
                 finally:
                     slider.blockSignals(blocked)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:set_volume_percent fallo ignorado: %r", exc)
         if getattr(self, "_fs_overlay", None) is not None:
             try:
                 muted = bool(self._audio.isMuted()) if self._audio else False
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:set_volume_percent fallo ignorado: %r", exc)
                 muted = False
             try:
                 self._fs_overlay.set_volume(percent, muted)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:set_volume_percent fallo ignorado: %r", exc)
         if self._audio is not None:
             try:
                 self._audio.setVolume(percent / 100.0)
                 self._refresh_mute_icon()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:set_volume_percent fallo ignorado: %r", exc)
 
 
 
@@ -1377,7 +1398,8 @@ class PlayerWidget(
             return False
         try:
             self._player.setPosition(target)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_try_apply_resume fallo ignorado: %r", exc)
             # El backend rechaza el seek: no destruir el progreso
             # guardado; reproducir desde el inicio como medio nuevo.
             self._abandon_resume(start_playback=True)
@@ -1416,8 +1438,8 @@ class PlayerWidget(
             self.time_current.setText(format_time_ms(0))
             try:
                 self._player.play()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:_abandon_resume fallo ignorado: %r", exc)
 
     def _confirm_resume(self, position: int) -> None:
         """El eco de posición coincide con el objetivo: reanudar.
@@ -1442,13 +1464,13 @@ class PlayerWidget(
                 self._fs_overlay.set_position(
                     self._position_ms, int(self._duration_ms or 0)
                 )
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:_confirm_resume fallo ignorado: %r", exc)
         if self._player is not None:
             try:
                 self._player.play()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:_confirm_resume fallo ignorado: %r", exc)
         self._emit_save(force=True)
 
     def stop_and_save(self) -> dict | None:
@@ -1475,19 +1497,20 @@ class PlayerWidget(
             self._stopping = True
             try:
                 self._player.stop()
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:stop_and_save fallo ignorado: %r", exc)
                 self._stopping = False
         self.exit_fullscreen()
         # Parado y fuera de FS: la inhibición cae tras la gracia (cubre
         # un replay inmediato sin huecos que despierten al salvapantallas).
         try:
             self._sync_idle_inhibit()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:stop_and_save fallo ignorado: %r", exc)
         try:
             self._sync_mouse_led()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:stop_and_save fallo ignorado: %r", exc)
         payload = {
             "path": str(self._item.get("path") or ""),
             "progress_ms": int(self._position_ms or 0),
@@ -1499,79 +1522,79 @@ class PlayerWidget(
         """Guardado final + liberación (llamado al cerrar DevHub)."""
         try:
             self.stop_and_save()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:shutdown fallo ignorado: %r", exc)
         # Fase A: cierre final de sesión (idempotente, nunca lanza).
         try:
             self._close_session()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:shutdown fallo ignorado: %r", exc)
         # Fase 4: apagar cuentas y tarjetas (aislado).
         try:
             self._cancel_next_timers()
             for card in self._next_cards():
                 try:
                     card.hide_card()
-                except Exception:
-                    pass
-        except Exception:
-            pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_widget.py:shutdown fallo ignorado: %r", exc)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:shutdown fallo ignorado: %r", exc)
         # Nunca dejar ventanas huérfanas ni filtros colgando al cerrar.
         try:
             self._cleanup_fs()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:shutdown fallo ignorado: %r", exc)
         # La OSD embebida también es top-level: ocultarla y pararla.
         try:
             ov = getattr(self, "_emb_overlay", None)
             if ov is not None:
                 try:
                     ov.setVisible(False)
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_widget.py:shutdown fallo ignorado: %r", exc)
                 try:
                     ov.deleteLater()
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_widget.py:shutdown fallo ignorado: %r", exc)
             if getattr(self, "_emb_follow_timer", None) is not None:
                 self._emb_follow_timer.stop()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:shutdown fallo ignorado: %r", exc)
         try:
             win = getattr(self, "_emb_win_tracked", None)
             if win is not None:
                 try:
                     win.removeEventFilter(self)
-                except Exception:
-                    pass
-        except Exception:
-            pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_widget.py:shutdown fallo ignorado: %r", exc)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:shutdown fallo ignorado: %r", exc)
         # Cierre de app: liberar inhibición al instante (sin gracia:
         # el proceso muere y no debe quedar el equipo sin bloqueo).
         try:
             self._sync_idle_inhibit(immediate=True)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:shutdown fallo ignorado: %r", exc)
         # Cierre de app: restaurar el LED al instante (ver core/mouse_led.py).
         try:
             self._sync_mouse_led()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:shutdown fallo ignorado: %r", exc)
         try:
             if self._player is not None:
                 self._player.setSource(QUrl())
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:shutdown fallo ignorado: %r", exc)
         self._item = None
         self._next_item = None
         try:
             self.btn_next_inline.setVisible(False)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:shutdown fallo ignorado: %r", exc)
         try:
             self.btn_folder.setEnabled(False)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:shutdown fallo ignorado: %r", exc)
 
     # ------------------------------------------------------------------
     # Controles
@@ -1603,10 +1626,10 @@ class PlayerWidget(
                         and not bool(getattr(self, "_session_open", False))
                     ):
                         self._start_session(dict(self._item))
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_widget.py:toggle_play fallo ignorado: %r", exc)
                 self._player.play()
-        except Exception:
+        except Exception:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.warning("player: toggle_play falló", exc_info=True)
 
     def stop(self) -> None:
@@ -1638,38 +1661,39 @@ class PlayerWidget(
         self._stopping = True
         try:
             self._player.stop()
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:stop fallo ignorado: %r", exc)
             self._stopping = False
             return
         if self._item is not None:
             try:
                 self.stopped.emit(dict(self._item))
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:stop fallo ignorado: %r", exc)
         # Fase A: Detener expreso cierra la sesión (aislado, idempotente).
         try:
             self._close_session()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:stop fallo ignorado: %r", exc)
         # Fase 4: Detener cierra la tarjeta (episodio terminado).
         try:
             self._cancel_next_timers()
             for card in self._next_cards():
                 try:
                     card.hide_card()
-                except Exception:
-                    pass
-        except Exception:
-            pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_widget.py:stop fallo ignorado: %r", exc)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:stop fallo ignorado: %r", exc)
         # Detenido: la inhibición cae tras la gracia (replay sin huecos).
         try:
             self._sync_idle_inhibit()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:stop fallo ignorado: %r", exc)
         try:
             self._sync_mouse_led()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:stop fallo ignorado: %r", exc)
 
     def seek_by(self, delta_ms: int) -> None:
         """Desplaza la posición en ``delta_ms`` (p. ej. ±``SKIP_MS``).
@@ -1714,17 +1738,17 @@ class PlayerWidget(
             if not muted:
                 try:
                     self._muted_before = float(self._audio.volume())
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_widget.py:toggle_mute fallo ignorado: %r", exc)
             self._audio.setMuted(not muted)
             self._refresh_mute_icon()
             if self._fs_overlay is not None:
                 try:
                     self._fs_overlay.set_muted(not muted)
-                except Exception:
-                    pass
-        except Exception:
-            pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_widget.py:toggle_mute fallo ignorado: %r", exc)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:toggle_mute fallo ignorado: %r", exc)
 
     # -- Inhibición de bloqueo/suspensión (solo FS + play) ------------
 
@@ -1803,11 +1827,12 @@ class PlayerWidget(
             self._ef_window_state(watched, event)
             if self._ef_embedded_click(watched, event):
                 return True
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:eventFilter fallo ignorado: %r", exc)
         try:
             return super().eventFilter(watched, event)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:eventFilter fallo ignorado: %r", exc)
             return False
 
     def _ef_key_press(self, watched, event) -> bool:
@@ -1830,8 +1855,8 @@ class PlayerWidget(
                     _action = _PLAYER_KEY_ACTIONS.get(event.key())
                     if _action is not None and self._handle_player_key(_action):
                         return True
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:_ef_key_press fallo ignorado: %r", exc)
     def _ef_child_added(self, watched, event) -> bool:
         from PySide6.QtCore import QEvent
 
@@ -1852,8 +1877,8 @@ class PlayerWidget(
                     )
                 ):
                     self._install_fs_tracking(event.child())
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:_ef_child_added fallo ignorado: %r", exc)
             # Embebido: el hijo interno de QVideoWidget también
             # necesita tracking para el clic central.
             try:
@@ -1861,8 +1886,8 @@ class PlayerWidget(
                 _emb_container = getattr(self, "video_container", None)
                 if watched in (_emb_video, _emb_container) and watched is not None:
                     self._install_fs_tracking(event.child())
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:_ef_child_added fallo ignorado: %r", exc)
         return False
 
     def _ef_fs_geometry(self, watched, event) -> bool:
@@ -1883,27 +1908,27 @@ class PlayerWidget(
                     and self._fs_overlay.isVisible()
                 ):
                     self._fs_window.place_overlay(self._fs_overlay)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:_ef_fs_geometry fallo ignorado: %r", exc)
             try:
                 if (
                     self._fs_title is not None
                     and self._fs_title.isVisible()
                 ):
                     self._fs_window.place_title(self._fs_title)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:_ef_fs_geometry fallo ignorado: %r", exc)
             try:
                 _flash = getattr(self, "_fs_flash", None)
                 if _flash is not None and _flash.isVisible():
                     self._fs_window.place_flash(_flash)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:_ef_fs_geometry fallo ignorado: %r", exc)
             # Fase 4: la tarjeta sigue la geometría igual que las demás.
             try:
                 self._place_fs_card()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:_ef_fs_geometry fallo ignorado: %r", exc)
         return False
 
     def _ef_fs_mouse(self, watched, event) -> bool:
@@ -1930,19 +1955,22 @@ class PlayerWidget(
 
                     try:
                         button = event.button()
-                    except Exception:
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("ui/player_widget.py:_ef_fs_mouse fallo ignorado: %r", exc)
                         button = None
                     is_left = button == _Qt.MouseButton.LeftButton
                     if is_left:
                         try:
                             video = self._fs_window.video_widget
-                        except Exception:
+                        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                            logger.debug("ui/player_widget.py:_ef_fs_mouse fallo ignorado: %r", exc)
                             video = None
                         video_kids: tuple = ()
                         try:
                             if video is not None:
                                 video_kids = tuple(video.findChildren(QWidget))
-                        except Exception:
+                        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                            logger.debug("ui/player_widget.py:_ef_fs_mouse fallo ignorado: %r", exc)
                             video_kids = ()
                         if watched is self._fs_window or watched is video or (
                             video_kids and watched in video_kids
@@ -1958,8 +1986,8 @@ class PlayerWidget(
                             self.toggle_play()
                             self._on_fs_activity()
                             return True
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:_ef_fs_mouse fallo ignorado: %r", exc)
             self._on_fs_activity()
     def _ef_embedded_geometry(self, watched, event) -> bool:
         from PySide6.QtCore import QEvent
@@ -1982,8 +2010,8 @@ class PlayerWidget(
                     and watched is not None
                 ):
                     self._place_embedded_flash(_flash)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:_ef_embedded_geometry fallo ignorado: %r", exc)
             # La OSD embebida también es top-level: sigue al vídeo
             # y a la ventana principal (mover la ventana cambia el
             # mapToGlobal sin emitir Resize/Move en los hijos).
@@ -1992,8 +2020,8 @@ class PlayerWidget(
                 _tracked = getattr(self, "_emb_win_tracked", None)
                 if watched in (_container, getattr(self, "_video", None), _tracked):
                     self._sync_emb_overlay()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:_ef_embedded_geometry fallo ignorado: %r", exc)
         return False
 
     def _ef_window_state(self, watched, event) -> bool:
@@ -2008,8 +2036,8 @@ class PlayerWidget(
                 _tracked = getattr(self, "_emb_win_tracked", None)
                 if watched is _tracked:
                     self._sync_emb_overlay()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:_ef_window_state fallo ignorado: %r", exc)
         return False
 
     def _ef_embedded_click(self, watched, event) -> bool:
@@ -2027,7 +2055,8 @@ class PlayerWidget(
 
                 try:
                     button = event.button()
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_widget.py:_ef_embedded_click fallo ignorado: %r", exc)
                     button = None
                 if button == _Qt.MouseButton.LeftButton:
                     _container = getattr(self, "video_container", None)
@@ -2036,13 +2065,15 @@ class PlayerWidget(
                     try:
                         if _video is not None:
                             _kids = tuple(_video.findChildren(QWidget))
-                    except Exception:
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("ui/player_widget.py:_ef_embedded_click fallo ignorado: %r", exc)
                         _kids = ()
                     _kids2: tuple = ()
                     try:
                         if _container is not None:
                             _kids2 = tuple(_container.findChildren(QWidget))
-                    except Exception:
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("ui/player_widget.py:_ef_embedded_click fallo ignorado: %r", exc)
                         _kids2 = ()
                     candidates = {_container, _video} | set(_kids) | set(_kids2)
                     candidates.discard(None)
@@ -2054,8 +2085,8 @@ class PlayerWidget(
                         # (4 toggles por clic, efecto neto nulo).
                         self.toggle_play()
                         return True
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:_ef_embedded_click fallo ignorado: %r", exc)
 
     # -- slots de la barra compartida (embebida y FS) ------------------
     def _connect_controls_bar(self, bar, *, embedded: bool) -> None:
@@ -2092,8 +2123,8 @@ class PlayerWidget(
                 bar.fullscreen_requested.connect(self.toggle_fullscreen)
             else:
                 bar.exit_requested.connect(self.exit_fullscreen)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_connect_controls_bar fallo ignorado: %r", exc)
 
     def _on_bar_seek(self, value: int, bar=None) -> None:
         # La barra emite seek_requested tanto al arrastrar (slider
@@ -2101,7 +2132,8 @@ class PlayerWidget(
         try:
             slider = getattr(bar, "seek_slider", None)
             down = bool(slider.isSliderDown()) if slider is not None else True
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_on_bar_seek fallo ignorado: %r", exc)
             down = True
         is_fs_bar = bool(bar is not None and not getattr(bar, "_embedded", True))
         try:
@@ -2110,8 +2142,8 @@ class PlayerWidget(
             else:
                 origin = "release"
             self.request_seek(value, origin=origin)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_on_bar_seek fallo ignorado: %r", exc)
         if is_fs_bar:
             self._on_fs_activity()
 
@@ -2127,8 +2159,8 @@ class PlayerWidget(
                 self.volume_slider.setValue(max(0, min(100, int(value))))
             finally:
                 self.volume_slider.blockSignals(blocked)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_on_bar_volume fallo ignorado: %r", exc)
         self._on_volume_changed(value)
         if bar is not None and not getattr(bar, "_embedded", True):
             self._on_fs_activity()
@@ -2156,18 +2188,18 @@ class PlayerWidget(
         # Fase A: Volver cierra la sesión (aislado, idempotente).
         try:
             self._close_session()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_on_back fallo ignorado: %r", exc)
         # Fase 4: Volver cierra la tarjeta (aislado).
         try:
             self._cancel_next_timers()
             for card in self._next_cards():
                 try:
                     card.hide_card()
-                except Exception:
-                    pass
-        except Exception:
-            pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_widget.py:_on_back fallo ignorado: %r", exc)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_on_back fallo ignorado: %r", exc)
         self.back_requested.emit()
 
     def _on_next_clicked(self) -> None:
@@ -2176,15 +2208,15 @@ class PlayerWidget(
         # Fase 4: parar cuentas antes de emitir (un solo next_requested).
         try:
             self._cancel_next_timers()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_on_next_clicked fallo ignorado: %r", exc)
         nxt = dict(self._next_item)
         self.stop_and_save()
         # Fase A: cambio de episodio cierra la sesión (aislado).
         try:
             self._close_session()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_on_next_clicked fallo ignorado: %r", exc)
         self.next_requested.emit(nxt)
 
     def request_seek(self, target_ms: int, *, origin: str = "slider") -> bool:
@@ -2218,15 +2250,16 @@ class PlayerWidget(
             if self._seeking_resume:
                 try:
                     self._abandon_resume(start_playback=False)
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_widget.py:request_seek fallo ignorado: %r", exc)
                     self._seeking_resume = False
                     self._seek_issued = False
                     self._pending_resume_ms = None
                     self._resume_target_ms = None
                     try:
                         self._set_status_message("")
-                    except Exception:
-                        pass
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("ui/player_widget.py:request_seek fallo ignorado: %r", exc)
         else:
             # Saltos discretos: basta el backend; el guardado y la tarjeta
             # ya toleran item ausente (no-op). Solo resume/parada vetan.
@@ -2254,25 +2287,27 @@ class PlayerWidget(
             try:
                 now_seek = time.monotonic() * 1000.0
                 last_seek = float(getattr(self, "_last_manual_seek_ms", 0.0) or 0.0)
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:request_seek fallo ignorado: %r", exc)
                 now_seek, last_seek = 0.0, 0.0
             if now_seek - last_seek < MANUAL_SEEK_THROTTLE_MS:
                 self._pending_manual_seek_ms = target
                 try:
                     self._position_ms = target
                     self.time_current.setText(format_time_ms(self._position_ms))
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_widget.py:request_seek fallo ignorado: %r", exc)
                 return True
             try:
                 self._last_manual_seek_ms = now_seek
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:request_seek fallo ignorado: %r", exc)
         sent = False
         try:
             self._player.setPosition(target)
             sent = True
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:request_seek fallo ignorado: %r", exc)
             sent = False
         if sent:
             self._last_sent_seek_ms = target
@@ -2281,15 +2316,15 @@ class PlayerWidget(
             self._position_ms = target
             try:
                 self.time_current.setText(format_time_ms(self._position_ms))
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:request_seek fallo ignorado: %r", exc)
             if self._fs_overlay is not None and self._is_fullscreen:
                 try:
                     self._fs_overlay.set_position(
                         self._position_ms, int(self._duration_ms or 0)
                     )
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_widget.py:request_seek fallo ignorado: %r", exc)
             # Fase 1: buscar atrás desde el final deja de ser "terminado"
             # (antes _ended quedaba pegado y la tarjeta no se ocultaba).
             try:
@@ -2298,21 +2333,21 @@ class PlayerWidget(
                     or target < int(self._duration_ms or 0)
                 ):
                     self._ended = False
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:request_seek fallo ignorado: %r", exc)
             self._emit_save(force=True)
             # Seek atrás durante la cuenta la cancela (aislado).
             try:
                 self._note_manual_seek(target)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:request_seek fallo ignorado: %r", exc)
             return True
         # Backend rechazó el seek: la UI ya muestra el destino; el
         # siguiente positionChanged la realinea. Se guarda igualmente.
         try:
             self._emit_save(force=True)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:request_seek fallo ignorado: %r", exc)
         return False
 
     def _on_slider_released(self) -> None:
@@ -2325,16 +2360,16 @@ class PlayerWidget(
                 self._pending_manual_seek_ms = None
                 return
             self.request_seek(int(pending), origin="release")
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_on_slider_released fallo ignorado: %r", exc)
 
     def _stop_resume_timer(self) -> None:
         try:
             timer = getattr(self, "_resume_timer", None)
             if timer is not None:
                 timer.stop()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_stop_resume_timer fallo ignorado: %r", exc)
 
     def _on_resume_timeout(self) -> None:
         """El backend no honró el resume a tiempo: reproducir sin clavar.
@@ -2347,11 +2382,11 @@ class PlayerWidget(
                 return
             try:
                 self._set_status_message("Reanudación lenta: empezando desde el inicio…")
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:_on_resume_timeout fallo ignorado: %r", exc)
             self._abandon_resume(start_playback=True)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_on_resume_timeout fallo ignorado: %r", exc)
 
     def _on_slider_moved(self, value: int) -> None:
         self.request_seek(value, origin="slider")
@@ -2367,8 +2402,8 @@ class PlayerWidget(
         # del usuario, no el estado del dispositivo.
         try:
             self.volume_changed.emit(percent)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_on_volume_changed fallo ignorado: %r", exc)
         if self._audio is None:
             return
         try:
@@ -2379,14 +2414,15 @@ class PlayerWidget(
             if self._fs_overlay is not None:
                 try:
                     muted = bool(self._audio.isMuted())
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_widget.py:_on_volume_changed fallo ignorado: %r", exc)
                     muted = False
                 try:
                     self._fs_overlay.set_volume(int(value), muted)
-                except Exception:
-                    pass
-        except Exception:
-            pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_widget.py:_on_volume_changed fallo ignorado: %r", exc)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_on_volume_changed fallo ignorado: %r", exc)
 
     def _sync_emb_remaining(self, position_ms: int, duration_ms: int) -> None:
         """Tiempo restante en la barra embebida (la FS ya lo lleva)."""
@@ -2394,8 +2430,8 @@ class PlayerWidget(
             bar = getattr(self, "_emb_bar", None)
             if bar is not None:
                 bar._update_remaining(int(position_ms or 0), int(duration_ms or 0))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_sync_emb_remaining fallo ignorado: %r", exc)
 
     def _on_position_changed(self, position: int) -> None:
         # H2: durante la parada propia se ignora todo (el cero reseteado
@@ -2427,8 +2463,8 @@ class PlayerWidget(
             if self._fs_overlay is not None and self._is_fullscreen:
                 try:
                     self._fs_overlay.set_position(target, int(self._duration_ms or 0))
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_widget.py:_on_position_changed fallo ignorado: %r", exc)
             return
         try:
             self._position_ms = max(0, int(position))
@@ -2443,12 +2479,14 @@ class PlayerWidget(
         try:
             now_ui = time.monotonic() * 1000.0
             last_ui = float(getattr(self, "_last_ui_update_ms", 0.0) or 0.0)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_on_position_changed fallo ignorado: %r", exc)
             now_ui, last_ui = 0.0, 0.0
         # Refrescar si pasaron 250 ms o hubo salto grande (>= 2 s, seek).
         try:
             jump = abs(int(self._position_ms) - int(getattr(self, "_last_ui_position_ms", -10**12)))
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_on_position_changed fallo ignorado: %r", exc)
             jump = 10**12
         if now_ui - last_ui >= 250 or jump >= 2000 or last_ui == 0.0:
             self._last_ui_update_ms = now_ui
@@ -2463,8 +2501,8 @@ class PlayerWidget(
                 finally:
                     try:
                         self.seek_slider.blockSignals(_blocked)
-                    except Exception:
-                        pass
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("ui/player_widget.py:_on_position_changed fallo ignorado: %r", exc)
             self.time_current.setText(format_time_ms(self._position_ms))
             self._sync_emb_remaining(
                 int(self._position_ms), int(self._duration_ms or 0)
@@ -2474,14 +2512,14 @@ class PlayerWidget(
                     self._fs_overlay.set_position(
                         self._position_ms, int(self._duration_ms or 0)
                     )
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_widget.py:_on_position_changed fallo ignorado: %r", exc)
         self._emit_save(force=False)
         # Fase A: alimentar el tracker AL FINAL del slot (solo escucha).
         try:
             self._feed_session()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_on_position_changed fallo ignorado: %r", exc)
         # Fase 4: decidir tarjeta AL FINAL del slot (solo escucha).
         # Optimización: lejos del final (>35 s) y sin fin, basta con
         # asegurar oculto UNA vez; evaluar a 30 Hz solo generaba
@@ -2492,8 +2530,8 @@ class PlayerWidget(
             _near_end = bool(self._ended) or (_dur > 0 and (_dur - _pos) <= (self.NEXT_SUGGEST_MS + 5000))
             if _near_end or not bool(getattr(self, "_next_cards_hidden", True)):
                 self._update_next_state()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_on_position_changed fallo ignorado: %r", exc)
 
     def _on_duration_changed(self, duration: int) -> None:
         # H2: ignorar duraciones tardías de una parada propia en curso.
@@ -2515,8 +2553,8 @@ class PlayerWidget(
         if self._fs_overlay is not None and self._is_fullscreen:
             try:
                 self._fs_overlay.set_duration(self._duration_ms)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:_on_duration_changed fallo ignorado: %r", exc)
         # Aplicar reanudación pendiente cuando el backend ya es seekeable
         # (duración válida + medio cargado). El save inicial de open_item
         # ya persiste el resume: aquí NO se guarda nada hasta que el eco
@@ -2529,8 +2567,8 @@ class PlayerWidget(
         # Fase 4: decidir tarjeta AL FINAL del slot (solo escucha).
         try:
             self._update_next_state()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_on_duration_changed fallo ignorado: %r", exc)
 
     def _on_state_changed(self, _state: object) -> None:
         if self._player is None:
@@ -2541,7 +2579,8 @@ class PlayerWidget(
             playing = self._player.playbackState() == _P.PlaybackState.PlayingState
             paused = self._player.playbackState() == _P.PlaybackState.PausedState
             stopped_state = self._player.playbackState() == _P.PlaybackState.StoppedState
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_on_state_changed fallo ignorado: %r", exc)
             playing = False
             paused = False
             stopped_state = False
@@ -2560,16 +2599,16 @@ class PlayerWidget(
                         try:
                             for _ch in _emb_v.findChildren(QWidget):
                                 self._install_fs_tracking(_ch)
-                        except Exception:
-                            pass
-                except Exception:
-                    pass
+                        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                            logger.debug("ui/player_widget.py:_on_state_changed fallo ignorado: %r", exc)
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_widget.py:_on_state_changed fallo ignorado: %r", exc)
         self._refresh_play_button(bool(playing))
         if self._fs_overlay is not None:
             try:
                 self._fs_overlay.set_playing(bool(playing))
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:_on_state_changed fallo ignorado: %r", exc)
         # Flash central (ambos modos; no el autoplay inicial tras
         # open_item/_enter_fullscreen).
         try:
@@ -2578,8 +2617,8 @@ class PlayerWidget(
             suppress_until = float(getattr(self, "_fs_flash_suppress_until", 0.0) or 0.0)
             if _time.monotonic() >= suppress_until:
                 self._flash_center(bool(playing))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_on_state_changed fallo ignorado: %r", exc)
         if paused:
             # Pausa conserva la posición: guardar una vez.
             self._emit_save(force=True)
@@ -2595,19 +2634,19 @@ class PlayerWidget(
             self._feed_session()
             if paused:
                 self._flush_session_pause()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_on_state_changed fallo ignorado: %r", exc)
         # FS + Playing/Paused mantiene la inhibición; el resto de
         # estados cae con gracia (ver _sync_idle_inhibit).
         try:
             self._sync_idle_inhibit()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_on_state_changed fallo ignorado: %r", exc)
         # Mismo criterio para el LED (restauración inmediata al salir).
         try:
             self._sync_mouse_led()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_on_state_changed fallo ignorado: %r", exc)
 
     def _on_media_status(self, status: object) -> None:
         try:
@@ -2622,13 +2661,13 @@ class PlayerWidget(
                 try:
                     if str(self.status_label.text() or "") in ("Cargando…", "Buffer insuficiente…"):
                         self._set_status_message("")
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_widget.py:_on_media_status fallo ignorado: %r", exc)
                 # Pistas reales disponibles a partir de aquí (Fase 3).
                 try:
                     self._refresh_track_combos()
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_widget.py:_on_media_status fallo ignorado: %r", exc)
                 if self._seeking_resume:
                     if self._duration_ms > 0:
                         self._try_apply_resume()
@@ -2667,24 +2706,24 @@ class PlayerWidget(
                 # Fase A: fin de medio cierra la sesión (una sola escritura).
                 try:
                     self._close_session()
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_widget.py:_on_media_status fallo ignorado: %r", exc)
                 # Fase 4: tarjeta + cuenta atrás AL FINAL (solo escucha).
                 try:
                     self._update_next_state()
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_widget.py:_on_media_status fallo ignorado: %r", exc)
                 # Fin de medio: ya no hay imagen en movimiento → liberar
                 # la inhibición aunque se siga en FS con la tarjeta.
                 try:
                     self._sync_idle_inhibit()
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_widget.py:_on_media_status fallo ignorado: %r", exc)
                 # Fin de medio: restaurar el LED aunque se siga en FS.
                 try:
                     self._sync_mouse_led()
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_widget.py:_on_media_status fallo ignorado: %r", exc)
                 return
             if status in (_P.MediaStatus.BufferingMedia, _P.MediaStatus.StalledMedia):
                 # Antes se ignoraba: el vídeo parecía "ralentizado" o
@@ -2696,13 +2735,13 @@ class PlayerWidget(
                             "Cargando…" if status == _P.MediaStatus.BufferingMedia
                             else "Buffer insuficiente…"
                         )
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_widget.py:_on_media_status fallo ignorado: %r", exc)
                 return
             if status == _P.MediaStatus.LoadingMedia:
                 return
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_on_media_status fallo ignorado: %r", exc)
 
     def _on_player_error(self, error: object, error_string: str = "") -> None:
         message = str(error_string or "Formato no compatible o archivo dañado.")
@@ -2715,19 +2754,19 @@ class PlayerWidget(
         # fullscreen no tiene etiqueta de estado).
         try:
             self.exit_fullscreen()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_on_player_error fallo ignorado: %r", exc)
         # Error: nada en movimiento → liberar inhibición (exit ya lo hace,
         # esto cubre el caso sin FS).
         try:
             self._sync_idle_inhibit()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_on_player_error fallo ignorado: %r", exc)
         # Error: restaurar el LED (exit ya lo hace, esto cubre sin FS).
         try:
             self._sync_mouse_led()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_on_player_error fallo ignorado: %r", exc)
         self._set_status_message(f"Error: {message}")
         # Guardar lo avanzado antes de informar (nunca corrompe historial:
         # OcioTab hace mark_watched dentro de try/except).
@@ -2736,6 +2775,6 @@ class PlayerWidget(
         # huérfana hasta la siguiente apertura o el apagado).
         try:
             self._close_session()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_on_player_error fallo ignorado: %r", exc)
         self.error_message.emit(f"No se puede reproducir este archivo dentro de DevHub. {message}")

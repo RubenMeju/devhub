@@ -14,6 +14,8 @@ futuro se quiere, este módulo es el punto de extensión.
 
 from __future__ import annotations
 
+import logging
+
 import hashlib
 import os
 import re as _re
@@ -23,6 +25,7 @@ from typing import Any, Callable
 
 from PySide6.QtCore import QThread, Signal
 
+logger = logging.getLogger(__name__)
 AUDIO_EXTENSIONS = {
     ".mp3", ".flac", ".ogg", ".oga", ".m4a",
     ".aac", ".wav", ".opus", ".wma",
@@ -67,7 +70,8 @@ def _norm_key(text: str) -> str:
         folded = _unicodedata.normalize("NFKD", str(text or ""))
         ascii_txt = "".join(c for c in folded if not _unicodedata.combining(c))
         return _re.sub(r"[^a-z0-9]+", "", ascii_txt.lower())
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/music_manager.py:_norm_key fallo ignorado: %r", exc)
         return ""
 
 
@@ -81,7 +85,8 @@ def _strip_container_words(name: str) -> str:
         text = _re.sub(r"(?i)\b(discograf[ií]as?|discography|discograf?a)\b\.?", " ", text)
         text = _re.sub(r"[._\-]+", " ", text)
         return _re.sub(r"\s+", " ", text).strip()
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/music_manager.py:_strip_container_words fallo ignorado: %r", exc)
         return str(name or "")
 
 
@@ -94,7 +99,8 @@ def _is_generic_folder(name: str) -> bool:
         if _YEAR_LEAD_RE.match(str(name).strip()):
             return False  # año inicial => álbum, no genérico (se salta igual)
         return _norm_key(name) in _GENERIC_FOLDERS
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/music_manager.py:_is_generic_folder fallo ignorado: %r", exc)
         return False
 
 
@@ -129,7 +135,8 @@ def _folder_artist_candidate(folder_name: str) -> tuple[str, str]:
             return "", ""
         # "Discografia Pimpinela" ya quedó en "Pimpinela" tras limpiar.
         return key, cleaned
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/music_manager.py:_folder_artist_candidate fallo ignorado: %r", exc)
         return "", ""
 
 
@@ -150,17 +157,20 @@ def parse_music_filename(filename: str | Path) -> tuple[str, str, int | None]:
         if artist_raw and title_raw:
             try:
                 artist_clean, _ = parse_filename(artist_raw + ".mp3")
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/music_manager.py:parse_music_filename fallo ignorado: %r", exc)
                 artist_clean = artist_raw
             try:
                 title_clean, year = parse_filename(title_raw + ".mp3")
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/music_manager.py:parse_music_filename fallo ignorado: %r", exc)
                 title_clean, year = title_raw, None
             # El año puede venir en la parte del artista ("Queen 1975 - ...").
             if year is None:
                 try:
                     _, year = parse_filename(filename)
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("core/music_manager.py:parse_music_filename fallo ignorado: %r", exc)
                     year = None
             artist = (artist_clean or artist_raw).strip()
             title = (title_clean or title_raw).strip()
@@ -168,7 +178,8 @@ def parse_music_filename(filename: str | Path) -> tuple[str, str, int | None]:
                 return artist, title, year
     try:
         clean, year = parse_filename(filename)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/music_manager.py:parse_music_filename fallo ignorado: %r", exc)
         clean, year = raw, None
     return "", (clean or "").strip() or raw, year
 
@@ -179,7 +190,8 @@ def music_display_title(item: dict[str, Any]) -> str:
         artist = str(item.get("artist") or "").strip()
         title = str(item.get("title") or "").strip() or "Sin título"
         return f"{artist} – {title}" if artist else title
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/music_manager.py:music_display_title fallo ignorado: %r", exc)
         return "Sin título"
 
 
@@ -199,7 +211,8 @@ def parse_track_no(stem: str) -> tuple[int | None, str]:
         if not rest or not (0 < num < 1000):
             return None, stem
         return num, rest
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/music_manager.py:parse_track_no fallo ignorado: %r", exc)
         return None, stem
 
 
@@ -219,8 +232,8 @@ def split_artist_album_title(stem: str) -> tuple[str, str, str]:
             return artist, album, title
         if len(parts) == 2:
             return parts[0], "", parts[1]
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/music_manager.py:split_artist_album_title fallo ignorado: %r", exc)
     return "", "", str(stem or "")
 
 
@@ -240,11 +253,13 @@ def resolve_track_artist(
     """
     try:
         stem = Path(str(track.get("path") or "")).stem
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/music_manager.py:<módulo> fallo ignorado: %r", exc)
         stem = ""
     try:
         _no, rest = parse_track_no(stem)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/music_manager.py:<módulo> fallo ignorado: %r", exc)
         rest = stem
     artist, _album, _title = split_artist_album_title(rest)
     if artist.strip():
@@ -253,7 +268,8 @@ def resolve_track_artist(
 
             clean, _ = parse_filename(artist.strip() + ".mp3")
             display = (clean or artist).strip()
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/music_manager.py:<módulo> fallo ignorado: %r", exc)
             display = artist.strip()
         key = _norm_key(display)
         if key and len(key) >= 3:
@@ -319,7 +335,8 @@ def build_music_library(
                 y = t.get("year")
                 if isinstance(y, int) and not isinstance(y, bool) and 1900 <= y <= 2100:
                     years.append(y)
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/music_manager.py:<módulo> fallo ignorado: %r", exc)
                 continue
         album["album_year"] = max(set(years), key=years.count) if years else None
 
@@ -330,7 +347,8 @@ def build_music_library(
         for t in (album.get("tracks") or []):
             try:
                 key, disp = resolve_track_artist(t)
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/music_manager.py:<módulo> fallo ignorado: %r", exc)
                 continue
             if key:
                 votes[key] = votes.get(key, 0) + 1
@@ -372,7 +390,8 @@ def build_music_library(
             try:
                 leaf = Path(rel).name if rel else ""
                 key, disp = _folder_artist_candidate(leaf)
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/music_manager.py:<módulo> fallo ignorado: %r", exc)
                 key, disp = "", ""
             if key:
                 album["artist_key"] = key
@@ -387,7 +406,8 @@ def build_music_library(
                 top = Path(rel).parts[0]
                 key = _norm_key(_strip_container_words(top)) or _norm_key(top)
                 disp = _strip_container_words(top) or top
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/music_manager.py:<módulo> fallo ignorado: %r", exc)
                 key, disp = "", ""
             if key:
                 album["artist_key"] = key
@@ -400,7 +420,8 @@ def build_music_library(
             for t in (album.get("tracks") or []):
                 try:
                     tk, _ = resolve_track_artist(t)
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("core/music_manager.py:<módulo> fallo ignorado: %r", exc)
                     tk = ""
                 if tk == key:
                     entry["loose_tracks"].append(t)
@@ -415,13 +436,15 @@ def build_music_library(
         for t in (album.get("tracks") or []):
             try:
                 grouped_paths.add(str(t.get("path") or ""))
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/music_manager.py:<módulo> fallo ignorado: %r", exc)
                 continue
     for t in (tracks or []):
         try:
             if str(t.get("path") or "") not in grouped_paths:
                 singles.append(t)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/music_manager.py:<módulo> fallo ignorado: %r", exc)
             continue
 
     # Sueltas sin cantante (raíz u huérfanas) -> tarjeta "Varios".
@@ -501,8 +524,8 @@ def find_folder_cover(folder: Path) -> str | None:
                 pass
         except OSError:
             pass
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/music_manager.py:find_folder_cover fallo ignorado: %r", exc)
     return None
 
 
@@ -516,7 +539,8 @@ def _stable_id(path: Path) -> str:
 def _scan_public_name(root: Path) -> str:
     try:
         return root.name or str(root)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/music_manager.py:_scan_public_name fallo ignorado: %r", exc)
         return str(root)
 
 
@@ -547,8 +571,8 @@ class MusicManager:
             for rec in MediaManager().get_history(limit=5000):
                 if isinstance(rec, dict) and rec.get("path"):
                     history_by_path[str(rec.get("path"))] = rec
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/music_manager.py:<módulo> fallo ignorado: %r", exc)
 
         seen = 0
         for directory, _, files in os.walk(root):
@@ -574,7 +598,8 @@ class MusicManager:
                         )
                     else:
                         artist, title, year = parse_music_filename(audio_path)
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("core/music_manager.py:<módulo> fallo ignorado: %r", exc)
                     artist, title, year = "", audio_path.stem, None
                 record = history_by_path.get(str(audio_path))
                 try:
@@ -585,7 +610,8 @@ class MusicManager:
                     rel_dir = ""
                 try:
                     depth = 0 if not rel_dir else len(Path(rel_dir).parts)
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("core/music_manager.py:<módulo> fallo ignorado: %r", exc)
                     depth = 0
                 item = {
                     "id": _stable_id(audio_path),
@@ -620,14 +646,15 @@ class MusicManager:
                 try:
                     folder = root / rel if rel else root
                     cover = find_folder_cover(folder)
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("core/music_manager.py:<módulo> fallo ignorado: %r", exc)
                     cover = None
                 cover_cache[rel] = cover
                 t["cover"] = cover
                 if cover and not t.get("poster"):
                     t["poster"] = cover
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/music_manager.py:<módulo> fallo ignorado: %r", exc)
         tracks.sort(key=lambda t: (
             str(t.get("artist") or "").lower(),
             str(t.get("title") or "").lower(),
@@ -641,7 +668,8 @@ def _group_display_name(rel_dir: str, root_name: str = "") -> str:
         if not rel_dir:
             return root_name or "Música"
         return Path(rel_dir).name or rel_dir
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/music_manager.py:_group_display_name fallo ignorado: %r", exc)
         return rel_dir or "Música"
 
 
@@ -725,7 +753,8 @@ class MusicScanThread(QThread):
                 on_progress=lambda seen, found: self.progress.emit(seen, found),
                 is_cancelled=self.isInterruptionRequested,
             )
-        except Exception as exc:  # pragma: no cover - defensivo
+        except Exception as exc:  # pragma: no cover - defensivo  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/music_manager.py:run fallo ignorado: %r", exc)
             self.results = []
             try:
                 self.scan_completed.emit(f"Error al escanear música: {exc}")

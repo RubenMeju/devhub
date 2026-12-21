@@ -9,6 +9,8 @@ retorna None y la app funciona en modo ventana clásico.
 
 from __future__ import annotations
 
+import logging
+
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +20,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 from core import autostart
 from core.notifications import set_tray_notifier
 
+logger = logging.getLogger(__name__)
 _PROJECT_ROOT = Path(__file__).resolve().parents[1]
 _ICON_SVG = _PROJECT_ROOT / "assets" / "devhub.svg"
 _ICON_PNG_SIZES = (256, 128, 64, 48, 32, 16)
@@ -150,24 +153,25 @@ class DevHubTray:
             opener = getattr(self.window, "open_settings", None)
             if callable(opener):
                 opener()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/tray.py:show_settings fallo ignorado: %r", exc)
 
     def show_about(self) -> None:
         try:
             from ui.about import show_about
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/tray.py:show_about fallo ignorado: %r", exc)
             return
         try:
             show_about(self.window, on_check_updates=self.check_updates)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/tray.py:show_about fallo ignorado: %r", exc)
 
     def check_updates(self) -> None:
         try:
             self.window.check_updates_manual()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/tray.py:check_updates fallo ignorado: %r", exc)
 
     def refresh_autostart(self) -> None:
         self.autostart_action.setChecked(autostart.is_enabled())
@@ -188,28 +192,29 @@ class DevHubTray:
                 restored = bool(persisted.get(key, fallback))
                 try:
                     self.window.config = persisted
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/tray.py:_restore_persisted_config fallo ignorado: %r", exc)
                 for _tab in ("ocio_tab", "tasks_tab"):
                     try:
                         getattr(self.window, _tab).config = persisted
-                    except Exception:
-                        pass
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("ui/tray.py:_restore_persisted_config fallo ignorado: %r", exc)
             else:
                 raise ValueError("configuración no válida")
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/tray.py:_restore_persisted_config fallo ignorado: %r", exc)
             # Fallo de lectura: no hay objeto persistido fiable; usar la
             # memoria vigente para no mostrar un estado inventado.
             try:
                 mem = getattr(self.window, "config", None)
                 if isinstance(mem, dict) and key in mem:
                     restored = bool(mem.get(key, fallback))
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/tray.py:_restore_persisted_config fallo ignorado: %r", exc)
         try:
             self.close_to_tray_action.setChecked(restored)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/tray.py:_restore_persisted_config fallo ignorado: %r", exc)
         return restored
 
     def _on_close_to_tray_toggled(self, checked: bool) -> None:
@@ -222,13 +227,14 @@ class DevHubTray:
             self.window.config = fresh
             try:
                 self.window.ocio_tab.config = fresh
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/tray.py:_on_close_to_tray_toggled fallo ignorado: %r", exc)
             try:
                 self.window.tasks_tab.config = fresh
-            except Exception:
-                pass
-        except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/tray.py:_on_close_to_tray_toggled fallo ignorado: %r", exc)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/tray.py:_on_close_to_tray_toggled fallo ignorado: %r", exc)
             # M-1: no fingir guardado; restaurar visual + refs al valor
             # persistido y avisar de forma discreta.
             self._restore_persisted_config("close_to_tray", not checked)
@@ -251,7 +257,8 @@ class DevHubTray:
         )
         try:
             self.tray.showMessage(title, body, icon, 8000)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/tray.py:notify fallo ignorado: %r", exc)
             return False
         return True
 
@@ -275,7 +282,8 @@ class DevHubTray:
         # el estado del SO ya quedó aplicado y se resincroniza al arrancar.
         try:
             saved = bool(self.window.save_autostart_state(checked))
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/tray.py:_on_autostart_toggled fallo ignorado: %r", exc)
             saved = False
         if not saved:
             self.autostart_action.setChecked(not checked)
@@ -298,11 +306,13 @@ def attach_tray(window: Any, app: QApplication) -> DevHubTray | None:
     try:
         if not QSystemTrayIcon.isSystemTrayAvailable():
             return None
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/tray.py:attach_tray fallo ignorado: %r", exc)
         return None
     try:
         tray = DevHubTray(window, app)
         tray.show()
         return tray
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/tray.py:attach_tray fallo ignorado: %r", exc)
         return None

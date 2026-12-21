@@ -11,12 +11,16 @@ queda la lógica pura (validación + subprocess acotado).
 
 from __future__ import annotations
 
+import logging
+
 import re
 import subprocess
 from dataclasses import dataclass
 from typing import Any
 
 #: Nombres de contenedor aceptados (nombres Docker e IDs cortos).
+logger = logging.getLogger(__name__)
+
 CONTAINER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]*$")
 
 ACTION_TIMEOUT_S = 30
@@ -40,7 +44,8 @@ def is_valid_container_name(name: Any) -> bool:
     """Whitelist de nombres/IDs. Puro y testeable."""
     try:
         text = str(name or "")
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/docker_actions.py:is_valid_container_name fallo ignorado: %r", exc)
         return False
     if not text or len(text) > 128:
         return False
@@ -51,7 +56,8 @@ def strip_ansi(text: str) -> str:
     """Quita secuencias ANSI. Nunca lanza."""
     try:
         return _ANSI_RE.sub("", str(text))
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/docker_actions.py:strip_ansi fallo ignorado: %r", exc)
         return ""
 
 
@@ -103,7 +109,8 @@ def _run_docker(args: list[str], timeout_s: int) -> ActionResult:
         )
     except OSError as exc:
         return ActionResult(ok=False, message=f"No se pudo ejecutar Docker: {exc}")
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/docker_actions.py:_run_docker fallo ignorado: %r", exc)
         return ActionResult(ok=False, message=f"Fallo inesperado: {exc}")
     if proc.returncode != 0:
         stderr = proc.stderr or ""
@@ -119,8 +126,8 @@ def _checked(name: Any, known: Any) -> str | None:
         try:
             if str(name) not in set(known):
                 return f"El contenedor «{name}» ya no existe."
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/docker_actions.py:_checked fallo ignorado: %r", exc)
     return None
 
 
@@ -187,7 +194,8 @@ def _run_docker_bounded(args: list[str], timeout_s: int) -> ActionResult:
                 "usuario al grupo «docker» y vuelve a iniciar sesión."
             ),
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/docker_actions.py:_run_docker_bounded fallo ignorado: %r", exc)
         return ActionResult(ok=False, message=f"Fallo inesperado: {exc}")
 
     out_tail = bytearray()
@@ -204,8 +212,8 @@ def _run_docker_bounded(args: list[str], timeout_s: int) -> ActionResult:
                     del sink[: len(sink) - cap]
                 elif not keep_tail and len(sink) > cap:
                     del sink[cap:]
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/docker_actions.py:_drain fallo ignorado: %r", exc)
 
     threads = [
         threading.Thread(
@@ -228,17 +236,18 @@ def _run_docker_bounded(args: list[str], timeout_s: int) -> ActionResult:
     except subprocess.TimeoutExpired:
         try:
             proc.kill()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/docker_actions.py:_run_docker_bounded fallo ignorado: %r", exc)
         try:
             proc.wait(timeout=5)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/docker_actions.py:_run_docker_bounded fallo ignorado: %r", exc)
         return ActionResult(
             ok=False,
             message=f"Docker no respondió a tiempo (timeout {timeout_s} s).",
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/docker_actions.py:_run_docker_bounded fallo ignorado: %r", exc)
         return ActionResult(ok=False, message=f"Fallo inesperado: {exc}")
     for thread in threads:
         thread.join(timeout=5)
@@ -280,7 +289,8 @@ def container_logs(
             cut = text.find("\n")
             text = text[cut + 1 :] if cut != -1 else text
         return ActionResult(ok=True, message="Logs obtenidos.", output=text)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/docker_actions.py:<módulo> fallo ignorado: %r", exc)
         return ActionResult(ok=False, message="No se pudieron leer los logs.")
 
 

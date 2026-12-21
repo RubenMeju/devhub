@@ -34,7 +34,7 @@ def _cli_early_exit(argv: list[str]) -> int | None:
     elif "--version" in argv:
         try:
             from core.version import __version__ as _v
-        except Exception:
+        except Exception:  # noqa: BLE001 - CLI temprano sin logger: fallback a «unknown»
             _v = "unknown"
         text = f"devhub {_v}\n"
     else:
@@ -42,10 +42,10 @@ def _cli_early_exit(argv: list[str]) -> int | None:
     try:
         sys.stdout.write(text)
         sys.stdout.flush()
-    except Exception:
+    except Exception:  # noqa: BLE001 - CLI temprano sin logger: reintento por fd crudo
         try:
             os.write(1, text.encode("utf-8", "replace"))
-        except Exception:
+        except Exception:  # noqa: BLE001 - stdout irrecuperable en windowed: salida por código
             pass
     return 0
 
@@ -98,8 +98,8 @@ def main() -> int:
             )
             _log.addHandler(_fh)
             _log.propagate = False
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        _log.debug("main.py:main fallo ignorado: %r", exc)
 
     app = QApplication(sys.argv)
     app.setApplicationName("devhub")
@@ -113,7 +113,7 @@ def main() -> int:
         from ui.tray import find_app_icon
 
         app.setWindowIcon(find_app_icon())
-    except Exception as exc:  # pragma: no cover - icono cosmético
+    except Exception as exc:  # pragma: no cover - icono cosmético  # noqa: BLE001 - nunca lanza: fallback documentado + log
         _log.warning("window icon fallback: %r", exc)
     app.setQuitOnLastWindowClosed(False)
 
@@ -134,12 +134,12 @@ def main() -> int:
     # Única aplicación del tema (evita doble setStyleSheet en arranque).
     try:
         _theme, _density = sanitize_ui_settings(config.get("ui"))
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
         _log.warning("ui settings fallback a dark/comfortable: %r", exc)
         _theme, _density = "dark", "comfortable"
     try:
         apply_theme(app, _theme, _density)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
         _log.warning("apply_theme falló: %r", exc)
 
     minimized = "--minimized" in sys.argv
@@ -151,20 +151,22 @@ def main() -> int:
     except SingleInstanceBusy:
         try:
             sys.stderr.write("DevHub ya está en ejecución.\n")
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            _log.debug("main.py:main fallo ignorado: %r", exc)
         return 0
 
     try:
         from ui.tmdb_worker_registry import TmdbWorkerRegistry
 
         worker_registry = TmdbWorkerRegistry(app)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        _log.debug("main.py:main fallo ignorado: %r", exc)
         worker_registry = None
     try:
         window = MainWindow(config, vault=None, tmdb_store=None,
                             worker_registry=worker_registry)
-    except Exception as exc:  # pragma: no cover - startup guard
+    except Exception as exc:  # pragma: no cover - startup guard  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        _log.debug("main.py:main fallo ignorado: %r", exc)
         QMessageBox.critical(
             None,
             "devhub",
@@ -191,12 +193,12 @@ def main() -> int:
     # un retorno limpio de app.exec().
     try:
         sys.stdout.flush()
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        _log.debug("main.py:main fallo ignorado: %r", exc)
     try:
         sys.stderr.flush()
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        _log.debug("main.py:main fallo ignorado: %r", exc)
     if code != 0:
         # Con error se conserva la finalización normal (traceback/atexit).
         return code

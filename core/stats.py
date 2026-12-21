@@ -23,12 +23,16 @@ Definiciones (documentadas para la UI):
 
 from __future__ import annotations
 
+import logging
+
 from datetime import date as _date
 from datetime import datetime as _datetime
 from datetime import timedelta as _timedelta
 from typing import Any, Iterable, Mapping
 
 #: Segundos para que un día cuente como activo (10 min).
+logger = logging.getLogger(__name__)
+
 ACTIVE_DAY_SECONDS = 600
 
 #: Orden de los periodos que ofrece la vista.
@@ -55,10 +59,12 @@ def _series_canonical(name: Any) -> str:
         ).lower()
         key = _re.sub(r"[^a-z0-9]+", "", folded)
         return _SERIES_ALIASES.get(key, key) or key
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/stats.py:_series_canonical fallo ignorado: %r", exc)
         try:
             return str(name or "").strip().lower()
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/stats.py:_series_canonical fallo ignorado: %r", exc)
             return ""
 
 _MONTHS_ES = (
@@ -143,7 +149,8 @@ def _daily_buckets(days: list[_date], per_day: Mapping[str, float]) -> list[dict
                     "seconds": per_day.get(iso, 0.0),
                 }
             )
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/stats.py:_daily_buckets fallo ignorado: %r", exc)
             continue
     return buckets
 
@@ -202,7 +209,8 @@ def compute_stats(
     """Calcula todas las cifras. Nunca lanza ante datos corruptos."""
     try:
         ref = today if today is not None else _date.today()
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/stats.py:<módulo> fallo ignorado: %r", exc)
         ref = _date.today()
 
     per_day: dict[str, float] = {}
@@ -216,7 +224,8 @@ def compute_stats(
     session_lengths: list[float] = []
     try:
         items = list(sessions or [])
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/stats.py:<módulo> fallo ignorado: %r", exc)
         items = []
     for sess in items:
         try:
@@ -256,12 +265,13 @@ def compute_stats(
                     try:
                         bucket = _series_name_secs.setdefault(key_name, {})
                         bucket[name] = bucket.get(name, 0.0) + seconds
-                    except Exception:
-                        pass
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("core/stats.py:<módulo> fallo ignorado: %r", exc)
                 else:
                     k = (kind, name)
                     per_key[k] = per_key.get(k, 0.0) + seconds
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/stats.py:<módulo> fallo ignorado: %r", exc)
             continue
 
     active = {
@@ -305,7 +315,8 @@ def compute_stats(
         for day in days:
             try:
                 total += per_day.get(day.isoformat(), 0.0)
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/stats.py:_sum_range fallo ignorado: %r", exc)
                 continue
         return total
 
@@ -328,7 +339,8 @@ def compute_stats(
             for iso, total in per_day.items()
             if iso[:4] == ref.isoformat()[:4]
         )
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/stats.py:<módulo> fallo ignorado: %r", exc)
         month_seconds = 0.0
         year_seconds = 0.0
     prev_year_seconds = sum(
@@ -349,7 +361,8 @@ def compute_stats(
             return sorted(
                 bucket.items(), key=lambda kv: (-float(kv[1]), str(kv[0]).lower())
             )[0][0]
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/stats.py:_best_series_name fallo ignorado: %r", exc)
             return canonical
 
     per_display: dict[tuple[str, str], float] = {}
@@ -357,7 +370,8 @@ def compute_stats(
         try:
             disp = _best_series_name(key) if kind == "series" else key
             per_display[(kind, disp)] = per_display.get((kind, disp), 0.0) + float(total)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/stats.py:<módulo> fallo ignorado: %r", exc)
             continue
 
     most: dict[str, Any] = {"kind": None, "title": None, "seconds": 0}
@@ -365,8 +379,8 @@ def compute_stats(
         for (kind, name), total in per_display.items():
             if total > float(most["seconds"]):
                 most = {"kind": kind, "title": name, "seconds": total}
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/stats.py:<módulo> fallo ignorado: %r", exc)
 
     top_rows = sorted(
         per_display.items(),
@@ -521,7 +535,8 @@ def _episodes_by_show(
     names: dict[str, dict[str, int]] = {}
     try:
         records = list(history or [])
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/stats.py:<módulo> fallo ignorado: %r", exc)
         records = []
     for rec in records:
         try:
@@ -545,7 +560,8 @@ def _episodes_by_show(
             grouped.setdefault(key, set()).add(ep_id)
             bucket = names.setdefault(key, {})
             bucket[show] = bucket.get(show, 0) + 1
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/stats.py:<módulo> fallo ignorado: %r", exc)
             continue
     shows = []
     for key, eps in grouped.items():
@@ -556,7 +572,8 @@ def _episodes_by_show(
                 if bucket
                 else key
             )
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/stats.py:<módulo> fallo ignorado: %r", exc)
             display = key
         shows.append({"show": display, "episodes": len(eps)})
     shows.sort(key=lambda row: (-int(row["episodes"]), str(row["show"]).lower()))

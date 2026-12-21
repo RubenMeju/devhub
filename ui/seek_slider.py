@@ -20,6 +20,8 @@ Sin dependencias nuevas; compatible con ``HAS_MULTIMEDIA=False``.
 
 from __future__ import annotations
 
+import logging
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import QSlider, QStyle
@@ -27,6 +29,7 @@ from PySide6.QtWidgets import QSlider, QStyle
 from ui.player_time import format_time_ms
 
 
+logger = logging.getLogger(__name__)
 def _format_time_ms(value_ms: int) -> str:
     return str(format_time_ms(value_ms))
 
@@ -44,8 +47,8 @@ class ClickSeekSlider(QSlider):
         self.setMouseTracking(True)
         try:
             self.setProperty("hovering", False)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/seek_slider.py:__init__ fallo ignorado: %r", exc)
 
     # -- geometría ----------------------------------------------------
     def _value_for_x(self, x: float) -> int:
@@ -58,7 +61,8 @@ class ClickSeekSlider(QSlider):
                     self.minimum(), self.maximum(), pos, width
                 )
             )
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/seek_slider.py:_value_for_x fallo ignorado: %r", exc)
             return int(self.value())
 
     def _refresh_hover(self, on: bool) -> None:
@@ -67,10 +71,10 @@ class ClickSeekSlider(QSlider):
                 self.setProperty("hovering", bool(on))
                 try:
                     self.style().polish(self)
-                except Exception:
-                    pass
-        except Exception:
-            pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/seek_slider.py:_refresh_hover fallo ignorado: %r", exc)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/seek_slider.py:_refresh_hover fallo ignorado: %r", exc)
 
     def _seek_to_x(self, x: float) -> None:
         """Salta al valor bajo x con las mismas señales que un arrastre.
@@ -87,17 +91,18 @@ class ClickSeekSlider(QSlider):
         try:
             down = bool(self.isSliderDown())
             changed = int(value) != int(self.value())
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/seek_slider.py:_seek_to_x fallo ignorado: %r", exc)
             down, changed = False, True
         try:
             self.setValue(value)  # emite valueChanged (y sliderMoved si down)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/seek_slider.py:_seek_to_x fallo ignorado: %r", exc)
         if not down and changed:
             try:
                 self.sliderMoved.emit(int(value))
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/seek_slider.py:_seek_to_x fallo ignorado: %r", exc)
 
     def _update_bubble(self, x: float | None) -> None:
         if x is None:
@@ -107,7 +112,8 @@ class ClickSeekSlider(QSlider):
         self._hover_x = int(x)
         try:
             self._bubble_text = _format_time_ms(self._value_for_x(x))
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/seek_slider.py:_update_bubble fallo ignorado: %r", exc)
             self._bubble_text = None
 
     # -- eventos ------------------------------------------------------
@@ -134,8 +140,8 @@ class ClickSeekSlider(QSlider):
                 self.update()
                 event.accept()
                 return
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/seek_slider.py:mousePressEvent fallo ignorado: %r", exc)
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:  # noqa: N802 (firma Qt)
@@ -150,20 +156,20 @@ class ClickSeekSlider(QSlider):
                     self._seek_to_x(x)
                 self._update_bubble(x)
                 self.update()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/seek_slider.py:mouseMoveEvent fallo ignorado: %r", exc)
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802 (firma Qt)
         try:
             if bool(self.isSliderDown()):
                 self.setSliderDown(False)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/seek_slider.py:mouseReleaseEvent fallo ignorado: %r", exc)
         try:
             self._refresh_hover(bool(self.underMouse()))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/seek_slider.py:mouseReleaseEvent fallo ignorado: %r", exc)
         self.update()
         super().mouseReleaseEvent(event)
 
@@ -202,5 +208,5 @@ class ClickSeekSlider(QSlider):
                 painter.drawText(x, y, w, h, Qt.AlignmentFlag.AlignCenter, elided)
             finally:
                 painter.end()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/seek_slider.py:paintEvent fallo ignorado: %r", exc)

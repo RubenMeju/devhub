@@ -45,6 +45,8 @@ Limitaciones de plataforma
 
 from __future__ import annotations
 
+import logging
+
 import hashlib
 import hmac
 import json
@@ -74,6 +76,7 @@ try:  # Windows stdlib.
 except ImportError:  # POSIX.
     msvcrt = None  # type: ignore[assignment]
 
+logger = logging.getLogger(__name__)
 __all__ = [
     "BackupError",
     "ConcurrentChangeError",
@@ -272,7 +275,8 @@ def _acquire_interprocess_lock(lock_path: Path) -> int | None:
                 return None
             return fd
         return fd
-    except Exception:
+    except Exception:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/tmdb_legacy_migration.py:_acquire_interprocess_lock fallo ignorado")
         try:
             os.close(fd)
         except OSError:
@@ -314,8 +318,8 @@ def _migration_allowed_root(path: Path | str) -> Path | None:
         rq = os.path.normcase(root)
         if ap == rq or ap.startswith(rq + os.sep):
             return Path(root)
-    except Exception:
-        pass
+    except Exception:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/tmdb_legacy_migration.py:_migration_allowed_root fallo ignorado")
     return None
 
 
@@ -417,7 +421,8 @@ def _same_secret(left: str, right: str) -> bool:
         return hmac.compare_digest(
             left.encode("utf-8"), right.encode("utf-8")
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/tmdb_legacy_migration.py:_same_secret fallo ignorado")
         return False
 
 
@@ -524,7 +529,8 @@ def _protect_file(path: Path) -> tuple[bool, str | None]:
             return True, None
         try:
             ok, message = _platform.secure_vault_file(path)
-        except Exception:
+        except Exception:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/tmdb_legacy_migration.py:_protect_file fallo ignorado")
             return (
                 False,
                 "No se pudo aplicar la protección del archivo de copia.",
@@ -534,7 +540,8 @@ def _protect_file(path: Path) -> tuple[bool, str | None]:
                 "No se pudo aplicar la protección del archivo de copia."
             )
         return True, None
-    except Exception:
+    except Exception:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/tmdb_legacy_migration.py:_protect_file fallo ignorado")
         return (
             False,
             "No se pudo proteger el archivo de copia.",
@@ -782,7 +789,8 @@ def _atomic_rewrite_without_legacy(
         parent_before = os.path.realpath(
             os.path.abspath(str(config_path.parent))
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/tmdb_legacy_migration.py:<módulo> fallo ignorado")
         parent_before = ""
     directory = config_path.parent
     tmp_name = f"{config_path.name}{_TMP_SUFFIX}-{os.getpid()}"
@@ -834,7 +842,8 @@ def _atomic_rewrite_without_legacy(
             parent_after = os.path.realpath(
                 os.path.abspath(str(config_path.parent))
             )
-        except Exception:
+        except Exception:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/tmdb_legacy_migration.py:<módulo> fallo ignorado")
             parent_after = ""
         if parent_before and parent_after and parent_before != parent_after:
             try:
@@ -901,7 +910,8 @@ def _atomic_rewrite_without_legacy(
             parent_after = os.path.realpath(
                 os.path.abspath(str(config_path.parent))
             )
-        except Exception:
+        except Exception:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/tmdb_legacy_migration.py:<módulo> fallo ignorado")
             parent_after = ""
         if parent_before and parent_after and parent_before != parent_after:
             raise ConfigWriteError(
@@ -992,7 +1002,8 @@ def migrate_legacy_key(
     # 1. La bóveda debe estar desbloqueada (antes de cualquier escritura).
     try:
         unlocked = bool(vault.is_unlocked)
-    except Exception:
+    except Exception:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/tmdb_legacy_migration.py:<módulo> fallo ignorado")
         unlocked = False
     if not unlocked:
         return MigrationResult(
@@ -1033,7 +1044,8 @@ def migrate_legacy_key(
             # cambiado desde la detección inicial.
             try:
                 unlocked = bool(vault.is_unlocked)
-            except Exception:
+            except Exception:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/tmdb_legacy_migration.py:<módulo> fallo ignorado")
                 unlocked = False
             if not unlocked:
                 return MigrationResult(
@@ -1075,7 +1087,8 @@ def migrate_legacy_key(
                     status=MigrationStatus.VAULT_LOCKED,
                     message="La bóveda está bloqueada. Desbloquéala e inténtalo de nuevo.",
                 )
-            except Exception:
+            except Exception:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/tmdb_legacy_migration.py:<módulo> fallo ignorado")
                 return MigrationResult(
                     status=MigrationStatus.VERIFY_ERROR,
                     message="No se pudo consultar la bóveda. No se ha modificado nada.",
@@ -1093,7 +1106,8 @@ def migrate_legacy_key(
                         status=MigrationStatus.VERIFY_ERROR,
                         message="No se pudo verificar la bóveda. No se ha modificado nada.",
                     )
-                except Exception:
+                except Exception:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("core/tmdb_legacy_migration.py:<módulo> fallo ignorado")
                     return MigrationResult(
                         status=MigrationStatus.VERIFY_ERROR,
                         message="No se pudo verificar la bóveda. No se ha modificado nada.",
@@ -1171,7 +1185,8 @@ def migrate_legacy_key(
                     message="La bóveda está bloqueada. Desbloquéala e inténtalo de nuevo.",
                     backup_path=backup_path,
                 )
-            except Exception:
+            except Exception:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/tmdb_legacy_migration.py:<módulo> fallo ignorado")
                 return MigrationResult(
                     status=MigrationStatus.VAULT_WRITE_ERROR,
                     message="No se pudo guardar la clave en la bóveda. "
@@ -1190,7 +1205,8 @@ def migrate_legacy_key(
                     message="La bóveda está bloqueada. Desbloquéala e inténtalo de nuevo.",
                     backup_path=backup_path,
                 )
-            except Exception:
+            except Exception:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/tmdb_legacy_migration.py:<módulo> fallo ignorado")
                 return MigrationResult(
                     status=MigrationStatus.VERIFY_ERROR,
                     message="No se pudo verificar la clave en la bóveda. "

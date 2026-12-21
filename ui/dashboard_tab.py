@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from typing import Callable
 
@@ -32,6 +33,8 @@ from ui.drives_widget import DrivesWidget
 from ui.theme import ACCENT, SUCCESS, TEXT_MUTED, WARNING
 from ui.weather_widget import WeatherWidget
 from ui.widgets import KpiCard, Sparkline
+
+logger = logging.getLogger(__name__)
 
 _PLACEHOLDER = "-"
 
@@ -169,8 +172,8 @@ class DashboardTab(QWidget):
             from ui.icons import set_button_icon
 
             set_button_icon(self.btn_pause, "pause", size_px=14)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:_build_ui fallo ignorado: %r", exc)
         self.btn_pause.toggled.connect(self._on_pause_toggled)
         header.addWidget(self.btn_pause)
 
@@ -346,8 +349,8 @@ class DashboardTab(QWidget):
         for _widget in (headset_group, self.headset_percent, self.headset_bar):
             try:
                 _widget.setToolTip(_headset_tip)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/dashboard_tab.py:_build_ui fallo ignorado: %r", exc)
 
         self.headset_source = QLabel("")
         self.headset_source.setObjectName("muted")
@@ -463,8 +466,8 @@ class DashboardTab(QWidget):
         self.btn_activity.setAccessibleName("Ver procesos en Actividad")
         try:
             self.btn_activity.clicked.connect(self.activity_requested.emit)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:_build_ui fallo ignorado: %r", exc)
         seg_row.addWidget(self.btn_activity)
         seg_wrap = QWidget()
         seg_wrap.setLayout(seg_row)
@@ -548,8 +551,8 @@ class DashboardTab(QWidget):
             vertical = table.verticalHeader()
             vertical.setDefaultSectionSize(26)
             vertical.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:_make_process_table fallo ignorado: %r", exc)
 
         header = table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
@@ -573,18 +576,18 @@ class DashboardTab(QWidget):
                 bar.setAttribute(
                     Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
                 )
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/dashboard_tab.py:_make_process_table fallo ignorado: %r", exc)
             level_bars.append(bar)
             try:
                 table.setCellWidget(row, 3, bar)
                 table.takeItem(row, 3)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/dashboard_tab.py:_make_process_table fallo ignorado: %r", exc)
         try:
             table._level_bars = level_bars  # type: ignore[attr-defined]
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:_make_process_table fallo ignorado: %r", exc)
         return table
 
     def _make_docker_table(self) -> QTableWidget:
@@ -612,8 +615,8 @@ class DashboardTab(QWidget):
             vertical = table.verticalHeader()
             vertical.setDefaultSectionSize(40)
             vertical.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:_make_docker_table fallo ignorado: %r", exc)
 
         header = table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
@@ -660,17 +663,17 @@ class DashboardTab(QWidget):
             ):
                 try:
                     getattr(self._thread.collector, _invalidate)()
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/dashboard_tab.py:_request_update fallo ignorado: %r", exc)
             self._thread.request_update()
         try:
             self.refresh_requested.emit()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:_request_update fallo ignorado: %r", exc)
         try:
             self.weather_refresh_requested.emit(True)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:_request_update fallo ignorado: %r", exc)
 
     def _on_pause_toggled(self, checked: bool) -> None:
         self._paused = bool(checked)
@@ -682,8 +685,8 @@ class DashboardTab(QWidget):
             style = self.btn_pause.style()
             style.unpolish(self.btn_pause)
             style.polish(self.btn_pause)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:_on_pause_toggled fallo ignorado: %r", exc)
         try:
             from ui.icons import set_button_icon
 
@@ -692,8 +695,8 @@ class DashboardTab(QWidget):
                 "play" if self._paused else "pause",
                 size_px=14,
             )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:_on_pause_toggled fallo ignorado: %r", exc)
         if self._paused:
             clock = getattr(self, "_last_clock", "") or ""
             suffix = f"datos de {clock}" if clock else "sin datos nuevos"
@@ -706,8 +709,8 @@ class DashboardTab(QWidget):
     def _set_last_update_text(self, text: str) -> None:
         try:
             self.last_update.setText(text)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:_set_last_update_text fallo ignorado: %r", exc)
 
     def _set_last_update_state(self, state: str) -> None:
         try:
@@ -716,8 +719,8 @@ class DashboardTab(QWidget):
                 style = self.last_update.style()
                 style.unpolish(self.last_update)
                 style.polish(self.last_update)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:_set_last_update_state fallo ignorado: %r", exc)
         # El dot refleja error (estado explícito), pausa o en vivo.
         if state == "error":
             self._set_live_state("error")
@@ -744,8 +747,8 @@ class DashboardTab(QWidget):
                 style.polish(dot)
             dot.setAccessibleDescription(texts.get(state, ""))
             dot.setToolTip(texts.get(state, ""))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:_set_live_state fallo ignorado: %r", exc)
 
     def _show_process_table(self, kind: str) -> None:
         tables = getattr(self, "_process_tables", {})
@@ -755,15 +758,15 @@ class DashboardTab(QWidget):
         for name, table in tables.items():
             try:
                 table.setVisible(name == kind)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/dashboard_tab.py:_show_process_table fallo ignorado: %r", exc)
         for name, btn in getattr(
             self, "_proc_seg_buttons", {}
         ).items():
             try:
                 btn.setChecked(name == kind)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/dashboard_tab.py:_show_process_table fallo ignorado: %r", exc)
 
     def _layout_kpi_cards(self, two_by_two: bool) -> None:
         """Coloca las 4 tarjetas KPI: 1×4 o 2×2 según el ancho."""
@@ -796,8 +799,8 @@ class DashboardTab(QWidget):
                     grid.setColumnStretch(column, stretch)
                 grid.setRowStretch(0, 1)
                 grid.setRowStretch(1, 0)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:_layout_kpi_cards fallo ignorado: %r", exc)
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
         super().resizeEvent(event)
@@ -845,8 +848,8 @@ class DashboardTab(QWidget):
                 else:
                     bottom.setStretch(0, 3)
                     bottom.setStretch(1, 2)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:resizeEvent fallo ignorado: %r", exc)
 
     def _on_monitor_error(self, message: str) -> None:
         self._set_last_update_state("error")
@@ -857,8 +860,8 @@ class DashboardTab(QWidget):
         try:
             self.last_update.setToolTip(str(message))
             self.last_update.setAccessibleDescription(str(message))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:_on_monitor_error fallo ignorado: %r", exc)
 
     # ------------------------------------------------------------------
     # Rendering
@@ -868,16 +871,16 @@ class DashboardTab(QWidget):
         try:
             if self.drives_widget is not None:
                 self.drives_widget.set_drives(drives or [])
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:refresh_drives fallo ignorado: %r", exc)
 
     def set_drives_error(self, message: str) -> None:
         """Muestra un estado informativo de unidades. Nunca lanza."""
         try:
             if self.drives_widget is not None:
                 self.drives_widget.set_error(message)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:set_drives_error fallo ignorado: %r", exc)
 
     # ------------------------------------------------------------------
     # Meteorología (pasiva: solo pinta lo que el shell le entrega)
@@ -886,29 +889,29 @@ class DashboardTab(QWidget):
         """Muestra u oculta la tarjeta según las preferencias. Nunca lanza."""
         try:
             self.weather_widget.setVisible(bool(visible))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:set_weather_visible fallo ignorado: %r", exc)
 
     def set_weather_disabled(self) -> None:
         """Meteorología desactivada: tarjeta visible e informativa. Nunca lanza."""
         try:
             self.weather_widget.set_disabled()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:set_weather_disabled fallo ignorado: %r", exc)
 
     def set_weather_no_location(self) -> None:
         """Sin ubicación: estado informativo, sin consultas. Nunca lanza."""
         try:
             self.weather_widget.set_no_location()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:set_weather_no_location fallo ignorado: %r", exc)
 
     def set_weather_loading(self) -> None:
         """Consultando el pronóstico (conserva datos previos). Nunca lanza."""
         try:
             self.weather_widget.set_loading()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:set_weather_loading fallo ignorado: %r", exc)
 
     def set_weather_snapshot(
         self, snapshot: dict | None, from_cache: bool = False,
@@ -919,8 +922,8 @@ class DashboardTab(QWidget):
             self.weather_widget.set_snapshot(
                 snapshot, from_cache=from_cache, next_update_min=next_update_min
             )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:<módulo> fallo ignorado: %r", exc)
 
     def set_weather_fields(
         self,
@@ -933,15 +936,15 @@ class DashboardTab(QWidget):
             self.weather_widget.set_field_visibility(
                 show_precip, show_humidity, show_wind
             )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:<módulo> fallo ignorado: %r", exc)
 
     def set_weather_error(self, message: str) -> None:
         """Error de consulta (conserva últimos datos). Nunca lanza."""
         try:
             self.weather_widget.set_error(message)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:set_weather_error fallo ignorado: %r", exc)
 
     def apply_metrics(self, metrics: dict) -> None:
         if not isinstance(metrics, dict):
@@ -962,8 +965,8 @@ class DashboardTab(QWidget):
         self._set_last_update_text(fresh_text)
         try:
             self.last_update.setToolTip("")
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:apply_metrics fallo ignorado: %r", exc)
         self._set_last_update_state("")
 
         # CPU
@@ -1042,8 +1045,8 @@ class DashboardTab(QWidget):
             disk_subdetail = ""
         try:
             self.disk_gauge.set_metrics(disk_percent, disk_detail, disk_subdetail)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:apply_metrics fallo ignorado: %r", exc)
 
         # Processes
         self._fill_process_table(
@@ -1063,14 +1066,14 @@ class DashboardTab(QWidget):
         # Red (Fase C): nunca excepción, sin datos -> placeholder.
         try:
             self._update_net(metrics.get("net"))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:apply_metrics fallo ignorado: %r", exc)
 
         # Auriculares: nunca excepción, sin datos -> apagado.
         try:
             self._update_headset(metrics.get("headset"))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:apply_metrics fallo ignorado: %r", exc)
 
     def _update_net(self, net: object) -> None:
         """Pinta ↓/↑ y alimenta el sparkline. Nunca lanza."""
@@ -1081,8 +1084,8 @@ class DashboardTab(QWidget):
             self.net_up.setText("↑ —")
             try:
                 self.net_peak.setText("Pico 60 s: —")
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/dashboard_tab.py:_update_net fallo ignorado: %r", exc)
             return
         try:
             down = float(net.get("down_bps") or 0.0)
@@ -1101,8 +1104,8 @@ class DashboardTab(QWidget):
         try:
             peak = float(self.net_chart.peak())
             self.net_peak.setText(f"Pico 60 s: {format_rate(peak)}")
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:_update_net fallo ignorado: %r", exc)
 
     def set_latency(self, ms: float | None, enabled: bool) -> None:
         """Pinta la latencia TCP (solo si el opt-in está activo). Nunca lanza."""
@@ -1139,16 +1142,16 @@ class DashboardTab(QWidget):
                     if percent_label is not None:
                         percent_label.setText("—")
                     self._set_headset_badge(badge, None)
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/dashboard_tab.py:_paint_off fallo ignorado: %r", exc)
                 try:
                     status.setText(
                         f"Apagados o desconectados{self._headset_last_known_text()}"
                         if not extra
                         else f"Apagados o desconectados. {extra}"
                     )
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/dashboard_tab.py:_paint_off fallo ignorado: %r", exc)
                 self._set_headset_source(source, headset)
                 # Desconectado/apagado: NO se rearma el aviso (evita el
                 # doble aviso al reconectar con una lectura residual) y
@@ -1156,8 +1159,8 @@ class DashboardTab(QWidget):
                 try:
                     self._headset_low_pending = 0
                     self._headset_low_last_read_at = None
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/dashboard_tab.py:_paint_off fallo ignorado: %r", exc)
 
             if not isinstance(headset, dict):
                 _paint_off()
@@ -1166,8 +1169,8 @@ class DashboardTab(QWidget):
             try:
                 if title is not None:
                     title.setText(device)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/dashboard_tab.py:_update_headset fallo ignorado: %r", exc)
             available = bool(headset.get("available"))
             percent_raw = headset.get("percent")
             try:
@@ -1187,13 +1190,13 @@ class DashboardTab(QWidget):
                             percent_label.setText("—")
                         self._set_headset_badge(badge, None)
                         status.setText("Encendidos")
-                    except Exception:
-                        pass
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("ui/dashboard_tab.py:_update_headset fallo ignorado: %r", exc)
                     try:
                         self._headset_low_pending = 0
                         self._headset_low_last_read_at = None
-                    except Exception:
-                        pass
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("ui/dashboard_tab.py:_update_headset fallo ignorado: %r", exc)
                     self._set_headset_source(source, headset)
                     return
                 needs_tool = bool(headset.get("needs_tool"))
@@ -1216,8 +1219,8 @@ class DashboardTab(QWidget):
                 self._set_headset_level(bar, level)
                 if percent_label is not None:
                     percent_label.setText(f"{percent}%")
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/dashboard_tab.py:_update_headset fallo ignorado: %r", exc)
             charging = headset.get("charging")
             # Pill de carga: ⚡ Cargando, o ✓ Completado si ya está al 100%.
             # El % no se repite en el texto de estado (etiqueta grande).
@@ -1235,8 +1238,8 @@ class DashboardTab(QWidget):
                     text = "En uso"
             try:
                 status.setText(text)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/dashboard_tab.py:_update_headset fallo ignorado: %r", exc)
             try:
                 import time as _time
 
@@ -1245,8 +1248,8 @@ class DashboardTab(QWidget):
                     "charging": charging is True,
                     "at": _time.time(),
                 }
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/dashboard_tab.py:_update_headset fallo ignorado: %r", exc)
             self._set_headset_source(source, headset)
             self._maybe_notify_headset_low(
                 percent,
@@ -1254,8 +1257,8 @@ class DashboardTab(QWidget):
                 connected=bool(headset.get("connected", available)),
                 read_at=headset.get("read_at"),
             )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:_update_headset fallo ignorado: %r", exc)
 
     def _headset_last_known_text(self) -> str:
         """« · último: 1% (cargando) hace 4 min» o «» si no hay memoria."""
@@ -1273,7 +1276,8 @@ class DashboardTab(QWidget):
                 detail += " (cargando)"
             age = _format_age(_time.time() - float(known.get("at") or 0.0))
             return f" · último: {detail} {age}" if age else f" · último: {detail}"
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:_headset_last_known_text fallo ignorado: %r", exc)
             return ""
 
     @staticmethod
@@ -1284,8 +1288,8 @@ class DashboardTab(QWidget):
                 bar.setProperty("level", level)
                 bar.style().unpolish(bar)
                 bar.style().polish(bar)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:_set_headset_level fallo ignorado: %r", exc)
 
     @staticmethod
     def _set_headset_badge(badge, state: str | None, text: str = "") -> None:
@@ -1307,8 +1311,8 @@ class DashboardTab(QWidget):
                 badge.style().unpolish(badge)
                 badge.style().polish(badge)
             badge.setVisible(True)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:_set_headset_badge fallo ignorado: %r", exc)
 
     @staticmethod
     def _set_headset_source(source_label, headset: object, extra: str = "") -> None:
@@ -1337,7 +1341,8 @@ class DashboardTab(QWidget):
                     age_text = _format_age(_time.time() - float(read_at))
             except (TypeError, ValueError):
                 age_text = ""
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/dashboard_tab.py:_set_headset_source fallo ignorado: %r", exc)
                 age_text = ""
             if origin_text and age_text:
                 source_label.setText(f"{origin_text} · {age_text}")
@@ -1348,8 +1353,8 @@ class DashboardTab(QWidget):
                 source_label.setText(f"comprobado {age_text}")
             else:
                 source_label.setText("")
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:_set_headset_source fallo ignorado: %r", exc)
 
     def _maybe_notify_headset_low(
         self,
@@ -1387,8 +1392,8 @@ class DashboardTab(QWidget):
                     self._headset_low_pending = 0
                     self._headset_low_last_read_at = None
                     return
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/dashboard_tab.py:<módulo> fallo ignorado: %r", exc)
             fresh_read_at: float | None = None
             try:
                 if read_at is not None:
@@ -1408,7 +1413,8 @@ class DashboardTab(QWidget):
                 return
             self._headset_low_notified = True
             self._headset_low_pending = 0
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:<módulo> fallo ignorado: %r", exc)
             return
         try:
             from core.notifications import send
@@ -1418,8 +1424,8 @@ class DashboardTab(QWidget):
                 f"Tus Arctis Nova 5 están al {percent}%. Ponlos a cargar.",
                 urgency="normal",
             )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:<módulo> fallo ignorado: %r", exc)
 
     def _fill_process_table(
         self,
@@ -1434,7 +1440,8 @@ class DashboardTab(QWidget):
         for entry in list(rows)[:3]:
             try:
                 values.append(float(entry[2]))
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/dashboard_tab.py:<módulo> fallo ignorado: %r", exc)
                 values.append(0.0)
         peak = max(values) if values else 0.0
 
@@ -1468,8 +1475,8 @@ class DashboardTab(QWidget):
                         level_bar.setAccessibleName(
                             f"Nivel relativo de {display_name}: {rel}%"
                         )
-                    except Exception:
-                        pass
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("ui/dashboard_tab.py:<módulo> fallo ignorado: %r", exc)
                 else:
                     level_bar = self._level_placeholder()
                     level_bar.setValue(rel)
@@ -1477,8 +1484,8 @@ class DashboardTab(QWidget):
                     try:
                         table.setCellWidget(row, 3, level_bar)
                         table.takeItem(row, 3)
-                    except Exception:
-                        pass
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("ui/dashboard_tab.py:<módulo> fallo ignorado: %r", exc)
             else:
                 for column in range(3):
                     table.setItem(row, column, self._placeholder_item())
@@ -1486,14 +1493,14 @@ class DashboardTab(QWidget):
                 if bars is not None and row < len(bars):
                     try:
                         bars[row].setValue(0)
-                    except Exception:
-                        pass
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("ui/dashboard_tab.py:<módulo> fallo ignorado: %r", exc)
                 else:
                     try:
                         table.setCellWidget(row, 3, self._level_placeholder())
                         table.takeItem(row, 3)
-                    except Exception:
-                        pass
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("ui/dashboard_tab.py:<módulo> fallo ignorado: %r", exc)
 
     def _update_docker(self, docker: dict) -> None:
         available = bool(docker.get("available"))
@@ -1511,8 +1518,8 @@ class DashboardTab(QWidget):
             # El texto ya lo dice la etiqueta de vacío: no duplicar.
             try:
                 self.docker_summary.setVisible(False)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/dashboard_tab.py:_update_docker fallo ignorado: %r", exc)
             self.docker_table.setVisible(False)
             self.docker_empty.setVisible(True)
             self.docker_empty.setText(docker.get("error") or "Docker no disponible.")
@@ -1525,13 +1532,13 @@ class DashboardTab(QWidget):
                 if isinstance(c, dict) and str(c.get("name") or "")
             }
             self._docker_last = dict(docker)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:_update_docker fallo ignorado: %r", exc)
 
         try:
             self.docker_summary.setVisible(True)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:_update_docker fallo ignorado: %r", exc)
         self.docker_summary.setText(
             f"Proyectos: {len(projects)}    ·    "
             f"Contenedores: {len(containers)}    ·    "
@@ -1552,8 +1559,8 @@ class DashboardTab(QWidget):
             self.docker_table.setMaximumHeight(
                 max(88, min(220, 36 + 40 * len(containers)))
             )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:_update_docker fallo ignorado: %r", exc)
         self.docker_table.setRowCount(len(containers))
 
         for row, container in enumerate(containers):
@@ -1598,7 +1605,8 @@ class DashboardTab(QWidget):
             existing = None
             try:
                 existing = self.docker_table.cellWidget(row, 3)
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/dashboard_tab.py:_update_docker fallo ignorado: %r", exc)
                 existing = None
             try:
                 if existing is not None:
@@ -1609,8 +1617,8 @@ class DashboardTab(QWidget):
                     self.docker_table.setCellWidget(
                         row, 3, self._make_docker_actions(name, state)
                     )
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/dashboard_tab.py:_update_docker fallo ignorado: %r", exc)
 
     # ------------------------------------------------------------------
     # Control Docker (Fase D): botones por fila + worker + confirmación.
@@ -1657,12 +1665,12 @@ class DashboardTab(QWidget):
                 primary.setAccessibleName(f"{primary_label} \u00ab{name}\u00bb")
                 try:
                     primary.setIcon(QIcon())
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/dashboard_tab.py:<módulo> fallo ignorado: %r", exc)
                 try:
                     set_button_icon(primary, primary_icon, size_px=14)
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/dashboard_tab.py:<módulo> fallo ignorado: %r", exc)
                 primary.setEnabled(not busy)
                 menu_button.setToolTip(f"Más acciones para \u00ab{name}\u00bb")
                 menu_button.setAccessibleName(
@@ -1678,8 +1686,8 @@ class DashboardTab(QWidget):
                         not disabled_by_kind.get(kind, False) and not busy
                     )
                 return existing
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/dashboard_tab.py:<módulo> fallo ignorado: %r", exc)
 
         wrap = QWidget()
         wrap._docker_name = str(name)  # type: ignore[attr-defined]
@@ -1689,8 +1697,8 @@ class DashboardTab(QWidget):
         row.setSpacing(6)
         try:
             row.setAlignment(Qt.AlignmentFlag.AlignVCenter)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:<módulo> fallo ignorado: %r", exc)
 
         primary = QPushButton(primary_label)
         primary.setObjectName("dockerActionButton")
@@ -1699,8 +1707,8 @@ class DashboardTab(QWidget):
         primary.setAccessibleName(f"{primary_label} \u00ab{name}\u00bb")
         try:
             set_button_icon(primary, primary_icon, size_px=14)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:<módulo> fallo ignorado: %r", exc)
         primary.setEnabled(not busy)
         try:
             primary.clicked.connect(
@@ -1709,8 +1717,8 @@ class DashboardTab(QWidget):
                     getattr(w, "_docker_name", ""),
                 )
             )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:<módulo> fallo ignorado: %r", exc)
         wrap._primary = primary  # type: ignore[attr-defined]
         row.addWidget(primary)
 
@@ -1731,8 +1739,8 @@ class DashboardTab(QWidget):
                     icon_obj = player_icon(icon, size_px=14)
                     if icon_obj is not None:
                         action.setIcon(icon_obj)
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/dashboard_tab.py:<módulo> fallo ignorado: %r", exc)
                 action.setEnabled(not disabled and not busy)
                 try:
                     action.triggered.connect(
@@ -1742,13 +1750,13 @@ class DashboardTab(QWidget):
                             )
                         )
                     )
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/dashboard_tab.py:<módulo> fallo ignorado: %r", exc)
                 menu.addAction(action)
                 menu_actions[kind] = action
             menu_button.setMenu(menu)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:<módulo> fallo ignorado: %r", exc)
         wrap._menu_actions = menu_actions  # type: ignore[attr-defined]
         row.addWidget(menu_button)
         row.addStretch(1)
@@ -1766,7 +1774,8 @@ class DashboardTab(QWidget):
                 QMessageBox.StandardButton.No,
             )
             return answer == QMessageBox.StandardButton.Yes
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:_confirm_docker fallo ignorado: %r", exc)
             return False
 
     def _on_docker_action(self, kind: str, name: str) -> None:
@@ -1787,46 +1796,48 @@ class DashboardTab(QWidget):
                 # Repintar la tabla cacheada para deshabilitar los botones.
                 try:
                     self._update_docker(dict(self._docker_last))
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/dashboard_tab.py:_on_docker_action fallo ignorado: %r", exc)
                 worker = DockerActionWorker(kind, name, known=set(self._docker_names),
                                            parent=self)
                 worker.action_finished.connect(self._on_docker_action_finished)
                 worker.finished.connect(worker.deleteLater)
                 worker.start()
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/dashboard_tab.py:_on_docker_action fallo ignorado: %r", exc)
                 # Sin esta limpieza el contenedor quedaba con los
                 # botones deshabilitados para siempre (el worker nunca
                 # llegaba a emitir action_finished).
                 self._docker_running.discard(name)
                 try:
                     self._update_docker(dict(self._docker_last))
-                except Exception:
-                    pass
-        except Exception:
-            pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/dashboard_tab.py:_on_docker_action fallo ignorado: %r", exc)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:_on_docker_action fallo ignorado: %r", exc)
 
     def _on_docker_action_finished(self, payload: dict) -> None:
         try:
             data = dict(payload or {})
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:_on_docker_action_finished fallo ignorado: %r", exc)
             data = {}
         name = str(data.get("name") or "")
         try:
             self._docker_running.discard(name)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:_on_docker_action_finished fallo ignorado: %r", exc)
         try:
             self._update_docker(dict(self._docker_last))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:_on_docker_action_finished fallo ignorado: %r", exc)
         if not bool(data.get("ok")):
             try:
                 QMessageBox.warning(
                     self, "Docker", str(data.get("message") or "Error.")
                 )
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/dashboard_tab.py:_on_docker_action_finished fallo ignorado: %r", exc)
             return
         # Refresco inmediato: invalida la caché de 5 s y pide ciclo nuevo.
         try:
@@ -1834,8 +1845,8 @@ class DashboardTab(QWidget):
             if thread is not None:
                 thread.collector.invalidate_docker()
                 thread.request_update()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:_on_docker_action_finished fallo ignorado: %r", exc)
 
     def _open_docker_logs(self, name: str) -> None:
         """Abre el diálogo de logs (solo lectura). Nunca lanza."""
@@ -1847,8 +1858,8 @@ class DashboardTab(QWidget):
             dialog.set_known(set(self._docker_names))
             dialog.refresh_logs()
             dialog.exec()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:_open_docker_logs fallo ignorado: %r", exc)
 
     # ------------------------------------------------------------------
     # Item helpers

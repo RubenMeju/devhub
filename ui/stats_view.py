@@ -10,6 +10,8 @@ calcula ``core.stats.compute_stats`` fuera del hilo de UI.
 
 from __future__ import annotations
 
+import logging
+
 import math
 from pathlib import Path
 from typing import Any
@@ -38,6 +40,7 @@ from ui.theme import (
     WARNING,
 )
 
+logger = logging.getLogger(__name__)
 _PERIOD_KEYS = ("7d", "30d", "12m")
 _PERIOD_TITLES = {
     "7d": "Últimos 7 días",
@@ -285,8 +288,8 @@ class PeriodChart(QWidget):
                     Qt.AlignmentFlag.AlignCenter,
                     text,
                 )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/stats_view.py:paintEvent fallo ignorado: %r", exc)
         finally:
             painter.end()
 
@@ -336,8 +339,8 @@ class StackedSplitBar(QWidget):
             if movie_rect.width() > 1.0:
                 painter.setBrush(QColor(ACCENT))
                 painter.drawRoundedRect(movie_rect, radius, radius)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/stats_view.py:paintEvent fallo ignorado: %r", exc)
         finally:
             painter.end()
 
@@ -378,8 +381,8 @@ class _MiniBar(QWidget):
                 painter.drawRoundedRect(
                     QRectF(0, 0, fill_w, self.height()), radius, radius
                 )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/stats_view.py:paintEvent fallo ignorado: %r", exc)
         finally:
             painter.end()
 
@@ -406,7 +409,8 @@ class RankedList(QWidget):
         self._clear()
         try:
             items = list(rows or [])
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/stats_view.py:<módulo> fallo ignorado: %r", exc)
             items = []
         if not items:
             label = QLabel(empty_text)
@@ -501,7 +505,8 @@ class StatsLoader(QThread):
             if manager is not None:
                 try:
                     history = list(manager.get_history(limit=100000) or [])
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/stats_view.py:run fallo ignorado: %r", exc)
                     history = []
             if self.isInterruptionRequested():
                 return
@@ -509,12 +514,13 @@ class StatsLoader(QThread):
             if token != self._token or self.isInterruptionRequested():
                 return
             self.stats_ready.emit(dict(result))
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/stats_view.py:run fallo ignorado: %r", exc)
             try:
                 if token == self._token:
                     self.stats_failed.emit(str(exc))
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/stats_view.py:run fallo ignorado: %r", exc)
 
 
 class StatsView(QWidget):
@@ -923,7 +929,8 @@ class StatsView(QWidget):
     def set_stats(self, data: dict[str, Any]) -> None:
         try:
             data = dict(data or {})
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/stats_view.py:set_stats fallo ignorado: %r", exc)
             data = {}
         empty = not bool(data.get("has_sessions"))
         self._set_visible(self._empty, empty)

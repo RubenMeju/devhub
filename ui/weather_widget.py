@@ -17,6 +17,8 @@ propiedad dinámica ``condition`` y los ``objectName``
 
 from __future__ import annotations
 
+import logging
+
 from typing import Any
 
 from PySide6.QtCore import Qt, Signal
@@ -32,6 +34,8 @@ from PySide6.QtWidgets import (
 
 # Umbral (km/h) a partir del cual el viento impone su propio estilo.
 # Un valor ausente o inválido nunca cuenta como viento: se usa WMO.
+logger = logging.getLogger(__name__)
+
 WIND_OVERRIDE_KMH = 30.0
 
 # WMO -> categoría visual. Reutiliza los códigos de
@@ -113,7 +117,8 @@ def classify_weather_condition(snapshot: dict | None) -> str:
             return _WMO_CONDITION.get(int(code), "unknown")
         except (TypeError, ValueError):
             return "unknown"
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/weather_widget.py:classify_weather_condition fallo ignorado: %r", exc)
         return "unknown"
 
 
@@ -160,8 +165,8 @@ def _format_clock(observed_at: Any) -> str:
             clock = text.split("T", 1)[1][:5]
             if len(clock) == 5 and clock[2] == ":":
                 return clock
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/weather_widget.py:_format_clock fallo ignorado: %r", exc)
     return ""
 
 
@@ -180,8 +185,8 @@ class WeatherWidget(QGroupBox):
             # pide por propiedad dinámica, no con setFont.
             try:
                 self.setProperty("compact", "true")
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/weather_widget.py:__init__ fallo ignorado: %r", exc)
         self._has_data = False
         self._condition = "empty"
         layout = QVBoxLayout(self)
@@ -204,8 +209,8 @@ class WeatherWidget(QGroupBox):
             font = self.icon_label.font()
             font.setPointSize(18 if self._compact else 48)
             self.icon_label.setFont(font)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/weather_widget.py:__init__ fallo ignorado: %r", exc)
         self.icon_label.setAlignment(
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
         )
@@ -220,8 +225,8 @@ class WeatherWidget(QGroupBox):
             temp_font.setPointSize(20 if self._compact else 32)
             temp_font.setBold(True)
             self.temp_label.setFont(temp_font)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/weather_widget.py:__init__ fallo ignorado: %r", exc)
         main_col.addWidget(self.temp_label)
         self.desc_label = QLabel("Sin ubicación configurada")
         self.desc_label.setObjectName("weatherDesc")
@@ -230,8 +235,8 @@ class WeatherWidget(QGroupBox):
             desc_font.setPointSize(12 if self._compact else 14)
             desc_font.setBold(True)
             self.desc_label.setFont(desc_font)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/weather_widget.py:__init__ fallo ignorado: %r", exc)
         # En la tira compacta sin wrap: el alto manda (texto completo
         # en tooltip/accesible, ver _refresh_accessible).
         self.desc_label.setWordWrap(not self._compact)
@@ -370,8 +375,8 @@ class WeatherWidget(QGroupBox):
             font = label.font()
             font.setBold(True)
             label.setFont(font)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/weather_widget.py:_make_forecast_title fallo ignorado: %r", exc)
         label.setAccessibleName(f"Previsión para {text.lower()}")
         return label
 
@@ -426,15 +431,16 @@ class WeatherWidget(QGroupBox):
                 self.update()
             except RuntimeError:
                 pass
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/weather_widget.py:_apply_condition fallo ignorado: %r", exc)
 
     @property
     def compact(self) -> bool:
         """True si la tarjeta se construyó en modo compacto (Dashboard)."""
         try:
             return bool(getattr(self, "_compact", False))
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/weather_widget.py:compact fallo ignorado: %r", exc)
             return False
 
     @property
@@ -442,7 +448,8 @@ class WeatherWidget(QGroupBox):
         """Última condición visual aplicada (solo lectura)."""
         try:
             return str(self._condition)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/weather_widget.py:condition fallo ignorado: %r", exc)
             return "unknown"
 
     # ------------------------------------------------------------------
@@ -467,8 +474,8 @@ class WeatherWidget(QGroupBox):
             self.retry_button.setVisible(False)
             self._apply_condition("disabled")
             self._refresh_accessible("Meteorología desactivada")
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/weather_widget.py:set_disabled fallo ignorado: %r", exc)
 
     def set_field_visibility(
         self,
@@ -487,8 +494,8 @@ class WeatherWidget(QGroupBox):
             )
             self.humidity_label.setVisible(bool(show_humidity))
             self.wind_label.setVisible(bool(show_wind))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/weather_widget.py:<módulo> fallo ignorado: %r", exc)
 
     def set_no_location(self) -> None:
         """Sin ubicación configurada: no se consulta nada."""
@@ -509,8 +516,8 @@ class WeatherWidget(QGroupBox):
             self.retry_button.setVisible(False)
             self._apply_condition("empty")
             self._refresh_accessible("Sin ubicación configurada")
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/weather_widget.py:set_no_location fallo ignorado: %r", exc)
 
     def set_loading(self) -> None:
         """Consultando el pronóstico (conserva datos previos si los hay)."""
@@ -523,8 +530,8 @@ class WeatherWidget(QGroupBox):
             self.status_label.setText("Cargando…")
             self.retry_button.setVisible(False)
             self._refresh_accessible("Cargando pronóstico")
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/weather_widget.py:set_loading fallo ignorado: %r", exc)
 
     def set_snapshot(
         self,
@@ -585,13 +592,13 @@ class WeatherWidget(QGroupBox):
                     self.status_label.setText(
                         f"{current} Próxima actualización en ~{minutes} min."
                     )
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/weather_widget.py:<módulo> fallo ignorado: %r", exc)
             self.retry_button.setVisible(False)
             try:
                 self.icon_label.setAccessibleName(f"Icono meteorológico: {desc}")
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/weather_widget.py:<módulo> fallo ignorado: %r", exc)
             self._apply_condition(classify_weather_condition(snapshot))
             self._paint_forecast(snapshot)
             if getattr(self, "_compact", False):
@@ -613,8 +620,8 @@ class WeatherWidget(QGroupBox):
                                 f"{rain_text})."
                             )
                         self.status_label.setText(f"{current}{suffix}")
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/weather_widget.py:<módulo> fallo ignorado: %r", exc)
             self._refresh_accessible(
                 f"{temp}, {desc}. Sensación {self.feels_label.text()}. "
                 f"Hoy: {self.today_range_label.text()}. "
@@ -622,11 +629,12 @@ class WeatherWidget(QGroupBox):
                 f"{self.tomorrow_range_label.text()}. "
                 f"{self.status_label.text()}"
             )
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/weather_widget.py:<módulo> fallo ignorado: %r", exc)
             try:
                 self.set_error("Respuesta meteorológica inválida.")
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/weather_widget.py:<módulo> fallo ignorado: %r", exc)
 
     def set_error(self, message: str) -> None:
         """Error de consulta. Conserva los últimos datos válidos si existen."""
@@ -645,8 +653,8 @@ class WeatherWidget(QGroupBox):
                 self._apply_condition("idle")
             self.retry_button.setVisible(True)
             self._refresh_accessible(text)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/weather_widget.py:set_error fallo ignorado: %r", exc)
 
     def _reset_forecast(self) -> None:
         """Vacía la sección Hoy/Mañana (sin ubicación, off o error inicial)."""
@@ -656,8 +664,8 @@ class WeatherWidget(QGroupBox):
             self.tomorrow_range_label.setText("Mín. — · Máx. —")
             self.tomorrow_rain_label.setText("Prob. lluvia: —")
             self.tomorrow_rain_label.setToolTip("")
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/weather_widget.py:_reset_forecast fallo ignorado: %r", exc)
 
     def _paint_forecast(self, snapshot: dict) -> None:
         """Pinta extremas de hoy y previsión de mañana (solo lo disponible).
@@ -696,18 +704,18 @@ class WeatherWidget(QGroupBox):
                 self.tomorrow_rain_label.setToolTip(
                     "Probabilidad máxima de mañana"
                 )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/weather_widget.py:_paint_forecast fallo ignorado: %r", exc)
 
     def _refresh_accessible(self, description: str) -> None:
         try:
             self.setAccessibleDescription(str(description))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/weather_widget.py:_refresh_accessible fallo ignorado: %r", exc)
         # En la tira compacta la línea de estado puede recortarse:
         # el texto completo va en su tooltip.
         try:
             if getattr(self, "_compact", False):
                 self.status_label.setToolTip(str(description))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/weather_widget.py:_refresh_accessible fallo ignorado: %r", exc)

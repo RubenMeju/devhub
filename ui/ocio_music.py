@@ -302,7 +302,10 @@ class OcioMusicMixin:
             if not getattr(self, "_music_queue_active", False):
                 return False
             queue = getattr(self, "_music_queue", None) or []
-            pos = int(getattr(self, "_music_queue_pos", -1) or -1)
+            # Ojo: `pos or -1` convertiría el 0 legítimo en -1 (repetiría
+            # la primera pista); solo None cae al centinela.
+            _raw_pos = getattr(self, "_music_queue_pos", -1)
+            pos = int(_raw_pos) if _raw_pos is not None else -1
             nxt = pos + 1
             if 0 <= nxt < len(queue):
                 self._music_queue_pos = nxt

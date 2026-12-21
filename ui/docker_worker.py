@@ -7,6 +7,8 @@ sin Qt); aquí solo el harness de hilo + señal.
 
 from __future__ import annotations
 
+import logging
+
 from typing import Any
 
 from PySide6.QtCore import QThread, Signal
@@ -19,6 +21,7 @@ from core.docker_actions import (
 )
 
 
+logger = logging.getLogger(__name__)
 class DockerActionWorker(QThread):
     """Ejecuta una acción Docker (o logs) sin bloquear la UI."""
 
@@ -55,7 +58,8 @@ class DockerActionWorker(QThread):
                     result = ActionResult(ok=False, message="Acción no válida.")
                 else:
                     result = func(self._name, known=self._known)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/docker_worker.py:run fallo ignorado: %r", exc)
             result = ActionResult(ok=False, message=f"Fallo inesperado: {exc}")
         try:
             self.action_finished.emit(
@@ -67,5 +71,5 @@ class DockerActionWorker(QThread):
                     "output": str(result.output or ""),
                 }
             )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/docker_worker.py:run fallo ignorado: %r", exc)

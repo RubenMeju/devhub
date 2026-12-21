@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from typing import Any
 
 from PySide6.QtCore import Qt, QRectF, QTimer, Signal
@@ -12,6 +14,7 @@ from ui.theme import ACCENT, SURFACE, SURFACE_ALT, SURFACE_HOVER, TEXT, TEXT_MUT
 from ui.theme import placeholder_font, placeholder_gradient
 
 
+logger = logging.getLogger(__name__)
 def _kind_fallback_text(kind: str) -> str:
     if kind == "movie":
         return "🎬 Película"
@@ -105,7 +108,8 @@ class MediaCard(QFrame):
         self._click_timer.setSingleShot(True)
         try:
             interval = QApplication.instance().doubleClickInterval() if QApplication.instance() else 300
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/media_card.py:<módulo> fallo ignorado: %r", exc)
             interval = 300
         self._click_timer.setInterval(int(interval) + 30 if interval else 300)
         self._click_timer.timeout.connect(

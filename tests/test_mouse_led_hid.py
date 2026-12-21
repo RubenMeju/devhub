@@ -312,6 +312,12 @@ class UdevTests(unittest.TestCase):
                 seen.append((argv, kwargs))
                 return mock.Mock()
 
+            def _which(cmd=None, *_a, **_k):
+                return {
+                    "pkexec": "/usr/bin/pkexec",
+                    "udevadm": "/usr/sbin/udevadm",
+                }.get(cmd)
+
             with mock.patch(
                 "core.mouse_led_hid.udev_rules_ok", return_value=False
             ), mock.patch(
@@ -319,15 +325,27 @@ class UdevTests(unittest.TestCase):
             ), mock.patch(
                 "core.mouse_led_hid.system_rules_path", return_value=target
             ), mock.patch(
-                "shutil.which", return_value="/usr/bin/pkexec"
+                "shutil.which", side_effect=_which
             ):
                 self.assertTrue(install_udev_rules(run_fn=_fake_popen))
-            self.assertEqual(len(seen), 1)
-            argv, kwargs = seen[0]
-            self.assertEqual(argv[:3], ["pkexec", "sh", "-c"])
-            self.assertIn("udevadm", argv[3])
-            self.assertIn(str(src), argv[3])
-            self.assertTrue(kwargs.get("start_new_session"))
+            # Tres argv fijos vía pkexec (install + reload + trigger),
+            # sin shell (`sh -c`) en ninguno.
+            self.assertEqual(len(seen), 3)
+            for argv, kwargs in seen:
+                self.assertEqual(argv[0], "pkexec")
+                self.assertNotIn("sh", argv)
+                self.assertNotIn("-c", argv)
+                self.assertTrue(kwargs.get("start_new_session"))
+            first = seen[0][0]
+            self.assertEqual(first[1:4], ["install", "-m", "0644"])
+            self.assertIn(str(src), first)
+            self.assertIn(str(target), first)
+            self.assertIn("udevadm", seen[1][0][1])
+            self.assertEqual(seen[1][0][2:], ["control", "--reload-rules"])
+            self.assertEqual(
+                seen[2][0][2:],
+                ["trigger", "--subsystem-match=hidraw", "--action=change"],
+            )
 
     def test_install_rejects_mismatched_bundle(self) -> None:
         # Un bundle sustituido (contenido distinto de rules_body())

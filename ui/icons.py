@@ -12,6 +12,8 @@ devuelven ``None``/``False`` y el llamante debe usar un texto simple
 
 from __future__ import annotations
 
+import logging
+
 from pathlib import Path
 
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
@@ -27,6 +29,7 @@ except ImportError:  # pragma: no cover - depende del entorno
     QSvgRenderer = None  # type: ignore[assignment,misc]
     _HAS_QTSVG = False
 
+logger = logging.getLogger(__name__)
 ICON_DIR = Path(__file__).resolve().parent.parent / "assets" / "icons" / "player"
 SETTINGS_ICON_DIR = (
     Path(__file__).resolve().parent.parent / "assets" / "icons" / "settings"
@@ -75,7 +78,8 @@ def _tinted_pixmap(renderer: QSvgRenderer, color: str, size_px: int) -> QPixmap 
         finally:
             painter.end()
         return tinted
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/icons.py:_tinted_pixmap fallo ignorado: %r", exc)
         return None
 
 
@@ -107,11 +111,12 @@ def _render_icon(
             disabled = _tinted_pixmap(renderer, disabled_color, size_px)
             if disabled is not None and not disabled.isNull():
                 icon.addPixmap(disabled, QIcon.Mode.Disabled, QIcon.State.Off)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/icons.py:<módulo> fallo ignorado: %r", exc)
         _icon_cache[key] = icon
         return icon
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/icons.py:<módulo> fallo ignorado: %r", exc)
         return None
 
 
@@ -182,7 +187,8 @@ def set_vault_button_icon(
         icon = vault_icon(
             name, color=color, disabled_color=disabled_color, size_px=size_px
         )
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/icons.py:<módulo> fallo ignorado: %r", exc)
         icon = None
     if icon is None or icon.isNull():
         return False
@@ -192,7 +198,8 @@ def set_vault_button_icon(
 
         button.setIconSize(QSize(int(size_px), int(size_px)))
         return True
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/icons.py:<módulo> fallo ignorado: %r", exc)
         return False
 
 
@@ -207,7 +214,8 @@ def set_button_icon(
     """Aplica el icono SVG al botón; True si se aplicó, False si fallback."""
     try:
         icon = player_icon(name, color=color, disabled_color=disabled_color, size_px=size_px)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/icons.py:<módulo> fallo ignorado: %r", exc)
         icon = None
     if icon is None or icon.isNull():
         return False
@@ -217,7 +225,8 @@ def set_button_icon(
 
         button.setIconSize(QSize(int(size_px), int(size_px)))
         return True
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/icons.py:<módulo> fallo ignorado: %r", exc)
         return False
 
 

@@ -34,6 +34,8 @@ Windows: ``SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED
 
 from __future__ import annotations
 
+import logging
+
 import os
 import shutil
 import subprocess
@@ -41,6 +43,7 @@ import sys
 import threading
 
 
+logger = logging.getLogger(__name__)
 APP_WHO = "DevHub"
 DEFAULT_REASON = "Reproducción en pantalla completa"
 
@@ -61,14 +64,15 @@ def _pdeathsig_preexec() -> None:  # noqa: D401 - solo en el hijo tras fork
         libc.prctl(1, 15, 0, 0, 0)  # PR_SET_PDEATHSIG, SIGTERM
         if os.getppid() == 1:
             os._exit(1)
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/idle_inhibit.py:_pdeathsig_preexec fallo ignorado: %r", exc)
 
 
 def _env_disabled() -> bool:
     try:
         return str(os.environ.get("DEVHUB_NO_IDLE_INHIBIT") or "").strip() == "1"
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/idle_inhibit.py:_env_disabled fallo ignorado: %r", exc)
         return False
 
 
@@ -90,10 +94,11 @@ def _qdbus_interface(service: str, path: str, iface: str):
         iface_obj = QDBusInterface(service, path, iface, bus)
         try:
             iface_obj.setTimeout(5000)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/idle_inhibit.py:_qdbus_interface fallo ignorado: %r", exc)
         return iface_obj
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/idle_inhibit.py:_qdbus_interface fallo ignorado: %r", exc)
         return None
 
 
@@ -103,11 +108,13 @@ def _qdbus_is_error(reply) -> bool:
         from PySide6.QtDBus import QDBusMessage
 
         return reply.type() == QDBusMessage.MessageType.ErrorMessage
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/idle_inhibit.py:_qdbus_is_error fallo ignorado: %r", exc)
         try:
             is_error = getattr(reply, "isError", None)
             return bool(callable(is_error) and is_error())
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/idle_inhibit.py:_qdbus_is_error fallo ignorado: %r", exc)
             return False
 
 
@@ -121,7 +128,8 @@ def _qdbus_call_cookie(iface, method: str, *args) -> int | None:
         if not values:
             return None
         return int(values[0])
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/idle_inhibit.py:_qdbus_call_cookie fallo ignorado: %r", exc)
         return None
 
 
@@ -129,7 +137,8 @@ def _qdbus_call_void(iface, method: str, *args) -> bool:
     """Llamada QDBus sin retorno útil. True si no fue error."""
     try:
         return not _qdbus_is_error(iface.call(method, *args))
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/idle_inhibit.py:_qdbus_call_void fallo ignorado: %r", exc)
         return False
 
 
@@ -156,7 +165,8 @@ class IdleInhibitor:
                 try:
                     if self._proc.poll() is None:
                         return True
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("core/idle_inhibit.py:is_active fallo ignorado: %r", exc)
                     return True
             if self._dbus_cookie is not None:
                 return True
@@ -164,8 +174,8 @@ class IdleInhibitor:
                 return True
             if self._windows_held:
                 return True
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/idle_inhibit.py:is_active fallo ignorado: %r", exc)
         return False
 
     def acquire(self, reason: str = DEFAULT_REASON) -> bool:
@@ -196,22 +206,23 @@ class IdleInhibitor:
                         if self._proc.poll() is not None:
                             self._proc = None
                             self._acquire_systemd(reason)
-                    except Exception:
-                        pass
-            except Exception:
-                pass
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("core/idle_inhibit.py:_acquire_locked fallo ignorado: %r", exc)
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/idle_inhibit.py:_acquire_locked fallo ignorado: %r", exc)
             try:
                 if self._dbus_cookie is None:
                     self._acquire_dbus(reason)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/idle_inhibit.py:_acquire_locked fallo ignorado: %r", exc)
             try:
                 if self._gnome_cookie is None:
                     self._acquire_gnome(reason)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/idle_inhibit.py:_acquire_locked fallo ignorado: %r", exc)
             return self.is_active
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/idle_inhibit.py:_acquire_locked fallo ignorado: %r", exc)
             return False
 
     def release(self) -> None:
@@ -228,21 +239,21 @@ class IdleInhibitor:
         """
         try:
             proc.terminate()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/idle_inhibit.py:_reap fallo ignorado: %r", exc)
         try:
             proc.wait(timeout=2)
             return
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/idle_inhibit.py:_reap fallo ignorado: %r", exc)
         try:
             proc.kill()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/idle_inhibit.py:_reap fallo ignorado: %r", exc)
         try:
             proc.wait(timeout=2)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/idle_inhibit.py:_reap fallo ignorado: %r", exc)
 
     def _release_locked(self) -> None:
         """Libera la inhibición. Nunca lanza."""
@@ -254,26 +265,26 @@ class IdleInhibitor:
                 cookie, self._dbus_cookie = self._dbus_cookie, None
                 try:
                     self._release_dbus(cookie)
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("core/idle_inhibit.py:_release_locked fallo ignorado: %r", exc)
                 finally:
                     self._dbus_via_qdbus = False
             if self._gnome_cookie is not None:
                 cookie, self._gnome_cookie = self._gnome_cookie, None
                 try:
                     self._release_gnome(cookie)
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("core/idle_inhibit.py:_release_locked fallo ignorado: %r", exc)
                 finally:
                     self._gnome_via_qdbus = False
             if self._windows_held:
                 self._windows_held = False
                 try:
                     self._release_windows()
-                except Exception:
-                    pass
-        except Exception:
-            pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("core/idle_inhibit.py:_release_locked fallo ignorado: %r", exc)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/idle_inhibit.py:_release_locked fallo ignorado: %r", exc)
 
     # -- Linux: systemd-inhibit --------------------------------------
     def _acquire_systemd(self, reason: str) -> bool:
@@ -304,11 +315,12 @@ class IdleInhibitor:
             try:
                 if proc.poll() is not None:
                     return False
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/idle_inhibit.py:_acquire_systemd fallo ignorado: %r", exc)
             self._proc = proc
             return True
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/idle_inhibit.py:_acquire_systemd fallo ignorado: %r", exc)
             self._proc = None
             return False
 
@@ -352,7 +364,8 @@ class IdleInhibitor:
             )
             try:
                 text = bytes(out.stdout or b"").decode("utf-8", "replace")
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/idle_inhibit.py:_acquire_dbus_send fallo ignorado: %r", exc)
                 return False
             import re as _re
 
@@ -361,7 +374,8 @@ class IdleInhibitor:
                 return False
             self._dbus_cookie = int(match.group(1))
             return True
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/idle_inhibit.py:_acquire_dbus_send fallo ignorado: %r", exc)
             self._dbus_cookie = None
             return False
 
@@ -394,8 +408,8 @@ class IdleInhibitor:
                 timeout=5,
                 check=False,
             )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/idle_inhibit.py:_release_dbus_send fallo ignorado: %r", exc)
 
     # -- Linux: org.gnome.SessionManager vía dbus-send -----------------
     # Flags: 1=log out, 2=switch user, 4=suspend, 8=idle. Vídeo -> 4|8.
@@ -448,7 +462,8 @@ class IdleInhibitor:
             )
             try:
                 text = bytes(out.stdout or b"").decode("utf-8", "replace")
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/idle_inhibit.py:_acquire_gnome_send fallo ignorado: %r", exc)
                 return False
             import re as _re
 
@@ -457,7 +472,8 @@ class IdleInhibitor:
                 return False
             self._gnome_cookie = int(match.group(1))
             return True
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/idle_inhibit.py:_acquire_gnome_send fallo ignorado: %r", exc)
             self._gnome_cookie = None
             return False
 
@@ -490,8 +506,8 @@ class IdleInhibitor:
                 timeout=5,
                 check=False,
             )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/idle_inhibit.py:_release_gnome_send fallo ignorado: %r", exc)
 
     # -- Windows ------------------------------------------------------
     def _acquire_windows(self) -> bool:
@@ -506,7 +522,8 @@ class IdleInhibitor:
             )
             self._windows_held = True
             return True
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/idle_inhibit.py:_acquire_windows fallo ignorado: %r", exc)
             self._windows_held = False
             return False
 
@@ -515,5 +532,5 @@ class IdleInhibitor:
             import ctypes
 
             ctypes.windll.kernel32.SetThreadExecutionState(0x80000000)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/idle_inhibit.py:_release_windows fallo ignorado: %r", exc)

@@ -12,6 +12,8 @@ Features:
 
 from __future__ import annotations
 
+import logging
+
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -67,6 +69,8 @@ from ui.theme import (
 
 # Espera máxima a workers propios en cleanup() (ver _DETACHED_WORKERS
 # y _detach_running_worker en ui.ocio_workers).
+logger = logging.getLogger(__name__)
+
 _CLEANUP_WAIT_S = 2.5
 
 
@@ -172,7 +176,8 @@ class OcioTab(
                 from core.image_pipeline import ImagePipelineService
 
                 self._image_service = ImagePipelineService(app_instance)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_tab.py:<módulo> fallo ignorado: %r", exc)
             self._image_service = None
         self._player_item: dict[str, Any] | None = None
         # Inicio sencillo: modelos del Home + estrenos TMDB (Novedades).
@@ -257,8 +262,8 @@ class OcioTab(
             return
         try:
             cb(fresh)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_tab.py:_notify_config_fresh fallo ignorado: %r", exc)
 
     def on_vault_state_changed(self, unlocked: bool) -> None:
         """Slot ante bloqueo/desbloqueo (Fase 2C).
@@ -289,8 +294,8 @@ class OcioTab(
         if unlocked:
             try:
                 self._schedule_novedades_refresh()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_tab.py:on_vault_state_changed fallo ignorado: %r", exc)
 
     def on_tmdb_key_state_changed(self, has_key: bool) -> None:
         """Slot ante guardar/sustituir/eliminar clave (Fase 2D.2-c).
@@ -305,8 +310,8 @@ class OcioTab(
         self.refresh_tmdb_state()
         try:
             self._schedule_novedades_refresh()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_tab.py:on_tmdb_key_state_changed fallo ignorado: %r", exc)
 
     def refresh_tmdb_state(self) -> None:
         """Actualiza indicadores online solo con ``has_key()`` (sin red).
@@ -322,10 +327,12 @@ class OcioTab(
             try:
                 available = bool(store.has_key())
                 locked = False
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_tab.py:refresh_tmdb_state fallo ignorado: %r", exc)
                 try:
                     locked = not bool(store.is_available)
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/ocio_tab.py:refresh_tmdb_state fallo ignorado: %r", exc)
                     locked = True
                 available = False
         self._tmdb_online_available = available
@@ -384,16 +391,16 @@ class OcioTab(
         # Fase 1 fundación: atajos locales + última sección persistida.
         try:
             self._search_return_to = "home"
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_tab.py:_build_ui fallo ignorado: %r", exc)
         try:
             self._install_ocio_shortcuts()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_tab.py:_build_ui fallo ignorado: %r", exc)
         try:
             self._restore_ocio_section()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_tab.py:_build_ui fallo ignorado: %r", exc)
 
 
     def _build_status_header_widgets(self) -> None:
@@ -604,8 +611,8 @@ class OcioTab(
         self.history_list.mark_seen_requested.connect(self._on_history_mark_seen)
         try:
             self.history_list.delete_requested.connect(self._on_history_delete)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_tab.py:_build_legacy_tabs fallo ignorado: %r", exc)
         history_layout.addWidget(self.history_list, 1)
 
         history_toolbar = QHBoxLayout()
@@ -702,7 +709,8 @@ class OcioTab(
                 self._toast_timer.setSingleShot(True)
                 self._toast_timer.setInterval(4000)
                 self._toast_timer.timeout.connect(lambda: self._toast.setVisible(False))
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_tab.py:_build_home_stack fallo ignorado: %r", exc)
                 self._toast = None
                 self._toast_timer = None
             self._search_debounce = QTimer(self)
@@ -710,7 +718,8 @@ class OcioTab(
             self._search_debounce.setInterval(250)
             self._search_debounce.timeout.connect(self._apply_home_search)
             self._home_ready = True
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_tab.py:_build_home_stack fallo ignorado: %r", exc)
             self._home_ready = False
 
     def _build_player_page(self) -> None:
@@ -736,8 +745,8 @@ class OcioTab(
         # reproduce de inmediato en el reproductor integrado.
         try:
             self.setAcceptDrops(True)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_tab.py:_build_player_page fallo ignorado: %r", exc)
 
     # ------------------------------------------------------------------
     # Home cinematográfico (Fase 1)
@@ -749,8 +758,8 @@ class OcioTab(
         # clave guardada mientras la pestaña estaba oculta).
         try:
             self._schedule_novedades_refresh()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_tab.py:showEvent fallo ignorado: %r", exc)
 
     def _try_attach_service(self) -> None:
         """Conecta el servicio una sola vez al coordinador de cierre."""
@@ -840,15 +849,15 @@ class OcioTab(
                 pass
         try:
             self._load_history()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_tab.py:_show_history_view fallo ignorado: %r", exc)
         if str(intent or "") == "continue":
             try:
                 page = getattr(stack, "history_page", None) if stack is not None else None
                 if page is not None and hasattr(page, "set_state_filter"):
                     page.set_state_filter("continue")
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_tab.py:_show_history_view fallo ignorado: %r", exc)
 
     def _persist_ocio_section(self, section: str) -> None:
         """Guarda la última sección visible de Ocio (QSettings, best-effort)."""
@@ -856,8 +865,8 @@ class OcioTab(
             from PySide6.QtCore import QSettings
 
             QSettings("DevHub", "DevHub").setValue("ocio/last_section", section)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_tab.py:_persist_ocio_section fallo ignorado: %r", exc)
 
     def _restore_ocio_section(self) -> None:
         """Restaura la última sección tras construir la UI (sin red)."""
@@ -865,7 +874,8 @@ class OcioTab(
             from PySide6.QtCore import QSettings
 
             section = str(QSettings("DevHub", "DevHub").value("ocio/last_section", "home") or "home")
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_tab.py:_restore_ocio_section fallo ignorado: %r", exc)
             section = "home"
         show = {
             "home": self._show_home_view,
@@ -879,8 +889,8 @@ class OcioTab(
             return
         try:
             show()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_tab.py:_restore_ocio_section fallo ignorado: %r", exc)
 
     def show_toast(self, text: str) -> None:
         """Aviso efímero no modal (Fase 1). No pisa el progreso de escaneo."""
@@ -943,8 +953,8 @@ class OcioTab(
             except (RuntimeError, TypeError, AttributeError):
                 pass
             self._ocio_shortcuts_installed = True
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_tab.py:_install_ocio_shortcuts fallo ignorado: %r", exc)
 
     def _on_ocio_search_shortcut(self) -> None:
         """Foco al buscador salvo que ya se esté escribiendo en un editor."""
@@ -955,8 +965,8 @@ class OcioTab(
 
             if is_text_edit_focused(_QApp.focusWidget()):
                 return
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_tab.py:_on_ocio_search_shortcut fallo ignorado: %r", exc)
         self.focus_ocio_search()
 
     def _show_stats_view(self) -> None:
@@ -976,8 +986,8 @@ class OcioTab(
                 return
         try:
             self._refresh_stats()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_tab.py:_show_stats_view fallo ignorado: %r", exc)
 
     def _refresh_stats(self) -> None:
         """Lanza StatsLoader; resultados viejos se ignoran por token."""
@@ -1019,8 +1029,8 @@ class OcioTab(
             loader.finished.connect(loader.deleteLater)
             self._stats_loader = loader
             loader.start()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_tab.py:_refresh_stats fallo ignorado: %r", exc)
 
     def _on_stats_ready(self, data: dict, token: int) -> None:
         try:
@@ -1059,8 +1069,8 @@ class OcioTab(
                 if page is not None and hasattr(page, "set_search_text"):
                     page.set_search_text(str(_text or bar.search_text() or ""))
                 return
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_tab.py:_on_home_search fallo ignorado: %r", exc)
         if bar is not None:
             try:
                 if bar.current_section() != "search":
@@ -1090,8 +1100,8 @@ class OcioTab(
                 if page is not None and hasattr(page, "set_search_text"):
                     page.set_search_text("")
                 return
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_tab.py:_on_search_escaped fallo ignorado: %r", exc)
         if bar is not None:
             try:
                 if bar.search_text():
@@ -1109,8 +1119,8 @@ class OcioTab(
         }.get(target, self._show_home_view)
         try:
             show()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_tab.py:_on_search_escaped fallo ignorado: %r", exc)
 
     def _on_rail_more(self, row_id: str) -> None:
         """"Ver todo" de una fila de Inicio → página completa (Fase 2)."""
@@ -1151,13 +1161,13 @@ class OcioTab(
             if action.endswith("primary"):
                 try:
                     self._open_settings()
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/ocio_tab.py:_on_stack_empty_action fallo ignorado: %r", exc)
             else:
                 try:
                     self._start_scan()
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/ocio_tab.py:_on_stack_empty_action fallo ignorado: %r", exc)
         elif page == "search":
             bar = getattr(self, "_home_topbar", None)
             if bar is not None:
@@ -1270,8 +1280,8 @@ class OcioTab(
         """Reconstruye el Home desde los modelos canónicos (sin rebuilds)."""
         try:
             self._try_attach_service()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_tab.py:_rebuild_home_rows fallo ignorado: %r", exc)
         if not getattr(self, "_home_ready", False):
             return
         stack = getattr(self, "_home_stack", None)
@@ -1307,7 +1317,8 @@ class OcioTab(
                                     m["duration_ms"] = rec.get("duration_ms")
                                 if rec.get("watched_at"):
                                     m["watched_at"] = rec.get("watched_at")
-                        except Exception:
+                        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                            logger.debug("ui/ocio_tab.py:_rebuild_home_rows fallo ignorado: %r", exc)
                             continue
                     for ep in (getattr(self, "_series_episodes", None) or []):
                         try:
@@ -1321,7 +1332,8 @@ class OcioTab(
                                     ep["duration_ms"] = rec.get("duration_ms")
                                 if rec.get("watched_at"):
                                     ep["watched_at"] = rec.get("watched_at")
-                        except Exception:
+                        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                            logger.debug("ui/ocio_tab.py:_rebuild_home_rows fallo ignorado: %r", exc)
                             continue
                     for d in (getattr(self, "_downloads_items", None) or []):
                         try:
@@ -1335,10 +1347,11 @@ class OcioTab(
                                     d["duration_ms"] = rec.get("duration_ms")
                                 if rec.get("watched_at"):
                                     d["watched_at"] = rec.get("watched_at")
-                        except Exception:
+                        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                            logger.debug("ui/ocio_tab.py:_rebuild_home_rows fallo ignorado: %r", exc)
                             continue
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_tab.py:_rebuild_home_rows fallo ignorado: %r", exc)
             shows = build_series_groups(list(getattr(self, "_series_episodes", None) or []))
             for group in shows:
                 try:
@@ -1351,7 +1364,8 @@ class OcioTab(
                 from core.tmdb_novedades import load_cached_novedades
 
                 cached = load_cached_novedades()
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_tab.py:_rebuild_home_rows fallo ignorado: %r", exc)
                 cached = []
             if cached:
                 self._home_novedades = cached
@@ -1374,14 +1388,16 @@ class OcioTab(
 
                             lib = build_music_library(flat, root_name="Música")
                             music_artists = [dict(a) for a in (lib.get("artists") or [])]
-                        except Exception:
+                        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                            logger.debug("ui/ocio_tab.py:_rebuild_home_rows fallo ignorado: %r", exc)
                             music_artists = []
                 # La página de Música muestra cantantes (1 tarjeta = 1 cantante).
                 music_artists = [
                     m for m in music_artists
                     if isinstance(m, dict) and m.get("kind") == "musicartist"
                 ] or music_artists
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_tab.py:_rebuild_home_rows fallo ignorado: %r", exc)
                 music_artists = list(getattr(self, "_music_artists", None) or [])
             self._home_music = music_artists
             flat_downloads = [d for d in (getattr(self, "_downloads_items", None) or []) if isinstance(d, dict)]
@@ -1453,8 +1469,8 @@ class OcioTab(
                 pass
         except RuntimeError:
             pass
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_tab.py:_rebuild_home_rows fallo ignorado: %r", exc)
 
     def _schedule_novedades_refresh(self, force: bool = False) -> None:
         """Lanza el worker de estrenos TMDB (uno solo; sin drenaje).
@@ -1476,8 +1492,8 @@ class OcioTab(
 
                 if self._home_novedades and is_cache_fresh():
                     return
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_tab.py:_schedule_novedades_refresh fallo ignorado: %r", exc)
         try:
             thread = getattr(self, "_novedades_thread", None)
             if thread is not None and thread.isRunning():
@@ -1546,8 +1562,8 @@ class OcioTab(
             if callable(opener):
                 opener()
                 return
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_tab.py:_open_settings fallo ignorado: %r", exc)
         try:
             from ui.settings_dialog import SettingsDialog
 
@@ -1564,16 +1580,16 @@ class OcioTab(
                 dlg.tmdbKeyStateChanged.connect(
                     self.on_tmdb_key_state_changed
                 )
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_tab.py:_open_settings fallo ignorado: %r", exc)
             dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
             dlg.exec()
             try:
                 self._restore_folders()
-            except Exception:
-                pass
-        except Exception:
-            pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_tab.py:_open_settings fallo ignorado: %r", exc)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_tab.py:_open_settings fallo ignorado: %r", exc)
 
     # ------------------------------------------------------------------
     # Folder handling
@@ -1676,14 +1692,16 @@ class OcioTab(
 
         try:
             resolution = resolve_tmdb_client(self._tmdb_store)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_tab.py:_tmdb_context_or_none fallo ignorado: %r", exc)
             return None, "locked"
         status = resolution.status
         if status != "ok":
             return None, status
         try:
             ctx = resolve_tmdb_context(self._tmdb_store)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_tab.py:_tmdb_context_or_none fallo ignorado: %r", exc)
             return None, status
         if ctx is None:
             return None, status
@@ -1877,15 +1895,15 @@ class OcioTab(
                 from ui.ocio_home import cancel_stack_subscriptions
 
                 cancel_stack_subscriptions(stack, service)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_tab.py:cleanup fallo ignorado: %r", exc)
         # Guardar el progreso y liberar el reproductor antes que los hilos.
         player = getattr(self, "_player_widget", None)
         if player is not None:
             try:
                 player.shutdown()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_tab.py:cleanup fallo ignorado: %r", exc)
         # S2: aplicar y detener la cola de guardados de historial
         # (el shutdown del reproductor pudo encolar el último progreso).
         try:
@@ -1893,8 +1911,8 @@ class OcioTab(
                 self._media_manager, "shutdown_saves", None)
             if callable(shutdown_saves):
                 shutdown_saves()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_tab.py:cleanup fallo ignorado: %r", exc)
         # Fase 2C (C2/H-2C-02): cerrar fichas abiertas (sus closeEvent
         # abortan los fetch threads) y pedir cancelación cooperativa
         # antes de esperar (sin terminate, sin esperas indefinidas).
@@ -1906,14 +1924,14 @@ class OcioTab(
         for dialog in list(getattr(self, "_open_detail_dialogs", None) or []):
             try:
                 dialog.close()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_tab.py:cleanup fallo ignorado: %r", exc)
         active_series = getattr(self, "_active_series_dialog", None)
         if active_series is not None:
             try:
                 active_series.close()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_tab.py:cleanup fallo ignorado: %r", exc)
         # Todos los workers largos de Ocio: cancelación cooperativa, espera
         # acotada y, si alguno sigue vivo, desprendimiento seguro. Nunca
         # terminate() ni destrucción de un QThread en marcha.
@@ -1930,7 +1948,8 @@ class OcioTab(
         ):
             try:
                 candidates.append(getattr(self, attr, None))
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_tab.py:cleanup fallo ignorado: %r", exc)
                 candidates.append(None)
         try:
             retired = getattr(self, "_retired_scan_threads", None) or []
@@ -2021,5 +2040,5 @@ class OcioTab(
         # invalidate_app_generations(), lock()).
         try:
             self._tmdb_client_cache = None
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_tab.py:cleanup fallo ignorado: %r", exc)

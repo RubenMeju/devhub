@@ -214,10 +214,11 @@ def maybe_rotate(
             from core.filelock import fsync_parent_dir
 
             fsync_parent_dir(target.parent)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/watch_sessions.py:<módulo> fallo ignorado: %r", exc)
         return archived
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/watch_sessions.py:<módulo> fallo ignorado: %r", exc)
         return None
 
 
@@ -249,7 +250,8 @@ def append_session(
         return False
     try:
         target = Path(path) if path is not None else _default_path()
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/watch_sessions.py:<módulo> fallo ignorado: %r", exc)
         return False
     try:
         from core.filelock import file_lock, fsync_parent_dir
@@ -260,8 +262,8 @@ def append_session(
         with file_lock(str(target) + ".lock"):
             try:
                 maybe_rotate(target)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/watch_sessions.py:<módulo> fallo ignorado: %r", exc)
             existed = target.exists()
             try:
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -286,15 +288,16 @@ def append_session(
                     from core.platform_utils import secure_vault_file
 
                     secure_vault_file(target)
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("core/watch_sessions.py:<módulo> fallo ignorado: %r", exc)
                 # Durabilidad del nombre/ruta recién creado (Fase 1).
                 try:
                     fsync_parent_dir(target.parent)
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("core/watch_sessions.py:<módulo> fallo ignorado: %r", exc)
             return True
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/watch_sessions.py:<módulo> fallo ignorado: %r", exc)
         return False
 
 
@@ -307,7 +310,8 @@ def _archived_paths(target: Path) -> list[Path]:
             for candidate in target.parent.glob(pattern)
             if candidate != target and candidate.is_file()
         )
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/watch_sessions.py:_archived_paths fallo ignorado: %r", exc)
         return []
 
 
@@ -322,7 +326,8 @@ def read_sessions(
     """
     try:
         target = Path(path) if path is not None else _default_path()
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/watch_sessions.py:<módulo> fallo ignorado: %r", exc)
         return []
     sources = [target]
     if include_archived:
@@ -335,7 +340,8 @@ def read_sessions(
                 lines.extend(handle.readlines())
         except OSError:
             continue
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/watch_sessions.py:<módulo> fallo ignorado: %r", exc)
             continue
     for line in lines:
         line = line.strip()

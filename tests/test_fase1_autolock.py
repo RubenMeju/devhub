@@ -24,7 +24,7 @@ FICTITIOUS_PASSWORD = "autolock-fase1-ficticia-xyz"
 
 
 class AutolockConfigTests(unittest.TestCase):
-    def test_defaults_disabled(self) -> None:
+    def test_defaults_enabled(self) -> None:
         from core.config import (
             AUTOLOCK_DEFAULT_ENABLED,
             AUTOLOCK_DEFAULT_MINUTES,
@@ -32,14 +32,18 @@ class AutolockConfigTests(unittest.TestCase):
             sanitize_vault_autolock_settings,
         )
 
-        self.assertFalse(AUTOLOCK_DEFAULT_ENABLED)
-        self.assertFalse(DEFAULT_CONFIG["vault_autolock"]["enabled"])
+        self.assertTrue(AUTOLOCK_DEFAULT_ENABLED)
+        self.assertTrue(DEFAULT_CONFIG["vault_autolock"]["enabled"])
+        self.assertEqual(AUTOLOCK_DEFAULT_MINUTES, 10)
         self.assertEqual(
             DEFAULT_CONFIG["vault_autolock"]["minutes"], AUTOLOCK_DEFAULT_MINUTES
         )
         enabled, minutes = sanitize_vault_autolock_settings(None)
-        self.assertFalse(enabled)
+        self.assertTrue(enabled)
         self.assertEqual(minutes, AUTOLOCK_DEFAULT_MINUTES)
+        # Una sección sin la clave cae al default ON, no a OFF.
+        enabled, _minutes = sanitize_vault_autolock_settings({})
+        self.assertTrue(enabled)
 
     def test_sanitize_valid_and_edges(self) -> None:
         from core.config import sanitize_vault_autolock_settings
@@ -125,13 +129,27 @@ class AutolockTimerTests(unittest.TestCase):
         self._app.processEvents()
         self._app.processEvents()
 
-    def test_disabled_by_default_no_timer(self) -> None:
+    def test_disabled_explicit_no_timer(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            tab, manager = self._make_unlocked_tab(tmp, {})
+            tab, manager = self._make_unlocked_tab(
+                tmp, {"enabled": False, "minutes": 10}
+            )
             try:
                 self.assertFalse(tab._autolock_enabled)
                 self.assertEqual(tab.autolock_label.text(), "Bloqueo auto: off")
                 self.assertFalse(tab._autolock_timer.isActive())
+            finally:
+                tab.cleanup()
+                tab.deleteLater()
+                self._pump()
+
+    def test_default_on_arms_timer(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tab, manager = self._make_unlocked_tab(tmp, {})
+            try:
+                self.assertTrue(tab._autolock_enabled)
+                self.assertIn("10 min", tab.autolock_label.text())
+                self.assertTrue(tab._autolock_timer.isActive())
             finally:
                 tab.cleanup()
                 tab.deleteLater()
@@ -274,10 +292,24 @@ class AutolockSettingsDialogTests(unittest.TestCase):
             dlg.deleteLater()
             self._pump()
 
-    def test_dialog_defaults_off(self) -> None:
+    def test_dialog_defaults_on(self) -> None:
         from ui.settings_dialog import SettingsDialog
 
         dlg = SettingsDialog(config={"media": {}})
+        try:
+            self.assertTrue(dlg.chk_autolock.isChecked())
+            self.assertTrue(dlg.spin_autolock.isEnabled())
+            self.assertEqual(dlg.spin_autolock.value(), 10)
+        finally:
+            dlg.deleteLater()
+            self._pump()
+
+    def test_dialog_explicit_off(self) -> None:
+        from ui.settings_dialog import SettingsDialog
+
+        dlg = SettingsDialog(
+            config={"media": {}, "vault_autolock": {"enabled": False}}
+        )
         try:
             self.assertFalse(dlg.chk_autolock.isChecked())
             self.assertFalse(dlg.spin_autolock.isEnabled())

@@ -21,6 +21,8 @@ Windows queda fuera de este flujo: el diálogo mantiene el manual
 
 from __future__ import annotations
 
+import logging
+
 import base64
 import hashlib
 import os
@@ -35,6 +37,7 @@ from typing import Callable
 
 from PySide6.QtCore import QObject, QThread, Signal, Slot
 
+logger = logging.getLogger(__name__)
 USER_AGENT = "devhub-updater"
 TIMEOUT_S = 30
 CHUNK_BYTES = 1024 * 1024
@@ -62,7 +65,8 @@ def get_appimage_path() -> Path | None:
         return Path(env)
     try:
         argv0 = sys.argv[0]
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/updater.py:get_appimage_path fallo ignorado: %r", exc)
         return None
     if argv0 and argv0.endswith(".AppImage"):
         return Path(argv0)
@@ -93,7 +97,8 @@ def can_self_update() -> tuple[bool, str]:
             # El fichero en sí debe poder reemplazarse (rename lo permite
             # con permiso de carpeta, pero lo comprobamos por claridad).
             pass
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/updater.py:can_self_update fallo ignorado: %r", exc)
         return False, "sin-permiso"
     return True, ""
 
@@ -258,7 +263,8 @@ def download_asset(
         ) as response:
             try:
                 total = int(response.info().get("Content-Length") or 0)
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/updater.py:<módulo> fallo ignorado: %r", exc)
                 total = 0
             if total > max_bytes:
                 raise OSError("la descarga supera el tamaño máximo permitido")
@@ -279,8 +285,8 @@ def download_asset(
                     if progress_cb is not None:
                         try:
                             progress_cb(done, total)
-                        except Exception:
-                            pass
+                        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                            logger.debug("core/updater.py:<módulo> fallo ignorado: %r", exc)
                 fh.flush()
                 os.fsync(fh.fileno())
     except BaseException:
@@ -322,7 +328,8 @@ def parse_signature(text: str) -> bytes | None:
     """Firma Ed25519 (64 bytes) desde el ``.sig`` base64 de una línea."""
     try:
         raw = base64.b64decode((text or "").strip(), validate=True)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/updater.py:parse_signature fallo ignorado: %r", exc)
         return None
     return raw if len(raw) == 64 else None
 
@@ -352,7 +359,8 @@ def verify_signature(
         return True
     except InvalidSignature:
         return False
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/updater.py:<módulo> fallo ignorado: %r", exc)
         return False
 
 
@@ -366,7 +374,7 @@ def install_appimage(downloaded: Path, target: Path) -> Path:
     - ``os.replace`` es atómico dentro del mismo filesystem.
     """
     st = os.stat(downloaded)
-    os.chmod(downloaded, st.st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    os.chmod(downloaded, st.st_mode | stat.S_IXUSR)
     if target.exists():
         backup = target.with_name(target.name + ".bak")
         try:
@@ -383,7 +391,7 @@ def install_appimage(downloaded: Path, target: Path) -> Path:
     # Asegura ejecutable tras el rename (algunos FS lo conservan, otros no).
     try:
         st2 = os.stat(target)
-        os.chmod(target, st2.st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        os.chmod(target, st2.st_mode | stat.S_IXUSR)
     except OSError:
         pass
     return target
@@ -398,7 +406,8 @@ def relaunch_appimage(target: Path) -> bool:
         # Evita heredar --minimized duplicados raros; se pasa tal cual.
         ok = QProcess.startDetached(str(target), args)
         return bool(ok)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/updater.py:relaunch_appimage fallo ignorado: %r", exc)
         return False
 
 

@@ -23,6 +23,8 @@ contents or other sessions' data are read or shown.
 
 from __future__ import annotations
 
+import logging
+
 from datetime import datetime, timezone
 from typing import Any
 
@@ -50,6 +52,7 @@ from core.opencode_cache import OpencodeCache
 from core.task_manager import parse_timestamp
 from ui.tasks_components import EmptyState, UsageMeter
 
+logger = logging.getLogger(__name__)
 SESSION_HEADERS = ["Hora", "Título", "Proyecto", "Modelo", "Tareas"]
 SESSION_ROW_LIMIT = 200
 OPENCODE_AUTO_SYNC_SECONDS = 300
@@ -169,7 +172,8 @@ class TodoWorker(QThread):
                 self._db_path, session_id, limit=self._limit)
         except opencode_source.OpencodeNotFound:
             self.failed.emit(session_id, "not_found")
-        except Exception:  # never crash the UI; content never leaves here
+        except Exception as exc:  # never crash the UI; content never leaves here  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/opencode_tab.py:run fallo ignorado: %r", exc)
             self.failed.emit(session_id, "error")
         else:
             if isinstance(result, dict):
@@ -230,7 +234,8 @@ class UsageWorker(QThread):
             from core import opencode_usage
 
             snapshot = opencode_usage.fetch_usage(timeout=self._timeout)
-        except Exception as exc:  # never crash the thread on UI's behalf
+        except Exception as exc:  # never crash the thread on UI's behalf  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/opencode_tab.py:run fallo ignorado: %r", exc)
             kind = getattr(exc, "kind", "error")
             self.failed.emit(str(kind), str(exc) or "Error desconocido.")
         else:
@@ -298,7 +303,8 @@ class SyncWorker(QThread):
 
         try:
             sessions, status = opencode_source.collect()
-        except Exception as exc:  # never crash the thread on UI's behalf
+        except Exception as exc:  # never crash the thread on UI's behalf  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/opencode_tab.py:_run_sync fallo ignorado: %r", exc)
             self.result = {
                 "error": f"No se pudo consultar OpenCode: {exc}",
                 "status": {"available": False, "reason": "error"},
@@ -314,7 +320,8 @@ class SyncWorker(QThread):
                     sessions,
                     prune_missing=bool(status.get("complete_inventory")),
                 )
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/opencode_tab.py:_run_sync fallo ignorado: %r", exc)
                 if not error:
                     error = f"No se pudo guardar la caché OpenCode: {exc}"
         cached, cache_error = self._cache.load_safe()
@@ -1314,7 +1321,8 @@ class OpencodeTab(QWidget):
                     db_path = str(fallback)
                     if isinstance(self._opencode_status, dict):
                         self._opencode_status["db_path"] = db_path
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/opencode_tab.py:_show_session_detail fallo ignorado: %r", exc)
                 db_path = None
         if not db_path:
             self._refresh_opencode(manual=True)

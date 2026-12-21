@@ -33,6 +33,8 @@ Limitaciones conocidas
 
 from __future__ import annotations
 
+import logging
+
 import hashlib
 import json
 import os
@@ -48,6 +50,7 @@ from typing import Any, Literal
 # Constantes
 # ----------------------------------------------------------------------
 
+logger = logging.getLogger(__name__)
 BACKUP_DIRNAME = "vault_backups"
 DEFAULT_COUNT = 5
 MIN_COUNT = 1
@@ -287,7 +290,8 @@ def verify_backup(path: Path, *, fernet: Any | None = None) -> BackupInfo:
         token_bytes = str(envelope["token"]).encode("ascii")
         plaintext = fernet.decrypt(token_bytes)
         data = json.loads(plaintext.decode("utf-8"))
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/vault_backup.py:verify_backup fallo ignorado: %r", exc)
         return BackupInfo(path=path, created_at=None, size=size, sha256=sha,
                            status="corrupt", version=version,
                            iterations=iterations)
@@ -566,8 +570,8 @@ def _create_backup_locked(src: Path, dest_dir: Path, count: int,
                           fernet: Any | None) -> BackupResult:
     try:
         sweep_orphan_temps(dest_dir)
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/vault_backup.py:_create_backup_locked fallo ignorado: %r", exc)
 
     # Paso 3 (multiproceso): intento no bloqueante con el mismo backend que
     # core/filelock (fcntl LOCK_NB / msvcrt LK_NBLCK). Sin backend → se
@@ -688,7 +692,8 @@ def _create_backup_exclusive(src: Path, dest_dir: Path, count: int,
     try:
         existing = [i for i in list_backups(dest_dir, verify=True)
                     if i.status == "ok"]
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/vault_backup.py:_create_backup_exclusive fallo ignorado: %r", exc)
         existing = []
     for info in existing:
         if info.sha256 == sha_before:
@@ -729,8 +734,8 @@ def _create_backup_exclusive(src: Path, dest_dir: Path, count: int,
                 os.chmod(tmp_path, 0o600)
             except OSError:
                 pass
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/vault_backup.py:_create_backup_exclusive fallo ignorado: %r", exc)
 
     # Paso 7: coherencia ante cambios concurrentes del origen.
     try:
@@ -793,8 +798,8 @@ def _create_backup_exclusive(src: Path, dest_dir: Path, count: int,
         from core.platform_utils import secure_vault_file
 
         secure_vault_file(tmp_path)
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/vault_backup.py:_create_backup_exclusive fallo ignorado: %r", exc)
     try:
         os.replace(tmp_path, final)
     except OSError as exc:
@@ -829,15 +834,16 @@ def _create_backup_exclusive(src: Path, dest_dir: Path, count: int,
         ok, msg = secure_vault_file(final)
         if not ok:
             protection_note = f" [protección limitada: {msg}]"
-    except Exception as exc:  # defensa: la copia YA es válida
+    except Exception as exc:  # defensa: la copia YA es válida  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/vault_backup.py:_create_backup_exclusive fallo ignorado: %r", exc)
         protection_note = f" [protección no verificada: {exc}]"
 
     # Paso 12: rotación conservadora (solo tras verificación final).
     try:
         _removed, _errors = cleanup_old_backups(dest_dir, keep=count,
                                                 new_path=final, fernet=fernet)
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/vault_backup.py:_create_backup_exclusive fallo ignorado: %r", exc)
     detail = f"copia verificada: {final.name}"
     if not dir_fsynced:
         detail += " [fsync de directorio no disponible en este SO]"

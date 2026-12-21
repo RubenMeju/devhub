@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from PySide6.QtCore import Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QFontDatabase
 from PySide6.QtWidgets import (
@@ -45,6 +47,7 @@ except ImportError:  # pragma: no cover - PySide siempre incluye shiboken
     _is_qt_valid = None  # type: ignore[assignment]
 
 
+logger = logging.getLogger(__name__)
 def _receiver_alive(widget: object) -> bool:
     """True si el objeto C++ Qt del receptor sigue vivo.
 
@@ -66,11 +69,13 @@ def _format_backup_size(size: int | None) -> str:
     """Tamaño legible para la tabla de copias (sin precisión falsa)."""
     try:
         from core.storage_info import format_bytes
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/vault_tab.py:_format_backup_size fallo ignorado: %r", exc)
         return "—"
     try:
         return format_bytes(size)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/vault_tab.py:_format_backup_size fallo ignorado: %r", exc)
         return "—"
 
 
@@ -81,7 +86,8 @@ def _format_backup_date(info: object) -> str:
         return "—"
     try:
         return created.strftime("%Y-%m-%d %H:%M UTC")
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/vault_tab.py:_format_backup_date fallo ignorado: %r", exc)
         return "—"
 
 
@@ -218,7 +224,8 @@ class BackupRestoreDialog(QDialog):
 
         try:
             infos = list_backups(self._backup_dir(), verify=True)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/vault_tab.py:refresh fallo ignorado: %r", exc)
             infos = []
         self._infos = list(infos)
         self._rebuild()
@@ -280,7 +287,8 @@ class BackupRestoreDialog(QDialog):
             return
         try:
             checked = verify_backup(info.path)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/vault_tab.py:_verify_selected fallo ignorado: %r", exc)
             self._set_status(f"No se pudo verificar: {exc}")
             return
         # Refresca el estado de la fila sin re-listar todo.
@@ -305,7 +313,8 @@ class BackupRestoreDialog(QDialog):
             directory = self._backup_dir()
             directory.mkdir(parents=True, exist_ok=True)
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(directory)))
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/vault_tab.py:_open_folder fallo ignorado: %r", exc)
             self._set_status(f"No se pudo abrir la carpeta: {exc}")
 
     def _restore_selected(self) -> None:
@@ -555,8 +564,8 @@ class VaultTab(QWidget):
                 icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
                 icon_label.setPixmap(_lock_icon.pixmap(44, 44))
                 card_layout.addWidget(icon_label)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/vault_tab.py:_build_locked_page fallo ignorado: %r", exc)
 
         title = QLabel("Bóveda bloqueada")
         title.setObjectName("heading")
@@ -654,8 +663,8 @@ class VaultTab(QWidget):
                 self.search_edit.addAction(
                     _search_icon, QLineEdit.ActionPosition.LeadingPosition
                 )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/vault_tab.py:_build_unlocked_page fallo ignorado: %r", exc)
         self.search_edit.textChanged.connect(self._apply_filter)
         self.search_edit.textChanged.connect(self._on_user_activity)
         toolbar.addWidget(self.search_edit)
@@ -784,7 +793,8 @@ class VaultTab(QWidget):
             return
         try:
             message = self.vault.last_backup_message
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/vault_tab.py:refresh_backup_status fallo ignorado: %r", exc)
             message = "Sin copias todavía."
         try:
             label.setText(str(message))
@@ -798,7 +808,8 @@ class VaultTab(QWidget):
         try:
             dialog = BackupRestoreDialog(self.vault, self)
             dialog.exec()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/vault_tab.py:_open_backup_manager fallo ignorado: %r", exc)
             QMessageBox.warning(
                 self, "Copias de seguridad", f"No se pudo abrir el gestor: {exc}"
             )
@@ -807,8 +818,8 @@ class VaultTab(QWidget):
         try:
             self.sync_vault_view()
             self.refresh_backup_status()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/vault_tab.py:_open_backup_manager fallo ignorado: %r", exc)
 
     def _open_backup_folder(self) -> None:
         """Abre la carpeta local de copias (compatible Qt)."""
@@ -818,7 +829,8 @@ class VaultTab(QWidget):
             directory = backup_dir_for_vault(self.vault.vault_path)
             directory.mkdir(parents=True, exist_ok=True)
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(directory)))
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/vault_tab.py:_open_backup_folder fallo ignorado: %r", exc)
             QMessageBox.warning(
                 self, "Copias de seguridad", f"No se pudo abrir la carpeta: {exc}"
             )
@@ -831,13 +843,13 @@ class VaultTab(QWidget):
         # ``stack==0`` con ``vault.is_unlocked==True``.
         try:
             self.sync_vault_view()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/vault_tab.py:showEvent fallo ignorado: %r", exc)
         # Fase 1 (F3): recoge cambios de Ajustes sin reabrir la pestaña.
         try:
             self.refresh_autolock_settings()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/vault_tab.py:showEvent fallo ignorado: %r", exc)
 
     def sync_vault_view(self) -> None:
         """Sincroniza la vista con ``vault.is_unlocked`` sin dialogar.
@@ -1022,15 +1034,22 @@ class VaultTab(QWidget):
         self._clear_clipboard_best_effort()
         self._show_locked()
 
-    @staticmethod
-    def _clear_clipboard_best_effort() -> None:
-        """Limpia el portapapeles (la contraseña copiada no queda en X11)."""
+    def _clear_clipboard_best_effort(self) -> None:
+        """Limpia el portapapeles solo si aún contiene nuestra copia.
+
+        Nunca destruye contenido que el usuario copió después de la
+        copia de la Bóveda (misma política que el temporizador).
+        """
+        copied = getattr(self, "_copied_password", None)
+        if not copied:
+            return
+        self._copied_password = None
         try:
             clipboard = QApplication.clipboard()
-            if clipboard is not None:
+            if clipboard is not None and clipboard.text() == copied:
                 clipboard.clear()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/vault_tab.py:_clear_clipboard_best_effort fallo ignorado: %r", exc)
 
     def cleanup(self) -> None:
         """Wipe plaintext credentials from memory (called on app shutdown)."""
@@ -1067,11 +1086,13 @@ class VaultTab(QWidget):
 
             try:
                 config = load_config()
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/vault_tab.py:refresh_autolock_settings fallo ignorado: %r", exc)
                 config = None
             raw = config.get("vault_autolock") if isinstance(config, dict) else None
             enabled, minutes = sanitize_vault_autolock_settings(raw)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/vault_tab.py:refresh_autolock_settings fallo ignorado: %r", exc)
             return
         self._autolock_enabled = bool(enabled)
         try:
@@ -1180,7 +1201,8 @@ class VaultTab(QWidget):
             if player is None:
                 return False
             return bool(getattr(player, "_is_fullscreen", False))
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/vault_tab.py:_is_fullscreen_video_active fallo ignorado: %r", exc)
             return False
 
     # ------------------------------------------------------------------
@@ -1363,8 +1385,8 @@ class VaultTab(QWidget):
             clipboard = QApplication.clipboard()
             if clipboard is not None and clipboard.text() == copied:
                 clipboard.clear()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/vault_tab.py:_clear_clipboard_if_unchanged fallo ignorado: %r", exc)
 
     def _apply_filter(self) -> None:
         # Cambiar la búsqueda oculta cualquier revelado por fila.
@@ -1509,7 +1531,8 @@ class VaultTab(QWidget):
     def _on_table_double_clicked(self, item) -> None:  # noqa: ANN001 - Qt API
         try:
             row = item.row()
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/vault_tab.py:_on_table_double_clicked fallo ignorado: %r", exc)
             return
         self.table.selectRow(row)
         self._edit_entry()
@@ -1602,8 +1625,8 @@ class VaultTab(QWidget):
                         if self._selected_entry() is not None:
                             self._copy_password()
                         return True
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/vault_tab.py:eventFilter fallo ignorado: %r", exc)
         return super().eventFilter(watched, event)
 
     def _reset_copy_button(self) -> None:

@@ -16,6 +16,8 @@ esta fase debe leerse como un techo global de 48 widgets.
 
 from __future__ import annotations
 
+import logging
+
 from typing import Any
 
 from PySide6.QtCore import Qt, Signal
@@ -33,6 +35,7 @@ from PySide6.QtWidgets import (
 from ui.media_card import MediaCard
 from ui.theme import OCIO_HOME_QSS, TEXT_MUTED
 
+logger = logging.getLogger(__name__)
 SPACING = 28
 DEFAULT_PREFETCH = 3
 # Fase 1.1 (P5): techo por instancia de pool (rail o parrilla). No es un
@@ -44,7 +47,8 @@ MAX_POOL = 48
 def _item_id(item: dict[str, Any]) -> str:
     try:
         return str(item.get("id") or item.get("path") or "")
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/rail_widget.py:_item_id fallo ignorado: %r", exc)
         return ""
 
 
@@ -63,8 +67,8 @@ def _external_subtitle(item: dict[str, Any]) -> str | None:
             parts.append(f"★ {float(rating):.1f}")
         if parts:
             return "🎬 " + " · ".join(parts)
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/rail_widget.py:_external_subtitle fallo ignorado: %r", exc)
     return None
 
 
@@ -117,7 +121,8 @@ def _bind_card(
     if progress_of is not None and not item.get("external"):
         try:
             percent = progress_of(item)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/rail_widget.py:<módulo> fallo ignorado: %r", exc)
             percent = None
     card.set_progress(percent)
     poster = item.get("poster")

@@ -30,6 +30,8 @@ adicional, nunca como condición única).
 
 from __future__ import annotations
 
+import logging
+
 import os
 import threading
 import uuid
@@ -40,6 +42,7 @@ from weakref import WeakMethod
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QImage
 
+logger = logging.getLogger(__name__)
 DEFAULT_CACHE_BUDGET_BYTES = 120 * 1024 * 1024
 
 
@@ -118,13 +121,13 @@ class _LoadTask(QRunnable):
             service._emit_result(
                 self._req_id, self._path, self._generation, cropped, cost
             )
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/image_pipeline.py:run fallo ignorado: %r", exc)
         finally:
             try:
                 service._emit_task_finished(self._req_id)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/image_pipeline.py:run fallo ignorado: %r", exc)
 
 
 class ImagePipelineService(QObject):
@@ -325,7 +328,8 @@ class ImagePipelineService(QObject):
             return
         try:
             rid = id(receiver)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/image_pipeline.py:cancel_for_receiver fallo ignorado: %r", exc)
             return
         self._receiver_destroyed(rid)
 
@@ -346,7 +350,8 @@ class ImagePipelineService(QObject):
                 continue
             try:
                 rid = id(receiver)
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/image_pipeline.py:cancel_for_receivers fallo ignorado: %r", exc)
                 continue
             if rid in seen:
                 continue
@@ -502,7 +507,8 @@ class ImagePipelineService(QObject):
                 if req is None:
                     return ""
                 return str(req.get("key", ""))
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/image_pipeline.py:_req_key fallo ignorado: %r", exc)
             return ""
 
     def _emit_task_finished(self, req_id: str) -> None:
@@ -651,7 +657,8 @@ class ImagePipelineService(QObject):
         if isinstance(callback_ref, tuple) and callback_ref[0] == "weak":
             try:
                 callback = callback_ref[1]()
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/image_pipeline.py:_deliver fallo ignorado: %r", exc)
                 callback = None
             if callback is None:
                 self._stats["dropped_stale"] += 1
@@ -666,7 +673,8 @@ class ImagePipelineService(QObject):
         except RuntimeError:
             # Receptor destruido entre la comprobación y la llamada.
             self._stats["dropped_stale"] += 1
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/image_pipeline.py:_deliver fallo ignorado: %r", exc)
             self._stats["dropped_stale"] += 1
 
     def _drop_req_tokens(self, req: dict[str, Any] | None) -> None:

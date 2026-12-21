@@ -21,6 +21,8 @@ Sin emojis, sin colores fuera de ``ui/theme.py``, multiplataforma.
 
 from __future__ import annotations
 
+import logging
+
 from pathlib import Path
 from typing import Any
 
@@ -51,6 +53,8 @@ from ui.theme import (
 )
 
 #: Segundos de la cuenta atrás de autoplay.
+logger = logging.getLogger(__name__)
+
 COUNTDOWN_SECONDS = 8
 
 #: Ancho del póster en la tarjeta (compatibilidad; el diseño actual usa
@@ -99,13 +103,13 @@ class NextEpisodeCard(QWidget):
         self._timer.setInterval(1000)
         try:
             self._timer.timeout.connect(self._on_tick)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/next_episode_card.py:__init__ fallo ignorado: %r", exc)
         self._build_ui()
         try:
             self.thumb_frame.installEventFilter(self)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/next_episode_card.py:__init__ fallo ignorado: %r", exc)
         self.setVisible(False)
 
     # -- construcción -------------------------------------------------
@@ -158,13 +162,13 @@ class NextEpisodeCard(QWidget):
         self.btn_play.setFixedSize(44, 44)
         try:
             self.btn_play.setStyleSheet(player_play_button_qss(size_px=44))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/next_episode_card.py:_build_ui fallo ignorado: %r", exc)
         self._refresh_play_icon()
         try:
             self.btn_play.clicked.connect(self._on_play)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/next_episode_card.py:_build_ui fallo ignorado: %r", exc)
         # Misma celda: ▶ centrado sobre la miniatura.
         thumb_wrap = QWidget()
         thumb_wrap.setStyleSheet("background: transparent; border: none;")
@@ -206,13 +210,13 @@ class NextEpisodeCard(QWidget):
         self.btn_play_compact.setFixedSize(36, 36)
         try:
             self.btn_play_compact.setStyleSheet(player_play_button_qss(size_px=36))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/next_episode_card.py:_build_ui fallo ignorado: %r", exc)
         self._refresh_compact_icon()
         try:
             self.btn_play_compact.clicked.connect(self._on_play)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/next_episode_card.py:_build_ui fallo ignorado: %r", exc)
         self.btn_play_compact.setVisible(False)
         count_row.addWidget(self.btn_play_compact, 0)
         self.countdown_label = QLabel("")
@@ -239,8 +243,8 @@ class NextEpisodeCard(QWidget):
         self.btn_cancel.setVisible(False)
         try:
             self.btn_cancel.clicked.connect(self._on_cancel)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/next_episode_card.py:_build_ui fallo ignorado: %r", exc)
         count_row.addWidget(self.btn_cancel, 0)
         text_col.addLayout(count_row)
         root.addLayout(text_col, 1)
@@ -254,12 +258,12 @@ class NextEpisodeCard(QWidget):
         self.btn_close.setFixedSize(28, 28)
         try:
             self.btn_close.setStyleSheet(player_icon_button_qss(size_px=28, radius_px=14))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/next_episode_card.py:_build_ui fallo ignorado: %r", exc)
         try:
             self.btn_close.clicked.connect(self._on_dismiss)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/next_episode_card.py:_build_ui fallo ignorado: %r", exc)
         close_col = QVBoxLayout()
         close_col.setSpacing(0)
         close_col.addWidget(self.btn_close, 0, Qt.AlignmentFlag.AlignTop)
@@ -286,13 +290,13 @@ class NextEpisodeCard(QWidget):
             except (TypeError, ValueError):
                 label = ""
             self.kicker.setText(label or "Siguiente")
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/next_episode_card.py:<módulo> fallo ignorado: %r", exc)
         try:
             self.title_label.setText(str(episode_title or "—"))
             self.episode_label.setText(str(show or ""))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/next_episode_card.py:<módulo> fallo ignorado: %r", exc)
         try:
             pixmap = None
             if poster:
@@ -307,11 +311,12 @@ class NextEpisodeCard(QWidget):
                 self.poster_label.setPixmap(QPixmap())
                 self.poster_label.setText("")
             self.thumb_frame.setVisible(not bool(self._compact))
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/next_episode_card.py:<módulo> fallo ignorado: %r", exc)
             try:
                 self.thumb_frame.setVisible(not bool(self._compact))
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/next_episode_card.py:<módulo> fallo ignorado: %r", exc)
 
     @staticmethod
     def _cover_thumb(source: QPixmap) -> QPixmap:
@@ -343,9 +348,11 @@ class NextEpisodeCard(QWidget):
                 finally:
                     painter.end()
                 return rounded
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/next_episode_card.py:_cover_thumb fallo ignorado: %r", exc)
                 return cropped
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/next_episode_card.py:_cover_thumb fallo ignorado: %r", exc)
             return source
 
     # -- estados ------------------------------------------------------
@@ -359,13 +366,14 @@ class NextEpisodeCard(QWidget):
             self._compact = bool(compact)
             self.thumb_frame.setVisible(not bool(self._compact))
             self.btn_play_compact.setVisible(bool(self._compact))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/next_episode_card.py:set_compact fallo ignorado: %r", exc)
 
     def is_counting(self) -> bool:
         try:
             return bool(self._timer.isActive()) and self._state == self.COUNTDOWN
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/next_episode_card.py:is_counting fallo ignorado: %r", exc)
             return False
 
     def countdown_remaining(self) -> int:
@@ -373,8 +381,8 @@ class NextEpisodeCard(QWidget):
         try:
             if self.is_counting():
                 return max(0, int(self._remaining))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/next_episode_card.py:countdown_remaining fallo ignorado: %r", exc)
         return 0
 
     def show_suggestion(self) -> None:
@@ -388,8 +396,8 @@ class NextEpisodeCard(QWidget):
         self._set_countdown_visible(False)
         try:
             self._timer.stop()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/next_episode_card.py:show_finished fallo ignorado: %r", exc)
         self._remaining = 0
         self._state = self.FINISHED
         self.setVisible(True)
@@ -408,15 +416,15 @@ class NextEpisodeCard(QWidget):
         try:
             self._timer.stop()
             self._timer.start()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/next_episode_card.py:start_countdown fallo ignorado: %r", exc)
 
     def cancel_countdown(self) -> None:
         """Para la cuenta y vuelve a ▶ manual (la tarjeta sigue visible)."""
         try:
             self._timer.stop()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/next_episode_card.py:cancel_countdown fallo ignorado: %r", exc)
         self._remaining = 0
         if self._state == self.COUNTDOWN:
             self._state = self.FINISHED
@@ -426,8 +434,8 @@ class NextEpisodeCard(QWidget):
         """Oculta y para la cuenta. No emite ``dismissed``."""
         try:
             self._timer.stop()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/next_episode_card.py:hide_card fallo ignorado: %r", exc)
         self._remaining = 0
         self._state = self.HIDDEN
         self.setVisible(False)
@@ -443,33 +451,36 @@ class NextEpisodeCard(QWidget):
                 try:
                     if button.isDown():
                         return True
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/next_episode_card.py:is_interacting fallo ignorado: %r", exc)
                     continue
                 try:
                     if button.isVisible() and button.underMouse():
                         return True
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/next_episode_card.py:is_interacting fallo ignorado: %r", exc)
                     continue
             return False
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/next_episode_card.py:is_interacting fallo ignorado: %r", exc)
             return False
 
     # -- internos -----------------------------------------------------
     def _set_countdown_visible(self, visible: bool) -> None:
         try:
             self.countdown_label.setVisible(bool(visible))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/next_episode_card.py:_set_countdown_visible fallo ignorado: %r", exc)
         try:
             self.btn_cancel.setVisible(bool(visible))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/next_episode_card.py:_set_countdown_visible fallo ignorado: %r", exc)
 
     def _update_countdown_label(self) -> None:
         try:
             self.countdown_label.setText(f"Reproduciendo en {int(self._remaining)}…")
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/next_episode_card.py:_update_countdown_label fallo ignorado: %r", exc)
 
     def _refresh_compact_icon(self) -> None:
         try:
@@ -477,11 +488,12 @@ class NextEpisodeCard(QWidget):
 
             if not set_button_icon(self.btn_play_compact, "play", size_px=20):
                 self.btn_play_compact.setText("▶")
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/next_episode_card.py:_refresh_compact_icon fallo ignorado: %r", exc)
             try:
                 self.btn_play_compact.setText("▶")
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/next_episode_card.py:_refresh_compact_icon fallo ignorado: %r", exc)
 
     def _refresh_play_icon(self) -> None:
         try:
@@ -489,11 +501,12 @@ class NextEpisodeCard(QWidget):
 
             if not set_button_icon(self.btn_play, "play", size_px=28):
                 self.btn_play.setText("▶")
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/next_episode_card.py:_refresh_play_icon fallo ignorado: %r", exc)
             try:
                 self.btn_play.setText("▶")
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/next_episode_card.py:_refresh_play_icon fallo ignorado: %r", exc)
 
     def _on_tick(self) -> None:
         try:
@@ -505,27 +518,27 @@ class NextEpisodeCard(QWidget):
         if self._remaining <= 0:
             try:
                 self._timer.stop()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/next_episode_card.py:_on_tick fallo ignorado: %r", exc)
             self._remaining = 0
             self._state = self.FINISHED
             self._set_countdown_visible(False)
             try:
                 self.play_requested.emit()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/next_episode_card.py:_on_tick fallo ignorado: %r", exc)
             return
         self._update_countdown_label()
 
     def _on_play(self) -> None:
         try:
             self._timer.stop()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/next_episode_card.py:_on_play fallo ignorado: %r", exc)
         try:
             self.play_requested.emit()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/next_episode_card.py:_on_play fallo ignorado: %r", exc)
 
     def eventFilter(self, watched, event) -> bool:  # noqa: N802 (firma Qt)
         """Clic en la miniatura = reproducir. Nunca lanza."""
@@ -538,43 +551,44 @@ class NextEpisodeCard(QWidget):
             ):
                 self._on_play()
                 return True
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/next_episode_card.py:eventFilter fallo ignorado: %r", exc)
         try:
             return super().eventFilter(watched, event)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/next_episode_card.py:eventFilter fallo ignorado: %r", exc)
             return False
 
     def _on_cancel(self) -> None:
         self.cancel_countdown()
         try:
             self.cancel_requested.emit()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/next_episode_card.py:_on_cancel fallo ignorado: %r", exc)
 
     def _on_dismiss(self) -> None:
         self.hide_card()
         try:
             self.dismissed.emit()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/next_episode_card.py:_on_dismiss fallo ignorado: %r", exc)
 
     def enterEvent(self, event) -> None:  # noqa: N802 (firma Qt)
         try:
             self._hover = True
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/next_episode_card.py:enterEvent fallo ignorado: %r", exc)
         try:
             super().enterEvent(event)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/next_episode_card.py:enterEvent fallo ignorado: %r", exc)
 
     def leaveEvent(self, event) -> None:  # noqa: N802 (firma Qt)
         try:
             self._hover = False
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/next_episode_card.py:leaveEvent fallo ignorado: %r", exc)
         try:
             super().leaveEvent(event)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/next_episode_card.py:leaveEvent fallo ignorado: %r", exc)

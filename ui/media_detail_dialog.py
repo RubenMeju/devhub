@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 import threading
 import urllib.request
 from typing import Any
@@ -30,6 +32,7 @@ from core.tmdb_provider import TmdbContext, make_tmdb_guard
 from ui.theme import ACCENT, ACCENT_HOVER, BG, BORDER, BORDER_LIGHT, SURFACE, SURFACE_ALT, SURFACE_HOVER, TEXT, TEXT_MUTED
 
 
+logger = logging.getLogger(__name__)
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 
 
@@ -95,7 +98,8 @@ class MediaDetailFetchThread(QThread):
         except TMDBRequestAbortedError as exc:
             self.stale.emit(exc.reason)
             return
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/media_detail_dialog.py:run fallo ignorado: %r", exc)
             self.error.emit(str(exc))
             return
         if self._aborted or not tmdb.store.is_fresh(tmdb.snapshot.generation):
@@ -114,7 +118,8 @@ class MediaDetailFetchThread(QThread):
         except TMDBRequestAbortedError as exc:
             self.stale.emit(exc.reason)
             return
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/media_detail_dialog.py:run fallo ignorado: %r", exc)
             self.error.emit(str(exc))
             return
         if self._aborted or not tmdb.store.is_fresh(tmdb.snapshot.generation):
@@ -169,7 +174,8 @@ class MediaDetailFetchThread(QThread):
             if image.isNull():
                 return None
             return image.scaled(max_size[0], max_size[1], Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/media_detail_dialog.py:<módulo> fallo ignorado: %r", exc)
             return None
 
 
@@ -188,7 +194,8 @@ def _play_action_text(item: dict[str, Any]) -> str:
             item.get("duration_ms"),
             item.get("watched_at"),
         ).get("state")
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/media_detail_dialog.py:_play_action_text fallo ignorado: %r", exc)
         state = None
     return "▶ Continuar viendo" if state == "en_progreso" else "▶ Reproducir"
 

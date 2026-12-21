@@ -15,6 +15,8 @@ la confirmación, la persistencia y el snapshot de deshacer.
 
 from __future__ import annotations
 
+import logging
+
 from typing import Any
 
 from PySide6.QtCore import Qt, QSettings, QTimer, Signal
@@ -51,6 +53,7 @@ from ui.theme import (
     OCIO_HISTORY_QSS,
 )
 
+logger = logging.getLogger(__name__)
 _KIND_OPTIONS = (
     ("all", "Todo"),
     ("movie", "Películas"),
@@ -82,8 +85,8 @@ def _transparent_scroll(scroll: QScrollArea) -> None:
         palette.setColor(_QPalette.ColorRole.Base, _QColor(0, 0, 0, 0))
         palette.setColor(_QPalette.ColorRole.Window, _QColor(0, 0, 0, 0))
         viewport.setPalette(palette)
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/history_view.py:_transparent_scroll fallo ignorado: %r", exc)
 
 
 def _is_continue(entry: dict[str, Any]) -> bool:
@@ -151,8 +154,8 @@ class HistoryView(QWidget):
             saved_mode = str(settings.value("ocio/history_mode", "list") or "list")
             if saved_mode in ("list", "grid"):
                 self._mode = saved_mode
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/history_view.py:<módulo> fallo ignorado: %r", exc)
 
         self._search_timer = QTimer(self)
         self._search_timer.setSingleShot(True)
@@ -292,8 +295,8 @@ class HistoryView(QWidget):
         self._btn_page_menu.setToolTip("Más acciones del historial")
         try:
             self._btn_page_menu.setAccessibleName("Más acciones del historial")
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/history_view.py:_build_header fallo ignorado: %r", exc)
         self._btn_page_menu.clicked.connect(self._show_page_menu)
         header.addWidget(self._btn_page_menu, 0, Qt.AlignmentFlag.AlignTop)
         return header
@@ -309,8 +312,8 @@ class HistoryView(QWidget):
         self._search_edit.setMaximumWidth(360)
         try:
             self._search_edit.setAccessibleName("Buscar en el historial")
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/history_view.py:_build_search_row fallo ignorado: %r", exc)
         self._search_edit.textChanged.connect(self._on_search_text_changed)
         row.addWidget(self._search_edit)
 
@@ -427,7 +430,8 @@ class HistoryView(QWidget):
     def _combo_value(self, combo: QComboBox) -> str:
         try:
             return str(combo.currentData() or "all")
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/history_view.py:_combo_value fallo ignorado: %r", exc)
             return "all"
 
     def _set_combo_value(self, combo: QComboBox, value: str) -> None:
@@ -450,8 +454,8 @@ class HistoryView(QWidget):
         self._image_service = service
         try:
             self.history_list.set_image_service(service)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/history_view.py:set_image_service fallo ignorado: %r", exc)
 
     def set_search_text(self, text: str) -> None:
         """Fija el texto del buscador local (lo usa la búsqueda global)."""
@@ -518,28 +522,29 @@ class HistoryView(QWidget):
         self._ensure_list_mode()
         try:
             return bool(self.history_list.focus_entry(str(entry_id or "")))
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/history_view.py:focus_entry fallo ignorado: %r", exc)
             return False
 
     def alive_widgets(self) -> int:
         total = 0
         try:
             total += int(self.history_list.alive_widgets())
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/history_view.py:alive_widgets fallo ignorado: %r", exc)
         total += len(self._grid_cards)
         return total
 
     def cancel_image_requests(self) -> None:
         try:
             self.history_list.cancel_image_requests()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/history_view.py:cancel_image_requests fallo ignorado: %r", exc)
         for card in list(self._grid_cards):
             try:
                 card.unbind()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/history_view.py:cancel_image_requests fallo ignorado: %r", exc)
 
     def refresh(self) -> None:
         """Reaplica filtros/página con el ancho ya visible (al mostrar)."""
@@ -551,7 +556,8 @@ class HistoryView(QWidget):
             from core.history_progress import build_history_entries
 
             entries = build_history_entries(displays or [])
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/history_view.py:set_items fallo ignorado: %r", exc)
             entries = []
         self.set_entries(entries)
 
@@ -594,8 +600,8 @@ class HistoryView(QWidget):
         self._mode = "grid" if mode == "grid" else "list"
         try:
             QSettings("DevHub", "DevHub").setValue("ocio/history_mode", self._mode)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/history_view.py:_set_mode fallo ignorado: %r", exc)
         self._sync_mode_buttons()
         self._render()
 
@@ -621,8 +627,8 @@ class HistoryView(QWidget):
                 self._grid_scroll.verticalScrollBar().setValue(0)
             else:
                 self.history_list.verticalScrollBar().setValue(0)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/history_view.py:_scroll_to_top fallo ignorado: %r", exc)
 
     def _on_empty_primary(self) -> None:
         if self._empty_mode == "clear":
@@ -640,8 +646,8 @@ class HistoryView(QWidget):
         self._undo_records = None
         try:
             self._undo_bar.setVisible(False)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/history_view.py:_hide_undo fallo ignorado: %r", exc)
 
     def _show_page_menu(self) -> None:
         menu = QMenu(self)
@@ -664,7 +670,8 @@ class HistoryView(QWidget):
             pos = self._btn_page_menu.mapToGlobal(
                 self._btn_page_menu.rect().bottomRight()
             )
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/history_view.py:_show_page_menu fallo ignorado: %r", exc)
             pos = self.mapToGlobal(self.rect().topRight())
         menu.exec(pos)
 
@@ -763,8 +770,8 @@ class HistoryView(QWidget):
         try:
             self._empty_state.primary_button.setText(str(text))
             self._empty_state.primary_button.setVisible(bool(text))
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/history_view.py:_set_empty_primary fallo ignorado: %r", exc)
 
     def _update_header_counts(self) -> None:
         total = len(self._entries)
@@ -883,7 +890,8 @@ class HistoryView(QWidget):
     def _grid_columns_count(self) -> int:
         try:
             width = max(1, int(self._grid_scroll.viewport().width()))
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/history_view.py:_grid_columns_count fallo ignorado: %r", exc)
             width = 800
         return max(1, width // 232)
 
@@ -914,14 +922,14 @@ class HistoryView(QWidget):
             poster = entry.get("poster")
             try:
                 card.bind(entry_id, str(poster) if poster else None)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/history_view.py:_render_grid fallo ignorado: %r", exc)
             if not poster:
                 try:
                     card._title = str(entry.get("title") or "")
                     card._generate_placeholder()
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/history_view.py:_render_grid fallo ignorado: %r", exc)
             # MediaCard.clicked emite el item_id enlazado.
             card.clicked.connect(
                 lambda item_id="", _eid=entry_id: self._on_grid_clicked(_eid)
@@ -960,8 +968,8 @@ class HistoryView(QWidget):
                 layout.removeWidget(widget)
                 try:
                     widget.deleteLater()
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/history_view.py:_clear_layout fallo ignorado: %r", exc)
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
         super().resizeEvent(event)

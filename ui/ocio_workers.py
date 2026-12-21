@@ -10,6 +10,8 @@ los tests ya usaban desde allí (``_SinglePosterThread``,
 
 from __future__ import annotations
 
+import logging
+
 import threading
 from typing import Any
 
@@ -20,6 +22,7 @@ from ui.worker_detach import _DETACHED_WORKERS  # noqa: F401 - re-export (tests)
 from ui.worker_detach import detach_running_worker as _detach_running_worker  # noqa: F401 - re-export (ocio_tab)
 
 
+logger = logging.getLogger(__name__)
 class _SinglePosterThread(QThread):
     """Re-descarga de UN póster en segundo plano (red fuera del hilo GUI).
 
@@ -101,17 +104,20 @@ class _NovedadesFetchThread(QThread):
             ctx = resolve_tmdb_context(
                 self._tmdb_store, self._stop_event.is_set
             )
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_workers.py:run fallo ignorado: %r", exc)
             ctx = None
         if self._stop_event.is_set():
             return
         try:
             client = ctx.client if ctx is not None else None
             items, _state = refresh_novedades(client)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_workers.py:run fallo ignorado: %r", exc)
             try:
                 items = load_cached_novedades()
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_workers.py:run fallo ignorado: %r", exc)
                 items = []
         if self._stop_event.is_set():
             return
@@ -161,10 +167,12 @@ class _CopyDownloadThread(QThread):
             except RuntimeError:
                 pass
             return
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_workers.py:run fallo ignorado: %r", exc)
             try:
                 message = str(exc) or "No se pudo copiar el archivo."
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_workers.py:run fallo ignorado: %r", exc)
                 message = "No se pudo copiar el archivo."
             try:
                 self.failed.emit(message)
@@ -230,10 +238,12 @@ class _CopySeriesThread(QThread):
                 self.done.emit(payload)
             except RuntimeError:
                 pass
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_workers.py:run fallo ignorado: %r", exc)
             try:
                 message = str(exc) or "No se pudo copiar la serie."
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_workers.py:run fallo ignorado: %r", exc)
                 message = "No se pudo copiar la serie."
             try:
                 self.failed.emit(message)

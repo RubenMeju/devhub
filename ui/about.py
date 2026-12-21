@@ -8,10 +8,13 @@ ficheros reales del paquete o del repositorio.
 
 from __future__ import annotations
 
+import logging
+
 import sys
 from pathlib import Path
 from typing import Any
 
+logger = logging.getLogger(__name__)
 _PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -71,11 +74,13 @@ def build_about_text() -> str:
         pyside_version: str = getattr(
             __import__("PySide6"), "__version__", "desconocida"
         )
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/about.py:build_about_text fallo ignorado: %r", exc)
         pyside_version = "desconocida"
     try:
         qt_version: str = QtCore.qVersion()
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("ui/about.py:build_about_text fallo ignorado: %r", exc)
         qt_version = "desconocida"
     legal_dir = find_legal_dir()
     return (
@@ -123,5 +128,5 @@ def show_about(parent: Any = None, on_check_updates: Any = None) -> None:
     if check_btn is not None and box.clickedButton() is check_btn:
         try:
             on_check_updates()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/about.py:show_about fallo ignorado: %r", exc)

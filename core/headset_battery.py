@@ -18,6 +18,8 @@ Sin Qt, sin hilos: el llamante decide dónde ejecutar (ver
 
 from __future__ import annotations
 
+import logging
+
 import json
 import re
 import shutil
@@ -27,6 +29,8 @@ from pathlib import Path
 from typing import Any, Callable
 
 #: Texto mostrado cuando falta el binario externo.
+logger = logging.getLogger(__name__)
+
 INSTALL_HINT = (
     "Instala HeadsetControl: "
     "sudo add-apt-repository ppa:sapd/headsetcontrol && "
@@ -60,7 +64,8 @@ def _clamp_percent(value: Any) -> int | None:
 def _looks_like_headset(name: Any) -> bool:
     try:
         lowered = str(name or "").lower()
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/headset_battery.py:_looks_like_headset fallo ignorado: %r", exc)
         return False
     return any(tok in lowered for tok in _MATCH_TOKENS)
 
@@ -142,8 +147,8 @@ def _pick_device(devices: list) -> dict | None:
             errors = dev.get("errors")
             if isinstance(errors, dict) and errors.get("battery"):
                 score -= 10
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/headset_battery.py:_pick_device fallo ignorado: %r", exc)
         scored.append((score, dev))
     scored.sort(key=lambda item: item[0], reverse=True)
     return scored[0][1]
@@ -192,7 +197,8 @@ def parse_headsetcontrol_json(text: str) -> dict[str, Any] | None:
             return None
         if isinstance(errors, dict) and errors.get("battery"):
             return None
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/headset_battery.py:parse_headsetcontrol_json fallo ignorado: %r", exc)
         return None
     name = (
         str(chosen.get("product") or "").strip()
@@ -219,7 +225,8 @@ def parse_headsetcontrol_plain(text: str) -> dict[str, Any] | None:
     """Interpreta ``headsetcontrol -b`` en texto. Nunca lanza."""
     try:
         body = str(text or "")
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/headset_battery.py:parse_headsetcontrol_plain fallo ignorado: %r", exc)
         return None
     if not body.strip():
         return None
@@ -266,7 +273,8 @@ def _run_headsetcontrol_json(
             return None
         except subprocess.TimeoutExpired:
             return None
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/headset_battery.py:<módulo> fallo ignorado: %r", exc)
             return None
         if proc is None or getattr(proc, "returncode", 1) != 0:
             continue
@@ -291,7 +299,8 @@ def _run_headsetcontrol_plain(
         return None
     except subprocess.TimeoutExpired:
         return None
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/headset_battery.py:<módulo> fallo ignorado: %r", exc)
         return None
     if proc is None or getattr(proc, "returncode", 1) != 0:
         return None
@@ -308,16 +317,19 @@ def query_headsetcontrol(
         finder = which_fn or shutil.which
         if not finder("headsetcontrol"):
             return {"found": False, "snapshot": None, "needs_tool": True}
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/headset_battery.py:<módulo> fallo ignorado: %r", exc)
         return {"found": False, "snapshot": None, "needs_tool": True}
     try:
         parsed = _run_headsetcontrol_json(run_fn=run_fn, timeout=timeout)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/headset_battery.py:<módulo> fallo ignorado: %r", exc)
         parsed = None
     if parsed is None:
         try:
             parsed = _run_headsetcontrol_plain(run_fn=run_fn, timeout=timeout)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/headset_battery.py:<módulo> fallo ignorado: %r", exc)
             parsed = None
     if parsed is None:
         return {"found": True, "snapshot": None, "needs_tool": False}
@@ -353,7 +365,8 @@ def query_kernel_sysfs(base: str | Path = "/sys/class/power_supply") -> dict[str
         entries = sorted(root.iterdir())
     except OSError:
         return None
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/headset_battery.py:query_kernel_sysfs fallo ignorado: %r", exc)
         return None
     for entry in entries:
         try:
@@ -382,7 +395,8 @@ def query_kernel_sysfs(base: str | Path = "/sys/class/power_supply") -> dict[str
                 "charging": charging,
                 "raw_status": status,
             }
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/headset_battery.py:query_kernel_sysfs fallo ignorado: %r", exc)
             continue
     return None
 
@@ -391,7 +405,8 @@ def empty_snapshot(reason: str = "off", needs_tool: bool = False) -> dict[str, A
     """Snapshot «sin datos»: apagado/desconectado. Nunca lanza."""
     try:
         needs = bool(needs_tool)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/headset_battery.py:empty_snapshot fallo ignorado: %r", exc)
         needs = False
     return {
         "available": False,
@@ -416,7 +431,8 @@ def get_headset_snapshot(
     """Snapshot unificado headset. Nunca lanza; no inventa porcentajes."""
     try:
         queried = query_headsetcontrol(run_fn=run_fn, timeout=timeout, which_fn=which_fn)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/headset_battery.py:<módulo> fallo ignorado: %r", exc)
         queried = {"found": False, "snapshot": None, "needs_tool": False}
     snapshot = queried.get("snapshot") if isinstance(queried, dict) else None
     if isinstance(snapshot, dict) and snapshot.get("percent") is not None:
@@ -434,7 +450,8 @@ def get_headset_snapshot(
         }
     try:
         kernel = query_kernel_sysfs(sysfs_base)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/headset_battery.py:<módulo> fallo ignorado: %r", exc)
         kernel = None
     if isinstance(kernel, dict) and (
         kernel.get("percent") is not None or kernel.get("charging") is not None
@@ -455,7 +472,8 @@ def get_headset_snapshot(
     try:
         needs_tool = bool(queried.get("needs_tool")) if isinstance(queried, dict) else False
         found_tool = bool(queried.get("found")) if isinstance(queried, dict) else False
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/headset_battery.py:<módulo> fallo ignorado: %r", exc)
         needs_tool, found_tool = False, False
     if needs_tool:
         # Si el kernel tampoco dio nada y no hay headsetcontrol: hint.
@@ -481,5 +499,6 @@ def describe(snapshot: dict[str, Any] | None) -> str:
         if charging is True:
             return f"{percent}% · Cargando"
         return f"{percent}%"
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/headset_battery.py:describe fallo ignorado: %r", exc)
         return "—"

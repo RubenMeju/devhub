@@ -29,6 +29,8 @@ o si el usuario no quiere esta función).
 
 from __future__ import annotations
 
+import logging
+
 import os
 import re
 import shutil
@@ -37,6 +39,7 @@ import time
 from pathlib import Path
 
 
+logger = logging.getLogger(__name__)
 APP_WHO = "DevHub"
 ENV_DISABLE = "DEVHUB_NO_MOUSE_LED"
 ENV_OPENRGB_EXE = "DEVHUB_OPENRGB_EXE"
@@ -65,7 +68,8 @@ HID_UNAVAILABLE_TTL_S = 30.0
 def _env_disabled() -> bool:
     try:
         return str(os.environ.get(ENV_DISABLE) or "").strip() == "1"
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/mouse_led.py:_env_disabled fallo ignorado: %r", exc)
         return False
 
 
@@ -79,8 +83,8 @@ def dlog(message: str) -> None:
         stamp = _time.strftime("%H:%M:%S")
         with open(DEBUG_LOG, "a", encoding="utf-8", errors="replace") as fh:
             fh.write(f"[{stamp}] {message}\n")
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/mouse_led.py:dlog fallo ignorado: %r", exc)
 
 
 def parse_ratbag_list(text: str) -> list[str]:
@@ -99,7 +103,8 @@ def parse_ratbag_list(text: str) -> list[str]:
             if slug:
                 devices.append(slug)
         return devices
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/mouse_led.py:parse_ratbag_list fallo ignorado: %r", exc)
         return []
 
 
@@ -135,7 +140,8 @@ def parse_led_get(text: str) -> dict[str, str]:
             if match:
                 out["rate"] = match.group(1)
         return out
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/mouse_led.py:parse_led_get fallo ignorado: %r", exc)
         return {}
 
 
@@ -148,7 +154,8 @@ def _looks_like_g203(info_text: str) -> bool:
                 return True
         # Fallback por nombre (el Model puede variar de formato).
         return "g203" in blob or "g102" in blob or "g103" in blob
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/mouse_led.py:_looks_like_g203 fallo ignorado: %r", exc)
         return False
 
 
@@ -174,7 +181,8 @@ def find_g203_device(run_fn=None) -> str | None:
             text = bytes(getattr(listed, "stdout", b"") or b"").decode(
                 "utf-8", "replace"
             )
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/mouse_led.py:find_g203_device fallo ignorado: %r", exc)
             return None
         for slug in parse_ratbag_list(text):
             try:
@@ -189,14 +197,17 @@ def find_g203_device(run_fn=None) -> str | None:
                     info_text = bytes(
                         getattr(info, "stdout", b"") or b""
                     ).decode("utf-8", "replace")
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("core/mouse_led.py:find_g203_device fallo ignorado: %r", exc)
                     continue
                 if _looks_like_g203(info_text):
                     return slug
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/mouse_led.py:find_g203_device fallo ignorado: %r", exc)
                 continue
         return None
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/mouse_led.py:find_g203_device fallo ignorado: %r", exc)
         return None
 
 
@@ -208,15 +219,16 @@ def resolve_openrgb_exe() -> str | None:
             try:
                 if Path(override).is_file():
                     return str(Path(override))
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/mouse_led.py:resolve_openrgb_exe fallo ignorado: %r", exc)
             found = shutil.which(override)
             if found:
                 return found
         for name in ("OpenRGB", "openrgb"):
             try:
                 found = shutil.which(name)
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/mouse_led.py:resolve_openrgb_exe fallo ignorado: %r", exc)
                 found = None
             if found:
                 return found
@@ -240,16 +252,19 @@ def resolve_openrgb_exe() -> str | None:
                 candidates.append(
                     str(Path(local_app) / "Programs" / "OpenRGB" / "OpenRGB.exe")
                 )
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/mouse_led.py:resolve_openrgb_exe fallo ignorado: %r", exc)
             candidates = []
         for candidate in candidates:
             try:
                 if candidate and Path(candidate).is_file():
                     return candidate
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/mouse_led.py:resolve_openrgb_exe fallo ignorado: %r", exc)
                 continue
         return None
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/mouse_led.py:resolve_openrgb_exe fallo ignorado: %r", exc)
         return None
 
 
@@ -285,7 +300,8 @@ class MouseLedGovernor:
         """True si el LED está actualmente apagado por DevHub."""
         try:
             return bool(self._led_off)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/mouse_led.py:is_active fallo ignorado: %r", exc)
             return False
 
     def acquire(self, reason: str = "Reproducción en pantalla completa") -> bool:
@@ -315,7 +331,8 @@ class MouseLedGovernor:
                 return True
             dlog("acquire: FALLO todos los backends")
             return False
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/mouse_led.py:acquire fallo ignorado: %r", exc)
             dlog(f"acquire: EXCEPCION {exc!r}")
             return False
 
@@ -349,7 +366,8 @@ class MouseLedGovernor:
                 # cine: el próximo FS reintenta el escaneo al instante.
                 self._hid_unavailable_until = 0.0
                 self._udev_attempted = False
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/mouse_led.py:release fallo ignorado: %r", exc)
             try:
                 self._led_off = False
                 self._backend = None
@@ -358,8 +376,8 @@ class MouseLedGovernor:
                 self._hid_get_tried = False
                 self._hid_unavailable_until = 0.0
                 self._udev_attempted = False
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/mouse_led.py:release fallo ignorado: %r", exc)
 
     # -- HID directo (cero dependencias, ambas plataformas) --------
     def _acquire_hid(self) -> bool:
@@ -403,8 +421,8 @@ class MouseLedGovernor:
                     self._udev_attempted = True
                     try:
                         _hid.install_udev_rules()
-                    except Exception:
-                        pass
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("core/mouse_led.py:_acquire_hid fallo ignorado: %r", exc)
                 return False
             if not self._hid_get_tried:
                 self._hid_get_tried = True
@@ -412,8 +430,8 @@ class MouseLedGovernor:
                     saved = _hid.linux_get_report(node)
                     if _hid.valid_saved_packet(saved):
                         self._hid_saved = bytes(saved) if saved else None
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("core/mouse_led.py:_acquire_hid fallo ignorado: %r", exc)
             dlog(f"hid: nodo={node} pid={pid:#x} escribible={_hid.hidraw_writable(node)}")
             if _hid.linux_write_mode(node, int(pid), _hid.build_off_packet(int(pid))):
                 self._backend = "hid"
@@ -424,7 +442,8 @@ class MouseLedGovernor:
                 f"errno={_hid.get_last_write_errno()}"
             )
             return False
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/mouse_led.py:_acquire_hid fallo ignorado: %r", exc)
             return False
 
     def _release_hid(self) -> None:
@@ -458,8 +477,8 @@ class MouseLedGovernor:
                 restore_pkt = _hid.build_cycle_packet(int(pid))
             dlog(f"hid: release escribe nodo={node} pkt={restore_pkt.hex()}")
             _hid.linux_write_mode(node, int(pid), restore_pkt)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/mouse_led.py:_release_hid fallo ignorado: %r", exc)
 
     # -- Linux: ratbagctl (respaldo si está instalado) --------------
     def _run(self, argv: list[str], timeout: int = _SUBPROCESS_TIMEOUT_S):
@@ -471,7 +490,8 @@ class MouseLedGovernor:
                 timeout=timeout,
                 check=False,
             )
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/mouse_led.py:_run fallo ignorado: %r", exc)
             return None
 
     def _linux_device_get(self) -> str | None:
@@ -483,7 +503,8 @@ class MouseLedGovernor:
             self._linux_probed = True
             self._linux_device = find_g203_device()
             return self._linux_device
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/mouse_led.py:_linux_device_get fallo ignorado: %r", exc)
             return None
 
     def _linux_led_get(self, device: str) -> dict[str, str] | None:
@@ -501,13 +522,15 @@ class MouseLedGovernor:
                     text = bytes(getattr(proc, "stdout", b"") or b"").decode(
                         "utf-8", "replace"
                     )
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("core/mouse_led.py:_linux_led_get fallo ignorado: %r", exc)
                     continue
                 parsed = parse_led_get(text)
                 if parsed.get("mode"):
                     return parsed
             return None
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/mouse_led.py:_linux_led_get fallo ignorado: %r", exc)
             return None
 
     def _linux_led_set(self, device: str, args: list[str]) -> bool:
@@ -520,7 +543,8 @@ class MouseLedGovernor:
                 if proc is not None and int(getattr(proc, "returncode", 1)) == 0:
                     return True
             return False
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/mouse_led.py:_linux_led_set fallo ignorado: %r", exc)
             return False
 
     def _acquire_linux(self) -> bool:
@@ -529,8 +553,8 @@ class MouseLedGovernor:
             try:
                 if self._acquire_hid():
                     return True
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/mouse_led.py:_acquire_linux fallo ignorado: %r", exc)
             # Respaldo: ratbagctl si está instalado (captura exacta).
             if shutil.which("ratbagctl") is None:
                 return False
@@ -550,7 +574,8 @@ class MouseLedGovernor:
             self._linux_saved = saved
             self._backend = "ratbag"
             return True
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/mouse_led.py:_acquire_linux fallo ignorado: %r", exc)
             return False
 
     def _release_linux(self) -> None:
@@ -558,8 +583,8 @@ class MouseLedGovernor:
             if self._backend == "hid":
                 try:
                     self._release_hid()
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("core/mouse_led.py:_release_linux fallo ignorado: %r", exc)
                 return
             saved = self._linux_saved
             device = self._linux_device
@@ -579,10 +604,10 @@ class MouseLedGovernor:
                 rate = str(saved.get("rate") or saved.get("duration") or "").strip()
                 if rate.isdigit():
                     self._linux_led_set(device, ["rate", rate])
-            except Exception:
-                pass
-        except Exception:
-            pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/mouse_led.py:_release_linux fallo ignorado: %r", exc)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/mouse_led.py:_release_linux fallo ignorado: %r", exc)
 
     # -- Windows: OpenRGB ------------------------------------------
     def _openrgb_exe_get(self) -> str | None:
@@ -594,7 +619,8 @@ class MouseLedGovernor:
             self._openrgb_probed = True
             self._openrgb_exe = resolve_openrgb_exe()
             return self._openrgb_exe
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/mouse_led.py:_openrgb_exe_get fallo ignorado: %r", exc)
             return None
 
     def _openrgb_apply(self, profile: str) -> bool:
@@ -604,7 +630,8 @@ class MouseLedGovernor:
                 return False
             proc = self._run([exe, "--profile", profile], timeout=_OPENRGB_TIMEOUT_S)
             return proc is not None and int(getattr(proc, "returncode", 1)) == 0
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/mouse_led.py:_openrgb_apply fallo ignorado: %r", exc)
             return False
 
     def _acquire_windows(self) -> bool:
@@ -613,14 +640,15 @@ class MouseLedGovernor:
             try:
                 if self._acquire_hid():
                     return True
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/mouse_led.py:_acquire_windows fallo ignorado: %r", exc)
             # Respaldo: perfil OpenRGB si está instalado.
             if self._openrgb_apply(OFF_PROFILE):
                 self._backend = "openrgb"
                 return True
             return False
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/mouse_led.py:_acquire_windows fallo ignorado: %r", exc)
             return False
 
     def _release_windows(self) -> None:
@@ -628,9 +656,9 @@ class MouseLedGovernor:
             if self._backend == "hid":
                 try:
                     self._release_hid()
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("core/mouse_led.py:_release_windows fallo ignorado: %r", exc)
                 return
             self._openrgb_apply(ON_PROFILE)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/mouse_led.py:_release_windows fallo ignorado: %r", exc)

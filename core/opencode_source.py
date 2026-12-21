@@ -55,6 +55,15 @@ _SESSION_OPTIONAL_COLUMNS = (
     "time_updated",
 )
 
+#: Closed allowlists for identifiers interpolated into SQL. Values are
+#: always bound parameters ("?"); only these literal table/column/order
+#: names may ever be interpolated. Enforced by ``_is_safe_select`` and
+#: the table guard in ``_sqlite_column_names`` — never build SQL from
+#: schema-derived strings without passing through these sets.
+_SESSION_SELECTABLE_COLUMNS = frozenset({"id", *_SESSION_OPTIONAL_COLUMNS})
+_SESSION_ORDER_COLUMNS = frozenset({"id", "time_updated"})
+_SQLITE_TABLES = frozenset({"session", "project", "part", "todo"})
+
 #: Hard bounds so the (potentially huge) database is never scanned fully.
 _MAX_SESSIONS_CLI = 500
 _MAX_SESSIONS_SQLITE = 2000
@@ -405,8 +414,20 @@ def normalize_session(raw: dict[str, Any]) -> dict[str, Any] | None:
 # Read-only SQLite
 # ----------------------------------------------------------------------
 
+def _is_safe_select(selected: list[str],
+                    order: str | None = None) -> bool:
+    """True si columnas/order pertenecen a las allowlists cerradas."""
+    if not selected:
+        return False
+    if not set(selected) <= _SESSION_SELECTABLE_COLUMNS:
+        return False
+    return order is None or order in _SESSION_ORDER_COLUMNS
+
+
 def _sqlite_column_names(connection: sqlite3.Connection,
                          table: str) -> set[str]:
+    if table not in _SQLITE_TABLES:
+        return set()
     try:
         rows = connection.execute(
             f"PRAGMA table_info({table})"  # noqa: S608 - table is allowlisted
@@ -452,6 +473,9 @@ def read_sessions_sqlite(db_path: Path | str,
             query += " WHERE time_updated > ?"
             params.append(int(since_ms))
         order = "time_updated" if "time_updated" in columns else "id"
+        if not _is_safe_select(selected, order):
+            raise OpencodeSchemaError(
+                "Selección de columnas no permitida.")
         query += f" ORDER BY {order} DESC LIMIT ?"  # noqa: S608
         params.append(count)
         try:
@@ -550,6 +574,9 @@ def sqlite_inventory(db_path: Path | str,
         selected = ["id"] + [c for c in _SESSION_OPTIONAL_COLUMNS
                              if c in columns]
         order = "time_updated" if "time_updated" in columns else "id"
+        if not _is_safe_select(selected, order):
+            raise OpencodeSchemaError(
+                "Selección de columnas no permitida.")
         try:
             cursor = connection.execute(
                 f"SELECT {', '.join(selected)} FROM session "  # noqa: S608
@@ -855,6 +882,8 @@ def _read_parent(connection: sqlite3.Connection, columns: set[str],
     selected = ["id"] + [c for c in ("title", "time_updated")
                          if c in columns]
     try:
+        if not _is_safe_select(selected):
+            return None
         cursor = connection.execute(
             f"SELECT {', '.join(selected)} FROM session "  # noqa: S608
             f"WHERE id=? LIMIT 1", (parent_id,))  # noqa: S608
@@ -880,6 +909,8 @@ def _read_children(connection: sqlite3.Connection, columns: set[str],
                          if c in columns]
     order = "time_updated" if "time_updated" in columns else "id"
     try:
+        if not _is_safe_select(selected, order):
+            return []
         cursor = connection.execute(
             f"SELECT {', '.join(selected)} FROM session "  # noqa: S608
             f"WHERE parent_id=? ORDER BY {order} DESC "  # noqa: S608
