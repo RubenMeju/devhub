@@ -87,7 +87,7 @@ Lo comparto públicamente por si le resulta útil a alguien más. Eres libre de 
 | Sistema | Estado | Notas |
 |---|:---:|---|
 | 🐧 **Linux** | ✅ Probado | Entorno principal de desarrollo. Primera release probada en **Ubuntu 24.04 (x86_64, X11)**. AppImage basado en Ubuntu 22.04 (glibc 2.35) para compatibilidad con Mint 21.x/22.x y Ubuntu 22.04+ *(pendiente de validar en máquina real)*. CI construye y testea en `ubuntu-22.04` (ver `.github/workflows/release.yml`). |
-| 🪟 **Windows 10 / 11** | ⚠️ Experimental | Se publica un instalador experimental, pero **no ha sido probado ni validado en Windows real; la compatibilidad no está garantizada**. El CI (`windows-2025`) compila y valida el onedir y el instalador; los tests de Windows aún no bloquean el artefacto. Si lo pruebas, ¡agradeceré el reporte! Ver [`docs/VALIDACION-WINDOWS.md`](docs/VALIDACION-WINDOWS.md). |
+| 🪟 **Windows 10 / 11** | ⚠️ Experimental | Se publica un instalador experimental, pero **no ha sido probado ni validado en Windows real; la compatibilidad no está garantizada**. El CI (`windows-2025`) compila y valida el onedir y el instalador; los tests de Windows no bloquean el artefacto, pero **sí bloquean la publicación** (el job `publish` exige la suite rápida de Windows en verde). Si lo pruebas, ¡agradeceré el reporte! Ver [`docs/VALIDACION-WINDOWS.md`](docs/VALIDACION-WINDOWS.md). |
 | 🍎 **macOS** / otras arquitecturas | ❌ Sin soporte | No se promete compatibilidad con macOS ni con arquitecturas distintas de `x86_64`. |
  
 ---
@@ -247,8 +247,8 @@ devhub/
 ├── main.py              # entry point Qt (QApplication + MainWindow)
 ├── core/
 │   ├── config.py config_lock.py  # rutas XDG/APPDATA + load/save config + lock
-│   ├── monitor.py drives_info.py drives_worker.py storage_info.py  # CPU/RAM/GPU/Docker + discos
-│   ├── netstats.py net_latency.py docker_actions.py  # red local + sonda TCP opt-in + control Docker
+│   ├── monitor.py drives_info.py storage_info.py  # CPU/RAM/GPU/Docker + discos (caché en ui/drives_worker.py)
+│   ├── netstats.py docker_actions.py  # red local (sonda TCP en ui/latency_probe.py) + control Docker
 │   ├── watch_sessions.py stats.py  # sesiones de visionado + estadísticas locales
 │   ├── weather_client.py weather_cache.py  # meteorología Open-Meteo (solo lectura)
 │   ├── task_manager.py  # modelo de tareas manuales (headless)
@@ -268,7 +268,7 @@ devhub/
 ├── ui/                  # MainWindow + 4 pestañas: Dashboard (dashboard_tab + drives_widget + weather_widget),
 │                        # Actividad (opencode_tab), Bóveda (vault_tab + vault_dialogs), Ocio
 │                        # (ocio_tab + ocio_home + ocio_topbar + stats_view + media_card + rail_widget + player_widget + player_overlay + diálogos),
-│                        # además: theme, tray, settings_dialog, about, update_dialog, shortcuts, tasks_components, widgets, docker_logs_dialog
+│                        # además: theme, tray, settings_dialog, about, update_dialog, shortcuts, tasks_components, widgets, docker_logs_dialog, latency_probe, drives_worker, ocio_workers, ocio_widgets, player_time, player_helpers
 ├── bin/
 │   ├── devhub-task     # CLI de tareas
 │   └── devhub-notify   # helper de notificaciones
@@ -280,7 +280,7 @@ devhub/
 ├── scripts/             # capture_screenshots.py (solo desarrollo: regenera docs/screenshots/)
 ├── assets/              # iconos propios (devhub.svg, devhub-*.png 16–256, devhub.ico)
 ├── licenses/            # textos LGPL-3.0-only y GPL-3.0-only
-├── tests/               # 76 ficheros test_*.py + conftest.py + helpers.py, 1.109 métodos (unittest; pytest recomendado)
+├── tests/               # 78 ficheros test_*.py + conftest.py + helpers.py, 1.150 métodos (unittest; pytest recomendado)
 ├── requirements.txt pyproject.toml
 ├── THIRD-PARTY-NOTICES.md
 └── LICENSE

@@ -35,6 +35,34 @@ from PySide6.QtWidgets import (
 )
 
 from ui.player_overlay import HIDE_DELAY_MS, POLL_INTERVAL_MS, TRACKED_PROP
+from ui.player_helpers import (
+    AUDIO_OUTPUT_DEFAULT,
+    FS_WATCHDOG_RETRY_MS,
+    INHIBIT_RELEASE_GRACE_MS,
+    MANUAL_SEEK_THROTTLE_MS,
+    RESUME_CONFIRM_RATIO,
+    RESUME_CONFIRM_TOLERANCE_MS,
+    RESUME_TIMEOUT_MS,
+    SAVE_INTERVAL_MS,  # noqa: F401 - re-export (pw.SAVE_INTERVAL_MS)
+    SESSION_HEARTBEAT_MS,
+    SKIP_MS,
+    _PLAYER_KEY_ACTIONS,
+    _action_style,
+    _ghost_style,  # noqa: F401 - re-export (pw._ghost_style)
+    audio_device_id_str,
+    audio_device_label,
+    build_dropped_item,
+    extract_dropped_media_path,  # noqa: F401 - re-export
+    extract_dropped_video_path,
+    format_fs_title,
+    has_multimedia,  # noqa: F401 - re-export (pw.has_multimedia)
+    is_supported_audio_path,  # noqa: F401 - re-export
+    is_supported_media_path,  # noqa: F401 - re-export
+    is_supported_video_path,  # noqa: F401 - re-export
+    player_button_qss,  # noqa: F401 - re-export
+    should_throttled_save,
+)
+from ui.player_time import format_time_ms  # noqa: F401 - re-export (pw.format_time_ms)
 from ui.theme import (
     BG,
     BORDER,
@@ -44,7 +72,6 @@ from ui.theme import (
     TEXT_MUTED,
     player_icon_button_qss,
     player_play_button_qss,
-    player_solid_button_qss,
 )
 
 logger = logging.getLogger(__name__)
@@ -59,332 +86,6 @@ except ImportError:  # pragma: no cover - depende del entorno
     QMediaPlayer = None  # type: ignore[assignment,misc]
     QVideoWidget = None  # type: ignore[assignment,misc]
     HAS_MULTIMEDIA = False
-
-
-# Intervalo mínimo entre escrituras periódicas de progreso (ms de reloj).
-SAVE_INTERVAL_MS = 7000
-
-# Heartbeat de sesiones de visionado (ms): checkpoint periódico del
-# segmento reproducido para Estadísticas (Fase 1). Sin esto, un crash
-# perdía todo lo visto desde el último checkpoint en pausa.
-SESSION_HEARTBEAT_MS = 30000
-
-# Desplazamiento de los botones de salto rápido (ms).
-SKIP_MS = 20000
-
-# Atajos embebidos del reproductor (Qt.Key -> acción), sin modificadores.
-_PLAYER_KEY_ACTIONS = {
-    Qt.Key.Key_Space: "play_toggle",
-    Qt.Key.Key_Left: "seek_back",
-    Qt.Key.Key_Right: "seek_fwd",
-    Qt.Key.Key_Up: "vol_up",
-    Qt.Key.Key_Down: "vol_down",
-    Qt.Key.Key_M: "mute",
-    Qt.Key.Key_F: "fullscreen",
-}
-
-# Estilos del reproductor: un único acento (theme.py). Las firmas con
-# ``base``/``hover`` se conservan como envoltorios por compatibilidad:
-# el color ya no depende del botón, siempre ACCENT.
-def _action_style(base: str = "", hover: str = "", *, text: str = "#ffffff") -> str:
-    """QSS sólido del reproductor (compat: ignora base/hover, usa acento)."""
-    _ = (base, hover, text)
-    return player_solid_button_qss()
-
-
-def _ghost_style() -> str:
-    """QSS para botones secundarios con borde (lee tokens de theme.py)."""
-    return player_icon_button_qss(size_px=40, radius_px=8)
-
-
-def player_button_qss() -> str:
-    """Alias público del estilo icono del reproductor."""
-    return player_icon_button_qss()
-
-# Tolerancia para confirmar que el seek de reanudación surtió efecto:
-# un eco de posición dentro de este margen del objetivo cuenta como
-# confirmación. Suficiente para granularidad del backend, estricta para
-# no confundir un eco transitorio (0…) con la posición recuperada.
-RESUME_CONFIRM_TOLERANCE_MS = 500
-RESUME_CONFIRM_RATIO = 0.02
-
-# Tiempo máximo esperando al backend para honrar un resume (ms de reloj).
-# Sin esto, un backend lento o un VBR sin duración dejaba el reproductor
-# clavado en «Reanudando…» sin imagen ni forma de salir salvo intervención
-# manual. Al expirar se abandona y se reproduce (el progreso en disco
-# queda intacto).
-RESUME_TIMEOUT_MS = 8000
-
-# Anti-tormenta de seeks por arrastre (ms): cada setPosition reinicia el
-# decodificador; arrastrar emite decenas de señales por segundo.
-MANUAL_SEEK_THROTTLE_MS = 150
-
-# Gracia antes de soltar la inhibición de bloqueo/suspensión (ms).
-# Cubre transiciones sin imagen en movimiento pero con intención de
-# seguir viendo: fin de episodio + cuenta atrás de autoplay (8 s),
-# cambio de fuente, stop manual seguido de replay. Sin esta gracia,
-# un hueco de milisegundos con la sesión ya idle dispara el
-# salvapantallas/petición de contraseña en plena reproducción.
-INHIBIT_RELEASE_GRACE_MS = 30000
-
-# Backoff de los watchdogs de FS (inhibidor de bloqueo y LED del ratón):
-# si un mecanismo no está disponible (sin systemd-inhibit funcional,
-# sin G203, sin regla udev…), reintentarlo en cada poll de 200 ms
-# bloqueaba el hilo GUI con spawns (`dbus-send`, `ratbagctl`, escaneos
-# de hidraw) y el vídeo tropezaba en fullscreen con el audio perfecto.
-# Tras un fallo se espera este tiempo antes del siguiente intento; el
-# poll de cursor (200 ms) sigue intacto porque es barato.
-FS_WATCHDOG_RETRY_MS = 30000
-
-
-def format_time_ms(value_ms: int | None) -> str:
-    """Formatea milisegundos como ``m:ss`` o ``h:mm:ss`` (``—`` sin datos)."""
-    if value_ms is None:
-        return "—"
-    try:
-        total_s = max(0, int(value_ms) // 1000)
-    except (TypeError, ValueError):
-        return "—"
-    hours, rest = divmod(total_s, 3600)
-    minutes, seconds = divmod(rest, 60)
-    if hours:
-        return f"{hours}:{minutes:02d}:{seconds:02d}"
-    return f"{minutes}:{seconds:02d}"
-
-
-def format_fs_title(item: dict[str, Any] | None) -> str:
-    """Título para la OSD superior de pantalla completa.
-
-    Misma presentación que la vista embebida (``open_item``):
-    película → ``Título``; serie → ``Título · episode_label``
-    (o ``subtitle`` si no hay ``episode_label``). Sin título → 
-    ``Sin título``. Nunca inventa temporadas ni episodios.
-    """
-    if not isinstance(item, dict):
-        return "Sin título"
-    try:
-        title = str(item.get("title") or "").strip() or "Sin título"
-    except Exception:
-        title = "Sin título"
-    try:
-        subtitle = str(item.get("episode_label") or item.get("subtitle") or "").strip()
-    except Exception:
-        subtitle = ""
-    return f"{title} · {subtitle}" if subtitle else title
-
-
-def should_throttled_save(now_ms: float, last_save_ms: float | None) -> bool:
-    """Indica si toca un guardado periódico (evita escrituras por frame)."""
-    if last_save_ms is None:
-        return True
-    try:
-        return (float(now_ms) - float(last_save_ms)) >= SAVE_INTERVAL_MS
-    except (TypeError, ValueError):
-        return True
-
-
-def has_multimedia() -> bool:
-    """Disponibilidad de Qt Multimedia en este entorno."""
-    return bool(HAS_MULTIMEDIA)
-
-
-def is_supported_video_path(path: str) -> bool:
-    """Indica si ``path`` es un vídeo reproducible por extensión."""
-    try:
-        from core.media_manager import VIDEO_EXTENSIONS
-
-        return Path(path).suffix.lower() in VIDEO_EXTENSIONS
-    except Exception:
-        return Path(path).suffix.lower() in {".mp4", ".mkv", ".avi", ".webm"}
-
-
-def is_supported_audio_path(path: str) -> bool:
-    """Indica si ``path`` es un audio reproducible por extensión."""
-    try:
-        from core.music_manager import AUDIO_EXTENSIONS
-
-        return Path(path).suffix.lower() in AUDIO_EXTENSIONS
-    except Exception:
-        return Path(path).suffix.lower() in {
-            ".mp3", ".flac", ".ogg", ".m4a", ".wav", ".opus",
-        }
-
-
-def is_supported_media_path(path: str) -> bool:
-    """Vídeo o audio reproducible (para drops y validación)."""
-    try:
-        return bool(is_supported_video_path(path) or is_supported_audio_path(path))
-    except Exception:
-        return False
-
-
-def extract_dropped_video_path(mime_data) -> str | None:
-    """Extrae la primera ruta de vídeo/audio válida de un ``QMimeData``.
-
-    Acepta ``file://`` URLs (arrastrar desde el explorador). Devuelve la
-    ruta local del primer archivo multimedia existente, o ``None`` si no
-    hay ninguno. Nunca lanza. Se conserva el nombre por compatibilidad.
-    """
-    try:
-        if mime_data is None or not mime_data.hasUrls():
-            return None
-        for url in mime_data.urls():
-            try:
-                local = url.toLocalFile() if hasattr(url, "toLocalFile") else ""
-            except Exception:
-                continue
-            if not local:
-                continue
-            try:
-                candidate = Path(local)
-            except Exception:
-                continue
-            if not candidate.is_file():
-                continue
-            if is_supported_media_path(str(candidate)):
-                return str(candidate)
-    except Exception:
-        return None
-    return None
-
-
-def extract_dropped_media_path(mime_data) -> str | None:
-    """Alias de :func:`extract_dropped_video_path` (vídeo o audio)."""
-    return extract_dropped_video_path(mime_data)
-
-
-def build_dropped_item(path: str) -> dict[str, Any]:
-    """Construye el item mínimo para reproducir un archivo arrastrado."""
-    try:
-        name = Path(path).name
-    except Exception:
-        name = str(path)
-    # Audio: kind="music" con artista/título separados.
-    try:
-        if is_supported_audio_path(path):
-            from core.music_manager import parse_music_filename
-
-            try:
-                artist, title, year = parse_music_filename(path)
-            except Exception:
-                artist, title, year = "", Path(name).stem, None
-            item: dict[str, Any] = {
-                "path": str(path),
-                "title": str(title or Path(name).stem),
-                "kind": "music",
-            }
-            if artist:
-                item["artist"] = str(artist)
-                item["subtitle"] = str(artist)
-            if year is not None:
-                item["year"] = year
-            return item
-    except Exception:
-        pass
-    title = name
-    year = None
-    try:
-        from core.media_manager import clean_title, extract_year
-
-        title = clean_title(name) or Path(name).stem
-        year = extract_year(name)
-    except Exception:
-        try:
-            title = Path(name).stem or name
-        except Exception:
-            pass
-    item: dict[str, Any] = {"path": str(path), "title": str(title), "kind": "movie"}
-    if year is not None:
-        item["year"] = year
-    # Si parece un episodio, marcarlo como serie para que el historial
-    # y el "siguiente" funcionen igual que con la biblioteca.
-    try:
-        from core.media_manager import is_episode, parse_episode
-
-        if is_episode(name):
-            try:
-                info = parse_episode(path)
-            except Exception:
-                info = {}
-            season = info.get("season") if isinstance(info, dict) else None
-            episode = info.get("episode") if isinstance(info, dict) else None
-            item["kind"] = "series"
-            if season is not None and episode is not None:
-                try:
-                    item["episode_label"] = f"S{int(season):02d}E{int(episode):02d}"
-                except (TypeError, ValueError):
-                    pass
-    except Exception:
-        pass
-    return item
-
-
-#: Preferencia que sigue la salida predeterminada del sistema.
-AUDIO_OUTPUT_DEFAULT = "default"
-
-
-def audio_device_id_str(device) -> str:
-    """Id estable de un ``QAudioDevice`` como texto (``""`` si no hay).
-
-    Lógica pura testeable sin backend: acepta cualquier objeto con
-    ``id()`` (QByteArray, bytes o str). Nunca lanza.
-    """
-    try:
-        if device is None:
-            return ""
-        raw = device.id() if callable(getattr(device, "id", None)) else device
-        if raw is None:
-            return ""
-        if isinstance(raw, str):
-            return raw
-        if isinstance(raw, (bytes, bytearray)):
-            try:
-                return bytes(raw).decode("utf-8", "ignore")
-            except Exception:
-                return ""
-        # QByteArray (PySide6) no es bytes/bytearray: su data() sí lo es.
-        data_fn = getattr(raw, "data", None)
-        if callable(data_fn):
-            try:
-                data = data_fn()
-                if isinstance(data, (bytes, bytearray)) and bytes(data):
-                    return bytes(data).decode("utf-8", "ignore")
-            except Exception:
-                pass
-        to_string = getattr(raw, "toString", None)
-        if callable(to_string):
-            try:
-                return audio_device_id_str(to_string())
-            except Exception:
-                return ""
-        to_latin = getattr(raw, "toLatin1", None)
-        if callable(to_latin):
-            try:
-                return audio_device_id_str(bytes(to_latin()))
-            except Exception:
-                return ""
-        return str(raw)
-    except Exception:
-        return ""
-
-
-def audio_device_label(device) -> str:
-    """Etiqueta legible de un ``QAudioDevice`` (``""`` si no hay).
-
-    Prefiere ``description()``; cae al id cuando está vacía. Nunca lanza.
-    """
-    try:
-        if device is None:
-            return ""
-        desc = device.description() if callable(getattr(device, "description", None)) else ""
-        if isinstance(desc, str) and desc.strip():
-            return desc.strip()
-    except Exception:
-        pass
-    try:
-        return audio_device_id_str(device)
-    except Exception:
-        return ""
 
 
 class PlayerWidget(QWidget):

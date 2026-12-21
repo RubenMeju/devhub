@@ -95,7 +95,7 @@ _TODO_TRUNCATED_NOTE = (
 #: single view: entries remove themselves in :meth:`TodoWorker._reap`
 #: once joined, so it never grows permanently and never destroys a
 #: running thread.
-_LIVE_WORKERS: set[TodoWorker] = set()
+_LIVE_WORKERS: set[QThread] = set()  # TodoWorker + UsageWorker + SyncWorker
 
 
 class TodoWorker(QThread):
@@ -237,6 +237,93 @@ class UsageWorker(QThread):
             self.succeeded.emit(snapshot)
 
 
+class SyncWorker(QThread):
+    """Sync OpenCode sessions off the GUI thread (collect + cache write).
+
+    Antes ``collect()`` — subprocess CLI de hasta 60 s, escaneo SQLite y
+    reescritura de la caché con ``fsync`` — corría en ``showEvent``/
+    ``_refresh_opencode`` sobre el hilo GUI y congelaba la ventana.
+    Ahora corre aquí; la pestaña solo aplica el resultado ya calculado.
+
+    Patrón de resultado por atributo (como ``MediaScanThread``): las
+    señales no llevan payload, el slot lee :attr:`result`. Lifetime
+    mirrors :class:`TodoWorker`: parentless, process-wide strong
+    reference from birth (shared ``_LIVE_WORKERS`` registry), reaped
+    through :meth:`_reap` once joined.
+    """
+
+    succeeded = Signal()
+    failed = Signal()
+
+    def __init__(self, cache: Any, parent: QWidget | None = None) -> None:
+        # NOTE: parent is deliberately ignored (see TodoWorker).
+        super().__init__(None)
+        self._cache = cache
+        self._gen = 0
+        self.result: dict[str, Any] | None = None
+        self.finished.connect(self._reap)
+
+    def _reap(self) -> None:
+        """Same contract as :meth:`TodoWorker._reap`."""
+        try:
+            self.wait(10000)
+        except RuntimeError:
+            pass
+        _LIVE_WORKERS.discard(self)
+        try:
+            self.deleteLater()
+        except RuntimeError:
+            pass
+
+    def run(self) -> None:
+        # Red de seguridad (re-auditoría NEW-1): pase lo que pase en
+        # _run_sync (p. ej. load_safe() lanzando OSError del lock), el
+        # worker SIEMPRE emite succeeded o failed — sin señal, la
+        # pestaña quedaba con _sync_loading=True para siempre.
+        try:
+            self._run_sync()
+        except Exception as exc:  # noqa: BLE001 - jamás morir sin señal
+            self.result = {
+                "error": f"No se pudo consultar OpenCode: {exc}",
+                "status": {"available": False, "reason": "error"},
+                "cached": None,
+            }
+            try:
+                self.failed.emit()
+            except RuntimeError:
+                pass
+
+    def _run_sync(self) -> None:
+        from core import opencode_source
+
+        try:
+            sessions, status = opencode_source.collect()
+        except Exception as exc:  # never crash the thread on UI's behalf
+            self.result = {
+                "error": f"No se pudo consultar OpenCode: {exc}",
+                "status": {"available": False, "reason": "error"},
+                "cached": None,
+            }
+            self.failed.emit()
+            return
+        error = status.get("warning") if isinstance(status, dict) else None
+        if sessions or (isinstance(status, dict)
+                         and status.get("complete_inventory")):
+            try:
+                self._cache.sync_from_source(
+                    sessions,
+                    prune_missing=bool(status.get("complete_inventory")),
+                )
+            except Exception as exc:
+                if not error:
+                    error = f"No se pudo guardar la caché OpenCode: {exc}"
+        cached, cache_error = self._cache.load_safe()
+        if cache_error and not error:
+            error = cache_error
+        self.result = {"error": error, "status": status, "cached": cached}
+        self.succeeded.emit()
+
+
 def group_todos(
     todos: list[dict[str, Any]],
 ) -> list[tuple[str, list[dict[str, Any]]]]:
@@ -299,6 +386,12 @@ class OpencodeTab(QWidget):
         self._usage_worker: UsageWorker | None = None
         self._usage_last_attempt = 0.0
         self._usage_gen = 0
+        # Sync de sesiones en fondo (SyncWorker): collect()+cache fuera
+        # del hilo GUI; generation counter como en todo/usage.
+        self._sync_worker: SyncWorker | None = None
+        self._sync_loading = False
+        self._sync_gen = 0
+        self._retired_sync_workers: list[SyncWorker] = []
         self._usage_narrow = False
         self._retired_usage_workers: list[UsageWorker] = []
         # Retired workers: dropping the last Python reference destroys
@@ -341,33 +434,50 @@ class OpencodeTab(QWidget):
         # unen todos los retirados. Así ningún QThread queda en marcha
         # sin dueño al destruir el entorno Qt.
         #
-        # Justificación de la cota wait(2000): TodoWorker.run() solo
-        # ejecuta lecturas SQLite acotadas (páginas de 500, LIMIT 500,
-        # sin red ni GUI), por lo que nunca espera al hilo de interfaz
-        # y la unión no puede interbloquearse; 2000 ms coincide con las
-        # cotas ya usadas en el apagado (ocio_tab, diálogos) y en la
-        # práctica retorna de inmediato. El worker de consumo está
-        # acotado por su timeout de red y nunca se destruye en marcha:
-        # si la cota expirase conserva su referencia en el registro
-        # global y se une/libera en _reap al llegar ``finished``.
+        # Justificación de la cota: TodoWorker.run() solo ejecuta
+        # lecturas SQLite acotadas (sin red ni GUI) y nunca espera al
+        # hilo de interfaz, así que la unión no puede interbloquearse
+        # y en la práctica retorna de inmediato. Consumo está acotado
+        # por su timeout de red y el sync por los de collect() (CLI
+        # 60 s); ninguno se destruye en marcha: si el presupuesto se
+        # agota, el registro global retiene la referencia y _reap
+        # une/libera al llegar ``finished``.
         #
         # Nunca se usa terminate() ni se libera un hilo en ejecución.
         self._discard_todo_worker()
         self._discard_usage_worker()
-        for worker in list(self._retired_workers):
+        self._discard_sync_worker()
+        # Deadline COMPARTIDO (NEW-2, re-auditoría): antes eran 2000 ms
+        # secuenciales por lista (hasta ~6 s arbitrarios) y el sync de
+        # 60 s ni siquiera llegaba a la cola. Ahora un presupuesto
+        # total de 5 s, gastado primero en los workers de sync (los de
+        # trabajo legítimamente largo), con petición de interrupción
+        # cooperativa. Si expira, la referencia del registro global
+        # (_LIVE_WORKERS) retiene el hilo y _reap lo une/libera al
+        # llegar ``finished``; la caché es atómica, sin pérdida.
+        import time as _time
+
+        deadline = _time.monotonic() + 5.0
+        ordered = (
+            list(self._retired_sync_workers)
+            + list(self._retired_usage_workers)
+            + list(self._retired_workers)
+        )
+        for worker in ordered:
             try:
                 if worker.isRunning():
-                    worker.wait(2000)
-            except RuntimeError:
-                pass
-        for worker in list(self._retired_usage_workers):
-            try:
-                if worker.isRunning():
-                    worker.wait(2000)
+                    try:
+                        worker.requestInterruption()
+                    except RuntimeError:
+                        pass
+                    remaining_ms = int(max(0.0, deadline - _time.monotonic()) * 1000)
+                    if remaining_ms > 0:
+                        worker.wait(remaining_ms)
             except RuntimeError:
                 pass
         self._prune_retired_workers()
         self._prune_retired_usage_workers()
+        self._prune_retired_sync_workers()
 
     def mark_seen(self) -> None:
         """Compatibility hook: the manual-task badge source is gone."""
@@ -878,9 +988,13 @@ class OpencodeTab(QWidget):
         self._render_sessions()
 
     def _refresh_opencode(self, manual: bool = False) -> None:
-        import time
+        """Start a background sync (SyncWorker); never blocks the GUI.
 
-        from core import opencode_source
+        El throttle y la semántica son los mismos de siempre; solo cambia
+        el hilo: collect()+sync+load corren en :class:`SyncWorker` y los
+        slots ``_on_sync_*`` aplican el resultado en el hilo GUI.
+        """
+        import time
 
         if not manual:
             if not self._opencode_seen:
@@ -889,30 +1003,88 @@ class OpencodeTab(QWidget):
             if now - self._opencode_last_sync_attempt \
                     < OPENCODE_AUTO_SYNC_SECONDS:
                 return
+        if self._sync_loading or self._sync_worker is not None:
+            return
         self._opencode_last_sync_attempt = time.monotonic()
-        try:
-            sessions, status = opencode_source.collect()
-        except Exception as exc:  # never break the tab
-            self._opencode_error = f"No se pudo consultar OpenCode: {exc}"
+        self._sync_gen += 1
+        self._discard_sync_worker(keep_gen=True)
+        self._sync_loading = True
+        self.refresh_button.setEnabled(False)
+        self.status_label.setText("OpenCode: sincronizando…")
+        worker = SyncWorker(self._opencode_cache)
+        worker._gen = self._sync_gen
+        worker.succeeded.connect(self._on_sync_succeeded)
+        worker.failed.connect(self._on_sync_failed)
+        self._sync_worker = worker
+        # Strong process-wide reference from birth (mirrors TodoWorker):
+        # destroying the view mid-sync must not destroy a running thread.
+        _LIVE_WORKERS.add(worker)
+        self._prune_retired_sync_workers()
+        worker.start()
+
+    def _discard_sync_worker(self, keep_gen: bool = False) -> None:
+        """Detach the live sync worker. Same contract as usage/todo."""
+        if not keep_gen:
+            self._sync_gen += 1
+        worker, self._sync_worker = self._sync_worker, None
+        if worker is not None:
+            self._retired_sync_workers.append(worker)
+            _LIVE_WORKERS.add(worker)
+        self._prune_retired_sync_workers()
+
+    def _prune_retired_sync_workers(self) -> None:
+        """Release retired sync workers that already stopped for good."""
+        alive: list[SyncWorker] = []
+        for worker in self._retired_sync_workers:
+            try:
+                if worker.isRunning():
+                    alive.append(worker)
+            except RuntimeError:
+                pass
+        self._retired_sync_workers = alive
+
+    def _is_current_sync_worker(self) -> bool:
+        worker = self.sender()
+        if worker is None or getattr(worker, "_gen", None) \
+                != self._sync_gen:
+            return False
+        return worker is self._sync_worker
+
+    def _on_sync_failed(self) -> None:
+        if not self._is_current_sync_worker():
+            return
+        worker, self._sync_worker = self._sync_worker, None
+        self._sync_loading = False
+        result = worker.result if worker is not None else None
+        if isinstance(result, dict) and result.get("error"):
+            self._opencode_error = str(result["error"])
+        else:  # pragma: no cover - defensive
+            self._opencode_error = "No se pudo consultar OpenCode."
+        self._opencode_status = {"available": False, "reason": "error"}
+        self.refresh_button.setEnabled(True)
+        self._render_sessions()
+
+    def _on_sync_succeeded(self) -> None:
+        if not self._is_current_sync_worker():
+            return
+        worker, self._sync_worker = self._sync_worker, None
+        self._sync_loading = False
+        self.refresh_button.setEnabled(True)
+        result = worker.result if worker is not None else None
+        if not isinstance(result, dict) \
+                or not isinstance(result.get("cached"), dict):
+            # Contrato roto del worker: degradar como error, sin romper.
+            self._opencode_error = "No se pudo consultar OpenCode."
             self._opencode_status = {"available": False, "reason": "error"}
             self._render_sessions()
             return
-        self._opencode_status = status
-        self._opencode_error = status.get("warning")
-        if sessions or status.get("complete_inventory"):
-            try:
-                self._opencode_cache.sync_from_source(
-                    sessions,
-                    prune_missing=bool(status.get("complete_inventory")),
-                )
-            except Exception as exc:
-                if not self._opencode_error:
-                    self._opencode_error = (
-                        f"No se pudo guardar la caché OpenCode: {exc}")
-        cached, cache_error = self._opencode_cache.load_safe()
+        status = result.get("status")
+        self._opencode_status = status if isinstance(status, dict) \
+            else {"available": False, "reason": "error"}
+        self._opencode_error = result.get("error") \
+            or self._opencode_status.get("warning")
+        cached = result["cached"]
         self._opencode_sessions = cached
-        if cache_error and not self._opencode_error:
-            self._opencode_error = cache_error
         self._invalidate_stale_todos(cached)
         if self._selected_id is not None \
                 and self._selected_id not in cached:
@@ -1128,17 +1300,28 @@ class OpencodeTab(QWidget):
         self._render_todos_loading()
         db_path = (self._opencode_status or {}).get("db_path")
         if not db_path:
+            # N1 (re-auditoría): NUNCA el subprocess `opencode db path`
+            # (≤15 s) en el hilo GUI. Primero la ruta convencional
+            # (stat barato, sin subprocess); si tampoco, se dispara el
+            # sync asíncrono (que sí resuelve db_path en collect()) y
+            # se pide re-seleccionar — antes esta carrera no existía
+            # porque el sync bloqueaba la ventana al abrir la pestaña.
             try:
                 from core import opencode_source
 
-                resolved = opencode_source.resolve_db_path()
-                db_path = str(resolved) if resolved else None
+                fallback = opencode_source.default_db_path()
+                if fallback.is_file():
+                    db_path = str(fallback)
+                    if isinstance(self._opencode_status, dict):
+                        self._opencode_status["db_path"] = db_path
             except Exception:
                 db_path = None
         if not db_path:
+            self._refresh_opencode(manual=True)
             self._todo_totals.pop(session_id, None)
             self._render_todos_unavailable(
-                "Base de datos de OpenCode no localizada en este equipo.")
+                "Base de datos de OpenCode no localizada todavía; "
+                "sincronizando… vuelve a seleccionar la sesión.")
             self._render_sessions_todo_column()
             return
         self._fetch_todos(session_id, db_path)

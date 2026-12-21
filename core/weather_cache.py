@@ -1,6 +1,6 @@
 """Caché meteorológica con TTL + fetch asíncrono (sin bloquear la GUI).
 
-Patrón de ``core/drives_worker.py`` (``DrivesCache`` + thread one-shot
+Patrón de ``ui/drives_worker.py`` (``DrivesCache`` + thread one-shot
 con guarda anti-duplicados) combinado con la persistencia de
 ``core/opencode_cache.py`` (fichero versionado, escritura atómica,
 permisos 0600 y recuperación de corruptos con backup ``.corrupt-*``).

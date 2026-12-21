@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ui.player_time import format_time_ms
 from ui.theme import (
     PLAYER_NEXT,
     PLAYER_VOL_MAX_W,
@@ -840,8 +841,6 @@ class ControlOverlay(QWidget):
             if label is None:
                 return
             if duration_ms > 0 and position_ms >= 0:
-                from ui.player_widget import format_time_ms
-
                 rest = max(0, int(duration_ms) - int(position_ms))
                 label.setText(f"−{format_time_ms(rest)}")
             else:
@@ -851,8 +850,6 @@ class ControlOverlay(QWidget):
 
     def set_position(self, position_ms: int, duration_ms: int = 0) -> None:
         """Refleja posición/tiempos; bloquea señales para no realimentar."""
-        from ui.player_widget import format_time_ms
-
         blocked_seek = self.seek_slider.blockSignals(True)
         blocked_vol = self.volume_slider.blockSignals(False)  # no tocar volumen
         try:
@@ -867,8 +864,6 @@ class ControlOverlay(QWidget):
         self._update_remaining(int(position_ms or 0), int(duration_ms or 0))
 
     def set_duration(self, duration_ms: int) -> None:
-        from ui.player_widget import format_time_ms
-
         blocked = self.seek_slider.blockSignals(True)
         try:
             if duration_ms > 0:

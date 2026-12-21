@@ -89,7 +89,7 @@ class DockerLogsDialog(QDialog):
         self.btn_close = QPushButton("Cerrar")
         self.btn_close.clicked.connect(self.reject)
         row.addWidget(self.btn_close)
-        layout.addWidget(row)
+        layout.addLayout(row)
 
     def set_known(self, known: Any) -> None:
         """Fija la lista conocida para validar el nombre."""

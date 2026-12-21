@@ -102,6 +102,10 @@ class MasterPasswordDialog(QDialog):
     def __init__(self, mode: str, parent: QWidget | None = None):
         super().__init__(parent)
         self._mode = mode
+        # Secreto capturado al aceptar (ver done()): los QLineEdit se
+        # vacían al cerrar para que la contraseña maestra no quede viva
+        # en un diálogo oculto hijo de la pestaña durante toda la sesión.
+        self._captured_password: str | None = None
         is_create = mode == self.MODE_CREATE
 
         self.setWindowTitle("Crear bóveda" if is_create else "Desbloquear bóveda")
@@ -267,7 +271,28 @@ class MasterPasswordDialog(QDialog):
                 return
         self.accept()
 
+    def done(self, result: int) -> None:
+        # Captura ANTES de cerrar (el caller lee password() tras exec());
+        # luego vacía los edits y programa la destrucción: sin esto el
+        # diálogo padreado sobrevivía oculto con la contraseña en memoria
+        # pese a VaultManager.lock().
+        if result == QDialog.DialogCode.Accepted:
+            self._captured_password = self.password_edit.text()
+        super().done(result)
+        self.password_edit.clear()
+        if self.confirm_edit is not None:
+            self.confirm_edit.clear()
+        QTimer.singleShot(0, self._delete_later_quietly)
+
+    def _delete_later_quietly(self) -> None:
+        try:
+            self.deleteLater()
+        except RuntimeError:
+            pass
+
     def password(self) -> str:
+        if self._captured_password is not None:
+            return self._captured_password
         return self.password_edit.text()
 
 
@@ -281,6 +306,10 @@ class CredentialDialog(QDialog):
     ):
         super().__init__(parent)
         self._entry = entry or {}
+        # Igual que MasterPasswordDialog: captura al aceptar + vaciado +
+        # destrucción programada (done()). _entry también guarda la
+        # contraseña en claro y se descarta al cerrar.
+        self._captured_data: dict[str, str] | None = None
         is_edit = bool(entry)
 
         self.setWindowTitle("Editar credencial" if is_edit else "Nueva credencial")
@@ -417,7 +446,29 @@ class CredentialDialog(QDialog):
             return
         self.accept()
 
+    def done(self, result: int) -> None:
+        if result == QDialog.DialogCode.Accepted:
+            self._captured_data = {
+                "service": self.service_edit.text().strip(),
+                "username": self.username_edit.text().strip(),
+                "password": self.password_edit.text(),
+            }
+        super().done(result)
+        self.service_edit.clear()
+        self.username_edit.clear()
+        self.password_edit.clear()
+        self._entry = {}
+        QTimer.singleShot(0, self._delete_later_quietly)
+
+    def _delete_later_quietly(self) -> None:
+        try:
+            self.deleteLater()
+        except RuntimeError:
+            pass
+
     def data(self) -> dict[str, str]:
+        if self._captured_data is not None:
+            return dict(self._captured_data)
         return {
             "service": self.service_edit.text().strip(),
             "username": self.username_edit.text().strip(),
@@ -441,6 +492,7 @@ class TmdbKeyInputDialog(QDialog):
         title: str = "Configurar clave TMDB",
     ):
         super().__init__(parent)
+        self._captured_key: str | None = None
         self.setWindowTitle(title)
         self.setModal(True)
         self.setMinimumWidth(440)
@@ -521,6 +573,21 @@ class TmdbKeyInputDialog(QDialog):
             return
         self.accept()
 
+    def done(self, result: int) -> None:
+        if result == QDialog.DialogCode.Accepted:
+            self._captured_key = self.key_edit.text().strip()
+        super().done(result)
+        self.key_edit.clear()
+        QTimer.singleShot(0, self._delete_later_quietly)
+
+    def _delete_later_quietly(self) -> None:
+        try:
+            self.deleteLater()
+        except RuntimeError:
+            pass
+
     def key(self) -> str:
         """Devuelve la entrada saneada (sin espacios extremos)."""
+        if self._captured_key is not None:
+            return self._captured_key
         return self.key_edit.text().strip()

@@ -465,7 +465,7 @@ class RailWidget(QFrame):
             # Oculta (p. ej. escaneo terminado en Dashboard): no vincular
             # tarjetas ni pedir pósters con un ancho no fiable; showEvent
             # reaplica la ventana ya visible. Mismo criterio que
-            # LibraryGridWidget en ui/ocio_tab.py.
+            # LibraryGridWidget en ui/ocio_widgets.py.
             self._deferred_layout = True
             return
         self._deferred_layout = False

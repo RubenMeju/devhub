@@ -13,10 +13,13 @@ Every failure is reported as ``False`` and callers can decide later.
 
 from __future__ import annotations
 
+import logging
 import shutil
 import subprocess
 from collections.abc import Callable
 from typing import Any
+
+_logger = logging.getLogger(__name__)
 
 from core.platform_utils import _os_name
 from core.task_manager import (
@@ -68,7 +71,8 @@ def _config_notification_prefs() -> tuple[bool, int]:
             load_config().get("notifications")
         )
         return bool(enabled), int(expire_ms)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - fallback seguro documentado
+        _logger.debug("prefs de notificación ilegibles (%s)", type(exc).__name__)
         return True, DEFAULT_EXPIRE_MS
 
 
@@ -82,7 +86,8 @@ def headset_low_notifications_enabled() -> bool:
         from core.config import load_config, sanitize_headset_low_setting
 
         return bool(sanitize_headset_low_setting(load_config().get("notifications")))
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - fallback seguro documentado
+        _logger.debug("preferencia de auriculares ilegible (%s)", type(exc).__name__)
         return True
 
 
@@ -107,7 +112,8 @@ def send(
             return False
         if expire_ms is None:
             expire_ms = configured_expire
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - nunca lanzar (docstring)
+        _logger.debug("no se pudieron leer prefs (%s)", type(exc).__name__)
         if expire_ms is None:
             expire_ms = DEFAULT_EXPIRE_MS
     if _os_name() == "nt":
@@ -123,7 +129,8 @@ def send(
                     urgency if urgency in {"low", "normal", "critical"} else "normal",
                 )
             )
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - notifier ajeno (bandeja): degradar a False
+            _logger.debug("notificador de bandeja falló: %s", type(exc).__name__)
             return False
 
     executable = shutil.which("notify-send")

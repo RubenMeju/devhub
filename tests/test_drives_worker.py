@@ -1,4 +1,4 @@
-"""Tests de core/drives_worker.DrivesCache.shutdown (hilos vivos)."""
+"""Tests de ui/drives_worker.DrivesCache.shutdown (hilos vivos)."""
 
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ class DrivesShutdownTests(unittest.TestCase):
         return predicate()
 
     def test_shutdown_keeps_reference_when_thread_outlives_wait(self) -> None:
-        from core.drives_worker import DrivesCache
+        from ui.drives_worker import DrivesCache
 
         gate = threading.Event()
 
@@ -63,7 +63,7 @@ class DrivesShutdownTests(unittest.TestCase):
             self.assertEqual(ready, [])
 
     def test_shutdown_without_thread_is_quiet(self) -> None:
-        from core.drives_worker import DrivesCache
+        from ui.drives_worker import DrivesCache
 
         cache = DrivesCache()
         cache.shutdown(timeout_ms=50)

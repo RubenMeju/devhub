@@ -246,10 +246,9 @@ class DashboardTab(QWidget):
         self._right_widget = right_widget
 
         # ---- KPI (fila superior a ancho completo) --------------------
-        # Nombres cpu_gauge/... conservados: set_metrics() es la misma
-        # firma que CircularGauge y los tests la ejercitan. La forma
-        # pasa de anillo a % + tendencia (o barra en disco) con nivel
-        # semántico ok/warn/crit por tokens, no color por métrica.
+        # Nombres cpu_gauge/... conservados: set_metrics() es la firma
+        # que ejercitan los tests. La forma es % + tendencia (o barra
+        # en disco) con nivel semántico ok/warn/crit por tokens.
         self.cpu_gauge = KpiCard("CPU", ACCENT, warn_at=75.0, crit_at=90.0)
         self.ram_gauge = KpiCard("RAM", ACCENT, warn_at=75.0, crit_at=90.0)
         self.gpu_gauge = KpiCard("GPU", ACCENT, warn_at=75.0, crit_at=90.0)

@@ -3,7 +3,11 @@
 ``LatencyProbe`` vive fuera de ``MetricsCollector.collect()`` para que
 un timeout nunca retrase CPU/RAM (~1,5 s). Emite ``latency_ready(ms)``
 con ``float`` o ``None`` (sin respuesta). Cancelación limpia con
-:met:`stop` (llamar desde ``MainWindow.shutdown``).
+:meth:`stop` (llamar desde ``MainWindow.shutdown``).
+
+Fase 2 (auditoría 2026-12): movido desde ``core/net_latency.py`` —
+es un wrapper QThread puro (la lógica de sonda sigue en
+``core.netstats.probe_tcp``), patrón ``core/stats`` + ``ui/stats_view``.
 """
 
 from __future__ import annotations

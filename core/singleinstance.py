@@ -8,11 +8,14 @@ primera y termina limpiamente.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from typing import Any
 
 from PySide6.QtCore import QObject
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
+
+_logger = logging.getLogger(__name__)
 
 SERVER_NAME = "devhub-single-instance"
 
@@ -71,14 +74,14 @@ class SingleInstance(QObject):
         if self._on_show is not None:
             try:
                 self._on_show()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - callback ajeno: nunca romper el bucle del servidor
+                _logger.debug("callback on_show falló: %s", type(exc).__name__)
 
     def release(self) -> None:
         """Libera el servidor (también ocurre al destruir el objeto)."""
         if self._server is not None:
             try:
                 self._server.close()
-            except Exception:
-                pass
+            except RuntimeError:
+                pass  # C++ ya destruido: nada que liberar
             self._server = None

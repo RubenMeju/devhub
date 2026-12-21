@@ -33,7 +33,7 @@ def norm_title(title: Any) -> str:
     """Título normalizado para ordenación estable (nunca falla)."""
     try:
         return str(title or "").casefold().strip()
-    except Exception:
+    except Exception:  # noqa: BLE001 - helper total sobre datos no fiables
         return ""
 
 
@@ -73,7 +73,7 @@ def watched_ts(value: Any) -> float:
 def item_id_of(item: dict[str, Any]) -> str:
     try:
         return str(item.get("id") or item.get("path") or norm_title(item.get("title")))
-    except Exception:
+    except Exception:  # noqa: BLE001 - helper total sobre dicts no fiables
         return ""
 
 
@@ -92,7 +92,7 @@ def _movie_in_progress(item: dict[str, Any]) -> bool:
             item.get("watched_at"),
         ).get("state")
         return state == "en_progreso"
-    except Exception:
+    except Exception:  # noqa: BLE001 - helper total: sin progreso legible → False
         return False
 
 
@@ -219,7 +219,7 @@ def build_rows(
         continuing.append((ts, item_id_of(show), show))
     try:
         dl_items = [d for d in (downloads or []) if isinstance(d, dict)]
-    except Exception:
+    except TypeError:
         dl_items = []
     if dl_items:
         dl_movies = [d for d in dl_items if not isinstance(d.get("seasons"), dict)]

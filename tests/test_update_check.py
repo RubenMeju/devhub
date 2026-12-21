@@ -237,6 +237,21 @@ class ReleasePayloadTests(unittest.TestCase):
         self.assertFalse(info.available)
         self.assertTrue(info.prerelease_only)
 
+    def test_prerelease_evil_html_url_dropped(self) -> None:
+        # Fase 0 (M1): la rama prerelease copiaba html_url sin validar;
+        # un payload comprometido podía abrir cualquier host/esquema.
+        for evil in (
+            "https://evil.example.com/phish",
+            "file:///etc/passwd",
+            "http://github.com.evil.example/r",
+            "https://github.com@evil.example.com/r",
+        ):
+            opener = _fake_opener(
+                self._release(prerelease=True, html_url=evil))
+            info = uc.check_for_updates(current="0.1.0", opener=opener)
+            self.assertTrue(info.prerelease_only, evil)
+            self.assertIsNone(info.url, evil)
+
     def test_draft_payload_reports_error(self) -> None:
         opener = _fake_opener(self._release(draft=True))
         info = uc.check_for_updates(current="0.1.0", opener=opener)

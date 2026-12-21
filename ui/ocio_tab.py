@@ -13,31 +13,24 @@ Features:
 from __future__ import annotations
 
 import os
-import threading
 import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
-from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QPixmap
+from PySide6.QtCore import Qt, QThread, QTimer, Signal, QUrl
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QAbstractItemView,
     QApplication,
     QFileDialog,
     QFrame,
-    QGridLayout,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QLineEdit,
     QMessageBox,
     QProgressBar,
     QPushButton,
-    QScrollArea,
     QStackedWidget,
-    QTableWidget,
-    QTableWidgetItem,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -63,12 +56,22 @@ from core.media_manager import (
 )
 from core.poster_downloader import PosterDownloaderThread
 from ui.history_card import HistoryListWidget, format_history_date
-from ui.media_card import MediaCard
-from ui.player_widget import PlayerWidget, has_multimedia
+from ui.player_helpers import has_multimedia
+from ui.player_widget import PlayerWidget
+from ui.ocio_workers import (
+    _DETACHED_WORKERS,  # noqa: F401 - re-export (tests: mod._DETACHED_WORKERS)
+    _CopyDownloadThread,
+    _CopySeriesThread,
+    _detach_running_worker,
+    _NovedadesFetchThread,
+    _SinglePosterThread,
+)
+from ui.ocio_widgets import (
+    HistoryTableWidget,  # noqa: F401 - re-export legacy (tests/imports externos)
+    LibraryGridWidget,
+)
 from ui.theme import (
     ACCENT,
-    ACCENT_HOVER,
-    BG,
     BORDER,
     OCIO_BG,
     OCIO_HOME_QSS,
@@ -81,563 +84,9 @@ from ui.theme import (
 
 PLACEHOLDER = "—"
 
-# Workers que sobreviven al teardown del widget: la referencia fuerte
-# evita que Python/Qt destruya un QThread todavía en ejecución. Se
-# liberan solos al llegar ``finished``.
-_DETACHED_WORKERS: set[QThread] = set()
+# Espera máxima a workers propios en cleanup() (ver _DETACHED_WORKERS
+# y _detach_running_worker en ui.ocio_workers).
 _CLEANUP_WAIT_S = 2.5
-
-
-def _detach_running_worker(worker: QThread) -> None:
-    """Desvincula un worker en marcha y lo libera solo al terminar."""
-    _DETACHED_WORKERS.add(worker)
-
-    def _release(_worker_ref: QThread = worker) -> None:
-        _DETACHED_WORKERS.discard(_worker_ref)
-        try:
-            _worker_ref.deleteLater()
-        except RuntimeError:
-            pass
-
-    try:
-        worker.setParent(None)
-    except RuntimeError:
-        pass
-    try:
-        worker.finished.connect(_release)
-    except (RuntimeError, TypeError):
-        pass
-    try:
-        if not worker.isRunning():
-            _release()
-    except RuntimeError:
-        pass
-
-
-class _SinglePosterThread(QThread):
-    """Re-descarga de UN póster en segundo plano (red fuera del hilo GUI).
-
-    Usa las mismas funciones de ``PosterDownloader`` que el camino
-    síncrono anterior (``_download_show_poster`` /
-    ``_download_single_poster``, con sus guardas de sesión TMDB) y
-    emite el dict de resultado ya construido; OcioTab aplica los
-    efectos de UI en el hilo GUI al recibir ``finished_result``.
-    """
-
-    finished_result = Signal(object)  # dict de resultado de PosterDownloader
-
-    def __init__(
-        self,
-        item: dict[str, Any],
-        snapshot: Any,
-        store: Any,
-        parent: QWidget | None = None,
-    ) -> None:
-        super().__init__(parent)
-        self._item = item
-        self._snapshot = snapshot
-        self._store = store
-
-    def run(self) -> None:  # noqa: D401 - QThread entry point
-        from core.poster_downloader import PosterDownloader
-
-        try:
-            if isinstance(self._item, dict) and "seasons" in self._item:
-                result = PosterDownloader._download_show_poster(
-                    str(self._item.get("show_key") or ""),
-                    str(self._item.get("title") or ""),
-                    self._snapshot,
-                    self._store,
-                )
-            else:
-                result = PosterDownloader._download_single_poster(
-                    self._item, self._snapshot, self._store
-                )
-        except Exception as exc:  # noqa: BLE001 - se reporta como error
-            result = {"error": str(exc)}
-        try:
-            self.finished_result.emit(result)
-        except RuntimeError:
-            pass
-
-
-class LibraryGridWidget(QWidget):
-    """A scrollable grid of MediaCard items with live filtering and loading state."""
-
-    clicked = Signal(dict)  # emits the item dict on single click
-    card_double_clicked = Signal(dict)  # emits the item dict on double click
-
-    def __init__(self, kind_filter: str | None = None, parent: QWidget | None = None):
-        super().__init__(parent)
-        self._kind_filter = kind_filter  # "movie", "series", or None
-        self._all_items: list[dict[str, Any]] = []
-        self._cards: list[MediaCard] = []
-        self._last_columns = 1
-        self._last_term = ""
-
-        self._build_ui()
-
-    def _build_ui(self) -> None:
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(0)
-
-        self.scroll = QScrollArea()
-        self.scroll.setWidgetResizable(True)
-        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-
-        self.container = QWidget()
-        self.container.setStyleSheet(f"background-color: {BG};")
-        self.grid = QGridLayout(self.container)
-        self.grid.setContentsMargins(16, 16, 16, 16)
-        self.grid.setHorizontalSpacing(20)
-        self.grid.setVerticalSpacing(20)
-        self.grid.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
-
-        self.scroll.setWidget(self.container)
-        outer.addWidget(self.scroll, 1)
-
-    def set_items(self, items: list[dict[str, Any]]) -> None:
-        self._all_items = items
-        self._apply_filter("")
-
-    def add_items(self, items: list[dict[str, Any]]) -> None:
-        """Incrementally add items without clearing existing ones."""
-        for item in items:
-            if item not in self._all_items:
-                self._all_items.append(item)
-        self._apply_filter("")
-
-    def _apply_filter(self, term: str) -> None:
-        term = term.strip().lower()
-        self._last_term = term
-        filtered = [
-            item for item in self._all_items
-            if (self._kind_filter is None or item.get("kind") == self._kind_filter)
-            and (not term or term in item.get("title", "").lower())
-        ]
-
-        if not self.isVisible():
-            # Fase 1 (Home): las rejillas clásicas quedan ocultas como
-            # almacén de datos; no se crean tarjetas hasta volver a verse.
-            self._clear_grid()
-            self._hide_empty_state()
-            self._last_columns = 1
-            return
-
-        if not filtered:
-            self._clear_grid()
-            self._show_empty_state()
-            self._last_columns = 1
-            return
-
-        self._clear_grid()
-        self._hide_empty_state()
-
-        columns = max(1, self.scroll.width() // (MediaCard.POSTER_WIDTH + 20))
-        for index, item in enumerate(filtered):
-            row = index // columns
-            col = index % columns
-            card = MediaCard(
-                item_id=item["id"],
-                title=item["title"],
-                kind=item["kind"],
-                poster_path=item.get("poster"),
-                subtitle=item.get("subtitle"),
-            )
-            card.clicked.connect(lambda iid, it=item: self.clicked.emit(it))
-            card.double_clicked.connect(lambda iid, it=item: self.card_double_clicked.emit(it))
-            self._cards.append(card)
-            self.grid.addWidget(card, row, col)
-
-        self._last_columns = columns
-
-    def _clear_grid(self) -> None:
-        for card in self._cards:
-            self.grid.removeWidget(card)
-            card.deleteLater()
-        self._cards.clear()
-
-    def _show_empty_state(self) -> None:
-        if not hasattr(self, "_empty_label"):
-            self._empty_label = QLabel("No hay elementos que mostrar")
-            self._empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            self._empty_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 14px; padding: 40px;")
-            self.grid.addWidget(self._empty_label, 0, 0, 1, 1)
-        self._empty_label.setVisible(True)
-
-    def _hide_empty_state(self) -> None:
-        if hasattr(self, "_empty_label"):
-            self._empty_label.setVisible(False)
-
-    def filter(self, term: str) -> None:
-        self._apply_filter(term)
-
-    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
-        super().resizeEvent(event)
-        if self._all_items:
-            cols = max(1, self.scroll.width() // (MediaCard.POSTER_WIDTH + 20))
-            if cols != self._last_columns:
-                self._apply_filter(self._last_term)
-                self._last_columns = cols
-
-    def showEvent(self, event) -> None:  # noqa: N802 - Qt API
-        super().showEvent(event)
-        # Al volver a verse (tras estar oculta como almacén), reconstruir
-        # con el último filtro aplicado.
-        if not self._cards and self._all_items:
-            self._apply_filter(self._last_term)
-
-
-class HistoryTableWidget(QTableWidget):
-    """Legacy table showing recently watched items (kept for compatibility).
-
-    Deprecated since Fase 8: :class:`OcioTab` now renders history with
-    :class:`ui.history_card.HistoryListWidget` (compact cards with posters,
-    real progress and a next-episode action). This class is no longer used
-    by the UI but is kept so external imports do not break.
-    """
-
-    play_requested = Signal(dict)  # emits the item dict
-
-    def __init__(self, parent: QWidget | None = None):
-        super().__init__(parent)
-        self._items: list[dict[str, Any]] = []
-
-        self.setColumnCount(6)
-        self.setHorizontalHeaderLabels(["", "Título", "Tipo", "Fecha", "Progreso", ""])
-        self.verticalHeader().setVisible(False)
-        self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self.setShowGrid(False)
-        self.setAlternatingRowColors(True)
-        self.setWordWrap(False)
-        self.setTextElideMode(Qt.TextElideMode.ElideRight)
-
-        header = self.horizontalHeader()
-        header.setHighlightSections(False)
-        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
-        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
-        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
-        header.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
-        header.setSectionResizeMode(5, QHeaderView.ResizeMode.Fixed)
-        self.setColumnWidth(0, 64)
-        self.setColumnWidth(2, 80)
-        self.setColumnWidth(3, 150)
-        self.setColumnWidth(4, 160)
-        self.setColumnWidth(5, 100)
-
-        self.setStyleSheet(f"""
-            QTableWidget {{
-                background-color: {SURFACE};
-                alternate-background-color: {SURFACE_ALT};
-                color: {TEXT};
-                border: 1px solid {BORDER};
-                border-radius: 9px;
-                gridline-color: {BORDER};
-            }}
-            QTableWidget::item {{
-                padding: 6px 8px;
-                border: none;
-            }}
-            QHeaderView::section {{
-                background-color: {SURFACE_ALT};
-                color: {TEXT_MUTED};
-                padding: 7px 8px;
-                border: none;
-                border-bottom: 1px solid {BORDER};
-                font-weight: 600;
-            }}
-        """)
-
-    def set_items(self, items: list[dict[str, Any]]) -> None:
-        self._items = items
-        self._rebuild()
-
-    def _rebuild(self) -> None:
-        self.setUpdatesEnabled(False)
-        self.blockSignals(True)
-        try:
-            self.setRowCount(0)
-            for item in self._items:
-                self._append_row(item)
-        finally:
-            self.blockSignals(False)
-            self.setUpdatesEnabled(True)
-
-    def _append_row(self, item: dict[str, Any]) -> None:
-        row = self.rowCount()
-        self.insertRow(row)
-
-        # Poster thumbnail
-        thumb_label = QLabel()
-        thumb_label.setFixedSize(48, 72)
-        thumb_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        thumb_label.setStyleSheet(f"background-color: {SURFACE_ALT}; border-radius: 4px;")
-        poster_path = item.get("poster")
-        if poster_path:
-            pixmap = QPixmap(poster_path)
-            if not pixmap.isNull():
-                pixmap = pixmap.scaled(48, 72, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
-                thumb_label.setPixmap(pixmap)
-        else:
-            kind = item.get("kind", "movie")
-            thumb_label.setText("🎬" if kind == "movie" else "📺")
-            thumb_label.setStyleSheet(f"background-color: {SURFACE_ALT}; border-radius: 4px; font-size: 24px;")
-        self.setCellWidget(row, 0, thumb_label)
-
-        # Title (+ episode label for series, e.g. "Aida · S01E03 · ...")
-        title_text = str(item.get("title", ""))
-        subtitle = str(item.get("subtitle") or "").strip()
-        if subtitle:
-            title_text = f"{title_text} · {subtitle}"
-        title_item = QTableWidgetItem(title_text)
-        title_item.setToolTip(title_text)
-        self.setItem(row, 1, title_item)
-
-        # Kind
-        kind_text = "Película" if item.get("kind") == "movie" else "Serie"
-        kind_item = QTableWidgetItem(kind_text)
-        kind_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter | Qt.AlignmentFlag.AlignVCenter)
-        kind_item.setForeground(QColor(TEXT_MUTED))
-        self.setItem(row, 2, kind_item)
-
-        # Date
-        watched_at = item.get("watched_at")
-        date_text = self._format_date(watched_at)
-        date_item = QTableWidgetItem(date_text)
-        date_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter | Qt.AlignmentFlag.AlignVCenter)
-        date_item.setForeground(QColor(TEXT_MUTED))
-        self.setItem(row, 3, date_item)
-
-        # Progress
-        progress_ms = item.get("progress_ms") or 0
-        duration_ms = item.get("duration_ms")
-        progress_text = self._format_progress(progress_ms, duration_ms)
-        progress_item = QTableWidgetItem(progress_text)
-        progress_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter | Qt.AlignmentFlag.AlignVCenter)
-        progress_item.setForeground(QColor(TEXT_MUTED))
-        self.setItem(row, 4, progress_item)
-
-        # Play button
-        btn_play = QPushButton("▶ Reproducir")
-        btn_play.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_play.setStyleSheet(f"""
-            QPushButton {{
-                background-color: {ACCENT};
-                color: #08111c;
-                border: none;
-                border-radius: 6px;
-                padding: 6px 12px;
-                font-weight: 700;
-                font-size: 11px;
-            }}
-            QPushButton:hover {{
-                background-color: {ACCENT_HOVER};
-            }}
-        """)
-        btn_play.clicked.connect(lambda _, it=item: self.play_requested.emit(it))
-        self.setCellWidget(row, 5, btn_play)
-
-    @staticmethod
-    def _format_date(value: str | None) -> str:
-        if not value:
-            return PLACEHOLDER
-        try:
-            dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
-            return dt.strftime("%d/%m/%Y %H:%M")
-        except Exception:
-            return PLACEHOLDER
-
-    @staticmethod
-    def _format_progress(progress_ms: int, duration_ms: int | None) -> str:
-        if duration_ms is None or duration_ms <= 0:
-            if progress_ms <= 0:
-                return "No reproducido"
-            return "Visto"
-        p = progress_ms / duration_ms
-        if p <= 0:
-            return "No reproducido"
-        if p >= 0.95:
-            return "Completado"
-        return f"{int(p * 100)}%"
-
-
-class _NovedadesFetchThread(QThread):
-    """Worker de estrenos TMDB en fondo (Inicio de Ocio, Novedades).
-
-    Resuelve el contexto desde el store compartido (guarda cooperativa:
-    aborta si la bóveda se bloquea a mitad) y refresca la caché de
-    ``core/tmdb_novedades.py``. Emite la lista final en el hilo GUI.
-    Nunca expone la clave; ante cualquier fallo emite la caché previa
-    (o lista vacía). Soporta ``cancel()`` cooperativa.
-    """
-
-    ready = Signal(list)
-
-    def __init__(self, tmdb_store: Any | None, parent: QObject | None = None):
-        super().__init__(parent)
-        self._tmdb_store = tmdb_store
-        self._stop_event = threading.Event()
-
-    def cancel(self) -> None:
-        self._stop_event.set()
-        try:
-            self.requestInterruption()
-        except RuntimeError:
-            pass
-
-    def run(self) -> None:  # noqa: D401 - Qt API (hilo worker)
-        from core.tmdb_novedades import load_cached_novedades, refresh_novedades
-        from core.tmdb_provider import resolve_tmdb_context
-
-        if self._stop_event.is_set():
-            return
-        try:
-            ctx = resolve_tmdb_context(
-                self._tmdb_store, self._stop_event.is_set
-            )
-        except Exception:
-            ctx = None
-        if self._stop_event.is_set():
-            return
-        try:
-            client = ctx.client if ctx is not None else None
-            items, _state = refresh_novedades(client)
-        except Exception:
-            try:
-                items = load_cached_novedades()
-            except Exception:
-                items = []
-        if self._stop_event.is_set():
-            return
-        try:
-            self.ready.emit([dict(it) for it in items if isinstance(it, dict)])
-        except RuntimeError:
-            pass
-
-
-class _CopyDownloadThread(QThread):
-    """Copia un archivo de Descargadas a la biblioteca sin congelar la UI."""
-
-    done = Signal(str)
-    failed = Signal(str)
-    cancelled = Signal()
-
-    def __init__(
-        self,
-        src: str,
-        dest_dir: str,
-        parent: QObject | None = None,
-    ):
-        super().__init__(parent)
-        self._src = src
-        self._dest_dir = dest_dir
-        self._stop_event = threading.Event()
-
-    def cancel(self) -> None:
-        self._stop_event.set()
-        try:
-            self.requestInterruption()
-        except RuntimeError:
-            pass
-
-    def run(self) -> None:  # noqa: D401 - Qt API (hilo worker)
-        try:
-            from core.downloads_service import CopyCancelled, copy_to_library
-
-            final = copy_to_library(
-                self._src,
-                self._dest_dir,
-                is_cancelled=self._stop_event.is_set,
-            )
-        except CopyCancelled:
-            try:
-                self.cancelled.emit()
-            except RuntimeError:
-                pass
-            return
-        except Exception as exc:
-            try:
-                message = str(exc) or "No se pudo copiar el archivo."
-            except Exception:
-                message = "No se pudo copiar el archivo."
-            try:
-                self.failed.emit(message)
-            except RuntimeError:
-                pass
-            return
-        if self._stop_event.is_set():
-            try:
-                self.cancelled.emit()
-            except RuntimeError:
-                pass
-            return
-        try:
-            self.done.emit(str(final))
-        except RuntimeError:
-            pass
-
-
-class _CopySeriesThread(QThread):
-    """Copia una serie completa a Serie/T1, T2… sin congelar la UI."""
-
-    progress = Signal(int, int, str)
-    done = Signal(object)
-    failed = Signal(str)
-
-    def __init__(
-        self,
-        show_title: str,
-        episodes: list[dict[str, Any]],
-        series_root: str,
-        parent: QObject | None = None,
-    ):
-        super().__init__(parent)
-        self._show_title = show_title
-        self._episodes = [dict(e) for e in (episodes or []) if isinstance(e, dict)]
-        self._series_root = series_root
-
-    def cancel(self) -> None:
-        try:
-            self.requestInterruption()
-        except RuntimeError:
-            pass
-
-    def run(self) -> None:  # noqa: D401 - Qt API (hilo worker)
-        try:
-            from core.downloads_service import copy_series_to_library
-
-            def _progress(index: int, total: int, name: str) -> None:
-                try:
-                    self.progress.emit(index, total, name)
-                except RuntimeError:
-                    pass
-
-            payload = copy_series_to_library(
-                self._show_title,
-                self._episodes,
-                self._series_root,
-                on_progress=_progress,
-                is_cancelled=self.isInterruptionRequested,
-            )
-            payload["show_title"] = self._show_title
-            try:
-                self.done.emit(payload)
-            except RuntimeError:
-                pass
-        except Exception as exc:
-            try:
-                message = str(exc) or "No se pudo copiar la serie."
-            except Exception:
-                message = "No se pudo copiar la serie."
-            try:
-                self.failed.emit(message)
-            except RuntimeError:
-                pass
 
 
 class OcioTab(QWidget):
@@ -4794,7 +4243,7 @@ class OcioTab(QWidget):
         Devuelve ``True`` si se inició la reproducción. Nunca lanza.
         """
         try:
-            from ui.player_widget import build_dropped_item, is_supported_media_path
+            from ui.player_helpers import build_dropped_item, is_supported_media_path
         except Exception:
             build_dropped_item = None  # type: ignore[assignment]
             is_supported_media_path = None  # type: ignore[assignment]
@@ -4817,7 +4266,7 @@ class OcioTab(QWidget):
 
     def dragEnterEvent(self, event) -> None:  # noqa: N802 - Qt API
         try:
-            from ui.player_widget import extract_dropped_video_path
+            from ui.player_helpers import extract_dropped_video_path
 
             if extract_dropped_video_path(event.mimeData()) is not None:
                 event.acceptProposedAction()
@@ -4834,7 +4283,7 @@ class OcioTab(QWidget):
 
     def dragMoveEvent(self, event) -> None:  # noqa: N802 - Qt API
         try:
-            from ui.player_widget import extract_dropped_video_path
+            from ui.player_helpers import extract_dropped_video_path
 
             if extract_dropped_video_path(event.mimeData()) is not None:
                 event.acceptProposedAction()
@@ -4851,7 +4300,7 @@ class OcioTab(QWidget):
 
     def dropEvent(self, event) -> None:  # noqa: N802 - Qt API
         try:
-            from ui.player_widget import extract_dropped_video_path
+            from ui.player_helpers import extract_dropped_video_path
 
             path = extract_dropped_video_path(event.mimeData())
         except Exception:

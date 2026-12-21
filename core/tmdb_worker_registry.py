@@ -144,19 +144,19 @@ class TmdbWorkerRegistry(QObject):
             if callable(cancel):
                 try:
                     cancel()
-                except Exception:
+                except Exception:  # noqa: BLE001 - cancelación best-effort en apagado
                     pass
             abort = getattr(thread, "abort", None)
             if callable(abort):
                 try:
                     abort()
-                except Exception:
+                except Exception:  # noqa: BLE001 - cancelación best-effort en apagado
                     pass
             if isinstance(thread, QThread):
                 try:
                     thread.requestInterruption()
-                except Exception:
-                    pass
+                except RuntimeError:
+                    pass  # hilo ya destruido
 
     def begin_drain(self) -> bool:
         """Inicia el drenaje: cancela todo. Devuelve True si ya está vacío.

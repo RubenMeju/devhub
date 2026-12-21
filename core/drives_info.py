@@ -2,7 +2,7 @@
 
 Pure Python salvo ``psutil`` (ya dependencia del proyecto). Sin Qt,
 sin red, sin hilos: el llamante decide dónde ejecutar la recogida
-(ver ``core/drives_worker.py`` para la versión asíncrona con caché).
+(ver ``ui/drives_worker.py`` para la versión asíncrona con caché).
 
 No inventa etiquetas ni capacidades: lo desconocido es ``None`` y la
 interfaz lo muestra como «—» / «No disponible» vía

@@ -34,36 +34,69 @@ version = {attr = "core.version.__version__"}
 
 [tool.coverage.run]
 # Cobertura en CI (job test-fast-linux con pytest-cov): ratchet con
-# fail_under (abajo). Medido 57% (core+ui, suite rápida) al fijarlo;
-# el umbral queda por debajo para absorber la varianza entre el
-# Python 3.12 local y el 3.10 de CI, y debe SUBIR al tocar módulos:
-# nunca bajarlo para hacer pasar un PR.
+# fail_under (abajo). Medido 57% solo-líneas al fijarlo (50); con
+# branch=true (Fase 1) la suite rápida mide 58% combinado y el umbral
+# sube a 55. Queda ~3pt de margen para la varianza Python 3.12 local
+# vs 3.10 de CI, y debe SUBIR al tocar módulos: nunca bajarlo para
+# hacer pasar un PR. Mínimos por fichero: scripts/check_file_coverage.py.
 source = ["core", "ui"]
 omit = ["tests/*", "*/__pycache__/*"]
+# Fase 1 (auditoría 2026-12): cobertura de ramas además de líneas;
+# fail_under se ajusta al valor medido con branch=true (ratchet).
+branch = true
 
 [tool.coverage.report]
 show_missing = true
-fail_under = 50
+fail_under = 55
 
 [tool.ruff]
 # Gate bloqueante en CI (job test-fast-linux): errores de sintaxis y
 # pyflakes (nombres indefinidos, imports/variables muertas). Encontró
 # bugs latentes reales al activarse (imports muertos, un Any sin
 # importar, DANGER/bottom indefinidos en la UI).
-# BLE001 (except ciego) NO se activa aún a propósito: hay ~1,9k
-# `except Exception` deliberados de degradación elegante; se activará
-# por módulos cuando la Fase 3/5 los limpie, no en bloque.
+# BLE001 (except ciego) ACTIVO con ratchet por fichero (Fase 1,
+# auditoría 2026-12): los ficheros FUERA de per-file-ignores deben
+# mantenerse limpios — estrechar tipos o `# noqa: BLE001` justificado
+# en el sitio (contrato "nunca lanza" / worker / cleanup). La lista de
+# ignores es la deuda pendiente (~1,5k `except Exception` en ui,
+# ~0,4k en el resto de core/main): al limpiar un fichero, SACA de la lista.
 target-version = "py310"
 line-length = 100
 extend-exclude = ["venv", "dist", "build", "dist-installer"]
 
 [tool.ruff.lint]
-select = ["E9", "F"]
+select = ["E9", "F", "BLE001"]
 
 [tool.ruff.lint.per-file-ignores]
 # Los imports deben ir tras las clases de excepción base (herencia
 # múltiple sobre errores de core.config_lock): moverlos rompería el orden.
-"core/tmdb_legacy_migration.py" = ["E402"]
+"core/tmdb_legacy_migration.py" = ["E402", "BLE001"]
+# Ratchet BLE001: deuda pendiente por limpiar (sacar al migrar).
+"ui/*" = ["BLE001"]
+"tests/*" = ["BLE001"]
+"main.py" = ["BLE001"]
+"core/config.py" = ["BLE001"]
+"core/docker_actions.py" = ["BLE001"]
+"core/downloads_service.py" = ["BLE001"]
+"core/drives_info.py" = ["BLE001"]
+"core/headset_battery.py" = ["BLE001"]
+"core/history_progress.py" = ["BLE001"]
+"core/idle_inhibit.py" = ["BLE001"]
+"core/image_pipeline.py" = ["BLE001"]
+"core/media_manager.py" = ["BLE001"]
+"core/monitor.py" = ["BLE001"]
+"core/mouse_led.py" = ["BLE001"]
+"core/mouse_led_hid.py" = ["BLE001"]
+"core/music_manager.py" = ["BLE001"]
+"core/netstats.py" = ["BLE001"]
+"core/platform_utils.py" = ["BLE001"]
+"core/stats.py" = ["BLE001"]
+"core/storage_info.py" = ["BLE001"]
+"core/updater.py" = ["BLE001"]
+"core/vault_backup.py" = ["BLE001"]
+"core/vault_manager.py" = ["BLE001"]
+"core/watch_sessions.py" = ["BLE001"]
+"core/weather_cache.py" = ["BLE001"]
 
 [tool.mypy]
 # Informativo por ahora (sin --strict): 71 errores conocidos en core

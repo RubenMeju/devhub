@@ -1,0 +1,117 @@
+"""Mínimos de cobertura por fichero (Fase 1, auditoría 2026-12).
+
+El ratchet global (``fail_under`` en pyproject) dejaba módulos enteros
+al 0 % tras un total aceptable (latency_probe, diálogos de logs/música/
+series/atajos/actualización). Este script lee el ``coverage.xml`` del
+job de CI y falla si:
+
+- cualquier fichero de ``core/``/``ui/`` queda < 1 % (combinado
+  líneas+ramas), salvo exenciones documentadas, o
+- un fichero con mínimo explícito baja de su umbral.
+
+Uso: ``python scripts/check_file_coverage.py [coverage.xml]``
+(devuelve 1 si hay incumplimientos). Los umbrales son conservadores
+frente a lo medido con la suite rápida (margen para la varianza
+Python 3.10 CI vs 3.12 local): al mejorar un módulo, SUBIR su mínimo.
+"""
+
+from __future__ import annotations
+
+import re
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+#: Mínimo combinado (líneas+ramas) por fichero, en %.
+THRESHOLDS: dict[str, float] = {
+    "ui/latency_probe.py": 55.0,
+    "ui/docker_logs_dialog.py": 60.0,
+    "ui/music_artist_dialog.py": 90.0,
+    "ui/music_folder_dialog.py": 85.0,
+    "ui/series_dialog.py": 52.0,
+    "ui/shortcuts_help_dialog.py": 85.0,
+    "ui/update_dialog.py": 42.0,
+}
+
+#: Ficheros exentos del mínimo (con motivo; el ratchet del 1 % tampoco
+#: les aplica). Sacar de aquí al cubrirlos en la suite rápida.
+EXEMPT: dict[str, str] = {
+    # Cubierto por SingleInstanceTests en la suite lenta: excluido del
+    # gate rápido por colisión del socket global bajo xdist
+    # (ver SLOW_CLASSES en tests/conftest.py).
+    "core/singleinstance.py": "suite lenta (xdist: socket global)",
+}
+
+_COND_RE = re.compile(r"\((\d+)/(\d+)\)")
+
+
+def _combined_pct(cls: ET.Element) -> float:
+    total = covered = 0
+    for line in cls.iter("line"):
+        total += 1
+        if int(line.get("hits") or 0) > 0:
+            covered += 1
+        cond = line.get("condition-coverage") or ""
+        match = _COND_RE.search(cond)
+        if match:
+            covered += int(match.group(1))
+            total += int(match.group(2))
+    # Sin líneas ejecutables (p. ej. __init__.py de solo docstring):
+    # nada que cubrir → 100 %, como reporta coverage (line-rate=1).
+    return (100.0 * covered / total) if total else 100.0
+
+
+def main(argv: list[str]) -> int:
+    path = Path(argv[1]) if len(argv) > 1 else Path("coverage.xml")
+    if not path.is_file():
+        print(f"check_file_coverage: no existe {path}", file=sys.stderr)
+        return 1
+    root = ET.parse(path).getroot()
+
+    # El XML de coverage aplana core/ y ui/ en un paquete "." con
+    # filename = basename (las fuentes van en <sources>). Los basename
+    # con umbral/exención son únicos entre core/ y ui/ hoy; ante un
+    # duplicado futuro se toma el MÍNIMO (el peor twin manda).
+    by_basename: dict[str, float] = {}
+    for cls in root.iter("class"):
+        filename = Path(cls.get("filename") or "").name
+        if not filename:
+            continue
+        rate = _combined_pct(cls)
+        by_basename[filename] = min(rate, by_basename.get(filename, rate))
+
+    def rate_of(full_key: str) -> float | None:
+        return by_basename.get(Path(full_key).name)
+
+    failures: list[str] = []
+    for key in sorted(THRESHOLDS):
+        rate = rate_of(key)
+        if rate is None:
+            failures.append(f"{key}: ausente del informe")
+        elif rate < THRESHOLDS[key]:
+            failures.append(
+                f"{key}: {rate:.1f}% < mínimo {THRESHOLDS[key]:.0f}%")
+    covered_basenames = {Path(k).name for k in (*THRESHOLDS, *EXEMPT)}
+    for basename, rate in sorted(by_basename.items()):
+        if basename in covered_basenames:
+            continue
+        if rate < 1.0:
+            failures.append(f"{basename}: {rate:.1f}% (sin cobertura)")
+
+    for key in sorted(THRESHOLDS):
+        rate = rate_of(key)
+        if rate is not None:
+            print(f"  {rate:5.1f}%  {key}  (mínimo {THRESHOLDS[key]:.0f}%)")
+    for key, why in sorted(EXEMPT.items()):
+        print(f"  exento  {key}  ({why}: {rate_of(key) or 0.0:.1f}%)")
+    if failures:
+        print("check_file_coverage: INCUMPLIMIENTOS:", file=sys.stderr)
+        for failure in failures:
+            print(f"  - {failure}", file=sys.stderr)
+        return 1
+    print("check_file_coverage: OK")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

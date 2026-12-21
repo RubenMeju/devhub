@@ -129,7 +129,7 @@ def get_status() -> dict[str, Any]:
     """Estado legible para la UI (sin lanzar excepciones)."""
     try:
         enabled = is_enabled()
-    except Exception:
+    except Exception:  # noqa: BLE001 - contrato "sin lanzar": degradar a False
         enabled = False
     return {
         "enabled": enabled,

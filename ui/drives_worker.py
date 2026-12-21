@@ -5,6 +5,10 @@ hilo Qt y entrega dicts serializables vía señales. ``DrivesCache``
 vive en el hilo GUI (propiedad de ``MainWindow``): decide si servir
 caché, si pedir un fetch y evita duplicados mientras hay uno en
 curso. No toca el ciclo de 1,5 s del ``MonitorThread``.
+
+Fase 2 (auditoría 2026-12): movido desde ``core/drives_worker.py`` —
+es un wrapper Qt/QObject puro sobre ``core.drives_info`` (patrón
+``stats``/``stats_view``); ``core/`` queda libre de Qt en este módulo.
 """
 
 from __future__ import annotations
@@ -29,7 +33,7 @@ class DrivesFetchThread(QThread):
 
             drives = collect_drives()
             payload = [d.to_dict() for d in drives]
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - worker: todo fallo va por failed, nunca crashea el hilo
             try:
                 self.failed.emit(f"No se pudieron leer las unidades: {exc}")
             except RuntimeError:
@@ -103,7 +107,7 @@ class DrivesCache(QObject):
     def _on_ok(self, payload: list) -> None:
         try:
             data = list(payload) if isinstance(payload, list) else []
-        except Exception:
+        except (TypeError, ValueError):
             data = []
         self._cached = data
         self._cached_at = time.monotonic()

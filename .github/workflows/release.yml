@@ -92,6 +92,9 @@ jobs:
       - name: Suite rápida Linux (paralela, cobertura con ratchet)
         run: python -m pytest tests/ -m "not slow" -n 4 -q --durations=15 -p no:cacheprovider --cov=core --cov=ui --cov-report=term --cov-report=xml
 
+      - name: Mínimos de cobertura por fichero (Fase 1)
+        run: python scripts/check_file_coverage.py coverage.xml
+
       - name: Subir informe de cobertura
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

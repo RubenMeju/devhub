@@ -20,6 +20,7 @@ from core.tmdb_client import (  # noqa: E402
     TMDBError,
     download_image,
     is_allowed_image_url,
+    safe_trailer_url,
 )
 
 CLAVE = "clave-ficticia-secreta"
@@ -84,6 +85,38 @@ class BearerTests(unittest.TestCase):
                 cliente._request(cliente._build_url("/search/movie"))
         self.assertNotIn(CLAVE, str(ctx.exception))
         self.assertNotIn("api_key", str(ctx.exception))
+
+
+class TrailerUrlTests(unittest.TestCase):
+    """Fase 0 (L2): trailer_url solo YouTube HTTPS normalizada."""
+
+    def test_safe_trailer_url_accepts_youtube_watch(self) -> None:
+        self.assertEqual(
+            safe_trailer_url("https://www.youtube.com/watch?v=abc123_-X"),
+            "https://www.youtube.com/watch?v=abc123_-X",
+        )
+        # Parámetros extra se descartan al normalizar.
+        self.assertEqual(
+            safe_trailer_url(
+                "https://www.youtube.com/watch?v=abc123&t=9s#frag"),
+            "https://www.youtube.com/watch?v=abc123",
+        )
+
+    def test_safe_trailer_url_rejects_everything_else(self) -> None:
+        for url in (
+            "http://www.youtube.com/watch?v=abc123",
+            "https://evil.example.com/watch?v=abc123",
+            "https://www.youtube.com.evil.example/watch?v=abc123",
+            "https://www.youtube.com/watch?v=abc123%26injected",
+            "https://www.youtube.com/watch?v=",
+            "https://www.youtube.com/embed/abc123",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "",
+            None,
+            42,
+        ):
+            self.assertIsNone(safe_trailer_url(url), repr(url))
 
 
 class ImageAllowlistTests(unittest.TestCase):

@@ -5,6 +5,69 @@ La versión actual vive en `core/version.py`.
 
 ## [No publicado]
 
+- **Auditoría 2026-12, estabilización pre-Fase 2:** `SyncWorker` ya
+  no puede morir sin emitir señal (try envolvente en `run()`; antes
+  un `OSError` de `load_safe()` dejaba la pestaña sin sync hasta
+  reiniciar); drenaje de salida con deadline compartido (5 s,
+  sync primero); la ficha de sesión ya no ejecuta el subprocess
+  `opencode db path` en el hilo GUI (ruta convencional barata o
+  sync asíncrono); la oferta de borrado tras migrar TMDB cubre
+  *todas* las copias `*.pre-migration-*.bak` con Sí por defecto y
+  también en fallo; `.gitignore` añade `*.corrupt-*`/`*.lock`;
+  test de construcción de `PosterDownloadDialog` que destapó un bug
+  real (`_set_only_missing` dependía del orden de señales entre
+  radios: «forzar re-descarga» podía no aplicarse) — corregido para
+  leer el estado real del radio; corregido un test vacuo de pausa
+  de latencia (contaba la excepción, no las llamadas).
+  Tests: 78 ficheros / 1.150 métodos.
+- **Auditoría 2026-12, Fase 2 (oleada 1):** eliminados
+  `GaugeCircle`/`CircularGauge` (muertos, sustituidos por `KpiCard`);
+  roto el ciclo `player_widget <-> player_overlay/seek_slider`
+  moviendo `format_time_ms` a `ui/player_time.py` (puro, importable
+  en top-level; `player_widget` lo reimporta); extraídos a
+  `ui/ocio_workers.py` los 4 workers QThread y el helper de
+  desvinculado que vivían en `ocio_tab` (−242 líneas; `ocio_tab`
+  re-exporta los nombres que los tests ya usaban); movido
+  `core/net_latency.py` → `ui/latency_probe.py` (wrapper Qt puro,
+  patrón `stats`/`stats_view`; la sonda sigue en `core.netstats`).
+  Pendiente de oleadas siguientes: trocear el cuerpo de `OcioTab`,
+  `PlayerWidget` y `SettingsDialog`, y el resto de wrappers Qt en
+  `core/` (`monitor`, …).
+- **Auditoría 2026-12, Fase 2 (oleada 2):** movido
+  `core/drives_worker.py` → `ui/drives_worker.py` (wrapper Qt/QObject
+  puro sobre `core.drives_info`); extraídos de `ocio_tab` a
+  `ui/ocio_widgets.py` los widgets `LibraryGridWidget` e
+  `HistoryTableWidget` (con re-export desde `ocio_tab`);
+  extraídos a `ui/player_helpers.py` las constantes y helpers puros
+  pre-clase de `player_widget` (rutas multimedia, drops, dispositivos
+  de audio, constantes de guardado/resume; `player_widget` los
+  reimporta y re-exporta, y `ocio_tab`/`settings_dialog` importan ya
+  desde el módulo nuevo). `ocio_tab` 5.953 → 5.402 líneas en total;
+  `player_widget` 5.425 → 5.126.
+- **Auditoría 2026-12, Fase 1:** BLE001 activo en Ruff con ratchet por
+  fichero (15 módulos de `core/` migrados — tipos estrechados o
+  `noqa` justificado + logging en fallbacks silenciosos; la lista de
+  ignores en `pyproject.toml` es la deuda pendiente y se reduce al
+  limpiar cada fichero). Cobertura por ramas (`branch=true`):
+  `fail_under` 50 → 55 (medido 58 % combinado) y mínimos por fichero
+  en CI (`scripts/check_file_coverage.py`): ningún módulo de
+  `core/`/`ui/` puede quedar sin cobertura (exento documentado:
+  `singleinstance`, cubierto por la suite lenta). Los tests nuevos
+  destaparon un bug real: el diálogo de logs de Docker no podía
+  construirse (`addWidget` con un layout) y la excepción se tragaba
+  en silencio — ver logs no hacía nada; corregido a `addLayout`.
+  Tests: 78 ficheros / 1.150 métodos (con la estabilización).
+- **Auditoría 2026-12, Fase 0:** la URL de releases prerelease se valida
+  con la misma allowlist de GitHub que las estables (y se revalida en el
+  diálogo antes de abrirla); `trailer_url` se normaliza a YouTube HTTPS
+  (`core.tmdb_client.safe_trailer_url`) en TMDB, en la caché de
+  Novedades y al abrirla desde la ficha; las imágenes de la ficha
+  validan la URL inicial contra el CDN de TMDB; los diálogos de
+  contraseña/clave (**M2**) vacían sus campos al cerrar y se destruyen;
+  tras migrar la clave TMDB legacy se ofrece borrar la copia en claro;
+  `.gitignore` cubre backups de bóveda, sesiones, cachés y logs rotados.
+  El sync de sesiones de OpenCode corre en `SyncWorker` (QThread) en vez
+  de bloquear el hilo GUI.
 - **Seguridad (auditoría 2026-12, Fases 0–2):** redirects HTTP
   revalidados por salto en todos los clientes urllib (TMDB ya no puede
   filtrar el Bearer a otro host; imágenes solo `image.tmdb.org`),

@@ -156,7 +156,7 @@ class WeatherSnapshot:
     def to_dict(self) -> dict[str, Any]:
         try:
             tomorrow = dict(self.tomorrow) if isinstance(self.tomorrow, dict) else None
-        except Exception:
+        except (AttributeError, TypeError, ValueError):
             tomorrow = None
         return {
             "temperature": self.temperature,
@@ -247,7 +247,7 @@ def _sanitize_tomorrow(value: Any) -> dict[str, Any] | None:
         ) and code_int is None:
             return None
         return result
-    except Exception:
+    except Exception:  # noqa: BLE001 - sanitizer total: payload no fiable → None
         return None
 
 
@@ -419,7 +419,7 @@ def parse_forecast(
                             precip_prob = max(0, min(100, value))
                             precip_kind = "hourly"
                         break
-    except Exception:
+    except (AttributeError, TypeError, ValueError):
         pass
     if precip_prob is None:
         try:
@@ -431,7 +431,7 @@ def parse_forecast(
                     if value is not None:
                         precip_prob = max(0, min(100, value))
                         precip_kind = "daily_max"
-        except Exception:
+        except (AttributeError, TypeError, ValueError):
             pass
 
     today_min, today_max, tomorrow = _parse_daily(payload, observed_at)
@@ -472,7 +472,7 @@ def _daily_day_ok(daily: Any, observed_at: str | None) -> bool:
         if not observed_at:
             return False
         return str(times[0])[:10] == str(observed_at)[:10]
-    except Exception:
+    except (AttributeError, TypeError, ValueError):
         return False
 
 
@@ -552,7 +552,7 @@ def _parse_daily(
         ):
             return today_min, today_max, None
         return today_min, today_max, candidate
-    except Exception:
+    except Exception:  # noqa: BLE001 - sanitizer total: payload no fiable → vacío
         return None, None, None
 
 

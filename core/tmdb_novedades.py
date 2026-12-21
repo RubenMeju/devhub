@@ -36,7 +36,7 @@ def _novedades_paths(
         return root / "tmdb_novedades.json", root / NOVEDADES_POSTERS_SUBDIR
     try:
         from core.config import DATA_DIR, MEDIA_POSTERS_DIR
-    except Exception:
+    except (AttributeError, ImportError, OSError, TypeError, ValueError):
         root = Path.home() / ".local" / "share" / "devhub"
         return root / "tmdb_novedades.json", root / "media_posters" / NOVEDADES_POSTERS_SUBDIR
     return Path(DATA_DIR) / "tmdb_novedades.json", Path(MEDIA_POSTERS_DIR) / NOVEDADES_POSTERS_SUBDIR
@@ -56,10 +56,17 @@ def load_cached_novedades(base_dir: str | Path | None = None) -> list[dict[str, 
     items = payload.get("items") if isinstance(payload, dict) else None
     if not isinstance(items, list):
         return []
+    from core.tmdb_client import safe_trailer_url
+
     valid: list[dict[str, Any]] = []
     for item in items:
         if not isinstance(item, dict):
             continue
+        # La caché es fichero local: una trailer_url envenenada no debe
+        # llegar jamás a presentarse/abrirse tal cual (misma defensa que
+        # en la capa de listado, ahora también al leer la caché).
+        if "trailer_url" in item:
+            item["trailer_url"] = safe_trailer_url(item.get("trailer_url"))
         poster = item.get("poster")
         if poster and isinstance(poster, str):
             try:
@@ -102,7 +109,14 @@ def _save_cache(items: list[dict[str, Any]], base_dir: str | Path | None = None)
 
 
 def _pick_trailer(videos: list[dict[str, Any]]) -> str | None:
-    """Primer tráiler/teaser oficial de YouTube (igual que TMDBClient)."""
+    """Primer tráiler/teaser oficial de YouTube (igual que TMDBClient).
+
+    La ``key`` viene del servidor TMDB: sin validar permitiría inyectar
+    ``&``/``?``/``#`` en la URL persistida. Misma regex que
+    ``TMDBClient._pick_trailer`` (vía ``safe_trailer_url``).
+    """
+    from core.tmdb_client import safe_trailer_url
+
     for item in videos or []:
         if not isinstance(item, dict):
             continue
@@ -111,8 +125,11 @@ def _pick_trailer(videos: list[dict[str, Any]]) -> str | None:
         if item.get("type") not in ("Trailer", "Teaser"):
             continue
         key = item.get("key")
-        if key:
-            return f"https://www.youtube.com/watch?v={key}"
+        if isinstance(key, str):
+            # safe_trailer_url valida la key (regex única en tmdb_client)
+            url = safe_trailer_url(f"https://www.youtube.com/watch?v={key}")
+            if url is not None:
+                return url
     return None
 
 
@@ -132,7 +149,7 @@ def _resolve_trailers(client: Any, items: list[dict[str, Any]]) -> list[dict[str
             continue
         try:
             item["trailer_url"] = _pick_trailer(get_videos(tmdb_id))
-        except Exception:
+        except Exception:  # noqa: BLE001 - best-effort documentado (sin lanzar)
             item.setdefault("trailer_url", None)
     return items
 
@@ -185,7 +202,7 @@ def resolve_posters(
                     item["poster"] = str(dest)
                 else:
                     item["poster"] = None
-            except Exception:
+            except Exception:  # noqa: BLE001 - "nunca lanza" (placeholder si falla)
                 item["poster"] = None
         else:
             item["poster"] = None
@@ -218,7 +235,7 @@ def refresh_novedades(
         items = client.get_now_playing_details(
             limit=max(1, int(limit)), region="ES"
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 - degradar a caché (ver comentario)
         # Guarda cooperativa (locked/stale/interrupted) o error de red:
         # degradar a caché sin exponer secretos ni trazas.
         cached = load_cached_novedades(base_dir)

@@ -92,6 +92,38 @@ def is_allowed_image_url(url: str) -> bool:
     return (parsed.hostname or "").lower() == IMAGE_HOST
 
 
+_YOUTUBE_HOSTS = {"www.youtube.com", "youtube.com", "www.youtube-nocookie.com"}
+_YOUTUBE_KEY_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+def safe_trailer_url(raw: object) -> str | None:
+    """URL de tráiler YouTube normalizada, o None si no es exactamente eso.
+
+    Las ``trailer_url`` vienen de la API de TMDB o de cachés locales
+    («novedades»): copiarlas sin validar permitiría que un registro
+    envenenado abriera cualquier esquema/host (``file:``, phishing…)
+    al pulsar el botón de tráiler. Solo se acepta
+    ``https://www.youtube.com/watch?v=<id válido>`` — cualquier otro
+    parámetro se descarta al normalizar.
+    """
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        parsed = urllib.parse.urlparse(raw.strip())
+    except (TypeError, ValueError):
+        return None
+    if parsed.scheme.lower() != "https":
+        return None
+    if (parsed.hostname or "").lower() not in _YOUTUBE_HOSTS:
+        return None
+    if parsed.path != "/watch":
+        return None
+    values = urllib.parse.parse_qs(parsed.query).get("v") or []
+    if not values or not _YOUTUBE_KEY_RE.fullmatch(values[0]):
+        return None
+    return f"https://www.youtube.com/watch?v={values[0]}"
+
+
 class TMDBClient:
     """Simple synchronous TMDB API client."""
 
@@ -356,8 +388,8 @@ class TMDBClient:
             key = item.get("key")
             # La key viene del servidor: solo IDs de YouTube plausibles
             # (sin &, ?, #, espacios...) entran en la URL mostrada.
-            if isinstance(key, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", key):
-                return f"https://www.youtube.com/watch?v={key}"
+            if isinstance(key, str) and _YOUTUBE_KEY_RE.fullmatch(key):
+                return safe_trailer_url(f"https://www.youtube.com/watch?v={key}")
         return None
 
     # ------------------------------------------------------------------
@@ -497,7 +529,7 @@ def download_image(url: str, dest_path: Path, timeout: float = 15.0) -> bool:
             ctype = ""
             try:
                 ctype = (resp.headers.get_content_type() or "").lower()
-            except Exception:
+            except (AttributeError, TypeError, ValueError):
                 ctype = ""
             if ctype and not ctype.startswith("image/"):
                 return False
@@ -541,7 +573,7 @@ def download_image(url: str, dest_path: Path, timeout: float = 15.0) -> bool:
                 _os.chmod(dest_path, 0o600)
             except OSError:
                 pass
-        except Exception:
+        except Exception:  # noqa: BLE001 - limpieza garantizada del temporal; contrato False
             try:
                 if fd is not None:
                     _os.close(fd)
@@ -554,5 +586,5 @@ def download_image(url: str, dest_path: Path, timeout: float = 15.0) -> bool:
                 pass
             return False
         return True
-    except Exception:
+    except Exception:  # noqa: BLE001 - contrato: download_image nunca lanza
         return False

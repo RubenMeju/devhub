@@ -125,7 +125,7 @@ def is_within(path: Path | str, root: Path | str) -> bool:
         f = os.path.normcase(os.path.realpath(os.path.abspath(str(path))))
         r = os.path.normcase(os.path.realpath(os.path.abspath(str(root))))
         return f == r or f.startswith(r + os.sep)
-    except Exception:
+    except (OSError, RuntimeError, TypeError, ValueError):
         return False
 
 
@@ -185,7 +185,7 @@ def _acquire_interprocess_nb(lock_path: Path) -> int | None:
                 return None
             return fd
         return fd
-    except Exception:
+    except Exception:  # noqa: BLE001 - lock: jamás lanzar, se devuelve None
         try:
             os.close(fd)
         except OSError:

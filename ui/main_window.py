@@ -195,8 +195,8 @@ class MainWindow(QMainWindow):
         self.latency_probe = None
 
         # Unidades de almacenamiento: caché TTL propia, fuera del
-        # ciclo de 1,5 s del monitor (ver core/drives_worker.py).
-        from core.drives_worker import DrivesCache
+        # ciclo de 1,5 s del monitor (ver ui/drives_worker.py).
+        from ui.drives_worker import DrivesCache
 
         self.drives_cache = DrivesCache(parent=self)
         try:
@@ -631,7 +631,7 @@ class MainWindow(QMainWindow):
                 pass
             return
         try:
-            from core.net_latency import LatencyProbe
+            from ui.latency_probe import LatencyProbe
 
             probe = LatencyProbe(host, int(port), parent=self)
             probe.latency_ready.connect(self._on_latency_ready)

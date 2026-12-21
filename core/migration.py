@@ -96,7 +96,7 @@ def _copy_verified(src: Path, dst: Path, *, no_overwrite: bool = False) -> str:
             from core.platform_utils import secure_vault_file
 
             secure_vault_file(dst)
-        except Exception:
+        except Exception:  # noqa: BLE001 - ACL best-effort (ver comentario superior)
             pass
     src_hash = file_sha256(src)
     dst_hash = file_sha256(dst)
@@ -430,7 +430,7 @@ def run_legacy_migration_if_needed(
                 and done.get("legacy_config_dir") == str(legacy_config)
             ):
                 return None
-    except Exception:
+    except (AttributeError, OSError, TypeError, ValueError):
         pass
     report = migrate_legacy_to_new(legacy_data, legacy_config, new_data, new_config)
     if not report.get("errors") and not report.get("needs_user_intervention"):
@@ -450,6 +450,6 @@ def run_legacy_migration_if_needed(
                     + "\n"
                 ).encode("utf-8"),
             )
-        except Exception:
+        except (OSError, TypeError, ValueError):
             pass
     return report

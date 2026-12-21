@@ -74,7 +74,7 @@ class AllowlistRedirectHandler(urllib.request.HTTPRedirectHandler):
             orig_host = (
                 urllib.parse.urlparse(req.full_url).hostname or ""
             ).lower()
-        except Exception:
+        except (AttributeError, TypeError, ValueError):
             orig_host = ""
         keep_auth = new_host == orig_host
         new_headers = {
@@ -103,7 +103,7 @@ def host_of(url: str) -> str:
     """Hostname (minúsculas) de una URL, o "" si no tiene."""
     try:
         return (urllib.parse.urlparse(str(url)).hostname or "").lower()
-    except Exception:
+    except (AttributeError, TypeError, ValueError):
         return ""
 
 
@@ -121,7 +121,7 @@ def image_signature_ok(data) -> bool:
     """
     try:
         raw = bytes(data[:12])
-    except Exception:
+    except (TypeError, ValueError):
         return False
     if len(raw) < 12:
         return False

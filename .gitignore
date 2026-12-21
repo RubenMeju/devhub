@@ -22,6 +22,8 @@ AppDir/
 
 # Tests y coverage
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
 .coverage
 htmlcov/
 .tox/
@@ -44,13 +46,28 @@ Thumbs.db
 # pero por si acaso se generan copias locales:
 vault.enc
 *.vault.enc
+# Copias cifradas de la bóveda (vault-<stamp>-<sha8>.enc): fuera del patrón
+# *.vault.enc, un commit filtraría ciphertext para ataque offline.
+vault_backups/
+vault-*.enc
 config.json
+config.json.*
 media_history.json
 media_tmdb_cache.json
+tmdb_novedades.json
 media_posters/
 tasks.json
 migration_backup/
 migration_report*.json
+# Estado local generado en DATA_DIR (por si se copia al árbol del repo)
+# Sidecars de reparación/bloqueo: copias de datos completas y locks.
+*.corrupt-*
+*.lock
+auth.json
+watch_sessions.jsonl
+watch_sessions.*.jsonl
+weather_cache.json
+opencode_sessions.json
 
 # Secretos y configuración local
 .env
@@ -65,6 +82,8 @@ credentials.json
 
 # Logs y copias de seguridad
 *.log
+*.log.*
+devhub.log.*
 *.bak
 *.orig
 *.tmp

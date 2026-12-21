@@ -20,7 +20,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from core.tmdb_client import TMDBClient, TMDBRequestAbortedError
+from core.tmdb_client import (
+    TMDBClient,
+    TMDBRequestAbortedError,
+    is_allowed_image_url,
+    safe_trailer_url,
+)
 from core.tmdb_provider import TmdbContext, make_tmdb_guard
 from ui.theme import ACCENT, ACCENT_HOVER, BG, BORDER, BORDER_LIGHT, SURFACE, SURFACE_ALT, SURFACE_HOVER, TEXT, TEXT_MUTED
 
@@ -132,6 +137,11 @@ class MediaDetailFetchThread(QThread):
         lectura acotada a ``MAX_IMAGE_BYTES``.
         """
         if not url:
+            return None
+        # La URL inicial también se valida (antes la allowlist solo
+        # cubría redirects y se derivaba de la propia URL): solo el CDN
+        # de imágenes de TMDB por HTTPS, igual que en tmdb_client.
+        if not is_allowed_image_url(url):
             return None
         try:
             if on_request is not None:
@@ -583,8 +593,8 @@ class MediaDetailDialog(QDialog):
             overview if overview else "Sin sinopsis disponible en TMDB."
         )
 
-        trailer = details.get("trailer_url")
-        if trailer and isinstance(trailer, str):
+        trailer = safe_trailer_url(details.get("trailer_url"))
+        if trailer:
             self._trailer_url = trailer
             self.btn_trailer.setEnabled(True)
         else:
@@ -658,9 +668,10 @@ class MediaDetailDialog(QDialog):
         if backdrop_pix is not None and not backdrop_pix.isNull():
             self.backdrop_label.setPixmap(backdrop_pix)
 
-        # Trailer button state
-        if details.get("trailer_url"):
-            self._trailer_url = details["trailer_url"]
+        # Trailer button state (revalidado: details puede venir de caché)
+        trailer_url = safe_trailer_url(details.get("trailer_url"))
+        if trailer_url:
+            self._trailer_url = trailer_url
             self.btn_trailer.setEnabled(True)
         else:
             self._trailer_url = None
@@ -682,7 +693,7 @@ class MediaDetailDialog(QDialog):
         self.accept()
 
     def _on_trailer(self) -> None:
-        url = self._trailer_url
+        url = safe_trailer_url(self._trailer_url)
         if not url:
             return
         QDesktopServices.openUrl(QUrl(url))

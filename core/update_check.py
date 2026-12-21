@@ -259,7 +259,7 @@ def _get_json(url: str, open_fn) -> tuple[object, str | None]:
                     else (response.info().get_content_type()
                           if hasattr(response, "info") else "")
                 )
-            except Exception:
+            except (AttributeError, TypeError, ValueError):
                 content_type = ""
             if content_type and "json" not in content_type.lower():
                 return None, "Respuesta no es JSON"
@@ -268,7 +268,7 @@ def _get_json(url: str, open_fn) -> tuple[object, str | None]:
         if exc.code == 404:
             return None, "not_found"
         return None, f"HTTP {exc.code}"
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - contrato: nunca lanzar, error como texto
         return None, str(exc)
 
 
@@ -285,7 +285,7 @@ def _safe_github_url(raw: object, *, allow_asset_hosts: bool = False) -> str | N
         return None
     try:
         parsed = urllib.parse.urlparse(text)
-    except Exception:
+    except (TypeError, ValueError):
         return None
     hosts = {"github.com"}
     if allow_asset_hosts:
@@ -295,6 +295,11 @@ def _safe_github_url(raw: object, *, allow_asset_hosts: bool = False) -> str | N
     if (parsed.hostname or "").lower() not in hosts:
         return None
     return text
+
+
+#: Nombre público para revalidar en la capa de presentación (defensa en
+#: profundidad: ``UpdateInfo.url`` jamás se abre sin pasar por aquí).
+safe_github_url = _safe_github_url
 
 
 def _info_from_release(
@@ -391,6 +396,8 @@ def check_for_updates(
         return UpdateInfo(current, None, False, None, "El último release es un borrador")
     if payload.get("prerelease"):
         tag = str(payload.get("tag_name") or "").strip() or None
-        url = str(payload.get("html_url") or "").strip() or None
+        # Mismo filtro que en releases estables: un payload prerelease
+        # comprometido no puede colar un html_url a otro host/esquema.
+        url = _safe_github_url(payload.get("html_url"))
         return UpdateInfo(current, tag, False, url, None, prerelease_only=True)
     return _info_from_release(current, payload, platform=platform)

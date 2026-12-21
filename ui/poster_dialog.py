@@ -36,6 +36,7 @@ class PosterDownloadDialog(QDialog):
         self.want_movies = movies_count > 0
         self.want_series = series_count > 0
         self.want_downloads = downloads_count > 0
+        self._counts = (movies_count, series_count, downloads_count)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 20, 20, 16)
@@ -114,8 +115,12 @@ class PosterDownloadDialog(QDialog):
     def _toggle_downloads(self, state: int) -> None:
         self.want_downloads = bool(state)
 
-    def _set_only_missing(self, checked: bool) -> None:
-        self.only_missing = checked
+    def _set_only_missing(self, _checked: bool = False) -> None:
+        # Leer el estado real del radio: fiarse del próximo `checked`
+        # depende del orden de señales toggled entre ambos radios
+        # (bug cazado por el test de construcción, re-auditoría).
+        self.only_missing = self.radio_missing.isChecked()
+        self._update_info(*getattr(self, "_counts", (0, 0, 0)))
 
     def _info_text(self, movies_count: int, series_count: int, downloads_count: int = 0) -> str:
         total = 0

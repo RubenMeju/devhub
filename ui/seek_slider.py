@@ -24,27 +24,11 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import QSlider, QStyle
 
-
-def _format_fallback(value_ms: int) -> str:
-    """m:ss de respaldo si no se puede importar el formateador real."""
-    try:
-        total = max(0, int(value_ms) // 1000)
-    except (TypeError, ValueError):
-        return "—"
-    minutes, seconds = divmod(total, 60)
-    hours, rest = divmod(minutes, 60)
-    if hours:
-        return f"{hours}:{rest:02d}:{seconds:02d}"
-    return f"{minutes}:{seconds:02d}"
+from ui.player_time import format_time_ms
 
 
 def _format_time_ms(value_ms: int) -> str:
-    try:
-        from ui.player_widget import format_time_ms
-
-        return str(format_time_ms(value_ms))
-    except Exception:
-        return _format_fallback(value_ms)
+    return str(format_time_ms(value_ms))
 
 
 class ClickSeekSlider(QSlider):

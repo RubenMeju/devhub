@@ -72,7 +72,7 @@ def _fetch_image_bytes(
             ctype = ""
             try:
                 ctype = (resp.headers.get_content_type() or "").lower()
-            except Exception:
+            except (AttributeError, TypeError, ValueError):
                 ctype = ""
             if ctype and not ctype.startswith("image/"):
                 return None
@@ -84,10 +84,10 @@ def _fetch_image_bytes(
             try:
                 if len(data) > 10 * 1024 * 1024:
                     return None
-            except Exception:
+            except TypeError:
                 return None
             return data
-    except Exception:
+    except Exception:  # noqa: BLE001 - contrato: fetch de imagen nunca lanza
         return None
 
 
@@ -166,7 +166,7 @@ def _write_image_bytes(data: bytes, dest_path: Path) -> bool:
             except OSError:
                 pass
         return True
-    except Exception:
+    except Exception:  # noqa: BLE001 - contrato: escritura de póster nunca lanza
         return False
 
 
@@ -658,7 +658,7 @@ class PosterDownloader(QObject):
                     ]
                 movies.extend(m)
                 series.extend(s)
-        except Exception as exc:  # pragma: no cover - defensive
+        except Exception as exc:  # noqa: BLE001 - worker: el error va por completed
             self.completed.emit(self._result(movies, series, [], [], [], f"Error al escanear las carpetas: {exc}"))
             return
 

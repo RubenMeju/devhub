@@ -9,7 +9,7 @@
 - Deltas negativos (reinicio/desborde de contador) se tratan como 0.
 - Latencia: ``probe_tcp`` abre una conexión TCP (socket, timeout ~1 s)
   contra host:puerto. Sin ``subprocess ping``: multiplataforma y sin
-  binarios externos. Es opt-in (ver ``core.net_latency``).
+  binarios externos. Es opt-in (ver ``ui.latency_probe``).
 """
 
 from __future__ import annotations

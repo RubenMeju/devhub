@@ -795,6 +795,49 @@ class SettingsDialog(QDialog):
         except Exception:
             pass
 
+    def _offer_delete_plaintext_backups(self, backup_path) -> None:
+        """Ofrece borrar TODAS las copias pre-migración en claro (M3).
+
+        La copia ``config.json.pre-migration-*.bak`` conserva la clave
+        TMDB antigua en texto claro; quedarse con ella tras migrar
+        anula el propósito de la migración. Se ofrecen también las
+        hermanas anteriores (mismo prefijo en el mismo directorio),
+        con «Sí» como botón por defecto (recomendado).
+        """
+        try:
+            candidates = sorted(
+                {backup_path,
+                 *backup_path.parent.glob("config.json.pre-migration-*.bak")}
+            )
+        except Exception:
+            candidates = [backup_path]
+        names = "\n".join(f"• {c.name}" for c in candidates)
+        answer = QMessageBox.question(
+            self,
+            "Copia en texto claro",
+            "Hay copias de seguridad con tu clave TMDB antigua "
+            "EN TEXTO CLARO:\n\n"
+            f"{names}\n\n"
+            "¿Borrarlas ahora? (recomendado)",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        failed: list[str] = []
+        for candidate in candidates:
+            try:
+                candidate.unlink(missing_ok=True)
+            except Exception:
+                failed.append(str(candidate))
+        if failed:
+            QMessageBox.warning(
+                self,
+                "Migración TMDB",
+                "No se pudo borrar alguna copia en claro. "
+                "Bórrala(s) manualmente:\n" + "\n".join(failed),
+            )
+
     def _on_migrate_legacy_key(self) -> None:
         """2E.3.7: migración voluntaria con confirmación explícita."""
         store = self._tmdb_store
@@ -865,11 +908,27 @@ class SettingsDialog(QDialog):
             except Exception:
                 pass
             self._tmdb_flash(f"Clave migrada a la bóveda.{resumed}")
-            QMessageBox.information(
-                self,
-                "Migración completada",
-                f"Clave migrada a la bóveda.{resumed}{detail}{warn}",
-            )
+            # La copia pre-migración conserva la clave antigua en claro:
+            # se avisa expresamente y se ofrece borrarla ahora (si el
+            # usuario la conserva, queda dicho que debe eliminarla a mano).
+            backup_path = None
+            try:
+                backup_path = result.backup_path
+            except Exception:
+                backup_path = None
+            if backup_path is not None:
+                QMessageBox.information(
+                    self,
+                    "Migración completada",
+                    f"Clave migrada a la bóveda.{resumed}{detail}{warn}",
+                )
+                self._offer_delete_plaintext_backups(backup_path)
+            else:
+                QMessageBox.information(
+                    self,
+                    "Migración completada",
+                    f"Clave migrada a la bóveda.{resumed}{detail}{warn}",
+                )
             self._notify_vault_activity()
             return
         # Errores tipados sin secretos.
@@ -896,14 +955,20 @@ class SettingsDialog(QDialog):
             )
         else:
             extra = ""
+            failed_backup = None
             try:
                 if result.backup_path is not None:
                     extra = f"\nCopia: {result.backup_path.name}"
+                    failed_backup = result.backup_path
             except Exception:
                 pass
             QMessageBox.critical(
                 self, "Migración", f"No se pudo completar.{extra}"
             )
+            if failed_backup is not None:
+                # La copia conserva la clave en claro también si la
+                # migración falló: ofrecer borrarla igualmente (M3).
+                self._offer_delete_plaintext_backups(failed_backup)
         try:
             self._tmdb_flash("Migración no completada.", DANGER)
         except Exception:
@@ -2417,7 +2482,7 @@ class SettingsDialog(QDialog):
         seen = {"default"}
         try:
             from PySide6.QtMultimedia import QMediaDevices
-            from ui.player_widget import audio_device_id_str, audio_device_label
+            from ui.player_helpers import audio_device_id_str, audio_device_label
 
             for dev in QMediaDevices.audioOutputs() or []:
                 try:

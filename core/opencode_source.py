@@ -1431,7 +1431,7 @@ def collect(executable: Path | str | None = None,
     """
     try:
         exe = Path(executable) if executable else find_executable()
-    except Exception:
+    except Exception:  # noqa: BLE001 - collect() degrada sin lanzar (contrato)
         exe = None
     if exe is None or not exe.exists():
         # Degraded local-data mode: no CLI, but a readable local DB still
@@ -1441,7 +1441,7 @@ def collect(executable: Path | str | None = None,
         try:
             degraded_db = Path(db_path).expanduser() if db_path else \
                 default_db_path()
-        except Exception:
+        except Exception:  # noqa: BLE001 - collect() degrada sin lanzar (contrato)
             degraded_db = None
         if degraded_db is not None:
             try:
@@ -1502,7 +1502,7 @@ def collect(executable: Path | str | None = None,
     try:
         resolved_db = Path(db_path).expanduser() if db_path else \
             resolve_db_path(exe, timeout=min(timeout, 15))
-    except Exception:
+    except Exception:  # noqa: BLE001 - collect() degrada sin lanzar (contrato)
         resolved_db = None
     enriched: list[dict[str, Any]] = []
     sqlite_complete = False

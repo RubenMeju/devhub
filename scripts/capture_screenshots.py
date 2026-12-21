@@ -456,7 +456,7 @@ def main(argv: list[str] | None = None) -> int:
         from PySide6.QtCore import QSettings
         from PySide6.QtWidgets import QApplication
 
-        from core.drives_worker import DrivesCache
+        from ui.drives_worker import DrivesCache
         from ui.main_window import MainWindow
         from ui.ocio_tab import OcioTab
         from ui.theme import apply_theme

@@ -180,13 +180,24 @@ class UpdateDialog(QDialog):
 
     # -- acciones manuales ----------------------------------------------
     def _open_download(self) -> None:
-        target = self._info.asset_url or self._info.url
+        # Defensa en profundidad: UpdateInfo ya viene filtrado por
+        # core.update_check, pero la capa de presentación revalida antes
+        # de entregar la URL al handler del sistema. El asset admite el
+        # host de binarios de GitHub; la URL de release, solo github.com.
+        from core.update_check import safe_github_url
+
+        target = safe_github_url(
+            self._info.asset_url, allow_asset_hosts=True
+        ) or safe_github_url(self._info.url)
         if target:
             QDesktopServices.openUrl(QUrl(target))
 
     def _open_news(self) -> None:
-        if self._info.url:
-            QDesktopServices.openUrl(QUrl(self._info.url))
+        from core.update_check import safe_github_url
+
+        url = safe_github_url(self._info.url)
+        if url:
+            QDesktopServices.openUrl(QUrl(url))
 
     def _skip_version(self) -> None:
         if self._info.latest:
