@@ -267,8 +267,8 @@ devhub/
 │   ├── history_progress.py
 ├── ui/                  # MainWindow + 4 pestañas: Dashboard (dashboard_tab + drives_widget + weather_widget),
 │                        # Actividad (opencode_tab), Bóveda (vault_tab + vault_dialogs), Ocio
-│                        # (ocio_tab + ocio_home + ocio_topbar + stats_view + media_card + rail_widget + player_widget + player_overlay + diálogos),
-│                        # además: theme, tray, settings_dialog, about, update_dialog, update_worker, shortcuts, tasks_components, widgets, docker_logs_dialog, docker_worker, latency_probe, drives_worker, tmdb_worker_registry, worker_detach, ocio_workers, ocio_widgets, player_time, player_helpers
+│                        # (ocio_tab + ocio_home + ocio_topbar + ocio_scan/ocio_music/ocio_posters/ocio_send/ocio_history/ocio_player_bridge (mixins por subsistema) + stats_view + media_card + rail_widget + player_widget + player_sessions/player_next/player_idle/player_tracks/player_fullscreen (mixins) + player_overlay + diálogos),
+│                        # además: theme, tray, settings_dialog (shell) + settings_tabs_media/playback/general/appearance/vault/panel/maintenance/updates (mixins por pestaña), about, update_dialog, update_worker, shortcuts, tasks_components, widgets, docker_logs_dialog, docker_worker, latency_probe, drives_worker, tmdb_worker_registry, worker_detach, ocio_workers, ocio_widgets, player_time, player_helpers
 ├── bin/
 │   ├── devhub-task     # CLI de tareas
 │   └── devhub-notify   # helper de notificaciones

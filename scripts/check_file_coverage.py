@@ -31,6 +31,14 @@ THRESHOLDS: dict[str, float] = {
     "ui/series_dialog.py": 52.0,
     "ui/shortcuts_help_dialog.py": 85.0,
     "ui/update_dialog.py": 42.0,
+    # Fase C (troceo de dioses): mínimos para los mixins nuevos mejor
+    # cubiertos (medido 2026-12-21 con la suite rápida; margen ~12pt
+    # para la varianza 3.10-CI vs 3.12-local, como el resto).
+    "ui/player_sessions.py": 55.0,
+    "ui/player_next.py": 58.0,
+    "ui/player_idle.py": 58.0,
+    "ui/settings_tabs_playback.py": 50.0,
+    "ui/settings_tabs_appearance.py": 48.0,
 }
 
 #: Ficheros exentos del mínimo (con motivo; el ratchet del 1 % tampoco

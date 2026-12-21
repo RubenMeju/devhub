@@ -5,6 +5,20 @@ La versión actual vive en `core/version.py`.
 
 ## [No publicado]
 
+- **Troceo de dioses (Fase C):** `SettingsDialog` (3.993 → ~670 líneas),
+  `PlayerWidget` (5.126 → ~2.700) y `OcioTab` (5.436 → ~2.000) pasan a
+  componerse por mixins extraídos tal cual a módulos por subsistema:
+  `ui/settings_tabs_*.py` (una por pestaña, con su trozo de
+  `_refresh_from_config`), `ui/player_sessions.py`,
+  `player_next.py`, `player_idle.py`, `player_tracks.py`,
+  `player_fullscreen.py`, y `ui/ocio_scan.py`, `ocio_music.py`,
+  `ocio_posters.py`, `ocio_send.py`, `ocio_history.py`,
+  `ocio_player_bridge.py`. Sin cambios de comportamiento: misma API
+  pública, mismos nombres privados (re-exports + namespace de logger),
+  targets de `mock.patch` reorientados a los módulos dueños en tres
+  ficheros de tests. Descompuestos además `OcioTab._build_ui`
+  (364 líneas → helpers por bloque) y `PlayerWidget.eventFilter`
+  (227 → 7 helpers `_ef_*`). Suite rápida: 1.112 en verde por oleada.
 - **Auditoría 2026-12, Fase 2 (oleada 4, wrappers Qt):** movidos
   `core/update_worker.py` → `ui/update_worker.py` y
   `core/tmdb_worker_registry.py` → `ui/tmdb_worker_registry.py`

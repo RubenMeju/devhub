@@ -369,6 +369,34 @@ class OcioTab(
         # y el acceso a Ajustes viven en la barra de navegación (TopBar).
         # La configuración (carpetas, escaneo, portadas) vive en el diálogo
         # global de Ajustes (ui/settings_dialog.py).
+        self._build_status_header_widgets()
+        # Los Ajustes globales viven en la barra de título (botón ⚙ siempre
+        # visible) y en Ctrl+,; Ocio no duplica el botón. El banner
+        # contextual de abajo aparece solo si no hay carpetas configuradas.
+
+        self._build_legacy_controls(outer)
+        self._build_progress_row(outer)
+        self._build_library_page(outer)
+        self._build_player_page()
+
+        # Load initial history
+        self._load_history()
+        # Fase 1 fundación: atajos locales + última sección persistida.
+        try:
+            self._search_return_to = "home"
+        except Exception:
+            pass
+        try:
+            self._install_ocio_shortcuts()
+        except Exception:
+            pass
+        try:
+            self._restore_ocio_section()
+        except Exception:
+            pass
+
+
+    def _build_status_header_widgets(self) -> None:
         # Fase 2D.2-c: indicador online/local (solo lectura local).
         self.tmdb_status_label = QLabel("")
         self.tmdb_status_label.setObjectName("muted")
@@ -406,10 +434,7 @@ class OcioTab(
         )
         self.scan_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11px;")
 
-        # Los Ajustes globales viven en la barra de título (botón ⚙ siempre
-        # visible) y en Ctrl+,; Ocio no duplica el botón. El banner
-        # contextual de abajo aparece solo si no hay carpetas configuradas.
-
+    def _build_legacy_controls(self, outer) -> None:
         # Compatibilidad: los controles de configuración siguen existiendo
         # como objetos (tests + lógica delegada desde Ajustes) pero ya no
         # ocupan la cabecera. Se mantienen ocultos.
@@ -453,6 +478,7 @@ class OcioTab(
         self._btn_banner_settings.setVisible(False)
         outer.addWidget(self._btn_banner_settings)
 
+    def _build_progress_row(self, outer) -> None:
         # Estado de progreso (solo visible durante escaneo/descarga)
         status_row = QHBoxLayout()
         status_row.setSpacing(8)
@@ -493,6 +519,7 @@ class OcioTab(
 
         outer.addLayout(status_row)
 
+    def _build_library_page(self, outer) -> None:
         # Vista conmutada (Fase 14): 0 = biblioteca/historial, 1 = reproductor.
         # El reproductor vive dentro de Ocio: no hay ventana externa ni
         # selector de aplicaciones del sistema en la ruta integrada.
@@ -516,7 +543,12 @@ class OcioTab(
         self.main_tabs = QTabWidget()
         self.main_tabs.setDocumentMode(True)
         library_page_layout.addWidget(self.main_tabs, 1)
+        self._build_legacy_tabs()
+        self._build_home_stack(library_page_layout)
+        self.view_stack.addWidget(self.library_page)
 
+
+    def _build_legacy_tabs(self) -> None:
         # ---- Sub-tab 1: Biblioteca ----
         self.library_widget = QWidget()
         library_layout = QVBoxLayout(self.library_widget)
@@ -587,6 +619,7 @@ class OcioTab(
 
         self.main_tabs.addTab(self.history_widget, "Últimos Vistos")
 
+    def _build_home_stack(self, library_page_layout) -> None:
         # Fase 1 (Home cinematográfico): la navegación clásica por pestañas
         # queda oculta como almacén de datos compatible; la interfaz visible
         # es la barra superior interna + el stack persistente de vistas.
@@ -680,8 +713,7 @@ class OcioTab(
         except Exception:
             self._home_ready = False
 
-        self.view_stack.addWidget(self.library_page)
-
+    def _build_player_page(self) -> None:
         # ---- Vista 2: Reproductor integrado ----
         self.player_page = QWidget()
         self.player_page.setObjectName("ocioPlayerPage")
@@ -704,22 +736,6 @@ class OcioTab(
         # reproduce de inmediato en el reproductor integrado.
         try:
             self.setAcceptDrops(True)
-        except Exception:
-            pass
-
-        # Load initial history
-        self._load_history()
-        # Fase 1 fundación: atajos locales + última sección persistida.
-        try:
-            self._search_return_to = "home"
-        except Exception:
-            pass
-        try:
-            self._install_ocio_shortcuts()
-        except Exception:
-            pass
-        try:
-            self._restore_ocio_section()
         except Exception:
             pass
 

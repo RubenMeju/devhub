@@ -1793,231 +1793,269 @@ class PlayerWidget(
 
     def eventFilter(self, watched, event) -> bool:  # noqa: N802 (firma Qt)
         try:
-            from PySide6.QtCore import QEvent
-
-            # Atajos embebidos (Fase 1): interceptar KeyPress de toda la
-            # app, pero consumir SOLO si el reproductor actúa (visible,
-            # con item, sin FS, sin text-edit focuseado, sin Ctrl/Alt).
-            # Si _handle_player_key declina, el evento sigue su curso.
-            if event is not None and event.type() == QEvent.Type.KeyPress:
-                try:
-                    _mods = event.modifiers()
-                    _blocked = (
-                        Qt.KeyboardModifier.ControlModifier
-                        | Qt.KeyboardModifier.AltModifier
-                        | Qt.KeyboardModifier.MetaModifier
-                    )
-                    # Flags PySide6: int() no vale, & directo sí.
-                    if not (_mods & _blocked):
-                        _action = _PLAYER_KEY_ACTIONS.get(event.key())
-                        if _action is not None and self._handle_player_key(_action):
-                            return True
-                except Exception:
-                    pass
-            if event is not None and event.type() == QEvent.Type.ChildAdded:
-                # Hijo tardío (p. ej. el contenedor interno de Qt6 al
-                # empezar a reproducir): rastrearlo al instante.
-                try:
-                    _flash = getattr(self, "_fs_flash", None)
-                    if (
-                        self._fs_window is not None
-                        and watched
-                        in (
-                            self._fs_window,
-                            self._fs_window.video_widget,
-                            self._fs_overlay,
-                            self._fs_title,
-                            _flash,
-                        )
-                    ):
-                        self._install_fs_tracking(event.child())
-                except Exception:
-                    pass
-                # Embebido: el hijo interno de QVideoWidget también
-                # necesita tracking para el clic central.
-                try:
-                    _emb_video = getattr(self, "_video", None)
-                    _emb_container = getattr(self, "video_container", None)
-                    if watched in (_emb_video, _emb_container) and watched is not None:
-                        self._install_fs_tracking(event.child())
-                except Exception:
-                    pass
-            if (
-                event is not None
-                and bool(getattr(self, "_is_fullscreen", False))
-                and self._fs_window is not None
-                and watched is self._fs_window
-                and event.type()
-                in (QEvent.Type.Resize, QEvent.Type.Move, QEvent.Type.Show)
-            ):
-                # Las OSDs son top-level: siguen la geometría de la ventana.
-                try:
-                    if (
-                        self._fs_overlay is not None
-                        and self._fs_overlay.isVisible()
-                    ):
-                        self._fs_window.place_overlay(self._fs_overlay)
-                except Exception:
-                    pass
-                try:
-                    if (
-                        self._fs_title is not None
-                        and self._fs_title.isVisible()
-                    ):
-                        self._fs_window.place_title(self._fs_title)
-                except Exception:
-                    pass
-                try:
-                    _flash = getattr(self, "_fs_flash", None)
-                    if _flash is not None and _flash.isVisible():
-                        self._fs_window.place_flash(_flash)
-                except Exception:
-                    pass
-                # Fase 4: la tarjeta sigue la geometría igual que las demás.
-                try:
-                    self._place_fs_card()
-                except Exception:
-                    pass
-            if (
-                self._is_fullscreen
-                and self._fs_window is not None
-                and event is not None
-                and event.type()
-                in (
-                    QEvent.Type.MouseMove,
-                    QEvent.Type.HoverMove,
-                    QEvent.Type.MouseButtonPress,
-                    QEvent.Type.Wheel,
-                )
-            ):
-                # Clic izquierdo sobre el vídeo = play/pausa (estilo
-                # Netflix/VLC). Doble clic sigue saliendo (señal propia
-                # de FullscreenWindow): el doble toggle previo se anula.
-                try:
-                    if event.type() == QEvent.Type.MouseButtonPress:
-                        from PySide6.QtCore import Qt as _Qt
-
-                        try:
-                            button = event.button()
-                        except Exception:
-                            button = None
-                        is_left = button == _Qt.MouseButton.LeftButton
-                        if is_left:
-                            try:
-                                video = self._fs_window.video_widget
-                            except Exception:
-                                video = None
-                            video_kids: tuple = ()
-                            try:
-                                if video is not None:
-                                    video_kids = tuple(video.findChildren(QWidget))
-                            except Exception:
-                                video_kids = ()
-                            if watched is self._fs_window or watched is video or (
-                                video_kids and watched in video_kids
-                            ):
-                                # No interferir con el menú contextual
-                                # (clic derecho) ni con la OSD.
-                                # Consumir el evento: este filtro vive en
-                                # la app, el hijo interno, el vídeo y la
-                                # ventana. Sin consumir, la propagación
-                                # re-dispara toggle_play() en cada nivel
-                                # (4 veces por clic: pausa+play, neto
-                                # nulo) y el clic parecía no hacer nada.
-                                self.toggle_play()
-                                self._on_fs_activity()
-                                return True
-                except Exception:
-                    pass
-                self._on_fs_activity()
-            if (
-                not bool(getattr(self, "_is_fullscreen", False))
-                and event is not None
-                and event.type()
-                in (QEvent.Type.Resize, QEvent.Type.Move, QEvent.Type.Show)
-            ):
-                # El flash embebido es top-level: sigue al vídeo.
-                try:
-                    _flash = getattr(self, "_fs_flash", None)
-                    _container = getattr(self, "video_container", None)
-                    _video = getattr(self, "_video", None)
-                    if (
-                        _flash is not None
-                        and _flash.isVisible()
-                        and watched in (_container, _video)
-                        and watched is not None
-                    ):
-                        self._place_embedded_flash(_flash)
-                except Exception:
-                    pass
-                # La OSD embebida también es top-level: sigue al vídeo
-                # y a la ventana principal (mover la ventana cambia el
-                # mapToGlobal sin emitir Resize/Move en los hijos).
-                try:
-                    _container = getattr(self, "video_container", None)
-                    _tracked = getattr(self, "_emb_win_tracked", None)
-                    if watched in (_container, getattr(self, "_video", None), _tracked):
-                        self._sync_emb_overlay()
-                except Exception:
-                    pass
-            if event is not None and event.type() in (
-                QEvent.Type.WindowStateChange,
-                QEvent.Type.Hide,
-            ):
-                # Minimizar/ocultar la ventana: re-sincronizar la OSD.
-                try:
-                    _tracked = getattr(self, "_emb_win_tracked", None)
-                    if watched is _tracked:
-                        self._sync_emb_overlay()
-                except Exception:
-                    pass
-            if (
-                not bool(getattr(self, "_is_fullscreen", False))
-                and event is not None
-                and event.type() == QEvent.Type.MouseButtonPress
-            ):
-                # Clic izquierdo central en embebido = play/pausa.
-                # El clic derecho se reserva al menú de pistas.
-                try:
-                    from PySide6.QtCore import Qt as _Qt
-
-                    try:
-                        button = event.button()
-                    except Exception:
-                        button = None
-                    if button == _Qt.MouseButton.LeftButton:
-                        _container = getattr(self, "video_container", None)
-                        _video = getattr(self, "_video", None)
-                        _kids: tuple = ()
-                        try:
-                            if _video is not None:
-                                _kids = tuple(_video.findChildren(QWidget))
-                        except Exception:
-                            _kids = ()
-                        _kids2: tuple = ()
-                        try:
-                            if _container is not None:
-                                _kids2 = tuple(_container.findChildren(QWidget))
-                        except Exception:
-                            _kids2 = ()
-                        candidates = {_container, _video} | set(_kids) | set(_kids2)
-                        candidates.discard(None)
-                        if watched in candidates:
-                            # Consumir: mismo filtro que en fullscreen,
-                            # instalado en app/contenedor/vídeo/hijo
-                            # interno. Sin consumir, cada nivel de la
-                            # propagación volvía a alternar play/pausa
-                            # (4 toggles por clic, efecto neto nulo).
-                            self.toggle_play()
-                            return True
-                except Exception:
-                    pass
+            if self._ef_key_press(watched, event):
+                return True
+            self._ef_child_added(watched, event)
+            self._ef_fs_geometry(watched, event)
+            if self._ef_fs_mouse(watched, event):
+                return True
+            self._ef_embedded_geometry(watched, event)
+            self._ef_window_state(watched, event)
+            if self._ef_embedded_click(watched, event):
+                return True
         except Exception:
             pass
         try:
             return super().eventFilter(watched, event)
         except Exception:
             return False
+
+    def _ef_key_press(self, watched, event) -> bool:
+        from PySide6.QtCore import QEvent
+
+        # Atajos embebidos (Fase 1): interceptar KeyPress de toda la
+        # app, pero consumir SOLO si el reproductor actúa (visible,
+        # con item, sin FS, sin text-edit focuseado, sin Ctrl/Alt).
+        # Si _handle_player_key declina, el evento sigue su curso.
+        if event is not None and event.type() == QEvent.Type.KeyPress:
+            try:
+                _mods = event.modifiers()
+                _blocked = (
+                    Qt.KeyboardModifier.ControlModifier
+                    | Qt.KeyboardModifier.AltModifier
+                    | Qt.KeyboardModifier.MetaModifier
+                )
+                # Flags PySide6: int() no vale, & directo sí.
+                if not (_mods & _blocked):
+                    _action = _PLAYER_KEY_ACTIONS.get(event.key())
+                    if _action is not None and self._handle_player_key(_action):
+                        return True
+            except Exception:
+                pass
+    def _ef_child_added(self, watched, event) -> bool:
+        from PySide6.QtCore import QEvent
+
+        if event is not None and event.type() == QEvent.Type.ChildAdded:
+            # Hijo tardío (p. ej. el contenedor interno de Qt6 al
+            # empezar a reproducir): rastrearlo al instante.
+            try:
+                _flash = getattr(self, "_fs_flash", None)
+                if (
+                    self._fs_window is not None
+                    and watched
+                    in (
+                        self._fs_window,
+                        self._fs_window.video_widget,
+                        self._fs_overlay,
+                        self._fs_title,
+                        _flash,
+                    )
+                ):
+                    self._install_fs_tracking(event.child())
+            except Exception:
+                pass
+            # Embebido: el hijo interno de QVideoWidget también
+            # necesita tracking para el clic central.
+            try:
+                _emb_video = getattr(self, "_video", None)
+                _emb_container = getattr(self, "video_container", None)
+                if watched in (_emb_video, _emb_container) and watched is not None:
+                    self._install_fs_tracking(event.child())
+            except Exception:
+                pass
+        return False
+
+    def _ef_fs_geometry(self, watched, event) -> bool:
+        from PySide6.QtCore import QEvent
+
+        if (
+            event is not None
+            and bool(getattr(self, "_is_fullscreen", False))
+            and self._fs_window is not None
+            and watched is self._fs_window
+            and event.type()
+            in (QEvent.Type.Resize, QEvent.Type.Move, QEvent.Type.Show)
+        ):
+            # Las OSDs son top-level: siguen la geometría de la ventana.
+            try:
+                if (
+                    self._fs_overlay is not None
+                    and self._fs_overlay.isVisible()
+                ):
+                    self._fs_window.place_overlay(self._fs_overlay)
+            except Exception:
+                pass
+            try:
+                if (
+                    self._fs_title is not None
+                    and self._fs_title.isVisible()
+                ):
+                    self._fs_window.place_title(self._fs_title)
+            except Exception:
+                pass
+            try:
+                _flash = getattr(self, "_fs_flash", None)
+                if _flash is not None and _flash.isVisible():
+                    self._fs_window.place_flash(_flash)
+            except Exception:
+                pass
+            # Fase 4: la tarjeta sigue la geometría igual que las demás.
+            try:
+                self._place_fs_card()
+            except Exception:
+                pass
+        return False
+
+    def _ef_fs_mouse(self, watched, event) -> bool:
+        from PySide6.QtCore import QEvent
+
+        if (
+            self._is_fullscreen
+            and self._fs_window is not None
+            and event is not None
+            and event.type()
+            in (
+                QEvent.Type.MouseMove,
+                QEvent.Type.HoverMove,
+                QEvent.Type.MouseButtonPress,
+                QEvent.Type.Wheel,
+            )
+        ):
+            # Clic izquierdo sobre el vídeo = play/pausa (estilo
+            # Netflix/VLC). Doble clic sigue saliendo (señal propia
+            # de FullscreenWindow): el doble toggle previo se anula.
+            try:
+                if event.type() == QEvent.Type.MouseButtonPress:
+                    from PySide6.QtCore import Qt as _Qt
+
+                    try:
+                        button = event.button()
+                    except Exception:
+                        button = None
+                    is_left = button == _Qt.MouseButton.LeftButton
+                    if is_left:
+                        try:
+                            video = self._fs_window.video_widget
+                        except Exception:
+                            video = None
+                        video_kids: tuple = ()
+                        try:
+                            if video is not None:
+                                video_kids = tuple(video.findChildren(QWidget))
+                        except Exception:
+                            video_kids = ()
+                        if watched is self._fs_window or watched is video or (
+                            video_kids and watched in video_kids
+                        ):
+                            # No interferir con el menú contextual
+                            # (clic derecho) ni con la OSD.
+                            # Consumir el evento: este filtro vive en
+                            # la app, el hijo interno, el vídeo y la
+                            # ventana. Sin consumir, la propagación
+                            # re-dispara toggle_play() en cada nivel
+                            # (4 veces por clic: pausa+play, neto
+                            # nulo) y el clic parecía no hacer nada.
+                            self.toggle_play()
+                            self._on_fs_activity()
+                            return True
+            except Exception:
+                pass
+            self._on_fs_activity()
+    def _ef_embedded_geometry(self, watched, event) -> bool:
+        from PySide6.QtCore import QEvent
+
+        if (
+            not bool(getattr(self, "_is_fullscreen", False))
+            and event is not None
+            and event.type()
+            in (QEvent.Type.Resize, QEvent.Type.Move, QEvent.Type.Show)
+        ):
+            # El flash embebido es top-level: sigue al vídeo.
+            try:
+                _flash = getattr(self, "_fs_flash", None)
+                _container = getattr(self, "video_container", None)
+                _video = getattr(self, "_video", None)
+                if (
+                    _flash is not None
+                    and _flash.isVisible()
+                    and watched in (_container, _video)
+                    and watched is not None
+                ):
+                    self._place_embedded_flash(_flash)
+            except Exception:
+                pass
+            # La OSD embebida también es top-level: sigue al vídeo
+            # y a la ventana principal (mover la ventana cambia el
+            # mapToGlobal sin emitir Resize/Move en los hijos).
+            try:
+                _container = getattr(self, "video_container", None)
+                _tracked = getattr(self, "_emb_win_tracked", None)
+                if watched in (_container, getattr(self, "_video", None), _tracked):
+                    self._sync_emb_overlay()
+            except Exception:
+                pass
+        return False
+
+    def _ef_window_state(self, watched, event) -> bool:
+        from PySide6.QtCore import QEvent
+
+        if event is not None and event.type() in (
+            QEvent.Type.WindowStateChange,
+            QEvent.Type.Hide,
+        ):
+            # Minimizar/ocultar la ventana: re-sincronizar la OSD.
+            try:
+                _tracked = getattr(self, "_emb_win_tracked", None)
+                if watched is _tracked:
+                    self._sync_emb_overlay()
+            except Exception:
+                pass
+        return False
+
+    def _ef_embedded_click(self, watched, event) -> bool:
+        from PySide6.QtCore import QEvent
+
+        if (
+            not bool(getattr(self, "_is_fullscreen", False))
+            and event is not None
+            and event.type() == QEvent.Type.MouseButtonPress
+        ):
+            # Clic izquierdo central en embebido = play/pausa.
+            # El clic derecho se reserva al menú de pistas.
+            try:
+                from PySide6.QtCore import Qt as _Qt
+
+                try:
+                    button = event.button()
+                except Exception:
+                    button = None
+                if button == _Qt.MouseButton.LeftButton:
+                    _container = getattr(self, "video_container", None)
+                    _video = getattr(self, "_video", None)
+                    _kids: tuple = ()
+                    try:
+                        if _video is not None:
+                            _kids = tuple(_video.findChildren(QWidget))
+                    except Exception:
+                        _kids = ()
+                    _kids2: tuple = ()
+                    try:
+                        if _container is not None:
+                            _kids2 = tuple(_container.findChildren(QWidget))
+                    except Exception:
+                        _kids2 = ()
+                    candidates = {_container, _video} | set(_kids) | set(_kids2)
+                    candidates.discard(None)
+                    if watched in candidates:
+                        # Consumir: mismo filtro que en fullscreen,
+                        # instalado en app/contenedor/vídeo/hijo
+                        # interno. Sin consumir, cada nivel de la
+                        # propagación volvía a alternar play/pausa
+                        # (4 toggles por clic, efecto neto nulo).
+                        self.toggle_play()
+                        return True
+            except Exception:
+                pass
 
     # -- slots de la barra compartida (embebida y FS) ------------------
     def _connect_controls_bar(self, bar, *, embedded: bool) -> None:
