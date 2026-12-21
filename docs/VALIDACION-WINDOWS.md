@@ -10,6 +10,27 @@
 El instalador se publica desde la v0.1.0 (versión actual: 0.4.0) como
 **experimental**, pero este protocolo de validación sigue pendiente.
 
+## Pre-validación estática y en CI (2026-12-21)
+
+Auditoría de código punto por punto + evidencia de CI (`windows-2025`,
+suite rápida y lenta en verde, build de onedir e instalador Inno en
+cada push). Reduce lo manual pendiente, pero **no sustituye** los
+puntos interactivos de abajo (bandeja real, login con autostart,
+desinstalación, sustitución de DLL):
+
+| Punto | Evidencia estática / CI | Pendiente manual |
+|---|---|---|
+| 1. Instalación | `installer.iss`: `PrivilegesRequired=lowest`, tareas sin marcar por defecto, `{autopf}` por usuario, onedir para LGPL; CI compila el instalador en cada push | Flujo interactivo del asistente |
+| 2. Arranque y pestañas | Suite rápida Windows construye las 4 pestañas y la bóveda (offscreen) en CI | Pintado/HID en escritorio real |
+| 3. Bandeja | `QSystemTrayIcon` estándar (Qt) | Clic/menu/hint interactivos |
+| 4. Autostart | Instalador (HKCU `Run`, ruta entrecomillada, `uninsdeletevalue`) y `core/autostart.py` (winreg, mismo formato `"<exe>" --minimized`) | Reinicio de sesión real |
+| 5. ACL NTFS | `core/platform_utils._secure_file_windows_acl`: SID del token del proceso, `EXPLICIT_ACCESS` tipada, DACL protegida solo-usuario vía `SetNamedSecurityInfoW`; ejercida por los tests de bóveda en el runner Windows | Verificar con `icacls` que otros usuarios quedan denegados |
+| 6. File locking | `msvcrt.locking` (1 byte) en `core/filelock.py`; instancia única por `QLocalServer` (named pipe en Windows); tests multiproceso en CI Windows | Doble instancia interactiva |
+| 7. Migración | Copia sin sobrescritura (`os.link`) en `core/migration.py`, tests en CI | Escenario con datos ficticios a mano |
+| 8. Desinstalación | `CurUninstallStepChanged`: pregunta con `MB_DEFBUTTON2` (No por defecto); nunca borra si no se marca Sí | Desinstalar/reinstalar real |
+| 9. Sustitución Qt (LGPL) | onedir con DLLs separadas (sin onefile) | Sustituir una DLL y rearrancar |
+| `publish` (Release) | Inputs de download-artifact v8 y action-gh-release v3 verificados contra su `action.yml`; CI no lo ejerce (solo dispatch con tag) | Primer dispatch real con tag (crea borrador revisable) |
+
 Requisitos del equipo de prueba: Windows 10 1809+ / 11 x64,
 usuario estándar (sin administrador), Python 3.10+ solo si se
 reconstruye desde fuente.

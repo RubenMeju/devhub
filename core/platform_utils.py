@@ -264,7 +264,12 @@ def secure_vault_file(path: Path) -> tuple[bool, str]:
 
 
 def _secure_file_windows_acl(path: Path) -> tuple[bool, str]:
-    """Aplica ACL NTFS: solo SYSTEM + Administradores + usuario actual."""
+    """Aplica ACL NTFS: DACL protegida solo con el usuario actual.
+
+    Sin herencia (PROTECTED_DACL) ni entradas SYSTEM/Administradores:
+    más estricto que el chmod 0600 clásico; el propietario conserva en
+    todo caso la capacidad implícita de reajustar la DACL.
+    """
     try:
         import ctypes
         from ctypes import wintypes
