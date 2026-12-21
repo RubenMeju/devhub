@@ -73,6 +73,15 @@ desconexiones). El código conserva además las protecciones (desconexión
 por handle, `setAutoDelete(False)` con liberación en GUI) de modo que
 ninguna ruta repetitiva usa `disconnect(callable)`.
 
+> **PoC 2026-12-21 (`scripts/probe_pyside_sigabrt.py`):** con CPython
+> 3.10.22, la sonda (10.000 emisiones con `True` + `disconnect(callable)`
+> + 3.000 `setAlpha/setPen/drawLine`) **aborta con SIGABRT en 6.12.0**
+> pero **termina limpia en 6.12.1** (3/3 ejecuciones; también en
+> CPython 3.12), y un subconjunto de tests de DevHub pasa sobre 6.12.1.
+> Conclusión: 6.12.0 quedó atrás; el tope pasa a `<6.13` en
+> `pyproject.toml`/Dependabot, pero la distribución **sigue en 6.11.3**
+> hasta que un rebuild del bundle (AppImage/Windows) se valide en CI.
+
 El wheel `manylinux cp310` de PySide6 6.11.3 exige además evitar los
 patrones que ya eran fatales en el bundle extraído (válidos para
 cualquier 6.x; aislados con sondas mínimas):

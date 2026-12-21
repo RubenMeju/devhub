@@ -16,6 +16,12 @@
 # (SIGABRT sobre _Py_TrueStruct en CPython 3.10, reproducido); la 6.11.3
 # superó la prueba aislada de 10.000 emisiones/desconexiones con los tres
 # paquetes oficiales (Essentials, Addons y shiboken6) en 6.11.3.
+# ACTUALIZACIÓN PoC (2026-12-21, scripts/probe_pyside_sigabrt.py): la
+# sonda reproduce el SIGABRT con 6.12.0 en CPython 3.10 (control) pero
+# 6.12.1 la supera (3/3 ejecuciones) en cp310 y cp312, y un subconjunto
+# de la suite DevHub pasa sobre 6.12.1. El pin de distribución se mantiene
+# en 6.11.3 hasta revalidar AppImage/instalador en CI con 6.12.1; el tope
+# en pyproject/Dependabot ya admite la línea 6.12.x (<6.13).
 #
 # PySide6_Essentials (NO el metapaquete PySide6): contiene los módulos Qt
 # que DevHub necesita (Core, Gui, Widgets, Network, Svg, Qml/Quick base)
