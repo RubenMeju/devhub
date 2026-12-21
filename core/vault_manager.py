@@ -36,12 +36,17 @@ from core.platform_utils import is_windows as _is_windows
 # Objetivo actual (OWASP para PBKDF2-HMAC-SHA256). Las bóvedas con
 # menos iteraciones se rehashean automáticamente al desbloquear
 # (ver unlock): ningún vault queda anclado para siempre en un KDF viejo.
+# Los límites del envelope viven en core/vault_envelope (parser único
+# manager+backups) y se reexportan aquí por compatibilidad de imports.
+from core.vault_envelope import (  # noqa: E402
+    MAX_ITERATIONS,
+    MIN_ITERATIONS,
+    SALT_BYTES,
+    VAULT_VERSION,
+)
+
 KDF_ITERATIONS = 600_000
-MIN_ITERATIONS = 10_000
-MAX_ITERATIONS = 2_000_000
-SALT_BYTES = 16
 MIN_MASTER_PASSWORD_LENGTH = 8
-VAULT_VERSION = 1
 
 
 class VaultError(Exception):
@@ -136,7 +141,11 @@ class VaultManager:
         # durante red; solo cubre memoria y disco local (rápido).
         # Jerarquía de locks (acíclica): TmdbKeyStore._lock >
         # _persist_gate > _generation_lock > (_TMDB_CACHE_LOCK, dir-locks).
-        self._persist_gate = threading.Lock()
+        # RLock (no Lock): composición interna legítima como lock()
+        # llamado desde una sección ya poseída o getters invocados
+        # dentro de run_if_generation_current() no deben auto-bloquearse;
+        # la exclusión entre hilos distintos se mantiene igual.
+        self._persist_gate = threading.RLock()
         # Protección del fichero tras el último guardado:
         # (True, mensaje) si chmod/ACL aplicado; (False, motivo) si no.
         # En Windows, SIEMPRE consultar antes de afirmar protección.
@@ -255,12 +264,16 @@ class VaultManager:
         esto elimina referencias; Python no garantiza borrado forense de
         cadenas en memoria.
         """
-        self._fernet = None
-        self._credentials = []
-        self._app_data = {}
-        self._salt = None
-        self._iterations = KDF_ITERATIONS
+        # Todo el cuerpo bajo el gate: limpiar el plaintext ANTES de
+        # tomarlo rompía la atomicidad documentada (un
+        # run_if_generation_current en curso veía el estado ya vaciado
+        # con la generación aún vigente).
         with self._persist_gate:
+            self._fernet = None
+            self._credentials = []
+            self._app_data = {}
+            self._salt = None
+            self._iterations = KDF_ITERATIONS
             self._bump_locked()
 
     def _bump_locked(self) -> None:
@@ -401,14 +414,25 @@ class VaultManager:
         # puede denegarse transitoriamente (WinError 13/5): se reintenta
         # unas veces antes de declarar la bóveda ilegible. Solo se
         # reintenta PermissionError; el resto conserva su semántica.
+        from core.vault_envelope import MAX_ENVELOPE_BYTES
+
         text: str | None = None
-        last_exc: PermissionError | None = None
         for attempt in range(10):
             try:
-                text = self.vault_path.read_text(encoding="utf-8")
+                # Lectura acotada de verdad (read(MAX+1)), sin depender
+                # de un stat previo: un envelope mayor que el tope es
+                # ilegítimo y no se carga entero en memoria.
+                with self.vault_path.open("rb") as handle:
+                    raw_bytes = handle.read(MAX_ENVELOPE_BYTES + 1)
+                if len(raw_bytes) > MAX_ENVELOPE_BYTES:
+                    raise VaultCorruptedError(
+                        "El archivo de la bóveda es demasiado grande."
+                    )
+                text = raw_bytes.decode("utf-8")
                 break
+            except VaultCorruptedError:
+                raise
             except PermissionError as exc:
-                last_exc = exc
                 if attempt == 9:
                     raise VaultCorruptedError(
                         f"No se pudo leer la bóveda: {exc}") from exc
@@ -429,33 +453,19 @@ class VaultManager:
             # como sobre inválido con la misma semántica fail-closed.
             raise VaultCorruptedError("El archivo de la bóveda no es válido.") from exc
 
-        if not isinstance(envelope, dict):
-            raise VaultCorruptedError("El archivo de la bóveda no es válido.")
-
-        salt_b64 = envelope.get("salt")
-        token = envelope.get("token")
-        if not isinstance(salt_b64, str) or not isinstance(token, str) or not token:
-            raise VaultCorruptedError("Faltan datos de cifrado en la bóveda.")
+        # Parser único (core/vault_envelope): mismas reglas que los
+        # backups — version/kdf incompatibles y salt/iterations/token
+        # fuera de rango son bóveda dañada; sin iterations no se adivina
+        # ningún coste KDF (antes 600k aquí y 10k en backups).
+        from core.vault_envelope import EnvelopeError, parse_envelope_dict
 
         try:
-            salt = base64.b64decode(salt_b64, validate=True)
-        except (ValueError, TypeError) as exc:
-            raise VaultCorruptedError("La sal de la bóveda no es válida.") from exc
-
-        try:
-            iterations = int(envelope.get("iterations", KDF_ITERATIONS))
-        except (TypeError, ValueError) as exc:
-            raise VaultCorruptedError("El coste KDF de la bóveda no es válido.") from exc
-
-        if len(salt) < SALT_BYTES or not (MIN_ITERATIONS <= iterations <= MAX_ITERATIONS):
-            raise VaultCorruptedError("Los parámetros de cifrado de la bóveda no son válidos.")
-
-        try:
-            token_bytes = token.encode("ascii")
-        except UnicodeEncodeError as exc:
-            raise VaultCorruptedError("El token de la bóveda no es válido.") from exc
-
-        return salt, iterations, token_bytes
+            parsed = parse_envelope_dict(envelope)
+        except EnvelopeError as exc:
+            raise VaultCorruptedError(
+                "El archivo de la bóveda no es válido."
+            ) from exc
+        return parsed.salt, parsed.iterations, parsed.token_bytes
 
     def _save(self) -> None:
         self._require_unlocked()
@@ -507,6 +517,17 @@ class VaultManager:
                     os.chmod(temp_path, 0o600)
             except OSError:
                 pass
+            # Windows: ACL solo-usuario sobre el TEMPORAL antes del
+            # replace (el fichero publicado nace ya protegido, sin
+            # ventana con la ACL heredada). Best-effort: el resultado
+            # se sigue reportando tras el replace vía _protection_ok.
+            if _is_windows():
+                try:
+                    from core.platform_utils import secure_vault_file
+
+                    secure_vault_file(temp_path)
+                except Exception:
+                    pass
             _replace_with_retry(temp_path, self.vault_path)
             self._fsync_parent_dir(parent)
         except OSError as exc:
@@ -987,23 +1008,31 @@ class VaultManager:
     # CRUD
     # ------------------------------------------------------------------
     def list_entries(self) -> list[dict[str, str]]:
-        """Return a sorted copy of the decrypted credentials."""
-        self._require_unlocked()
-        entries = sorted(
-            self._credentials,
-            key=lambda item: (
-                item.get("service", "").lower(),
-                item.get("username", "").lower(),
-            ),
-        )
-        return [dict(entry) for entry in entries]
+        """Return a sorted copy of the decrypted credentials.
+
+        Snapshot bajo ``_persist_gate``: sin compuerta, un ``lock()``
+        o un CRUD concurrente podía entregar una lista mezclada de
+        dos estados. El gate es RLock: componer estas lecturas dentro
+        de ``run_if_generation_current`` no auto-bloquea.
+        """
+        with self._persist_gate:
+            self._require_unlocked()
+            entries = sorted(
+                self._credentials,
+                key=lambda item: (
+                    item.get("service", "").lower(),
+                    item.get("username", "").lower(),
+                ),
+            )
+            return [dict(entry) for entry in entries]
 
     def get_entry(self, entry_id: str) -> dict[str, str] | None:
-        self._require_unlocked()
-        for entry in self._credentials:
-            if entry["id"] == entry_id:
-                return dict(entry)
-        return None
+        with self._persist_gate:
+            self._require_unlocked()
+            for entry in self._credentials:
+                if entry["id"] == entry_id:
+                    return dict(entry)
+            return None
 
     def add_entry(self, service: str, username: str, password: str) -> dict[str, str]:
         self._require_unlocked()
@@ -1136,20 +1165,22 @@ class VaultManager:
 
     def has_tmdb_api_key(self) -> bool:
         """True si hay una clave TMDB válida almacenada (requiere desbloqueo)."""
-        self._require_unlocked()
-        section = self._tmdb_section()
-        if section is None:
-            return False
-        return isinstance(section.get("api_key"), str) and bool(section["api_key"])
+        with self._persist_gate:
+            self._require_unlocked()
+            section = self._tmdb_section()
+            if section is None:
+                return False
+            return isinstance(section.get("api_key"), str) and bool(section["api_key"])
 
     def get_tmdb_api_key(self) -> str | None:
         """Devuelve la clave TMDB o ``None`` si no existe (requiere desbloqueo)."""
-        self._require_unlocked()
-        section = self._tmdb_section()
-        if section is None:
-            return None
-        key = section.get("api_key")
-        return key if isinstance(key, str) and key else None
+        with self._persist_gate:
+            self._require_unlocked()
+            section = self._tmdb_section()
+            if section is None:
+                return None
+            key = section.get("api_key")
+            return key if isinstance(key, str) and key else None
 
     def set_tmdb_api_key(self, key: str) -> None:
         """Guarda la clave TMDB (requiere desbloqueo) preservando el resto.
@@ -1171,6 +1202,13 @@ class VaultManager:
             raise VaultError("La clave TMDB no puede estar vacía.")
         if len(cleaned) > self.TMDB_MAX_KEY_LENGTH:
             raise VaultError("La clave TMDB excede la longitud máxima.")
+        # Misma validación que TmdbKeyStore._validate (defensa en
+        # profundidad: el manager no guarda basura aunque otro
+        # llamante salte el store).
+        import re as _re
+
+        if not _re.fullmatch(r"[A-Za-z0-9._-]+", cleaned):
+            raise VaultError("La clave TMDB contiene caracteres no válidos.")
         if not isinstance(self._app_data, dict):
             raise VaultError(
                 "Los datos privados de la bóveda tienen un formato no válido;"

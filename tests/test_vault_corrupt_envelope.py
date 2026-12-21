@@ -77,6 +77,57 @@ class CorruptEnvelopeManagerTests(unittest.TestCase):
                 self.assertIsInstance(exc.__cause__, RecursionError)
             self.assertFalse(manager.is_unlocked)
 
+    def test_missing_iterations_is_corrupt_not_wrong_password(self) -> None:
+        """Sin iterations no se adivina el coste KDF (600k/10k divergían).
+
+        Parser único manager+backups: un envelope sin iterations es
+        corrupto en ambos, nunca "contraseña incorrecta" en uno y
+        "ok" estructural en otro.
+        """
+        import base64 as _b64
+        import json as _json
+
+        from core import vault_backup as vb
+        from core.vault_manager import VaultCorruptedError
+
+        envelope = {
+            "version": 1,
+            "kdf": "pbkdf2-hmac-sha256",
+            "salt": _b64.b64encode(b"s" * 16).decode("ascii"),
+            "token": "dG9rZW4=",
+        }
+        payload = _json.dumps(envelope).encode("utf-8")
+        with tempfile.TemporaryDirectory() as tmp:
+            manager = self._manager(tmp, payload)
+            with self.assertRaises(VaultCorruptedError):
+                manager.unlock(FICTITIOUS_PASSWORD)
+            info = vb.verify_backup(Path(tmp) / "vault.enc")
+            self.assertEqual(info.status, "corrupt")
+
+    def test_future_version_is_corrupt_in_manager_incompatible_in_backup(
+        self,
+    ) -> None:
+        import base64 as _b64
+        import json as _json
+
+        from core import vault_backup as vb
+        from core.vault_manager import VaultCorruptedError
+
+        envelope = {
+            "version": 999,
+            "kdf": "pbkdf2-hmac-sha256",
+            "iterations": 600000,
+            "salt": _b64.b64encode(b"s" * 16).decode("ascii"),
+            "token": "dG9rZW4=",
+        }
+        payload = _json.dumps(envelope).encode("utf-8")
+        with tempfile.TemporaryDirectory() as tmp:
+            manager = self._manager(tmp, payload)
+            with self.assertRaises(VaultCorruptedError):
+                manager.unlock(FICTITIOUS_PASSWORD)
+            info = vb.verify_backup(Path(tmp) / "vault.enc")
+            self.assertEqual(info.status, "incompatible")
+
     def test_other_corrupt_shapes_still_corrupted(self) -> None:
         """Vacíos/texto/JSON sin campos siguen siendo VaultCorruptedError."""
         from core.vault_manager import VaultCorruptedError

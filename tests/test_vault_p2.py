@@ -240,7 +240,7 @@ class VaultMultiprocessP2Tests(unittest.TestCase):
         manager = _make_vault(self.vault_file)
         e1 = manager.add_entry("svc-borrar", "u", "p")
         e2 = manager.add_entry("svc-tocar", "u", "p-vieja")
-        e3 = manager.add_entry("svc-quieta", "u", "p")
+        manager.add_entry("svc-quieta", "u", "p")
         manager.lock()
         ev_a, ev_b = self.ctx.Event(), self.ctx.Event()
         p1 = self.ctx.Process(
@@ -383,8 +383,10 @@ class VaultMultiprocessP2Tests(unittest.TestCase):
         manager.add_entry("svc-a", "u", "p")
         before_raw = self.vault_file.read_bytes()
         before_mem = manager.list_entries()
+        # La lectura del envelope es acotada vía Path.open("rb"), no
+        # read_text: el mock debe cortar ahí (como en test_config_load_p3).
         with mock.patch.object(
-            Path, "read_text", side_effect=OSError("EACCES ficticio")
+            Path, "open", side_effect=OSError("EACCES ficticio")
         ):
             with self.assertRaises(VaultCorruptedError):
                 manager.add_entry("svc-b", "u", "p")
@@ -473,7 +475,11 @@ class VaultMultiprocessP2Tests(unittest.TestCase):
         real_file_lock = vm.file_lock
 
         def _spy(path):
-            seen.append(real_lock.locked())
+            # El gate pasó de Lock a RLock, que no tiene locked(); el
+            # spy corre en el hilo que ya lo posee, así que _is_owned()
+            # basta para comprobar el orden gate -> file_lock.
+            locked = getattr(real_lock, "locked", None)
+            seen.append(locked() if locked is not None else real_lock._is_owned())
             return real_file_lock(path)
 
         with mock.patch.object(vm, "file_lock", _spy):

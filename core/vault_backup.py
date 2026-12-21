@@ -33,7 +33,6 @@ Limitaciones conocidas
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import json
 import os
@@ -61,14 +60,8 @@ ORPHAN_TMP_MAX_AGE_SECONDS = 3600
 _FILENAME_RE = re.compile(
     r"^vault-(\d{8}-\d{6})-([0-9a-f]{8})(?:-(\d+))?\.enc$"
 )
-_EXPECTED_KDF = "pbkdf2-hmac-sha256"
-
-# Semántica idéntica a VaultManager (sin importar el módulo para evitar
-# acoplamiento criptográfico aquí; ver validate_envelope_file).
-_MIN_ITERATIONS = 10_000
-_MAX_ITERATIONS = 2_000_000
-_SALT_BYTES = 16
-_VAULT_VERSION = 1
+# Valores reexportados del parser único (core/vault_envelope): una
+# sola fuente de verdad para manager y backups, sin defaults divergentes.
 
 BackupStatus = Literal["created", "identical", "skipped", "failed"]
 VerifyStatus = Literal["ok", "corrupt", "incompatible", "unchecked"]
@@ -184,54 +177,41 @@ class BackupIncompatibleError(BackupVerifyError):
 
 
 def _validate_envelope_dict(envelope: Any) -> tuple[int | None, int]:
-    """Valida un envelope ya parseado. Semántica = VaultManager._read_envelope.
+    """Valida un envelope ya parseado delegando en el parser único.
 
     Retorna ``(version, iterations)``. Lanza :class:`BackupVerifyError` o
     :class:`BackupIncompatibleError`. No ejecuta PBKDF2 ni descifra nada.
+    La semántica es exactamente la de ``VaultManager._read_envelope``
+    porque ahora comparten ``core/vault_envelope.parse_envelope_dict``
+    (antes: defaults divergentes —10k aquí, 600k en el manager— y
+    ``version``/``kdf`` ni se miraban en el manager).
     """
-    if not isinstance(envelope, dict):
-        raise BackupVerifyError("el archivo no es un JSON objeto")
-    version_raw = envelope.get("version", _VAULT_VERSION)
+    from core.vault_envelope import EnvelopeError, parse_envelope_dict
+
     try:
-        version = int(version_raw)
-    except (TypeError, ValueError) as exc:
-        raise BackupVerifyError("versión no numérica") from exc
-    if version != _VAULT_VERSION:
-        raise BackupIncompatibleError(f"versión no soportada: {version}")
-    kdf = envelope.get("kdf", _EXPECTED_KDF)
-    if kdf != _EXPECTED_KDF:
-        raise BackupIncompatibleError(f"KDF no soportado: {kdf!r}")
-    salt_b64 = envelope.get("salt")
-    token = envelope.get("token")
-    if not isinstance(salt_b64, str) or not isinstance(token, str) or not token:
-        raise BackupVerifyError("faltan datos de cifrado (salt/token)")
-    try:
-        salt = base64.b64decode(salt_b64, validate=True)
-    except (ValueError, TypeError) as exc:
-        raise BackupVerifyError("sal no es base64 válida") from exc
-    try:
-        iterations = int(envelope.get("iterations", _MIN_ITERATIONS))
-    except (TypeError, ValueError) as exc:
-        raise BackupVerifyError("iteraciones KDF no numéricas") from exc
-    if len(salt) < _SALT_BYTES or not (_MIN_ITERATIONS <= iterations <= _MAX_ITERATIONS):
-        raise BackupVerifyError("parámetros de cifrado fuera de rango")
-    try:
-        token.encode("ascii")
-    except UnicodeEncodeError as exc:
-        raise BackupVerifyError("token no ASCII") from exc
-    return version, iterations
+        parsed = parse_envelope_dict(envelope)
+    except EnvelopeError as exc:
+        if exc.kind == "incompatible":
+            raise BackupIncompatibleError(str(exc)) from exc
+        raise BackupVerifyError(str(exc)) from exc
+    return parsed.version, parsed.iterations
 
 
 def validate_envelope_file(path: Path) -> tuple[int | None, int]:
     """Valida estructuralmente un fichero envelope sin contraseña."""
+    from core.vault_envelope import MAX_ENVELOPE_BYTES
+
     try:
-        text = path.read_text(encoding="utf-8")
+        with path.open("rb") as handle:
+            raw = handle.read(MAX_ENVELOPE_BYTES + 1)
     except OSError as exc:
         raise BackupVerifyError(
             f"no se pudo leer ({exc.strerror or type(exc).__name__})") from exc
+    if len(raw) > MAX_ENVELOPE_BYTES:
+        raise BackupVerifyError("archivo demasiado grande")
     try:
-        envelope = json.loads(text)
-    except json.JSONDecodeError as exc:
+        envelope = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise BackupVerifyError("no es JSON válido") from exc
     return _validate_envelope_dict(envelope)
 
@@ -243,6 +223,10 @@ def verify_envelope_bytes(data: bytes) -> tuple[int | None, int]:
     exactamente los mismos bytes (sin TOCTOU entre lecturas). Lanza
     :class:`BackupVerifyError` o :class:`BackupIncompatibleError`.
     """
+    from core.vault_envelope import MAX_ENVELOPE_BYTES
+
+    if len(data) > MAX_ENVELOPE_BYTES:
+        raise BackupVerifyError("archivo demasiado grande")
     try:
         envelope = json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -266,8 +250,27 @@ def verify_backup(path: Path, *, fernet: Any | None = None) -> BackupInfo:
     if size == 0:
         return BackupInfo(path=path, created_at=None, size=size,
                            sha256=None, status="corrupt")
+    # Una sola lectura acotada: estructura, SHA y descifrado comparten
+    # exactamente los mismos bytes (antes se leía 3 veces y el fichero
+    # podía mutar entre lecturas, mezclando estados).
+    from core.vault_envelope import MAX_ENVELOPE_BYTES
+
     try:
-        version, iterations = validate_envelope_file(path)
+        with path.open("rb") as handle:
+            raw_bytes = handle.read(MAX_ENVELOPE_BYTES + 1)
+    except OSError:
+        return BackupInfo(path=path, created_at=None, size=size,
+                           sha256=None, status="corrupt")
+    if len(raw_bytes) > MAX_ENVELOPE_BYTES:
+        return BackupInfo(path=path, created_at=None, size=size,
+                           sha256=None, status="corrupt")
+    try:
+        envelope = json.loads(raw_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return BackupInfo(path=path, created_at=None, size=size,
+                           sha256=None, status="corrupt")
+    try:
+        version, iterations = _validate_envelope_dict(envelope)
     except BackupIncompatibleError:
         return BackupInfo(path=path, created_at=None, size=size,
                            sha256=None, status="incompatible",
@@ -275,20 +278,13 @@ def verify_backup(path: Path, *, fernet: Any | None = None) -> BackupInfo:
     except BackupVerifyError:
         return BackupInfo(path=path, created_at=None, size=size,
                            sha256=None, status="corrupt")
-    sha: str | None = None
-    try:
-        sha = _file_sha256(path)
-    except OSError:
-        return BackupInfo(path=path, created_at=None, size=size,
-                           sha256=None, status="corrupt",
-                           version=version, iterations=iterations)
+    sha = hashlib.sha256(raw_bytes).hexdigest()
     if fernet is None:
         return BackupInfo(path=path, created_at=None, size=size, sha256=sha,
                            status="ok", version=version, iterations=iterations)
     # Autenticidad Fernet con objeto ya derivado (sin PBKDF2 adicional).
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        token_bytes = str(raw["token"]).encode("ascii")
+        token_bytes = str(envelope["token"]).encode("ascii")
         plaintext = fernet.decrypt(token_bytes)
         data = json.loads(plaintext.decode("utf-8"))
     except Exception:
@@ -406,12 +402,18 @@ def _fsync_directory(directory: Path) -> bool:
 
 
 def cleanup_old_backups(backup_dir: Path | str, *, keep: int = DEFAULT_COUNT,
-                        new_path: Path | None = None) -> tuple[int, list[str]]:
+                        new_path: Path | None = None,
+                        fernet: Any | None = None) -> tuple[int, list[str]]:
     """Poda conservadora. Retorna ``(eliminadas, errores)``.
 
     Reglas (ver diseño Fase 2 §6):
-    * Solo considera copias estructuralmente válidas (``ok``); las
-      corruptas/incompatibles jamás se borran automáticamente.
+    * Solo considera copias válidas (``ok``); las
+      corruptas/incompatibles jamás se borran automáticamente. Con
+      ``fernet`` (lo normal tras un guardado: hay clave derivada),
+      "válida" significa AUTENTICADA por Fernet, no solo estructural:
+      una copia con el JSON intacto y el token corrupto ya no desplaza
+      a las copias buenas antiguas ni cuenta para la retención. Sin
+      fernet se mantiene el criterio histórico estructural.
     * Protegidas: la más reciente válida + la válida más reciente con
       antigüedad >24 h (retención temporal; puede superar ``keep``).
     * Nunca deja cero válidas: si solo queda una, no se borra nada.
@@ -426,7 +428,8 @@ def cleanup_old_backups(backup_dir: Path | str, *, keep: int = DEFAULT_COUNT,
     except (TypeError, ValueError, OverflowError):
         keep = DEFAULT_COUNT
     directory = Path(backup_dir)
-    infos = [i for i in list_backups(directory, verify=True) if i.status == "ok"]
+    infos = [i for i in list_backups(directory, verify=True, fernet=fernet)
+             if i.status == "ok"]
     if len(infos) <= 1:
         return 0, []
     # Orden antiguo → reciente para podar por la cola vieja.
@@ -783,6 +786,15 @@ def _create_backup_exclusive(src: Path, dest_dir: Path, count: int,
     while final.exists():
         suffix += 1
         final = dest_dir / f"{base}-{suffix}.enc"
+    # Protección ANTES de publicar (Windows: la ACL del temporal es la
+    # que hereda el fichero renombrado; sin ventana heredando la del
+    # directorio). Best-effort: no invalida la copia ya verificada.
+    try:
+        from core.platform_utils import secure_vault_file
+
+        secure_vault_file(tmp_path)
+    except Exception:
+        pass
     try:
         os.replace(tmp_path, final)
     except OSError as exc:
@@ -823,7 +835,7 @@ def _create_backup_exclusive(src: Path, dest_dir: Path, count: int,
     # Paso 12: rotación conservadora (solo tras verificación final).
     try:
         _removed, _errors = cleanup_old_backups(dest_dir, keep=count,
-                                                new_path=final)
+                                                new_path=final, fernet=fernet)
     except Exception:
         pass
     detail = f"copia verificada: {final.name}"
