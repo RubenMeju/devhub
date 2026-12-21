@@ -272,12 +272,27 @@ class WriteResult:
     warning: str | None = None
 
 
-def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
-    """Return a new dict with ``override`` applied on top of ``base``."""
+MAX_CONFIG_BYTES = 10 * 1024 * 1024
+_MAX_MERGE_DEPTH = 64
+
+
+def _deep_merge(
+    base: dict[str, Any],
+    override: dict[str, Any],
+    *,
+    _depth: int = 0,
+) -> dict[str, Any]:
+    """Return a new dict with ``override`` applied on top of ``base``.
+
+    Con tope de profundidad: un JSON patológicamente anidado debe dar
+    un error claro, no un ``RecursionError`` crudo al arrancar.
+    """
+    if _depth > _MAX_MERGE_DEPTH:
+        raise ValueError("configuración demasiado anidada")
     result = copy.deepcopy(base)
     for key, value in override.items():
         if isinstance(value, dict) and isinstance(result.get(key), dict):
-            result[key] = _deep_merge(result[key], value)
+            result[key] = _deep_merge(result[key], value, _depth=_depth + 1)
         else:
             result[key] = value
     return result
@@ -345,14 +360,14 @@ def load_config_ex(path: Path | str | None = None) -> ConfigLoadResult:
     """
     cfg_path = Path(path) if path is not None else CONFIG_FILE
     try:
-        try:
-            if Path(cfg_path).stat().st_size > 10 * 1024 * 1024:
-                raise ConfigMalformedError(
-                    "La configuración supera el tamaño máximo (10 MiB)."
-                )
-        except OSError:
-            pass
-        raw_bytes = Path(cfg_path).read_bytes()
+        # Tope real de lectura (MAX+1), sin depender de un stat previo
+        # (stat-then-read dejaba pasar ficheros que crecían entre ambos).
+        with Path(cfg_path).open("rb") as handle:
+            raw_bytes = handle.read(MAX_CONFIG_BYTES + 1)
+        if len(raw_bytes) > MAX_CONFIG_BYTES:
+            raise ConfigMalformedError(
+                "La configuración supera el tamaño máximo (10 MiB)."
+            )
     except FileNotFoundError:
         return ConfigLoadResult(
             config=copy.deepcopy(DEFAULT_CONFIG),
@@ -375,7 +390,7 @@ def load_config_ex(path: Path | str | None = None) -> ConfigLoadResult:
         )
     try:
         data = json.loads(text)
-    except json.JSONDecodeError as exc:
+    except (json.JSONDecodeError, RecursionError) as exc:
         raise ConfigMalformedError(
             "La configuración no es un JSON válido."
         ) from exc
@@ -383,7 +398,12 @@ def load_config_ex(path: Path | str | None = None) -> ConfigLoadResult:
         raise ConfigMalformedError(
             "La configuración raíz no es un objeto."
         )
-    merged = _deep_merge(copy.deepcopy(DEFAULT_CONFIG), data)
+    try:
+        merged = _deep_merge(copy.deepcopy(DEFAULT_CONFIG), data)
+    except (ValueError, RecursionError) as exc:
+        raise ConfigMalformedError(
+            "La configuración es demasiado profunda."
+        ) from exc
     for key in _VERSION_KEYS:
         if key in data:
             _logger.warning(
@@ -578,7 +598,7 @@ def _verify_content(path: Path, expected: dict[str, Any]) -> bool:
         return False
     try:
         data = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError, RecursionError):
         return False
     if not isinstance(data, dict):
         return False
@@ -611,7 +631,12 @@ def _atomic_write_config(path: Path, data: dict[str, Any]) -> WriteResult:
         raise SymlinkRefusedError(
             "La ruta de configuración no es válida."
         ) from exc
-    payload = (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    try:
+        payload = (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    except (TypeError, ValueError, RecursionError) as exc:
+        raise ConfigWriteError(
+            "La configuración no se puede serializar."
+        ) from exc
     directory = Path(path).parent
     try:
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -819,9 +844,16 @@ def update_config(
         )
     with acquire_config_lock(CONFIG_FILE, blocking=True, timeout_s=5.0):
         try:
-            raw = CONFIG_FILE.read_bytes()
+            with CONFIG_FILE.open("rb") as handle:
+                raw = handle.read(MAX_CONFIG_BYTES + 1)
+            if len(raw) > MAX_CONFIG_BYTES:
+                raise ConfigMalformedError(
+                    "La configuración supera el tamaño máximo (10 MiB)."
+                )
         except FileNotFoundError:
             current = copy.deepcopy(DEFAULT_CONFIG)
+        except ConfigMalformedError:
+            raise
         except OSError as exc:
             raise ConfigReadError(
                 "No se pudo leer la configuración."
@@ -829,7 +861,7 @@ def update_config(
         else:
             try:
                 data = json.loads(raw.decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
                 raise ConfigMalformedError(
                     "La configuración no es un JSON válido."
                 ) from exc
@@ -837,7 +869,12 @@ def update_config(
                 raise ConfigMalformedError(
                     "La configuración raíz no es un objeto."
                 )
-            current = _deep_merge(DEFAULT_CONFIG, data)
+            try:
+                current = _deep_merge(DEFAULT_CONFIG, data)
+            except (ValueError, RecursionError) as exc:
+                raise ConfigMalformedError(
+                    "La configuración es demasiado profunda."
+                ) from exc
         _update_guard.active = True
         try:
             mutator(current)
@@ -1179,9 +1216,18 @@ def sanitize_weather_settings(
         if isinstance(raw_place, str):
             place = raw_place.strip()[:120]
         try:
-            latitude = float(raw.get("latitude")) if raw.get("latitude") is not None else None
+            # bool explícito no es coordenada (float(True) == 1.0).
+            latitude = (
+                float(raw.get("latitude"))
+                if isinstance(raw.get("latitude"), (int, float))
+                and not isinstance(raw.get("latitude"), bool)
+                else None
+            )
             longitude = (
-                float(raw.get("longitude")) if raw.get("longitude") is not None else None
+                float(raw.get("longitude"))
+                if isinstance(raw.get("longitude"), (int, float))
+                and not isinstance(raw.get("longitude"), bool)
+                else None
             )
         except (TypeError, ValueError):
             latitude, longitude = None, None

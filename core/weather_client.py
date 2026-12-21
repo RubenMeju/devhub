@@ -105,6 +105,9 @@ def validate_coords(latitude: Any, longitude: Any) -> tuple[float, float]:
 
     Rango: latitud [-90, 90], longitud [-180, 180]. No acepta NaN/inf.
     """
+    if isinstance(latitude, bool) or isinstance(longitude, bool):
+        # float(True) == 1.0 colaría como coordenada válida.
+        raise WeatherInvalidResponseError("Coordenadas no válidas.")
     try:
         lat = float(latitude)
         lon = float(longitude)

@@ -10,7 +10,6 @@ distingue estados sin tocar el original.
 from __future__ import annotations
 
 import json
-import os
 import sys
 import tempfile
 import unittest
@@ -125,7 +124,7 @@ class LoadConfigP3Tests(unittest.TestCase):
             cfg.write_text("{}", encoding="utf-8")
             with (
                 mock.patch.object(C, "CONFIG_FILE", cfg),
-                mock.patch.object(Path, "read_bytes", side_effect=PermissionError("EACCES ficticio")),
+                mock.patch.object(Path, "open", side_effect=PermissionError("EACCES ficticio")),
             ):
                 with self.assertRaises(ConfigReadError):
                     C.load_config()
@@ -136,7 +135,7 @@ class LoadConfigP3Tests(unittest.TestCase):
             cfg.write_text("{}", encoding="utf-8")
             with (
                 mock.patch.object(C, "CONFIG_FILE", cfg),
-                mock.patch.object(Path, "read_bytes", side_effect=OSError("EIO ficticio")),
+                mock.patch.object(Path, "open", side_effect=OSError("EIO ficticio")),
             ):
                 with self.assertRaises(ConfigReadError):
                     C.load_config_ex()
