@@ -46,6 +46,7 @@ import select
 import shlex
 import shutil
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -230,8 +231,9 @@ def find_g203_hidraw(
                 return node, pid
             if ifnum == CONTROL_INTERFACE and fallback is None:
                 fallback = (node, pid)
-            elif fallback is None:
-                fallback = (node, pid)
+            # Sin vendor-specific (sub/proto 0) ni interfaz de control
+            # conocida NO se elige a ciegas: escribir el report en la
+            # interfaz boot sería ignorado o interferiría con el ratón.
         return fallback
     except Exception:
         return None
@@ -296,6 +298,19 @@ def linux_write_mode(node: str, pid: int, packet: bytes) -> bool:
 # diagnóstico: sin él, un EPIPE/EINVAL se tragaba en silencio y el
 # «no se apaga nunca» era indistinguible de un paquete ignorado.
 last_write_errno: int | None = None
+_last_write_errno_lock = threading.Lock()
+
+
+def _set_last_write_errno(value: int | None) -> None:
+    global last_write_errno
+    with _last_write_errno_lock:
+        last_write_errno = value
+
+
+def get_last_write_errno() -> int | None:
+    """Último errno de escritura HID (lectura sincronizada)."""
+    with _last_write_errno_lock:
+        return last_write_errno
 
 
 def _drain_hidraw(fd: int, timeout_s: float = 0.2) -> None:
@@ -328,8 +343,7 @@ def _drain_hidraw(fd: int, timeout_s: float = 0.2) -> None:
 
 def linux_write_report(node: str, packet: bytes) -> bool:
     """Escribe un report de salida de 20 bytes. Nunca lanza."""
-    global last_write_errno
-    last_write_errno = None
+    _set_last_write_errno(None)
     fd = None
     try:
         raw = bytes(packet or b"")
@@ -356,7 +370,7 @@ def linux_write_report(node: str, packet: bytes) -> bool:
             fd = None
         return True
     except OSError as exc:
-        last_write_errno = exc.errno
+        _set_last_write_errno(exc.errno)
         return False
     except Exception:
         return False
@@ -623,6 +637,20 @@ def install_udev_rules(run_fn=None) -> bool:
             return True
         src = bundled_rules_path()
         if src is None:
+            return False
+        # Contenido verificado ANTES de copiarlo como root: pkexec + cp
+        # instalaría cualquier regla que hubiera en el fichero del
+        # bundle (persistencia root vía RUN+= si el árbol de la app es
+        # escribible). Solo se copia si coincide byte a byte con lo que
+        # genera rules_body(); un symlink como origen tampoco vale.
+        try:
+            import stat as _stat
+
+            if _stat.S_ISLNK(src.lstat().st_mode):
+                return False
+            if src.read_bytes() != rules_body().encode("utf-8"):
+                return False
+        except Exception:
             return False
         if shutil.which("pkexec") is None:
             return False

@@ -325,6 +325,33 @@ class UdevTests(unittest.TestCase):
             self.assertIn(str(src), argv[3])
             self.assertTrue(kwargs.get("start_new_session"))
 
+    def test_install_rejects_mismatched_bundle(self) -> None:
+        # Un bundle sustituido (contenido distinto de rules_body())
+        # no debe copiarse como root vía pkexec.
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "60-devhub-g203.rules"
+            src.write_text('RUN+="evil"\n', encoding="utf-8")
+            target = Path(tmp) / "system.rules"
+            seen: list = []
+
+            def _fake_popen(argv, **kwargs):
+                seen.append(argv)
+                return mock.Mock()
+
+            with mock.patch(
+                "core.mouse_led_hid.udev_rules_ok", return_value=False
+            ), mock.patch(
+                "core.mouse_led_hid.bundled_rules_path", return_value=src
+            ), mock.patch(
+                "core.mouse_led_hid.system_rules_path", return_value=target
+            ), mock.patch(
+                "shutil.which", return_value="/usr/bin/pkexec"
+            ):
+                self.assertFalse(install_udev_rules(run_fn=_fake_popen))
+            self.assertEqual(seen, [])
+
     def test_install_without_pkexec_is_false(self) -> None:
         with mock.patch(
             "core.mouse_led_hid.udev_rules_ok", return_value=False

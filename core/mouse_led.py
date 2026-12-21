@@ -421,7 +421,7 @@ class MouseLedGovernor:
                 return True
             dlog(
                 "hid: escritura FALLO "
-                f"errno={getattr(_hid, 'last_write_errno', None)}"
+                f"errno={_hid.get_last_write_errno()}"
             )
             return False
         except Exception:
