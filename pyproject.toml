@@ -13,7 +13,7 @@ dependencies = [
     # 10.000 emisiones/desconexiones en cp310 (x3) y cp312, y la suite
     # DevHub pasa sobre 6.12.1. La DISTRIBUCIÓN sigue fijada en 6.11.3
     # (requirements.txt) hasta revalidar el bundle en CI.
-    "PySide6_Essentials>=6.5,<6.13",
+    "PySide6_Essentials>=6.12.1,<6.13",
     "PySide6_Addons>=6.5,<6.13",
     "psutil>=5.9",
     "cryptography>=51.0.1",
