@@ -69,6 +69,38 @@ def main() -> int:
     _log = _logging.getLogger("devhub")
     ensure_directories()
 
+    # Logging a fichero rotativo: sin esto, en el build windowed de
+    # Windows los warnings solo existían en un stdout inservible.
+    # Nunca debe impedir el arranque: cualquier fallo se ignora.
+    try:
+        import logging.handlers
+
+        from core.config import DATA_DIR as _data_dir
+
+        _level_name = os.environ.get("DEVHUB_LOG_LEVEL", "INFO").upper()
+        _level = getattr(_logging, _level_name, _logging.INFO)
+        _log.setLevel(_level)
+        if not any(
+            getattr(h, "_devhub_file", False) for h in _log.handlers
+        ):
+            _fh = _logging.handlers.RotatingFileHandler(
+                _data_dir / "devhub.log",
+                maxBytes=1_000_000,
+                backupCount=3,
+                encoding="utf-8",
+            )
+            _fh._devhub_file = True  # type: ignore[attr-defined]
+            _fh.setLevel(_level)
+            _fh.setFormatter(
+                _logging.Formatter(
+                    "%(asctime)s %(levelname)s %(name)s: %(message)s"
+                )
+            )
+            _log.addHandler(_fh)
+            _log.propagate = False
+    except Exception:
+        pass
+
     app = QApplication(sys.argv)
     app.setApplicationName("devhub")
     app.setApplicationDisplayName("devhub")

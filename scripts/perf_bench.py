@@ -37,9 +37,14 @@ def _tmp_root() -> Path:
         _TMP = Path(tempfile.mkdtemp(prefix="devhub-perf-"))
         # Aislamiento del perfil real ANTES de importar core.* (las rutas
         # XDG se resuelven al importar/primera llamada según el módulo).
-        os.environ.setdefault("XDG_CONFIG_HOME", str(_TMP / "config"))
-        os.environ.setdefault("XDG_DATA_HOME", str(_TMP / "data"))
-        os.environ.setdefault("HOME", str(_TMP / "home"))
+        # Se FUERZAN los overrides DEVHUB_* (no setdefault): en Windows
+        # APPDATA/LOCALAPPDATA ya existen y sin esto la sección GUI
+        # podría crear/usar la bóveda real del usuario.
+        os.environ["XDG_CONFIG_HOME"] = str(_TMP / "config")
+        os.environ["XDG_DATA_HOME"] = str(_TMP / "data")
+        os.environ["HOME"] = str(_TMP / "home")
+        os.environ["DEVHUB_CONFIG_DIR"] = str(_TMP / "config" / "devhub")
+        os.environ["DEVHUB_DATA_DIR"] = str(_TMP / "data" / "devhub")
     return _TMP
 
 

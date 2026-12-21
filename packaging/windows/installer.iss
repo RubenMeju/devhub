@@ -17,7 +17,10 @@
 #define BuildDir "..\\..\\dist\\devhub"
 
 [Setup]
-AppId={{3F2A1B0C-DEVH-4B11-8000-DEVHUB000001}
+; GUID hex válido (el anterior contenía caracteres no hex: corregido
+; antes de dar el instalador por estable, cambiarlo después rompería
+; la ruta de actualización de quien lo hubiera instalado).
+AppId={{3F2A1B0C-1DE7-4B11-8000-00C0DE000001}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
