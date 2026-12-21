@@ -14,8 +14,9 @@ from __future__ import annotations
 import json
 import re
 import urllib.error
+import urllib.parse
 import urllib.request
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from core.platform_utils import is_windows
 from core.version import GITHUB_REPO, __version__
@@ -229,11 +230,25 @@ def _get_json(url: str, open_fn) -> tuple[object, str | None]:
     otro tipo se descarta sin parsear.
     """
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    if open_fn is None or open_fn is urllib.request.urlopen:
+        # Producción: redirects revalidados por salto al host exacto.
+        from core.http_body import host_of, open_allowed_url
+
+        _allowed = {host_of(url)}
+
+        def _open(request, timeout=None, _allowed=_allowed):  # type: ignore[no-untyped-def]
+            return open_allowed_url(
+                request, timeout=timeout, allowed_hosts=_allowed
+            )
+
+        open_fn = _open
     try:
         with open_fn(request, timeout=TIMEOUT_S) as response:
-            from core.http_body import read_body_bounded
+            from core.http_body import deadline_after, read_body_bounded
 
-            raw = read_body_bounded(response, MAX_BODY_BYTES)
+            raw = read_body_bounded(
+                response, MAX_BODY_BYTES, deadline=deadline_after(TIMEOUT_S * 3)
+            )
             if isinstance(raw, (bytes, bytearray)) and len(raw) > MAX_BODY_BYTES:
                 return None, "Respuesta demasiado grande"
             try:
@@ -257,11 +272,36 @@ def _get_json(url: str, open_fn) -> tuple[object, str | None]:
         return None, str(exc)
 
 
+def _safe_github_url(raw: object, *, allow_asset_hosts: bool = False) -> str | None:
+    """URL HTTPS de GitHub (o de assets) o None si no lo es.
+
+    ``html_url``/``browser_download_url`` vienen de la API: copiarlas
+    sin validar haría que un enlace "oficial" pudiera apuntar a
+    cualquier host. El updater revalida al descargar en Linux, pero
+    el flujo manual (Windows) y el enlace mostrado dependen de esto.
+    """
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    try:
+        parsed = urllib.parse.urlparse(text)
+    except Exception:
+        return None
+    hosts = {"github.com"}
+    if allow_asset_hosts:
+        hosts.add("objects.githubusercontent.com")
+    if parsed.scheme.lower() != "https":
+        return None
+    if (parsed.hostname or "").lower() not in hosts:
+        return None
+    return text
+
+
 def _info_from_release(
     current: str, payload: dict, platform: str | None = None
 ) -> UpdateInfo:
     tag = str(payload.get("tag_name") or "").strip()
-    url = str(payload.get("html_url") or "").strip() or None
+    url = _safe_github_url(payload.get("html_url"))
     if not tag:
         return UpdateInfo(current, None, False, url, "Respuesta sin tag_name")
     if not parse_version(tag).valid:
@@ -283,21 +323,26 @@ def _info_from_release(
         url=url,
         error=None,
         asset_name=str(asset.get("name")) if asset else None,
-        asset_url=str(asset.get("browser_download_url") or "") or None
+        asset_url=_safe_github_url(
+            asset.get("browser_download_url"), allow_asset_hosts=True
+        )
         if asset
         else None,
         asset_size=asset.get("size") if isinstance(asset, dict) else None,
         published_at=str(published) if published else None,
         notes=notes if isinstance(notes, str) else None,
         hash_asset_name=str(hash_asset.get("name")) if hash_asset else None,
-        hash_asset_url=str(hash_asset.get("browser_download_url") or "") or None
+        hash_asset_url=_safe_github_url(
+            hash_asset.get("browser_download_url"), allow_asset_hosts=True
+        )
         if hash_asset
         else None,
         signature_asset_name=str(signature_asset.get("name"))
         if signature_asset
         else None,
-        signature_asset_url=str(signature_asset.get("browser_download_url") or "")
-        or None
+        signature_asset_url=_safe_github_url(
+            signature_asset.get("browser_download_url"), allow_asset_hosts=True
+        )
         if signature_asset
         else None,
     )
@@ -317,7 +362,7 @@ def check_for_updates(
     ``platform`` (``sys.platform``; ``None`` = SO actual) decide qué asset
     se ofrece: AppImage x86_64 en Linux, ``DevHub-Setup-*.exe`` en Windows.
     """
-    open_fn = opener or urllib.request.urlopen
+    open_fn = opener  # None en producción: _get_json instala la allowlist
     payload, error = _get_json(RELEASES_API, open_fn)
     if payload is None:
         if error == "not_found":

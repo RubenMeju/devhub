@@ -29,7 +29,6 @@ def _fake_opener(payload: dict, error: Exception | None = None):  # type: ignore
 
 class UpdateCheckTests(unittest.TestCase):
     def test_version_is_single_source(self) -> None:
-        import re
 
         text = (PROJECT_ROOT / "core" / "version.py").read_text(encoding="utf-8")
         self.assertRegex(text, r'__version__\s*=\s*"[0-9]+\.[0-9]+\.[0-9]+"')
@@ -44,12 +43,12 @@ class UpdateCheckTests(unittest.TestCase):
     def test_new_release_detected(self) -> None:
         opener = _fake_opener({
             "tag_name": "v9.9.9",
-            "html_url": "https://example.invalid/r",
+            "html_url": "https://github.com/r",
         })
         info = uc.check_for_updates(current="0.1.0", opener=opener)
         self.assertTrue(info.available)
         self.assertEqual(info.latest, "v9.9.9")
-        self.assertEqual(info.url, "https://example.invalid/r")
+        self.assertEqual(info.url, "https://github.com/r")
         self.assertIsNone(info.error)
 
     def test_same_version_no_update(self) -> None:
@@ -117,23 +116,23 @@ class ReleasePayloadTests(unittest.TestCase):
     def _release(self, **overrides):  # type: ignore[no-untyped-def]
         payload = {
             "tag_name": "v0.2.0",
-            "html_url": "https://example.invalid/r",
+            "html_url": "https://github.com/r",
             "published_at": "2026-11-01T10:00:00Z",
             "body": "Novedades",
             "assets": [
                 {
                     "name": "DevHub-0.2.0-x86_64.AppImage",
-                    "browser_download_url": "https://example.invalid/dl/AppImage",
+                    "browser_download_url": "https://github.com/dl/AppImage",
                     "size": 123456789,
                 },
                 {
                     "name": "DevHub-Setup-0.2.0.exe",
-                    "browser_download_url": "https://example.invalid/dl/Setup",
+                    "browser_download_url": "https://github.com/dl/Setup",
                     "size": 456789,
                 },
                 {
                     "name": "SHA256.txt",
-                    "browser_download_url": "https://example.invalid/dl/SHA256.txt",
+                    "browser_download_url": "https://github.com/dl/SHA256.txt",
                     "size": 300,
                 },
             ],
@@ -148,11 +147,11 @@ class ReleasePayloadTests(unittest.TestCase):
         self.assertTrue(info.available)
         self.assertEqual(info.latest, "v0.2.0")
         self.assertEqual(info.asset_name, "DevHub-0.2.0-x86_64.AppImage")
-        self.assertEqual(info.asset_url, "https://example.invalid/dl/AppImage")
+        self.assertEqual(info.asset_url, "https://github.com/dl/AppImage")
         self.assertEqual(info.asset_size, 123456789)
         self.assertEqual(info.published_at, "2026-11-01T10:00:00Z")
         self.assertEqual(info.notes, "Novedades")
-        self.assertEqual(info.hash_asset_url, "https://example.invalid/dl/SHA256.txt")
+        self.assertEqual(info.hash_asset_url, "https://github.com/dl/SHA256.txt")
         # Sin asset .sig en esta release: firma ausente (el updater
         # exigirá firma y caerá al flujo manual, fail-closed).
         self.assertIsNone(info.signature_asset_url)
@@ -162,7 +161,7 @@ class ReleasePayloadTests(unittest.TestCase):
         payload["assets"] = list(payload["assets"]) + [
             {
                 "name": "DevHub-0.2.0-x86_64.AppImage.sig",
-                "browser_download_url": "https://example.invalid/dl/AppImage.sig",
+                "browser_download_url": "https://github.com/dl/AppImage.sig",
                 "size": 90,
             },
         ]
@@ -173,7 +172,7 @@ class ReleasePayloadTests(unittest.TestCase):
             info.signature_asset_name, "DevHub-0.2.0-x86_64.AppImage.sig"
         )
         self.assertEqual(
-            info.signature_asset_url, "https://example.invalid/dl/AppImage.sig"
+            info.signature_asset_url, "https://github.com/dl/AppImage.sig"
         )
 
     def test_windows_asset_selected(self) -> None:
@@ -182,7 +181,7 @@ class ReleasePayloadTests(unittest.TestCase):
             current="0.1.0", opener=opener, platform="win32")
         self.assertTrue(info.available)
         self.assertEqual(info.asset_name, "DevHub-Setup-0.2.0.exe")
-        self.assertEqual(info.asset_url, "https://example.invalid/dl/Setup")
+        self.assertEqual(info.asset_url, "https://github.com/dl/Setup")
         self.assertEqual(info.asset_size, 456789)
 
     def test_linux_asset_selected_explicitly(self) -> None:
@@ -195,7 +194,7 @@ class ReleasePayloadTests(unittest.TestCase):
         assets = [
             {
                 "name": "DevHub-0.2.0-x86_64.AppImage",
-                "browser_download_url": "https://example.invalid/dl/AppImage",
+                "browser_download_url": "https://github.com/dl/AppImage",
                 "size": 123456789,
             },
         ]
@@ -204,13 +203,13 @@ class ReleasePayloadTests(unittest.TestCase):
             current="0.1.0", opener=opener, platform="win32")
         self.assertTrue(info.available)
         self.assertIsNone(info.asset_url)
-        self.assertEqual(info.url, "https://example.invalid/r")
+        self.assertEqual(info.url, "https://github.com/r")
 
     def test_windows_ignores_plain_devhub_exe(self) -> None:
         assets = [
             {
                 "name": "devhub.exe",
-                "browser_download_url": "https://example.invalid/dl/devhub.exe",
+                "browser_download_url": "https://github.com/dl/devhub.exe",
                 "size": 1,
             },
         ]
@@ -230,7 +229,7 @@ class ReleasePayloadTests(unittest.TestCase):
         info = uc.check_for_updates(current="0.1.0", opener=opener)
         self.assertTrue(info.available)
         self.assertIsNone(info.asset_url)
-        self.assertEqual(info.url, "https://example.invalid/r")
+        self.assertEqual(info.url, "https://github.com/r")
 
     def test_prerelease_payload_ignored(self) -> None:
         opener = _fake_opener(self._release(prerelease=True))

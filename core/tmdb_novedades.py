@@ -160,7 +160,16 @@ def resolve_posters(
         if not isinstance(item, dict):
             continue
         item = dict(item)
-        dest = posters_dir / f"{item.get('id', 'tmdb-0')}.jpg"
+        # Confinamiento: el id (de JSON/cache) jamás puede salir del
+        # directorio de pósters vía separadores de ruta.
+        import re as _re
+
+        _raw_id = str(item.get("id", "tmdb-0"))
+        if not _re.fullmatch(r"[A-Za-z0-9_-]+", _raw_id):
+            item["poster"] = None
+            resolved.append(item)
+            continue
+        dest = posters_dir / f"{_raw_id}.jpg"
         try:
             if dest.is_file():
                 item["poster"] = str(dest)

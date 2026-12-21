@@ -52,7 +52,7 @@ def _api_payload(*, movie_id=11, title="Peli Uno", year="2021-01-01"):
 def _fake_urlopen_factory(log=None, block_event=None):
     import urllib.request
 
-    def _fake(req, timeout=None):
+    def _fake(req, timeout=None, **_kw):
         url = req.full_url if isinstance(req, urllib.request.Request) else req
         if log is not None:
             log.append(url)
@@ -64,8 +64,12 @@ def _fake_urlopen_factory(log=None, block_event=None):
             class R:
                 status = 200
 
-                def read(self):
-                    return raw
+                def __init__(self):
+                    import io as _io
+                    self._bio = _io.BytesIO(raw)
+
+                def read(self, n=-1):
+                    return self._bio.read(n)
 
                 def __enter__(self):
                     return self
@@ -91,8 +95,12 @@ def _fake_urlopen_factory(log=None, block_event=None):
         class R2:
             status = 200
 
-            def read(self):
-                return raw
+            def __init__(self):
+                import io as _io
+                self._bio = _io.BytesIO(raw)
+
+            def read(self, n=-1):
+                return self._bio.read(n)
 
             def __enter__(self):
                 return self
@@ -124,7 +132,7 @@ class ClientGuardTests(unittest.TestCase):
 
         client = TMDBClient(FAKE_KEY, on_request=guard)
         with mock.patch(
-            "urllib.request.urlopen", side_effect=_fake_urlopen_factory()
+            "core.http_body.open_allowed_url", side_effect=_fake_urlopen_factory()
         ):
             with self.assertRaises(TMDBRequestAbortedError) as ctx:
                 client.find_details("movie", "Peli Uno", 2021)
@@ -137,19 +145,19 @@ class ClientGuardTests(unittest.TestCase):
 
         client = TMDBClient(FAKE_KEY)
         with mock.patch(
-            "urllib.request.urlopen", side_effect=_http_error(401)
+            "core.http_body.open_allowed_url", side_effect=_http_error(401)
         ):
             res = client.find_details("movie", "X")
             self.assertEqual(res.get("code"), "auth")
         with mock.patch(
-            "urllib.request.urlopen", side_effect=_http_error(429)
+            "core.http_body.open_allowed_url", side_effect=_http_error(429)
         ):
             res = client.find_details("movie", "X")
             self.assertEqual(res.get("code"), "rate")
         import urllib.error
 
         with mock.patch(
-            "urllib.request.urlopen",
+            "core.http_body.open_allowed_url",
             side_effect=urllib.error.URLError("down"),
         ):
             res = client.find_details("movie", "X")
@@ -206,7 +214,7 @@ class WorkerRunTests(unittest.TestCase):
         with mock.patch.object(mm, "MEDIA_TMDB_CACHE_FILE", root / "c.json"):
             mm._clear_tmdb_memory_cache()
             with mock.patch(
-                "urllib.request.urlopen",
+                "core.http_body.open_allowed_url",
                 side_effect=_fake_urlopen_factory(),
             ):
                 dl = PosterDownloader(
@@ -249,7 +257,7 @@ class WorkerRunTests(unittest.TestCase):
             got = {}
             dl.completed.connect(lambda p: got.update(payload=p))
             with mock.patch(
-                "urllib.request.urlopen",
+                "core.http_body.open_allowed_url",
                 side_effect=AssertionError("no debe haber red"),
             ):
                 dl.run()
@@ -276,7 +284,7 @@ class WorkerRunTests(unittest.TestCase):
             calls = []
             fake = _fake_urlopen_factory(log=calls)
 
-            def gated(req, timeout=None):
+            def gated(req, timeout=None, **_kw):
                 out = fake(req, timeout)
                 if len(calls) == 2:
                     manager.lock()
@@ -290,7 +298,7 @@ class WorkerRunTests(unittest.TestCase):
                 )
                 got = {}
                 dl.completed.connect(lambda p: got.update(payload=p))
-                with mock.patch("urllib.request.urlopen", side_effect=gated):
+                with mock.patch("core.http_body.open_allowed_url", side_effect=gated):
                     dl.run()
                 payload = got["payload"]
                 self.assertTrue(payload.get("stale"))
@@ -324,7 +332,7 @@ class WorkerRunTests(unittest.TestCase):
                 calls = []
                 fake = _fake_urlopen_factory(log=calls)
 
-                def gated(req, timeout=None):
+                def gated(req, timeout=None, **_kw):
                     out = fake(req, timeout)
                     if len(calls) == 2:
                         if mutate == "rotate":
@@ -343,7 +351,7 @@ class WorkerRunTests(unittest.TestCase):
                     )
                     got = {}
                     dl.completed.connect(lambda p: got.update(payload=p))
-                    with mock.patch("urllib.request.urlopen", side_effect=gated):
+                    with mock.patch("core.http_body.open_allowed_url", side_effect=gated):
                         dl.run()
                     payload = got["payload"]
                     self.assertTrue(
@@ -371,7 +379,7 @@ class WorkerRunTests(unittest.TestCase):
             calls = []
             fake = _fake_urlopen_factory(log=calls)
 
-            def gated(req, timeout=None):
+            def gated(req, timeout=None, **_kw):
                 out = fake(req, timeout)
                 # Bloquear durante el SEGUNDO elemento (tras su búsqueda).
                 if len(calls) == 6:
@@ -386,7 +394,7 @@ class WorkerRunTests(unittest.TestCase):
                 )
                 got = {}
                 dl.completed.connect(lambda p: got.update(payload=p))
-                with mock.patch("urllib.request.urlopen", side_effect=gated):
+                with mock.patch("core.http_body.open_allowed_url", side_effect=gated):
                     dl.run()
                 payload = got["payload"]
                 self.assertTrue(payload.get("stale"))
@@ -449,7 +457,7 @@ class StaticHelpersTests(unittest.TestCase):
                 snap = store.acquire_snapshot()
                 manager.lock()
                 with mock.patch(
-                    "urllib.request.urlopen",
+                    "core.http_body.open_allowed_url",
                     side_effect=AssertionError("no debe haber red"),
                 ):
                     res = PosterDownloader._download_single_poster(
@@ -469,7 +477,7 @@ class StaticHelpersTests(unittest.TestCase):
             with mock.patch.object(mm, "MEDIA_TMDB_CACHE_FILE", root / "c.json"):
                 mm._clear_tmdb_memory_cache()
                 with mock.patch(
-                    "urllib.request.urlopen",
+                    "core.http_body.open_allowed_url",
                     side_effect=_fake_urlopen_factory(),
                 ):
                     snap = store.acquire_snapshot()
@@ -569,12 +577,12 @@ class DialogLifecycleTests(unittest.TestCase):
             assert ctx is not None
             gate = threading.Event()
 
-            def hanging(req, timeout=None):
+            def hanging(req, timeout=None, **_kw):
                 if "image.tmdb" not in req.full_url:
                     gate.wait(30)
                 return _fake_urlopen_factory()(req, timeout)
 
-            with mock.patch("urllib.request.urlopen", side_effect=hanging):
+            with mock.patch("core.http_body.open_allowed_url", side_effect=hanging):
                 # Diálogo creado dentro del mock: HTTP simulado desde el arranque.
                 dlg = MediaDetailDialog(
                     {"title": "T", "kind": "movie", "year": 2020},
@@ -611,7 +619,7 @@ class DialogLifecycleTests(unittest.TestCase):
             t.error.connect(lambda m: got.update(kind="error"))
             t.stale.connect(lambda r: got.update(kind="stale", reason=r))
             with mock.patch(
-                "urllib.request.urlopen",
+                "core.http_body.open_allowed_url",
                 side_effect=AssertionError("no debe haber red"),
             ):
                 t.start()
@@ -662,7 +670,7 @@ class DownloadImageThreadSafetyTests(unittest.TestCase):
 
         thread = MediaDetailFetchThread(None, "movie", "T", 2020)
         with mock.patch(
-            "ui.media_detail_dialog.urllib.request.urlopen",
+            "core.http_body.open_allowed_url",
             return_value=_Resp(),
         ):
             result = thread._download_image(
@@ -694,7 +702,7 @@ class DownloadImageThreadSafetyTests(unittest.TestCase):
         with mock.patch.object(
             mdd, "MAX_IMAGE_BYTES", 1024
         ), mock.patch(
-            "ui.media_detail_dialog.urllib.request.urlopen",
+            "core.http_body.open_allowed_url",
             return_value=_Resp(),
         ):
             result = thread._download_image(
@@ -827,7 +835,7 @@ class RegistryShutdownTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmp:
                 store, manager = _make_store(tmp)
                 store.set_key(FAKE_KEY)
-                snap = store.acquire_snapshot()
+                store.acquire_snapshot()
                 manager.lock()
                 # cleanup de Ocio con barriers: no debe terminar hilos.
                 from ui import ocio_tab as mod
@@ -871,7 +879,7 @@ class OcioIntegrationTests(unittest.TestCase):
             tab, _mod = self._bare_ocio(store)
             manager.lock()
             with mock.patch(
-                "urllib.request.urlopen",
+                "core.http_body.open_allowed_url",
                 side_effect=AssertionError("no debe haber red"),
             ):
                 ctx, status = tab._tmdb_context_or_none()
@@ -880,7 +888,7 @@ class OcioIntegrationTests(unittest.TestCase):
                 self.assertEqual(resolve_tmdb_client(store).status, "locked")
             manager.unlock(FAKE_PASSWORD)
             with mock.patch(
-                "urllib.request.urlopen",
+                "core.http_body.open_allowed_url",
                 side_effect=AssertionError("no debe haber red"),
             ):
                 ctx, status = tab._tmdb_context_or_none()
@@ -911,7 +919,7 @@ class OcioIntegrationTests(unittest.TestCase):
             # Y la clave antigua de mentira en config jamás se lee.
             tab.config = {"media": {"tmdb_api_key": "tmdb-ficticia-vieja"}}
             with mock.patch(
-                "urllib.request.urlopen",
+                "core.http_body.open_allowed_url",
                 side_effect=AssertionError("no debe haber red"),
             ):
                 ctx, status = tab._tmdb_context_or_none()
@@ -1047,13 +1055,13 @@ class FetchThreadOwnershipTests(unittest.TestCase):
             gate = threading.Event()
             entered = threading.Event()
 
-            def hanging(req, timeout=None):
+            def hanging(req, timeout=None, **_kw):
                 if "image.tmdb" not in req.full_url:
                     entered.set()
                     gate.wait(30)
                 return _fake_urlopen_factory()(req, timeout)
 
-            with mock.patch("urllib.request.urlopen", side_effect=hanging):
+            with mock.patch("core.http_body.open_allowed_url", side_effect=hanging):
                 # El diálogo se crea dentro del mock para que el hilo use
                 # HTTP simulado desde el arranque.
                 dlg = MediaDetailDialog(
@@ -1092,14 +1100,14 @@ class FetchThreadOwnershipTests(unittest.TestCase):
             gate = threading.Event()
             entered = threading.Event()
 
-            def hanging(req, timeout=None):
+            def hanging(req, timeout=None, **_kw):
                 entered.set()
                 gate.wait(30)
                 return _fake_urlopen_factory()(req, timeout)
 
             dlg = None
             try:
-                with mock.patch("urllib.request.urlopen", side_effect=hanging):
+                with mock.patch("core.http_body.open_allowed_url", side_effect=hanging):
                     # Diálogo creado dentro del mock: el hilo usa HTTP simulado.
                     dlg = MediaDetailDialog(
                         {"title": "T", "kind": "movie", "year": 2020},

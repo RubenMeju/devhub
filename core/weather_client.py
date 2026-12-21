@@ -273,7 +273,18 @@ def _read_json(
     timeout: float = TIMEOUT_S,
 ) -> Any:
     """GET + parse JSON con errores tipados. Nunca devuelve parcial."""
-    open_fn = opener or urllib.request.urlopen
+    if opener is None:
+        # Sin opener inyectado (producción): redirects revalidados por
+        # salto, solo hacia el host exacto de la URL inicial.
+        from core.http_body import host_of, open_allowed_url
+
+        _host = host_of(url)
+
+        def open_fn(request, timeout=None, _host=_host):  # type: ignore[no-untyped-def]
+            return open_allowed_url(request, timeout=timeout, allowed_hosts={_host})
+
+    else:
+        open_fn = opener
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
         with open_fn(request, timeout=timeout) as resp:
@@ -287,9 +298,11 @@ def _read_json(
                 )
             if status < 200 or status >= 300:
                 raise WeatherHTTPError(f"Error HTTP {status}.", status=status)
-            from core.http_body import read_body_bounded
+            from core.http_body import deadline_after, read_body_bounded
 
-            raw = read_body_bounded(resp, MAX_BODY_BYTES)
+            raw = read_body_bounded(
+                resp, MAX_BODY_BYTES, deadline=deadline_after(timeout * 3)
+            )
     except WeatherError:
         raise
     except urllib.error.HTTPError as exc:

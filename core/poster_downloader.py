@@ -63,7 +63,11 @@ def _fetch_image_bytes(
         return None
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "devhub/1.0"})
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        from core.http_body import open_allowed_url
+
+        with open_allowed_url(
+            req, timeout=timeout, allowed_hosts={"image.tmdb.org"}
+        ) as resp:
             if resp.status != 200:
                 return None
             ctype = ""
@@ -73,9 +77,11 @@ def _fetch_image_bytes(
                 ctype = ""
             if ctype and not ctype.startswith("image/"):
                 return None
-            from core.http_body import read_body_bounded
+            from core.http_body import deadline_after, read_body_bounded
 
-            data = read_body_bounded(resp, 10 * 1024 * 1024)
+            data = read_body_bounded(
+                resp, 10 * 1024 * 1024, deadline=deadline_after(timeout * 2)
+            )
             try:
                 if len(data) > 10 * 1024 * 1024:
                     return None
@@ -84,6 +90,27 @@ def _fetch_image_bytes(
             return data
     except Exception:
         return None
+
+
+_POSTER_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+def _poster_dest(poster_dir: Path, item_id: object) -> Path | None:
+    """Destino de póster confinado a ``poster_dir``, o None si el id no vale.
+
+    En producción los ids son SHA1 hex, pero un ``id`` tipo ``../x``
+    en un registro/historial envenenado no debe poder escribir fuera
+    del directorio de pósters (defensa en profundidad).
+    """
+    if not isinstance(item_id, str) or not _POSTER_ID_RE.fullmatch(item_id):
+        return None
+    dest = Path(poster_dir) / f"{item_id}.jpg"
+    try:
+        if not dest.resolve().is_relative_to(Path(poster_dir).resolve()):
+            return None
+    except OSError:
+        return None
+    return dest
 
 
 def _write_image_bytes(data: bytes, dest_path: Path) -> bool:
@@ -96,16 +123,15 @@ def _write_image_bytes(data: bytes, dest_path: Path) -> bool:
             return False
         if len(data) > 10 * 1024 * 1024 + 1:
             return False
-        head = bytes(data[:4])
-        is_image = (
-            head[:2] == b"\xff\xd8"
-            or head == b"\x89PNG"
-            or head[:3] == b"GIF"
-            or head == b"RIFF"
-        )
-        if not is_image:
+        from core.http_body import image_signature_ok
+
+        if not image_signature_ok(data):
             return False
         dest_path = Path(dest_path)
+        # Defensa en profundidad: los destinos internos son siempre
+        # "<id-seguro>.jpg"; nada con separadores ni otros nombres.
+        if not re.fullmatch(r"[A-Za-z0-9_-]+\.jpg", dest_path.name):
+            return False
         dest_path.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp_name = _tempfile.mkstemp(
             prefix=".poster-", suffix=".tmp", dir=str(dest_path.parent)
@@ -356,7 +382,7 @@ class PosterDownloader(QObject):
             if item.get("year") is not None:
                 year = item.get("year")
 
-        dest = self._poster_dir / f"{item_id}.jpg" if item_id else None
+        dest = _poster_dest(self._poster_dir, item_id) if item_id else None
 
         # Resolve via TMDB (official title + synopsis + poster), even when
         # a poster already exists on disk: metadata still gets corrected.
@@ -960,7 +986,9 @@ class PosterDownloader(QObject):
         if data is None:
             return {"error": f"{title}: error al descargar", "downloaded": False}
 
-        dest = poster_dir / f"{item['id']}.jpg"
+        dest = _poster_dest(poster_dir, item.get("id"))
+        if dest is None:
+            return {"error": f"{title}: identificador no válido", "downloaded": False}
         if dest.is_file():
             item["poster"] = str(dest)
             return {"already_had": True, "downloaded": True}

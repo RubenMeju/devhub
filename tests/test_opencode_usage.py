@@ -42,11 +42,11 @@ FULL_PAYLOAD = {
 
 class FakeResponse:
     def __init__(self, payload: bytes, status: int = 200):
-        self._payload = payload
+        self._bio = io.BytesIO(payload)
         self.status = status
 
-    def read(self) -> bytes:
-        return self._payload
+    def read(self, n: int = -1) -> bytes:
+        return self._bio.read(n)
 
     def __enter__(self):
         return self
@@ -118,7 +118,7 @@ class NormalizeTests(unittest.TestCase):
 
 class FetchTests(unittest.TestCase):
     def _run_fetch(self, side_effect):
-        with mock.patch("urllib.request.urlopen",
+        with mock.patch("core.http_body.open_allowed_url",
                         side_effect=side_effect) as opener:
             snapshot = usage.fetch_usage_snapshot(FAKE_TOKEN, timeout=5)
         return snapshot, opener
@@ -127,7 +127,7 @@ class FetchTests(unittest.TestCase):
         payload = json.dumps(FULL_PAYLOAD).encode()
         requests = []
 
-        def fake_opener(request, timeout=None):
+        def fake_opener(request, timeout=None, **_kw):
             requests.append(request)
             return FakeResponse(payload)
 
@@ -147,7 +147,7 @@ class FetchTests(unittest.TestCase):
             (418, usage.UsageServerError, "server"),
         ]
         for code, error_type, kind in cases:
-            with mock.patch("urllib.request.urlopen",
+            with mock.patch("core.http_body.open_allowed_url",
                             side_effect=_http_error(code)):
                 with self.assertRaises(error_type) as ctx:
                     usage.fetch_usage_snapshot(FAKE_TOKEN)
@@ -158,7 +158,7 @@ class FetchTests(unittest.TestCase):
         for failure in (urllib.error.URLError("dns fail"),
                         TimeoutError("timed out"),
                         OSError("down")):
-            with mock.patch("urllib.request.urlopen",
+            with mock.patch("core.http_body.open_allowed_url",
                             side_effect=failure):
                 with self.assertRaises(usage.UsageNetworkError) as ctx:
                     usage.fetch_usage_snapshot(FAKE_TOKEN)
@@ -166,17 +166,17 @@ class FetchTests(unittest.TestCase):
             self.assertNotIn(FAKE_TOKEN, str(ctx.exception))
 
     def test_invalid_json_body(self) -> None:
-        with mock.patch("urllib.request.urlopen",
+        with mock.patch("core.http_body.open_allowed_url",
                         return_value=FakeResponse(b"not json")):
             with self.assertRaises(usage.UsageFormatError):
                 usage.fetch_usage_snapshot(FAKE_TOKEN)
-        with mock.patch("urllib.request.urlopen",
+        with mock.patch("core.http_body.open_allowed_url",
                         return_value=FakeResponse(b"[1,2]")):
             with self.assertRaises(usage.UsageFormatError):
                 usage.fetch_usage_snapshot(FAKE_TOKEN)
 
     def test_empty_key_rejected(self) -> None:
-        with mock.patch("urllib.request.urlopen") as opener:
+        with mock.patch("core.http_body.open_allowed_url") as opener:
             with self.assertRaises(usage.UsageNoCredential):
                 usage.fetch_usage_snapshot("")
         opener.assert_not_called()
@@ -220,7 +220,7 @@ class CredentialTests(unittest.TestCase):
 
     def test_fetch_without_credential_makes_no_request(self) -> None:
         with mock.patch.object(usage, "load_go_key", return_value=None):
-            with mock.patch("urllib.request.urlopen") as opener:
+            with mock.patch("core.http_body.open_allowed_url") as opener:
                 with self.assertRaises(usage.UsageNoCredential) as ctx:
                     usage.fetch_usage()
             opener.assert_not_called()
@@ -231,7 +231,7 @@ class CredentialTests(unittest.TestCase):
         payload = json.dumps(FULL_PAYLOAD).encode()
         with mock.patch.object(usage, "load_go_key",
                                return_value=FAKE_TOKEN):
-            with mock.patch("urllib.request.urlopen",
+            with mock.patch("core.http_body.open_allowed_url",
                             return_value=FakeResponse(payload)):
                 snapshot = usage.fetch_usage()
         self.assertEqual(snapshot["windows"]["rolling"]["used"], 12)

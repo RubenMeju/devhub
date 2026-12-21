@@ -1,49 +1,157 @@
-"""Lectura de cuerpos HTTP con tope duro, compartida por los clientes.
+"""Lectura de cuerpos HTTP con tope duro y redirects validados.
 
 Los servicios que consulta DevHub (TMDB, Open-Meteo, GitHub, consumo
 OpenCode Go) devuelven JSON o imágenes pequeñas; un servidor hostil o
 comprometido no debe poder agotar la memoria con una respuesta
 infinita. ``read_body_bounded`` lee como mucho ``limit + 1`` bytes
 (el ``+1`` es la señal de exceso para el llamante) sin fiarse de
-``Content-Length``.
+``Content-Length``, y acepta un ``deadline`` monotónico total: el
+``timeout=`` de urllib es por operación de socket, así que un servidor
+que gotee 1 byte por conexión siempre puede retener el hilo hasta que
+el deadline corte la lectura.
 
 La lectura es por trozos de ``_CHUNK_BYTES``: nunca se pide más de
 ``limit + 1`` bytes en total a una respuesta que acepta ``read(n)``
 (``http.client.HTTPResponse`` / ``urllib`` en producción), así que un
 flujo infinito se corta en cuanto se alcanza el tope sin haber
 acumulado más que eso en memoria. Un trozo más corto que lo pedido se
-interpreta como EOF (es el comportamiento de los lectores
-bufferizados reales y mantiene válidos a los dobles de test sin
-posición). El fallback por ``TypeError`` solo se alcanza con dobles
-cuyo ``read()`` no acepta tamaño — inalcanzable con ``urlopen`` — y
-recorta igualmente la salida a ``limit + 1``.
+interpreta como EOF: es el comportamiento de los lectores
+bufferizados reales (``HTTPResponse`` solo devuelve un trozo corto en
+EOF), que son los únicos que producen ``urlopen``/``opener.open``.
+
+Un ``response.read`` que no acepta tamaño (``TypeError``) NO tiene
+fallback: leerlo sin tamaño rompería el tope duro antes de poder
+recortar, así que se propaga el error tipado y el llamante aplica su
+degradación habitual. Inalcanzable con respuestas reales de urllib.
+
+Redirects: el handler por defecto de urllib copia cabeceras —incluida
+``Authorization``— al host de destino y admite downgrade a ``http``.
+``AllowlistRedirectHandler`` revalida CADA salto (HTTPS estricto, host
+en la allowlist, máximo de saltos) y retira ``Authorization`` cuando
+el host cambia, aunque el nuevo host esté permitido.
 """
 
 from __future__ import annotations
 
+import time
+import urllib.parse
+import urllib.request
+from collections.abc import Collection
+
 _CHUNK_BYTES = 65536
 
 
-def read_body_bounded(response, limit: int) -> bytes:
+class AllowlistRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Revalida scheme/host en cada redirect antes de seguirlo.
+
+    Devuelve ``None`` (urllib convierte eso en ``HTTPError``) ante
+    cualquier salto no permitido: esquema no-HTTPS, host fuera de la
+    allowlist o exceso de saltos. Si el host cambia, ``Authorization``
+    se retira del nuevo ``Request`` aunque el destino esté permitido.
+    """
+
+    def __init__(
+        self,
+        allowed_hosts: Collection[str],
+        max_redirects: int = 3,
+    ) -> None:
+        super().__init__()
+        self._allowed = {str(h).lower() for h in allowed_hosts if h}
+        self._max_redirects = max(0, int(max_redirects))
+        self._count = 0
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        self._count += 1
+        if self._count > self._max_redirects:
+            return None
+        parsed = urllib.parse.urlparse(newurl)
+        if parsed.scheme.lower() != "https":
+            return None
+        new_host = (parsed.hostname or "").lower()
+        if not new_host or new_host not in self._allowed:
+            return None
+        try:
+            orig_host = (
+                urllib.parse.urlparse(req.full_url).hostname or ""
+            ).lower()
+        except Exception:
+            orig_host = ""
+        keep_auth = new_host == orig_host
+        new_headers = {
+            key: value
+            for key, value in req.header_items()
+            if keep_auth or key.lower() != "authorization"
+        }
+        return urllib.request.Request(
+            newurl, headers=new_headers, method="GET"
+        )
+
+
+def open_allowed_url(request, timeout, allowed_hosts, max_redirects=3):
+    """``opener.open`` con el handler de redirects de allowlist instalado.
+
+    Creando un opener por petición, el contador de saltos del handler
+    es por petición y no hay estado compartido entre hilos.
+    """
+    opener = urllib.request.build_opener(
+        AllowlistRedirectHandler(allowed_hosts, max_redirects=max_redirects)
+    )
+    return opener.open(request, timeout=timeout)
+
+
+def host_of(url: str) -> str:
+    """Hostname (minúsculas) de una URL, o "" si no tiene."""
+    try:
+        return (urllib.parse.urlparse(str(url)).hostname or "").lower()
+    except Exception:
+        return ""
+
+
+def deadline_after(seconds: float) -> float:
+    """Instante monotónico ``seconds`` en el futuro (para ``deadline=``)."""
+    return time.monotonic() + max(0.0, float(seconds))
+
+
+def image_signature_ok(data) -> bool:
+    """Firma completa JPEG/PNG/GIF/WebP (nunca ``RIFF`` a secas).
+
+    ``RIFF`` sin el subtipo en el offset 8 aceptaba WAV/AVI como
+    póster; ``\\x89PNG`` con solo el prefijo aceptaba truncados que no
+    son PNG. Exige la firma entera de cada formato.
+    """
+    try:
+        raw = bytes(data[:12])
+    except Exception:
+        return False
+    if len(raw) < 12:
+        return False
+    return (
+        raw[:3] == b"\xff\xd8\xff"
+        or raw[:8] == b"\x89PNG\r\n\x1a\n"
+        or raw[:6] in (b"GIF87a", b"GIF89a")
+        or (raw[:4] == b"RIFF" and raw[8:12] == b"WEBP")
+    )
+
+
+def read_body_bounded(response, limit: int, deadline: float | None = None) -> bytes:
     """Lee el cuerpo de ``response`` hasta ``limit + 1`` bytes.
 
     Devuelve como mucho ``limit + 1`` bytes; el llamante detecta el
-    exceso comparando la longitud con su ``limit``.
+    exceso comparando la longitud con su ``limit``. Si ``deadline``
+    (monotónico, ver ``deadline_after``) vence antes de terminar la
+    lectura, lanza ``TimeoutError`` sin devolver datos parciales.
     """
     target = max(0, int(limit)) + 1
     buf = bytearray()
-    try:
-        while len(buf) < target:
-            want = min(_CHUNK_BYTES, target - len(buf))
-            chunk = response.read(want)
-            if not chunk:
-                break
-            buf += chunk
-            if len(chunk) < want:
-                # EOF (o doble que devuelve el cuerpo entero de una
-                # vez): no pedir más, un lector real ya no tiene más.
-                break
-    except TypeError:
-        # Doble sin read(n): ver docstring del módulo.
-        return bytes(response.read()[:target])
+    while len(buf) < target:
+        if deadline is not None and time.monotonic() > deadline:
+            raise TimeoutError("lectura HTTP fuera de plazo")
+        want = min(_CHUNK_BYTES, target - len(buf))
+        chunk = response.read(want)
+        if not chunk:
+            break
+        buf += chunk
+        if len(chunk) < want:
+            # EOF en lectores bufferizados reales (ver docstring).
+            break
     return bytes(buf[:target])

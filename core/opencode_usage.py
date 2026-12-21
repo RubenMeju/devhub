@@ -237,10 +237,18 @@ def fetch_usage_snapshot(key: str,
         method="GET",
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        # Redirects revalidados: la clave viaja en Authorization y un
+        # 302 no debe poder reenviarla a otro host.
+        from core.http_body import deadline_after, open_allowed_url
+
+        with open_allowed_url(
+            request, timeout=timeout, allowed_hosts={"opencode.ai"}
+        ) as response:
             from core.http_body import read_body_bounded
 
-            raw = read_body_bounded(response, MAX_USAGE_BYTES)
+            raw = read_body_bounded(
+                response, MAX_USAGE_BYTES, deadline=deadline_after(timeout * 3)
+            )
             if len(raw) > MAX_USAGE_BYTES:
                 raise UsageFormatError(
                     "La respuesta de consumo es demasiado grande.")

@@ -1386,7 +1386,20 @@ def _build_id(video_path: Path) -> str:
 
 def downloaded_poster(item_id: str) -> str | None:
     """Return the path to a previously downloaded poster, if any."""
+    # Mismo confinamiento que el descargador: un id con separadores
+    # jamás debe resolver fuera del directorio de pósters.
+    import re as _re
+
+    if not isinstance(item_id, str) or not _re.fullmatch(r"[A-Za-z0-9_-]+", item_id):
+        return None
     candidate = Path(MEDIA_POSTERS_DIR) / f"{item_id}.jpg"
+    try:
+        if not candidate.resolve().is_relative_to(
+            Path(MEDIA_POSTERS_DIR).resolve()
+        ):
+            return None
+    except OSError:
+        return None
     if candidate.is_file():
         return str(candidate)
     return None

@@ -138,12 +138,21 @@ class MediaDetailFetchThread(QThread):
             if on_request is not None:
                 on_request()
             req = urllib.request.Request(url, headers={"User-Agent": "devhub/1.0"})
-            with urllib.request.urlopen(req, timeout=10) as resp:
+            from core.http_body import (
+                deadline_after,
+                host_of,
+                open_allowed_url,
+                read_body_bounded,
+            )
+
+            with open_allowed_url(
+                req, timeout=10, allowed_hosts={host_of(url)}
+            ) as resp:
                 if resp.status != 200:
                     return None
-                from core.http_body import read_body_bounded
-
-                data = read_body_bounded(resp, MAX_IMAGE_BYTES)
+                data = read_body_bounded(
+                    resp, MAX_IMAGE_BYTES, deadline=deadline_after(20)
+                )
             if len(data) > MAX_IMAGE_BYTES:
                 return None
             image = QImage()
@@ -341,7 +350,7 @@ class MediaDetailDialog(QDialog):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setStyleSheet(f"QScrollArea {{ border: none; background: transparent; }}")
+        scroll.setStyleSheet("QScrollArea { border: none; background: transparent; }")
         self.overview_label = QLabel("")
         self.overview_label.setObjectName("overview")
         self.overview_label.setWordWrap(True)

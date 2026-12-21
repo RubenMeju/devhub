@@ -175,6 +175,13 @@ class TmdbKeyStore:
             raise VaultError("La clave TMDB no puede estar vacía.")
         if len(cleaned) > MAX_KEY_LENGTH:
             raise VaultError("La clave TMDB excede la longitud máxima.")
+        # Sin espacios internos ni controles: una clave así solo puede
+        # fallar como genérico "error de red" en el header. Se rechaza
+        # al guardar, donde el usuario puede corregirla.
+        import re as _re
+
+        if not _re.fullmatch(r"[A-Za-z0-9._-]+", cleaned):
+            raise VaultError("La clave TMDB contiene caracteres no válidos.")
         return cleaned
 
     def set_key(self, raw: str) -> None:

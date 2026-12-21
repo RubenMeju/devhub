@@ -133,10 +133,18 @@ class TMDBClient:
             },
         )
         try:
-            with urllib.request.urlopen(req, timeout=self._timeout) as resp:
+            # Redirects revalidados por salto: un 302 del endpoint no
+            # debe poder llevar el Bearer a otro host ni bajar a http.
+            from core.http_body import deadline_after, open_allowed_url
+
+            with open_allowed_url(
+                req, timeout=self._timeout, allowed_hosts={"api.themoviedb.org"}
+            ) as resp:
                 from core.http_body import read_body_bounded
 
-                raw_bytes = read_body_bounded(resp, MAX_JSON_BYTES)
+                raw_bytes = read_body_bounded(
+                    resp, MAX_JSON_BYTES, deadline=deadline_after(self._timeout * 3)
+                )
                 if len(raw_bytes) > MAX_JSON_BYTES:
                     raise TMDBError("Respuesta de TMDB demasiado grande")
                 raw = raw_bytes.decode("utf-8")
@@ -179,17 +187,27 @@ class TMDBClient:
     # ------------------------------------------------------------------
     # Details
     # ------------------------------------------------------------------
+    @staticmethod
+    def _validate_tmdb_id(value: object, label: str) -> int:
+        """ID TMDB válido: entero positivo (nunca bool ni string).
+
+        Sin validar, un id no entero procedente de JSON de servidor
+        atravesaría segmentos de ruta dentro del host de la API vía
+        el f-string de la URL.
+        """
+        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+            raise TMDBError(f"{label} inválido")
+        return value
+
     def get_movie_details(self, movie_id: int) -> dict[str, Any] | None:
         """Get full movie details including poster_path, overview, year, rating, runtime, genres."""
-        if isinstance(movie_id, bool) or not isinstance(movie_id, int) or movie_id <= 0:
-            raise TMDBError("movie_id inválido")
+        movie_id = self._validate_tmdb_id(movie_id, "movie_id")
         data = self._request(self._build_url(f"/movie/{movie_id}"))
         return data if data else None
 
     def get_tv_details(self, tv_id: int) -> dict[str, Any] | None:
         """Get full TV series details including poster_path, overview, year, rating, seasons, episodes."""
-        if isinstance(tv_id, bool) or not isinstance(tv_id, int) or tv_id <= 0:
-            raise TMDBError("tv_id inválido")
+        tv_id = self._validate_tmdb_id(tv_id, "tv_id")
         data = self._request(self._build_url(f"/tv/{tv_id}"))
         return data if data else None
 
@@ -198,11 +216,13 @@ class TMDBClient:
     # ------------------------------------------------------------------
     def get_movie_videos(self, movie_id: int) -> list[dict[str, Any]]:
         """Return the list of video entries for a movie on TMDB."""
+        movie_id = self._validate_tmdb_id(movie_id, "movie_id")
         data = self._request(self._build_url(f"/movie/{movie_id}/videos"))
         return data.get("results", [])
 
     def get_tv_videos(self, tv_id: int) -> list[dict[str, Any]]:
         """Return the list of video entries for a show on TMDB."""
+        tv_id = self._validate_tmdb_id(tv_id, "tv_id")
         data = self._request(self._build_url(f"/tv/{tv_id}/videos"))
         return data.get("results", [])
 
@@ -334,7 +354,9 @@ class TMDBClient:
             if item.get("type") not in ("Trailer", "Teaser"):
                 continue
             key = item.get("key")
-            if key:
+            # La key viene del servidor: solo IDs de YouTube plausibles
+            # (sin &, ?, #, espacios...) entran en la URL mostrada.
+            if isinstance(key, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", key):
                 return f"https://www.youtube.com/watch?v={key}"
         return None
 
@@ -465,7 +487,11 @@ def download_image(url: str, dest_path: Path, timeout: float = 15.0) -> bool:
     _MAX_IMAGE_BYTES = 10 * 1024 * 1024
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "devhub/1.0"})
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        from core.http_body import open_allowed_url
+
+        with open_allowed_url(
+            req, timeout=timeout, allowed_hosts={IMAGE_HOST}
+        ) as resp:
             if resp.status != 200:
                 return False
             ctype = ""
@@ -475,22 +501,16 @@ def download_image(url: str, dest_path: Path, timeout: float = 15.0) -> bool:
                 ctype = ""
             if ctype and not ctype.startswith("image/"):
                 return False
-            from core.http_body import read_body_bounded
+            from core.http_body import deadline_after, read_body_bounded
 
-            data = read_body_bounded(resp, _MAX_IMAGE_BYTES)
+            data = read_body_bounded(
+                resp, _MAX_IMAGE_BYTES, deadline=deadline_after(timeout * 2)
+            )
             if len(data) > _MAX_IMAGE_BYTES:
                 return False
-        if len(data) < 4:
-            return False
-        # Magic bytes mínimos (JPEG/PNG/GIF/WebP) para no guardar HTML/errores.
-        head = bytes(data[:4])
-        is_image = (
-            head[:2] == b"\xff\xd8"
-            or head == b"\x89PNG"
-            or head[:3] == b"GIF"
-            or head == b"RIFF"
-        )
-        if not is_image:
+        from core.http_body import image_signature_ok
+
+        if not image_signature_ok(data):
             return False
         dest_path = Path(dest_path)
         try:
