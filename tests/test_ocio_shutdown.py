@@ -287,10 +287,8 @@ class OcioShutdownTests(unittest.TestCase):
                 self._close_tab(tab)
 
     def test_tracked_music_worker_drains_with_registry(self) -> None:
-        from PySide6.QtCore import QThread
 
         from core.tmdb_worker_registry import TmdbWorkerRegistry
-        from ui.ocio_tab import OcioTab
 
         _Worker = _make_cancellable_thread_class()
 
@@ -327,7 +325,6 @@ class OcioShutdownTests(unittest.TestCase):
 
         from core.downloads_service import CopyCancelled
         from core.tmdb_worker_registry import TmdbWorkerRegistry
-        from ui.ocio_tab import OcioTab
 
         started = threading.Event()
 

@@ -156,7 +156,6 @@ def _read_windows_label(mount: str) -> str | None:
     """Etiqueta de volumen en Windows vía GetVolumeInformationW."""
     try:
         import ctypes
-        from ctypes import wintypes
 
         kernel32 = ctypes.windll.kernel32
         volume_name = ctypes.create_unicode_buffer(256)

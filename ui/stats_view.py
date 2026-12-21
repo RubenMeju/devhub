@@ -182,6 +182,7 @@ class PeriodChart(QWidget):
             font.setPointSize(8)
             painter.setFont(font)
             left, top, plot_w, plot_h = self._geometry_for_paint()
+            bottom = 24.0  # margen inferior de _geometry_for_paint
             if not self._buckets:
                 painter.setPen(QColor(TEXT_MUTED))
                 painter.drawText(

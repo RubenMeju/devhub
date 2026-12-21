@@ -341,7 +341,6 @@ class OcioRealignRealDiskTests(unittest.TestCase):
             self.assertEqual(window.config["media"]["movies_folder"], "NUEVA-REAL")
 
     def test_failure_realigns_all_refs_to_persisted(self) -> None:
-        import json
 
         from core.config_lock import ConfigWriteError
 

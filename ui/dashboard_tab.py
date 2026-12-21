@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 
 from core.monitor import MonitorThread
 from ui.drives_widget import DrivesWidget
-from ui.theme import ACCENT, DANGER, SUCCESS, TEXT_MUTED, WARNING
+from ui.theme import ACCENT, SUCCESS, TEXT_MUTED, WARNING
 from ui.weather_widget import WeatherWidget
 from ui.widgets import KpiCard, Sparkline
 

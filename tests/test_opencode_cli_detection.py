@@ -7,10 +7,8 @@ auth.json, the vault, the network or the user's real home.
 
 from __future__ import annotations
 
-import json
 import os
 import sqlite3
-import stat
 import sys
 import tempfile
 import unittest

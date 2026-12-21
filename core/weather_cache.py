@@ -428,8 +428,6 @@ class WeatherCache(QObject):
             )
         except (TypeError, ValueError):
             return
-        tmp_name = f".{self._path.name}.{os.getpid()}.tmp"
-        tmp_path = self._path.parent / tmp_name
         try:
             fd, tmp_str = tempfile.mkstemp(
                 prefix=f".{self._path.name}.", suffix=".tmp",

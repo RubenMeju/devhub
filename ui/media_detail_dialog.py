@@ -4,11 +4,10 @@ from __future__ import annotations
 
 import threading
 import urllib.request
-from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import Qt, QThread, Signal, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QImage, QPixmap
+from PySide6.QtGui import QDesktopServices, QImage, QPixmap
 from PySide6.QtWidgets import (
     QDialog,
     QFrame,

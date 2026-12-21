@@ -517,7 +517,7 @@ class RailWidget(QFrame):
             return
         window = self._model[start:end]
 
-        cards = self._pool.ensure(len(window))
+        self._pool.ensure(len(window))
         self._bound_items = []
         for index, card in enumerate(self._pool._cards):
             if index < len(window):

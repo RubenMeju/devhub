@@ -18,7 +18,6 @@ from PySide6.QtCore import QObject, Signal, QThread
 from core.config import MEDIA_POSTERS_DIR
 from core.media_manager import (
     MediaManager,
-    _stable_id,
     apply_tmdb_record,
     extract_year,
     get_tmdb_record,
@@ -894,7 +893,6 @@ class PosterDownloader(QObject):
 
         Fase 2C: mismas puertas que el lote (ver ``_download_show_poster``).
         """
-        import urllib.request
         from core.tmdb_client import TMDBClient
 
         def _abort_result(reason: str) -> dict[str, Any]:

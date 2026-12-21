@@ -1,6 +1,5 @@
 """MVP Música: parseo Artista-Título y escaneo de carpeta."""
 
-import tempfile
 from pathlib import Path
 
 from core.music_manager import (

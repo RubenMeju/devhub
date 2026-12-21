@@ -195,10 +195,6 @@ class DrivesWidget(QGroupBox):
     # Render
     # ------------------------------------------------------------------
     def _fill_row(self, row: int, drive: dict[str, Any]) -> None:
-        try:
-            from core.drives_info import display_name
-        except Exception:  # pragma: no cover - degradado extremo
-            return
         available = bool(drive.get("available", True))
         device = str(drive.get("device") or "")
         mount = str(drive.get("mount") or "")

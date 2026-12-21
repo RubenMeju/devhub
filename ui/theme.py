@@ -867,12 +867,12 @@ def apply_theme(
 
     palette = QPalette()
     if theme == "dark-high-contrast":
-        bg, surface, border, text, muted = (
+        bg, surface, _border, text, muted = (
             "#000000", "#141416", "#8e8e99", "#ffffff", "#d0d0d8",
         )
         base, button, highlight = "#000000", "#1c1c22", "#66b3ff"
     else:
-        bg, surface, border, text, muted = (
+        bg, surface, _border, text, muted = (
             BG, SURFACE, BORDER, TEXT, TEXT_MUTED,
         )
         base, button, highlight = SURFACE_ALT, SURFACE_ALT, ACCENT

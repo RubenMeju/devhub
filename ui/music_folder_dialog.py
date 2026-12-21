@@ -7,7 +7,6 @@ nº, título, artista y estado del historial.
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import Qt, Signal
@@ -22,7 +21,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ui.theme import ACCENT, BG, BORDER, SURFACE, SURFACE_ALT, TEXT, TEXT_MUTED
+from ui.theme import ACCENT, BG, BORDER, SURFACE, TEXT, TEXT_MUTED
 
 
 def _track_state(track: dict[str, Any], watched_paths: set[str]) -> str:

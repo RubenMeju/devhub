@@ -133,7 +133,7 @@ class BasicTests(PipelineCase):
         path = self._img("c.jpg", 3)
         got: list = []
         t1 = self.service.request(path, 200, 300, item_id="a", callback=lambda p, k: got.append("a"))
-        t2 = self.service.request(path, 200, 300, item_id="b", callback=lambda p, k: got.append("b"))
+        self.service.request(path, 200, 300, item_id="b", callback=lambda p, k: got.append("b"))
         self.service.cancel(t1)
         self.assertTrue(self._wait(lambda: len(got) == 1))
         self.assertEqual(got, ["b"])
@@ -169,7 +169,7 @@ class BasicTests(PipelineCase):
         path = self._img("e.jpg", 5)
         got: list = []
         t1 = self.service.request(path, 200, 300, item_id="cardA", callback=lambda p, k: got.append("A"))
-        t2 = self.service.request(path, 200, 300, item_id="cardB", callback=lambda p, k: got.append("B"))
+        self.service.request(path, 200, 300, item_id="cardB", callback=lambda p, k: got.append("B"))
         self.service.cancel(t1)
         self.assertTrue(self._wait(lambda: len(got) == 1))
         self.assertEqual(got, ["B"])
@@ -198,7 +198,6 @@ class InvalidateTests(PipelineCase):
         self.assertEqual(self.service.stats()["decodes"], decodes)
 
     def test_replace_same_size_mtime_old_dropped(self) -> None:
-        import time
 
         path = self._img("same.jpg", 1)
         st = os.stat(path)

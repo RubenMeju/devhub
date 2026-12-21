@@ -30,15 +30,12 @@ from PySide6.QtWidgets import (
     QLabel,
     QMenu,
     QPushButton,
-    QSlider,
     QVBoxLayout,
     QWidget,
 )
 
 from ui.player_overlay import HIDE_DELAY_MS, POLL_INTERVAL_MS, TRACKED_PROP
 from ui.theme import (
-    ACCENT,
-    ACCENT_HOVER,
     BG,
     BORDER,
     SURFACE,
@@ -47,9 +44,7 @@ from ui.theme import (
     TEXT_MUTED,
     player_icon_button_qss,
     player_play_button_qss,
-    player_slider_qss,
     player_solid_button_qss,
-    player_volume_slider_qss,
 )
 
 logger = logging.getLogger(__name__)

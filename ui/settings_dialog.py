@@ -48,7 +48,7 @@ from PySide6.QtWidgets import (
 
 from core.vault_manager import VaultLockedError
 from ui.settings_nav import SettingsNav
-from ui.theme import TEXT_MUTED
+from ui.theme import DANGER, TEXT_MUTED
 from ui.vault_dialogs import TmdbKeyInputDialog
 
 
@@ -3055,10 +3055,6 @@ class SettingsDialog(QDialog):
 
     def _refresh_storage(self) -> None:
         """Mide el almacenamiento y actualiza tabla + etiquetas."""
-        try:
-            from core import storage_info
-        except Exception:
-            return
         data_dir = self._data_dir_resolved()
         config_dir = None
         try:

@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re as _re
+import unicodedata as _unicodedata
 from pathlib import Path
 from typing import Any, Callable
 
@@ -34,9 +36,6 @@ COVER_NAMES = (
     "folder.jpg", "folder.jpeg", "cover.jpg", "cover.jpeg",
     "front.jpg", "caratula_frontal.jpg",
 )
-
-import re as _re
-import unicodedata as _unicodedata
 
 _TRACK_NO_RE = _re.compile(r"^\s*(\d{1,3})\s*[-._\s]+(.+)$")
 

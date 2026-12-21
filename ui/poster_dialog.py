@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
@@ -17,7 +15,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ui.theme import ACCENT, BG, BORDER, SURFACE_ALT, TEXT, TEXT_MUTED
+from ui.theme import BORDER, SURFACE_ALT, TEXT, TEXT_MUTED
 
 
 class PosterDownloadDialog(QDialog):
@@ -88,7 +86,6 @@ class PosterDownloadDialog(QDialog):
         layout.addWidget(mode_box)
 
         # Info
-        total = movies_count + series_count + downloads_count
         self.info_label = QLabel()
         self.info_label.setWordWrap(True)
         self.info_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")

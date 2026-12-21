@@ -201,7 +201,7 @@ class RestoreCoreTests(unittest.TestCase):
 
     def test_missing_backup_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            manager = _make_vault(tmp)
+            _make_vault(tmp)
             locked = VaultManager(str(Path(tmp) / "vault.enc"))
             with self.assertRaises(VaultError):
                 locked.restore_from_backup(

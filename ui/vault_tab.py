@@ -1061,7 +1061,6 @@ class VaultTab(QWidget):
         """
         try:
             from core.config import (
-                AUTOLOCK_DEFAULT_MINUTES,
                 load_config,
                 sanitize_vault_autolock_settings,
             )

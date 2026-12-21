@@ -5,10 +5,10 @@ from __future__ import annotations
 from typing import Any
 
 from PySide6.QtCore import Qt, QRectF, QTimer, Signal
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap, QBrush
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import QApplication, QFrame, QLabel, QVBoxLayout, QWidget
 
-from ui.theme import ACCENT, BG, SURFACE, SURFACE_ALT, SURFACE_HOVER, TEXT, TEXT_MUTED, BORDER
+from ui.theme import ACCENT, SURFACE, SURFACE_ALT, SURFACE_HOVER, TEXT, TEXT_MUTED, BORDER
 from ui.theme import placeholder_font, placeholder_gradient
 
 
@@ -601,7 +601,6 @@ class MediaCard(QFrame):
 
     def focusOutEvent(self, event) -> None:  # noqa: N802 - Qt API
         try:
-            from PySide6.QtWidgets import QApplication as _QApp
 
             overlay = getattr(self, "play_overlay", None)
             if overlay is not None:

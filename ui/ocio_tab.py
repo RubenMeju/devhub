@@ -70,13 +70,10 @@ from ui.theme import (
     ACCENT_HOVER,
     BG,
     BORDER,
-    DANGER,
     OCIO_BG,
     OCIO_HOME_QSS,
     SURFACE,
     SURFACE_ALT,
-    SURFACE_HOVER,
-    SUCCESS,
     TEXT,
     TEXT_MUTED,
 )
@@ -5562,7 +5559,6 @@ class OcioTab(QWidget):
 
         # Solo si el usuario marcó missing-only: filtramos dentro del
         # descargador (que omite pósteres locales existentes).
-        only_missing = selections.get("only_missing", True)
 
         self._poster_thread = PosterDownloaderThread(
             self._media_manager,
@@ -5709,7 +5705,6 @@ class OcioTab(QWidget):
         movies_count = len(movies)
         series_count = len(series)
         shows = build_series_groups(series)
-        total_videos = movies_count + series_count
         downloaded_count = len(downloaded_paths)
         already_count = len(already_had)
         errors_count = len(errors)

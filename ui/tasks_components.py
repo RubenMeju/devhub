@@ -711,7 +711,6 @@ class OpencodeTopZone(QFrame):
         self._breakpoint = int(breakpoint)
         self._narrow = False
 
-        from PySide6.QtWidgets import QBoxLayout
 
         self._layout = QHBoxLayout(self)
         self._layout.setContentsMargins(12, 10, 12, 10)

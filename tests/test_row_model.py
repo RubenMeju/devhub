@@ -87,7 +87,7 @@ class WatchedTsTests(unittest.TestCase):
 
 class BuildRowsTests(unittest.TestCase):
     def test_no_empty_rows(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory():
             rows = build_rows([], [], [])
             self.assertEqual(rows, [])
             rows = build_rows([_movie(1)], [], [])
