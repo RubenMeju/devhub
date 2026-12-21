@@ -303,7 +303,7 @@ def section_gui(seconds: float) -> dict:
     app = QApplication(sys.argv)
     t_app = (time.perf_counter() - t0) * 1000.0
 
-    from core.tmdb_worker_registry import TmdbWorkerRegistry
+    from ui.tmdb_worker_registry import TmdbWorkerRegistry
     from ui.main_window import MainWindow
 
     cfg = load_config()

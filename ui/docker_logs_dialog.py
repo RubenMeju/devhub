@@ -108,7 +108,7 @@ class DockerLogsDialog(QDialog):
         except RuntimeError:
             pass
         try:
-            from core.docker_actions import DockerActionWorker
+            from ui.docker_worker import DockerActionWorker
 
             worker = DockerActionWorker(
                 "logs", self._name, known=self._known,

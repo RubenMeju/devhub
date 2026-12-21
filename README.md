@@ -223,7 +223,7 @@ Los pósters se descargan de [TMDB](https://www.themoviedb.org/) **solo si tú l
  
 ## 🔄 Actualización y desinstalación
  
-- 🔔 **Comprobación de versiones:** DevHub puede consultar el último Release estable en GitHub (`core/update_check.py` + `core/update_worker.py`) y mostrarte un diálogo con la novedad, fecha y notas. Incluye caché, omisión de versiones y comprobación manual (bandeja → *Buscar actualizaciones…*, o desde *Acerca de*). Ver [`docs/ACTUALIZAR.md`](docs/ACTUALIZAR.md).
+- 🔔 **Comprobación de versiones:** DevHub puede consultar el último Release estable en GitHub (`core/update_check.py` + `ui/update_worker.py`) y mostrarte un diálogo con la novedad, fecha y notas. Incluye caché, omisión de versiones y comprobación manual (bandeja → *Buscar actualizaciones…*, o desde *Acerca de*). Ver [`docs/ACTUALIZAR.md`](docs/ACTUALIZAR.md).
 - 🐧 **Actualización en un clic (solo Linux/AppImage):** el botón *Actualizar ahora* descarga la nueva versión, verifica su **SHA256** contra el publicado en la Release, sustituye el AppImage (conserva una copia `.bak` del anterior) y ofrece reiniciar. Sin SHA256 publicado o sin permiso de escritura no instala nada.
 - 🪟 **En Windows el flujo sigue siendo manual:** descarga el instalador `DevHub-Setup-<versión>.exe` desde la Release y ejecútalo.
 - 🗑️ **Desinstalación:** conserva tus datos por defecto en ambos sistemas. Bórralos a mano solo si quieres eliminarlos definitivamente. Ver [`docs/DESINSTALAR.md`](docs/DESINSTALAR.md).
@@ -255,20 +255,20 @@ devhub/
 │   ├── vault_manager.py vault_backup.py  # bóveda Fernet + PBKDF2 + backups
 │   ├── media_manager.py image_pipeline.py row_model.py  # escaneo y agrupado de pelis/series + historial + caché TMDB
 │   ├── tmdb_client.py tmdb_provider.py tmdb_key_store.py tmdb_novedades.py  # TMDB (clave en bóveda)
-│   ├── tmdb_legacy_migration.py tmdb_worker_registry.py
+│   ├── tmdb_legacy_migration.py  # (registro de workers TMDB en ui/tmdb_worker_registry.py)
 │   ├── poster_downloader.py
 │   ├── opencode_source.py opencode_cache.py opencode_usage.py  # Actividad (solo metadatos)
 │   ├── notifications.py
 │   ├── platform_utils.py # rutas/terminal/shell por SO
 │   ├── autostart.py singleinstance.py filelock.py
-│   ├── migration.py update_check.py update_worker.py updater.py version.py  # versión actual: 0.4.0
+│   ├── migration.py update_check.py updater.py version.py  # versión actual: 0.4.0 (controlador en ui/update_worker.py)
 │   ├── downloads_service.py headset_battery.py http_body.py idle_inhibit.py  # descargas, batería de auriculares, HTTP acotado, inhibición de suspensión
 │   ├── mouse_led.py mouse_led_hid.py music_manager.py  # LED del ratón G203 (HID directo) + biblioteca de música
 │   ├── history_progress.py
 ├── ui/                  # MainWindow + 4 pestañas: Dashboard (dashboard_tab + drives_widget + weather_widget),
 │                        # Actividad (opencode_tab), Bóveda (vault_tab + vault_dialogs), Ocio
 │                        # (ocio_tab + ocio_home + ocio_topbar + stats_view + media_card + rail_widget + player_widget + player_overlay + diálogos),
-│                        # además: theme, tray, settings_dialog, about, update_dialog, shortcuts, tasks_components, widgets, docker_logs_dialog, latency_probe, drives_worker, ocio_workers, ocio_widgets, player_time, player_helpers
+│                        # además: theme, tray, settings_dialog, about, update_dialog, update_worker, shortcuts, tasks_components, widgets, docker_logs_dialog, docker_worker, latency_probe, drives_worker, tmdb_worker_registry, worker_detach, ocio_workers, ocio_widgets, player_time, player_helpers
 ├── bin/
 │   ├── devhub-task     # CLI de tareas
 │   └── devhub-notify   # helper de notificaciones

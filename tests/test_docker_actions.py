@@ -16,7 +16,6 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from core.docker_actions import (  # noqa: E402
-    DockerActionWorker,
     container_logs,
     is_valid_container_name,
     restart_container,
@@ -24,6 +23,7 @@ from core.docker_actions import (  # noqa: E402
     stop_container,
     strip_ansi,
 )
+from ui.docker_worker import DockerActionWorker  # noqa: E402
 
 
 def _ok(stdout: str = "") -> mock.Mock:
@@ -319,13 +319,13 @@ class DashboardDockerTests(unittest.TestCase):
 
         with mock.patch.object(mod.QMessageBox, "question",
                                return_value=mod.QMessageBox.StandardButton.No), \
-             mock.patch("core.docker_actions.DockerActionWorker", FakeWorker):
+             mock.patch("ui.docker_worker.DockerActionWorker", FakeWorker):
             tab._on_docker_action("stop", "web")
         self.assertEqual(created, [])
 
         with mock.patch.object(mod.QMessageBox, "question",
                                return_value=mod.QMessageBox.StandardButton.Yes), \
-             mock.patch("core.docker_actions.DockerActionWorker", FakeWorker):
+             mock.patch("ui.docker_worker.DockerActionWorker", FakeWorker):
             tab._on_docker_action("stop", "web")
         self.assertEqual(created, ["stop"])
 
@@ -343,7 +343,7 @@ class DashboardDockerTests(unittest.TestCase):
             def start(self) -> None:
                 pass
 
-        with mock.patch("core.docker_actions.DockerActionWorker", FakeWorker):
+        with mock.patch("ui.docker_worker.DockerActionWorker", FakeWorker):
             with mock.patch("ui.dashboard_tab.QMessageBox") as box:
                 tab._on_docker_action("start", "web")
                 box.question.assert_not_called()

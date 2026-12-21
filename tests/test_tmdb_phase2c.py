@@ -770,7 +770,7 @@ class RegistryShutdownTests(unittest.TestCase):
 
     def test_request_quit_defers_until_drained(self) -> None:
         from PySide6.QtCore import QThread
-        from core.tmdb_worker_registry import TmdbWorkerRegistry
+        from ui.tmdb_worker_registry import TmdbWorkerRegistry
         from ui.main_window import MainWindow
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -948,7 +948,7 @@ class FailsafeTests(unittest.TestCase):
         return HangingT()
 
     def test_zero_workers_drain_immediate(self) -> None:
-        from core.tmdb_worker_registry import TmdbWorkerRegistry
+        from ui.tmdb_worker_registry import TmdbWorkerRegistry
 
         registry = TmdbWorkerRegistry(failsafe_timeout_s=0.2)
         drained = []
@@ -964,7 +964,7 @@ class FailsafeTests(unittest.TestCase):
     def test_failsafe_never_drains_with_active_worker(self) -> None:
         import time
 
-        from core.tmdb_worker_registry import TmdbWorkerRegistry
+        from ui.tmdb_worker_registry import TmdbWorkerRegistry
 
         registry = TmdbWorkerRegistry(failsafe_timeout_s=0.2)
         release = threading.Event()
@@ -1001,7 +1001,7 @@ class FailsafeTests(unittest.TestCase):
     def test_active_worker_never_triggers_quit(self) -> None:
         import time
 
-        from core.tmdb_worker_registry import TmdbWorkerRegistry
+        from ui.tmdb_worker_registry import TmdbWorkerRegistry
 
         registry = TmdbWorkerRegistry(failsafe_timeout_s=0.1)
         release = threading.Event()
@@ -1157,7 +1157,7 @@ class DrainGuardTests(unittest.TestCase):
 
     def test_track_rejects_when_draining(self) -> None:
         from PySide6.QtCore import QThread
-        from core.tmdb_worker_registry import TmdbWorkerRegistry
+        from ui.tmdb_worker_registry import TmdbWorkerRegistry
 
         registry = TmdbWorkerRegistry()
         self.assertTrue(registry.begin_drain())
@@ -1190,7 +1190,7 @@ class DrainGuardTests(unittest.TestCase):
             self.assertTrue(registry.is_empty)
 
     def _registry_draining(self):
-        from core.tmdb_worker_registry import TmdbWorkerRegistry
+        from ui.tmdb_worker_registry import TmdbWorkerRegistry
 
         registry = TmdbWorkerRegistry()
         self.assertTrue(registry.begin_drain())
@@ -1359,7 +1359,7 @@ class DrainGuardTests(unittest.TestCase):
                         release.wait(15)
 
                 worker = HangingT()
-                from core.tmdb_worker_registry import TmdbWorkerRegistry
+                from ui.tmdb_worker_registry import TmdbWorkerRegistry
 
                 registry = TmdbWorkerRegistry(failsafe_timeout_s=0.2)
                 try:

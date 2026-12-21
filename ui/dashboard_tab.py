@@ -1780,7 +1780,7 @@ class DashboardTab(QWidget):
             if kind == "logs":
                 self._open_docker_logs(name)
                 return
-            from core.docker_actions import DockerActionWorker
+            from ui.docker_worker import DockerActionWorker
 
             self._docker_running.add(name)
             try:

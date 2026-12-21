@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.update_check import UpdateInfo
-from core.update_worker import UpdateController
+from ui.update_worker import UpdateController
 
 
 def _format_date(published_at: str | None) -> str:

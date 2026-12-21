@@ -4,7 +4,9 @@ Solo ``start``/``stop``/``restart`` y ``logs`` puntuales. Sin
 ``exec``/``rm``/``kill``/``prune``/``-f``. Todo vía ``subprocess.run``
 con lista de argumentos (nunca ``shell=True``), multiplataforma.
 
-``DockerActionWorker`` (QThread) ejecuta una acción sin bloquear la UI.
+El QThread que ejecuta acciones sin bloquear la UI vive en
+``ui.docker_worker`` (Fase 2, auditoría 2026-12, oleada 4); aquí
+queda la lógica pura (validación + subprocess acotado).
 """
 
 from __future__ import annotations
@@ -13,8 +15,6 @@ import re
 import subprocess
 from dataclasses import dataclass
 from typing import Any
-
-from PySide6.QtCore import QThread, Signal
 
 #: Nombres de contenedor aceptados (nombres Docker e IDs cortos).
 CONTAINER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]*$")
@@ -284,60 +284,9 @@ def container_logs(
         return ActionResult(ok=False, message="No se pudieron leer los logs.")
 
 
-_ACTIONS = {
+ACTIONS = {
     "start": start_container,
     "stop": stop_container,
     "restart": restart_container,
 }
 
-
-class DockerActionWorker(QThread):
-    """Ejecuta una acción Docker (o logs) sin bloquear la UI."""
-
-    action_finished = Signal(dict)
-
-    def __init__(
-        self,
-        kind: str,
-        name: str,
-        known: Any = None,
-        parent=None,
-        tail: int = LOGS_DEFAULT_TAIL,
-        timestamps: bool = False,
-    ) -> None:
-        super().__init__(parent)
-        self._kind = str(kind)
-        self._name = str(name)
-        self._known = set(known) if known is not None else None
-        self._tail = tail
-        self._timestamps = bool(timestamps)
-
-    def run(self) -> None:  # noqa: N802 - Qt API
-        try:
-            if self._kind == "logs":
-                result = container_logs(
-                    self._name,
-                    known=self._known,
-                    tail=self._tail,
-                    timestamps=self._timestamps,
-                )
-            else:
-                func = _ACTIONS.get(self._kind)
-                if func is None:
-                    result = ActionResult(ok=False, message="Acción no válida.")
-                else:
-                    result = func(self._name, known=self._known)
-        except Exception as exc:
-            result = ActionResult(ok=False, message=f"Fallo inesperado: {exc}")
-        try:
-            self.action_finished.emit(
-                {
-                    "kind": self._kind,
-                    "name": self._name,
-                    "ok": bool(result.ok),
-                    "message": str(result.message),
-                    "output": str(result.output or ""),
-                }
-            )
-        except Exception:
-            pass

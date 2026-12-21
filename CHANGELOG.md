@@ -5,6 +5,16 @@ La versión actual vive en `core/version.py`.
 
 ## [No publicado]
 
+- **Auditoría 2026-12, Fase 2 (oleada 4, wrappers Qt):** movidos
+  `core/update_worker.py` → `ui/update_worker.py` y
+  `core/tmdb_worker_registry.py` → `ui/tmdb_worker_registry.py`
+  (QObject/QTimer puros); extraído `DockerActionWorker` de
+  `core/docker_actions.py` a `ui/docker_worker.py` (la validación
+  de nombres y el subprocess acotado quedan en `core`, como
+  `ACTIONS` público). `core/` baja a 45 módulos y a 7 con import
+  Qt top-level (quedan `media_manager`, `monitor`,
+  `poster_downloader`, `music_manager`, `image_pipeline`,
+  `updater` y `singleinstance`, infraestructura Qt legítima).
 - **Rendimiento (S2, re-auditoría):** los guardados de progreso del
   reproductor ya no reescriben el historial en el hilo GUI cada ≥7 s
   (~28 ms con 5000 entradas). `MediaManager.queue_mark_watched`

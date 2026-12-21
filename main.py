@@ -156,7 +156,7 @@ def main() -> int:
         return 0
 
     try:
-        from core.tmdb_worker_registry import TmdbWorkerRegistry
+        from ui.tmdb_worker_registry import TmdbWorkerRegistry
 
         worker_registry = TmdbWorkerRegistry(app)
     except Exception:

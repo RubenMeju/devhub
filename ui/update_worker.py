@@ -3,6 +3,10 @@
 El trabajo de red corre en un QThread dedicado para no bloquear la GUI
 ni la bóveda. Nunca descarga, ejecuta ni modifica nada: solo produce
 :class:`UpdateInfo` que la interfaz decide mostrar o no.
+
+Fase 2 (auditoría 2026-12, oleada 4): movido desde
+``core/update_worker.py`` — controlador QObject/QTimer puro sobre
+``core.update_check``/``core.updater``.
 """
 
 from __future__ import annotations

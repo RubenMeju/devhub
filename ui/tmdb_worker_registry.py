@@ -1,5 +1,8 @@
 """Registro de QThreads TMDB activos y apagado diferido (Fase 2C, C3).
 
+(Fase 2, auditoría 2026-12, oleada 4: movido desde
+``core/tmdb_worker_registry.py`` — QObject puro sin lógica de negocio.)
+
 El registro es propiedad de la aplicación (padre: ``QApplication``),
 no de ``MainWindow`` ni de las pestañas: sobrevive a su destrucción y
 vive hasta que el último trabajador termina. Garantiza que

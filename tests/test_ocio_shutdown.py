@@ -264,7 +264,7 @@ class OcioShutdownTests(unittest.TestCase):
     def test_callbacks_are_silent_when_closing_or_draining(self) -> None:
         from PySide6.QtWidgets import QMessageBox
 
-        from core.tmdb_worker_registry import TmdbWorkerRegistry
+        from ui.tmdb_worker_registry import TmdbWorkerRegistry
         from ui.ocio_tab import OcioTab
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -299,7 +299,7 @@ class OcioShutdownTests(unittest.TestCase):
 
     def test_tracked_music_worker_drains_with_registry(self) -> None:
 
-        from core.tmdb_worker_registry import TmdbWorkerRegistry
+        from ui.tmdb_worker_registry import TmdbWorkerRegistry
 
         _Worker = _make_cancellable_thread_class()
 
@@ -335,7 +335,7 @@ class OcioShutdownTests(unittest.TestCase):
         from PySide6.QtWidgets import QMessageBox
 
         from core.downloads_service import CopyCancelled
-        from core.tmdb_worker_registry import TmdbWorkerRegistry
+        from ui.tmdb_worker_registry import TmdbWorkerRegistry
 
         started = threading.Event()
 

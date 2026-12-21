@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 from core.config import load_config
 from core.monitor import MonitorThread
 from core.tmdb_key_store import TmdbKeyStore
-from core.tmdb_worker_registry import TmdbWorkerRegistry
+from ui.tmdb_worker_registry import TmdbWorkerRegistry
 from core.vault_manager import VaultManager
 from ui.dashboard_tab import DashboardTab
 from ui.ocio_tab import OcioTab
@@ -308,7 +308,7 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     def setup_update_checker(self) -> None:
         """Crea el controlador de actualizaciones (llamar tras app exec)."""
-        from core.update_worker import UpdateController
+        from ui.update_worker import UpdateController
 
         self.update_checker = UpdateController(self)
         self.update_checker.update_available.connect(self._on_update_available)

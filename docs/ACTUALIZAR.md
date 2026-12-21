@@ -15,7 +15,7 @@
 
 DevHub consulta GitHub Releases (`RubenMeju/devhub`) y avisa si hay
 versión estable nueva
-(`core/update_check.py` + `core/update_worker.py` + `ui/update_dialog.py` +
+(`core/update_check.py` + `ui/update_worker.py` + `ui/update_dialog.py` +
 `core/updater.py`):
 
 - Solo considera releases **estables** (ignora borradores y preliminares).

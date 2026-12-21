@@ -182,7 +182,7 @@ class DockerLogsDialogTests(_QtBase):
 
         # DockerActionWorker es Signal-denso; basta verificar la llamada.
         with mock.patch(
-            "core.docker_actions.DockerActionWorker", _FakeWorker):
+            "ui.docker_worker.DockerActionWorker", _FakeWorker):
             dialog.refresh_logs()
         self.assertEqual(fake.action, "logs")
         self.assertEqual(fake.name, "web")

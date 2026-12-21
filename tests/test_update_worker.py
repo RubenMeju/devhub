@@ -1,4 +1,4 @@
-"""Tests de core/update_worker.py (sin red real, sin disco real)."""
+"""Tests de ui/update_worker.py (sin red real, sin disco real)."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ if str(PROJECT_ROOT) not in sys.path:
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from core.update_check import UpdateInfo  # noqa: E402
-from core.update_worker import UpdateController, UpdateWorker  # noqa: E402
+from ui.update_worker import UpdateController, UpdateWorker  # noqa: E402
 
 
 def _info(**overrides):  # type: ignore[no-untyped-def]
@@ -95,7 +95,7 @@ class ControllerFlowTests(unittest.TestCase):
         seen = []
         ctrl.update_available.connect(seen.append)
         with (
-            mock.patch("core.update_worker.check_for_updates", return_value=_info()),
+            mock.patch("ui.update_worker.check_for_updates", return_value=_info()),
             mock.patch("core.config.update_config"),
             mock.patch(
                 "core.config.load_config",
@@ -114,7 +114,7 @@ class ControllerFlowTests(unittest.TestCase):
         ctrl.update_available.connect(seen.append)
         with (
             mock.patch(
-                "core.update_worker.check_for_updates",
+                "ui.update_worker.check_for_updates",
                 return_value=_info(available=False, latest=None, error="boom"),
             ),
             mock.patch("core.config.update_config"),
@@ -129,7 +129,7 @@ class ControllerFlowTests(unittest.TestCase):
         seen = []
         ctrl.update_available.connect(seen.append)
         with (
-            mock.patch("core.update_worker.check_for_updates", return_value=_info()),
+            mock.patch("ui.update_worker.check_for_updates", return_value=_info()),
             mock.patch("core.config.update_config"),
             mock.patch(
                 "core.config.load_config",
@@ -147,7 +147,7 @@ class ControllerFlowTests(unittest.TestCase):
         ctrl.manual_result.connect(seen.append)
         payload = _info(available=False, latest="v0.1.0")
         with (
-            mock.patch("core.update_worker.check_for_updates", return_value=payload),
+            mock.patch("ui.update_worker.check_for_updates", return_value=payload),
             mock.patch("core.config.update_config"),
         ):
             ctrl.check_manual()
@@ -168,7 +168,7 @@ class ControllerFlowTests(unittest.TestCase):
         seen = []
         worker.finished.connect(seen.append)
         with mock.patch(
-            "core.update_worker.check_for_updates", side_effect=ValueError("x")
+            "ui.update_worker.check_for_updates", side_effect=ValueError("x")
         ):
             worker.check()
         self.assertEqual(len(seen), 1)
