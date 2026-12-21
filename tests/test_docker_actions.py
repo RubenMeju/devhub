@@ -34,6 +34,34 @@ def _ok(stdout: str = "") -> mock.Mock:
     return proc
 
 
+class _FakePopen:
+    """Proceso falso con pipes reales en memoria (logs acotados)."""
+
+    def __init__(self, stdout: bytes = b"", stderr: bytes = b"", returncode: int = 0):
+        import io
+
+        self.stdout = io.BytesIO(stdout)
+        self.stderr = io.BytesIO(stderr)
+        self.returncode = returncode
+
+    def wait(self, timeout=None):
+        return self.returncode
+
+    def kill(self):
+        self.returncode = -9
+
+
+def _fake_popen(stdout: str = "", stderr: str = "", returncode: int = 0, seen=None):
+    def _make(args, **kwargs):
+        if seen is not None:
+            seen.append((args, kwargs))
+        return _FakePopen(
+            stdout.encode("utf-8"), stderr.encode("utf-8"), returncode
+        )
+
+    return _make
+
+
 def _fail(stderr: str) -> mock.Mock:
     proc = mock.Mock()
     proc.returncode = 1
@@ -83,29 +111,42 @@ class CommandTests(unittest.TestCase):
         self.assertTrue(result.ok)
 
     def test_logs_exact_argv(self) -> None:
-        with mock.patch("subprocess.run", return_value=_ok("line1\nline2\n")) as run:
+        seen: list = []
+        with mock.patch(
+            "core.docker_actions.subprocess.Popen",
+            side_effect=_fake_popen("line1\nline2\n", seen=seen),
+        ):
             result = container_logs("web", tail=200)
-        run.assert_called_once_with(
-            ["docker", "logs", "--tail", "200", "web"], capture_output=True,
-            text=True, timeout=15, check=False,
-        )
+        self.assertEqual(len(seen), 1)
+        argv, kwargs = seen[0]
+        self.assertEqual(argv, ["docker", "logs", "--tail", "200", "web"])
+        self.assertNotIn("shell", kwargs)
         self.assertTrue(result.ok)
         self.assertIn("line1", result.output)
 
     def test_logs_timestamps_flag(self) -> None:
-        with mock.patch("subprocess.run", return_value=_ok("x")) as run:
+        seen: list = []
+        with mock.patch(
+            "core.docker_actions.subprocess.Popen",
+            side_effect=_fake_popen("x", seen=seen),
+        ):
             container_logs("web", tail=50, timestamps=True)
-        argv = run.call_args[0][0]
+        argv = seen[0][0]
         self.assertEqual(argv[:4], ["docker", "logs", "--tail", "50"])
         self.assertIn("--timestamps", argv)
 
     def test_no_shell_ever(self) -> None:
-        with mock.patch("subprocess.run", return_value=_ok()) as run:
+        seen: list = []
+        with mock.patch("subprocess.run", return_value=_ok()) as run, mock.patch(
+            "core.docker_actions.subprocess.Popen",
+            side_effect=_fake_popen("", seen=seen),
+        ):
             start_container("web")
             stop_container("web")
             container_logs("web")
         for call in run.call_args_list:
-            kwargs = call[1]
+            self.assertNotIn("shell", call[1])
+        for _argv, kwargs in seen:
             self.assertNotIn("shell", kwargs)
 
     def test_invalid_name_no_subprocess(self) -> None:
@@ -176,7 +217,22 @@ class LogsTrimTests(unittest.TestCase):
 
     def test_huge_output_trimmed(self) -> None:
         big = "y\n" * 200_000  # ~400 KB
-        with mock.patch("subprocess.run", return_value=_ok(big)):
+        with mock.patch(
+            "core.docker_actions.subprocess.Popen",
+            side_effect=_fake_popen(big),
+        ):
+            result = container_logs("web")
+        self.assertTrue(result.ok)
+        self.assertLessEqual(len(result.output), 200_000)
+
+    def test_huge_single_line_bounded_in_memory(self) -> None:
+        # Una sola línea de 5 MiB: con la captura antigua se acumulaba
+        # entera antes de recortar; ahora solo vive la cola de 1 MiB.
+        big = "z" * (5 * 1024 * 1024)
+        with mock.patch(
+            "core.docker_actions.subprocess.Popen",
+            side_effect=_fake_popen(big),
+        ):
             result = container_logs("web")
         self.assertTrue(result.ok)
         self.assertLessEqual(len(result.output), 200_000)
@@ -316,7 +372,6 @@ class DockerRowHeightTests(unittest.TestCase):
         cls._app = QApplication.instance() or QApplication([])
 
     def _tab_with_rows(self, count: int = 3):
-        from PySide6.QtWidgets import QHeaderView
 
         from ui.dashboard_tab import DashboardTab
 

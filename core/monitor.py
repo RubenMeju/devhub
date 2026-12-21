@@ -234,8 +234,14 @@ class MetricsCollector:
         """Métricas GPU con caché de ``gpu_ttl`` (evita 1-2 subprocess
         `nvidia-smi` por tick). Devuelve una copia de la caché."""
         now = time.monotonic()
-        if self._gpu_cache is not None and now - self._gpu_last < self._gpu_ttl:
-            return dict(self._gpu_cache)
+        # Snapshot por referencia local única: invalidate_gpu() desde
+        # el hilo GUI pone la caché a None entre el chequeo y la copia
+        # (dict(None) tragado como error de métricas). Una sola lectura
+        # elimina la ventana.
+        _cache = self._gpu_cache
+        _last = self._gpu_last
+        if _cache is not None and now - _last < self._gpu_ttl:
+            return dict(_cache)
         gpu = self._get_gpu_nvidia()
         if gpu is None:
             gpu = self._get_gpu_sysfs()
@@ -316,11 +322,13 @@ class MetricsCollector:
         """Top de procesos GPU con caché de ``gpu_ttl`` (la consulta a
         `nvidia-smi` cuesta ~25 ms por tick)."""
         now = time.monotonic()
+        _top_cache = self._top_gpu_cache
+        _top_last = self._top_gpu_last
         if (
-            self._top_gpu_cache is not None
-            and now - self._top_gpu_last < self._gpu_ttl
+            _top_cache is not None
+            and now - _top_last < self._gpu_ttl
         ):
-            return list(self._top_gpu_cache)
+            return list(_top_cache)
         result = self._collect_top_processes_gpu()
         self._top_gpu_cache = list(result)
         self._top_gpu_last = now
@@ -426,8 +434,11 @@ class MetricsCollector:
     def _get_headset_info(self) -> dict[str, Any]:
         """Batería Arctis Nova 5 con caché de ~30 s. Nunca lanza."""
         now = time.monotonic()
-        if self._headset_cache is not None and now - self._headset_last < self._headset_ttl:
-            return self._headset_cache
+        _hs_cache = self._headset_cache
+        _hs_last = self._headset_last
+        if _hs_cache is not None and now - _hs_last < self._headset_ttl:
+            # Copia: el llamante no debe poder mutar la caché.
+            return dict(_hs_cache)
         try:
             from core.headset_battery import get_headset_snapshot
 
@@ -461,9 +472,9 @@ class MetricsCollector:
             )
         except Exception:
             pass
-        self._headset_cache = snapshot
+        self._headset_cache = dict(snapshot)
         self._headset_last = now
-        return snapshot
+        return dict(snapshot)
 
     def _get_docker_info(self) -> dict[str, Any]:
         """List Docker containers grouped by compose project (briefly cached)."""
@@ -500,7 +511,7 @@ class MetricsCollector:
         else:
             if proc.returncode != 0:
                 stderr = (proc.stderr or "").strip()
-                result["error"] = stderr or "No se pudo consultar Docker."
+                result["error"] = stderr[:512] or "No se pudo consultar Docker."
             else:
                 containers: list[dict[str, str]] = []
                 projects: set[str] = set()

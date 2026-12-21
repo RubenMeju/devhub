@@ -157,6 +157,98 @@ def restart_container(name: str, known: Any = None) -> ActionResult:
     return result
 
 
+LOGS_TAIL_KEEP_BYTES = 1_048_576
+LOGS_STDERR_KEEP_BYTES = 65_536
+
+
+def _run_docker_bounded(args: list[str], timeout_s: int) -> ActionResult:
+    """Como ``_run_docker`` pero la salida nunca se acumula entera.
+
+    ``docker logs`` puede emitir líneas enormes: se lee stdout por
+    chunks conservando solo la cola (``LOGS_TAIL_KEEP_BYTES``) y
+    stderr hasta ``LOGS_STDERR_KEEP_BYTES``. Antes se capturaba todo
+    en memoria y se recortaba después. Nunca lanza.
+    """
+    import threading
+
+    try:
+        proc = subprocess.Popen(
+            args,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+    except FileNotFoundError:
+        return ActionResult(ok=False, message="Docker no está instalado.")
+    except PermissionError:
+        return ActionResult(
+            ok=False,
+            message=(
+                "Sin permisos para ejecutar Docker. En Linux, añade tu "
+                "usuario al grupo «docker» y vuelve a iniciar sesión."
+            ),
+        )
+    except Exception as exc:
+        return ActionResult(ok=False, message=f"Fallo inesperado: {exc}")
+
+    out_tail = bytearray()
+    err_head = bytearray()
+
+    def _drain(stream, sink: bytearray, *, keep_tail: bool, cap: int) -> None:
+        try:
+            while True:
+                chunk = stream.read(65_536)
+                if not chunk:
+                    break
+                sink += chunk
+                if keep_tail and len(sink) > cap:
+                    del sink[: len(sink) - cap]
+                elif not keep_tail and len(sink) > cap:
+                    del sink[cap:]
+        except Exception:
+            pass
+
+    threads = [
+        threading.Thread(
+            target=_drain,
+            args=(proc.stdout, out_tail),
+            kwargs={"keep_tail": True, "cap": LOGS_TAIL_KEEP_BYTES},
+            daemon=True,
+        ),
+        threading.Thread(
+            target=_drain,
+            args=(proc.stderr, err_head),
+            kwargs={"keep_tail": False, "cap": LOGS_STDERR_KEEP_BYTES},
+            daemon=True,
+        ),
+    ]
+    for thread in threads:
+        thread.start()
+    try:
+        returncode = proc.wait(timeout=timeout_s)
+    except subprocess.TimeoutExpired:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            pass
+        return ActionResult(
+            ok=False,
+            message=f"Docker no respondió a tiempo (timeout {timeout_s} s).",
+        )
+    except Exception as exc:
+        return ActionResult(ok=False, message=f"Fallo inesperado: {exc}")
+    for thread in threads:
+        thread.join(timeout=5)
+    if returncode != 0:
+        stderr = bytes(err_head).decode("utf-8", "replace")
+        return ActionResult(ok=False, message=_friendly_start_error(stderr))
+    output = bytes(out_tail).decode("utf-8", "replace")
+    return ActionResult(ok=True, message="Hecho.", output=output)
+
+
 def container_logs(
     name: str,
     known: Any = None,
@@ -178,7 +270,7 @@ def container_logs(
     if timestamps:
         args.append("--timestamps")
     args.append(str(name))
-    result = _run_docker(args, LOGS_TIMEOUT_S)
+    result = _run_docker_bounded(args, LOGS_TIMEOUT_S)
     if not result.ok:
         return result
     try:
