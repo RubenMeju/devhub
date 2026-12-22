@@ -5,6 +5,22 @@ La versión actual vive en `core/version.py`.
 
 ## [No publicado]
 
+- **Auditoría 2026-12, seguimiento P0/P1 (CI Windows + hardening):** los
+  jobs `test-fast/slow-windows` instalan ahora `requirements-dev.txt`
+  completo (antes solo `pytest` a mano: la colección fallaba en limpio
+  por el import incondicional de `hypothesis` y habría bloqueado la
+  publicación) y los `cache-dependency-path` incluyen ambos ficheros.
+  Lecturas de restore/preview/rollback de la bóveda acotadas a
+  `MAX_ENVELOPE_BYTES+1` con rechazo explícito si exceden (antes
+  `read_bytes()` cargaba el fichero entero). La instalación udev copia
+  los bytes verificados desde un temporal privado `mkstemp` (cierra el
+  TOCTOU entre verificación y `pkexec install`). Temporales predecibles
+  migrados al patrón canónico: caché de Novedades TMDB y autostart vía
+  `core/atomic_write`, `.part` del updater vía `mkstemp` O_EXCL, y log
+  de diagnóstico del ratón con `O_NOFOLLOW`/`0600`. Mínimo de contraseña
+  maestra 8 → **12 caracteres solo al crear** (las bóvedas legacy de
+  8–11 siguen desbloqueando; el diálogo ya no aplica el mínimo a
+  desbloquear).
 - **Auditoría 2026-12, Fase 0 (guardarraíles):** `Makefile` con targets
   `test-fast/lint/typecheck/env-check/metrics/audit`, `.pre-commit-config.yaml`
   (ruff 0.17.8), `scripts/check_env_sync.py` (falla si el venv no coincide

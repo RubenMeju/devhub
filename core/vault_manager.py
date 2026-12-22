@@ -49,7 +49,11 @@ from core.vault_envelope import (  # noqa: E402
 
 logger = logging.getLogger(__name__)
 KDF_ITERATIONS = 600_000
-MIN_MASTER_PASSWORD_LENGTH = 8
+# Mínimo solo para CREAR bóvedas (``_validate_master_password`` solo se
+# llama desde ``create``): las bóvedas legacy con contraseñas de
+# 8–11 caracteres siguen pudiendo desbloquearse (``unlock`` no valida
+# longitud), pero cualquier bóveda nueva exige 12.
+MIN_MASTER_PASSWORD_LENGTH = 12
 
 
 class VaultError(Exception):
@@ -416,6 +420,23 @@ class VaultManager:
 
         fsync_parent_dir(path)
 
+    @staticmethod
+    def _read_bounded(path: Path) -> bytes:
+        """Lee ``path`` acotado a ``MAX_ENVELOPE_BYTES + 1`` bytes.
+
+        El byte extra actúa de centinela: quien escribe de vuelta debe
+        rechazar ``len > MAX`` explícitamente (nunca truncar en
+        silencio); quien solo compara contra unos bytes ya acotados
+        puede conformarse con la desigualdad. Sin esto, un «backup»
+        gigante seleccionado por el usuario cargaba el fichero entero
+        en memoria antes de que ``verify_envelope_bytes`` aplicara el
+        tope (DoS local).
+        """
+        from core.vault_envelope import MAX_ENVELOPE_BYTES
+
+        with path.open("rb") as handle:
+            return handle.read(MAX_ENVELOPE_BYTES + 1)
+
     def _read_envelope(self) -> tuple[bytes, int, bytes]:
         # En Windows, abrir vault.enc mientras otro proceso lo reemplaza
         # puede denegarse transitoriamente (WinError 13/5): se reintenta
@@ -737,11 +758,17 @@ class VaultManager:
         # H2: lectura ÚNICA. Todo lo que sigue (verificar, descifrar,
         # sustituir) opera sobre estos bytes; el fichero no se relee.
         try:
-            candidate_bytes = candidate.read_bytes()
+            candidate_bytes = self._read_bounded(candidate)
         except OSError:
             candidate_bytes = b""
         if not candidate_bytes:
             raise VaultError("La copia seleccionada ya no existe o no se puede leer.")
+        from core.vault_envelope import MAX_ENVELOPE_BYTES
+
+        if len(candidate_bytes) > MAX_ENVELOPE_BYTES:
+            raise VaultCorruptedError(
+                "La copia está dañada y no se puede restaurar."
+            )
 
         # 2a. Estructural (sin contraseña, sin PBKDF2) sobre los bytes.
         try:
@@ -816,7 +843,16 @@ class VaultManager:
                         "restauración abortada."
                     )
                 try:
-                    pre_bytes = pre_path.read_bytes()
+                    pre_bytes = self._read_bounded(pre_path)
+                    from core.vault_envelope import MAX_ENVELOPE_BYTES
+
+                    if len(pre_bytes) > MAX_ENVELOPE_BYTES:
+                        raise VaultError(
+                            "No se pudo releer la copia previa; "
+                            "restauración abortada sin sustituir nada."
+                        )
+                except VaultError:
+                    raise
                 except OSError as exc:
                     raise VaultError(
                         "No se pudo releer la copia previa; "
@@ -837,7 +873,9 @@ class VaultManager:
             # EXACTAMENTE los verificados (H2) y descifrar con la
             # contraseña de la copia.
             try:
-                final_bytes = self.vault_path.read_bytes()
+                # Acotada: si excede el máximo no puede igualar a
+                # ``candidate_bytes`` (ya acotados) y dispara reversión.
+                final_bytes = self._read_bounded(self.vault_path)
             except OSError as exc:
                 self._revert_or_raise(
                     pre_path, pre_bytes,
@@ -897,7 +935,7 @@ class VaultManager:
         except VaultError:
             return False
         try:
-            current = self.vault_path.read_bytes()
+            current = self._read_bounded(self.vault_path)
         except OSError:
             return False
         return current == pre_bytes
@@ -994,11 +1032,17 @@ class VaultManager:
         Lanza ``VaultError`` con mensajes sin rutas absolutas.
         """
         try:
-            data = src.read_bytes()
+            data = self._read_bounded(src)
         except OSError as exc:
             raise VaultError(
                 "No se pudo leer el archivo de origen para sustituir."
             ) from exc
+        from core.vault_envelope import MAX_ENVELOPE_BYTES
+
+        if len(data) > MAX_ENVELOPE_BYTES:
+            raise VaultError(
+                "El archivo de origen es demasiado grande; no se sustituye nada."
+            )
         if not data:
             raise VaultError(
                 "El archivo de origen está vacío; no se sustituye nada."

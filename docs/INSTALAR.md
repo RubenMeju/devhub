@@ -107,7 +107,8 @@ Docker), driver NVIDIA opcional (métricas GPU).
 
 - El icono de la **bandeja** indica que DevHub sigue activo al cerrar la
   ventana (ver `docs/ACTUALIZAR.md` y ajustes de bandeja).
-- Crea tu **contraseña maestra** de la bóveda (mínimo 8 caracteres).
+- Crea tu **contraseña maestra** de la bóveda (mínimo 12 caracteres;
+  las bóvedas antiguas con contraseñas de 8–11 siguen pudiendo desbloquearse).
   No se guarda en disco: si la olvidas, el contenido cifrado es irrecuperable.
 - En *Ocio → ajustes* puedes pegar tu API key de TMDB para pósters
   (se guarda cifrada en tu bóveda `vault.enc`, nunca sale salvo a api.themoviedb.org).

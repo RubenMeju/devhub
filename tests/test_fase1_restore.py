@@ -103,6 +103,20 @@ class RestoreCoreTests(unittest.TestCase):
                 current2.unlock(OLD_PASSWORD)
             current2.lock()
 
+    def test_restore_oversized_candidate_rejected_without_touching_vault(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            manager = _make_vault(tmp)
+            before = manager.vault_path.read_bytes()
+            huge = Path(tmp) / "copia-gigante.enc"
+            huge.write_bytes(b"x" * 4096)
+            locked = VaultManager(str(Path(tmp) / "vault.enc"))
+            with mock.patch("core.vault_envelope.MAX_ENVELOPE_BYTES", 1024):
+                with self.assertRaises(VaultCorruptedError):
+                    locked.restore_from_backup(huge, OLD_PASSWORD)
+            self.assertEqual(manager.vault_path.read_bytes(), before)
+
     def test_restore_requires_locked_vault(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             manager = _make_vault(tmp)
@@ -313,19 +327,21 @@ class RestoreCoreTests(unittest.TestCase):
             manager.add_entry("Extra", "extra@ficticio.test", "clave-extra")
             manager.lock()
             locked = VaultManager(str(Path(tmp) / "vault.enc"))
-            real_read_bytes = Path.read_bytes
+            real_read_bounded = VaultManager._read_bounded
             reads = {"candidate": 0}
 
-            def counting_read(self):
-                data = real_read_bytes(self)
-                if self == created.path:
+            def counting_read(path):
+                data = real_read_bounded(Path(path))
+                if Path(path) == created.path:
                     reads["candidate"] += 1
                     if reads["candidate"] > 1:
                         # Simula un cambio concurrente del fichero.
                         return b'{"forjado": true}'
                 return data
 
-            with mock.patch.object(Path, "read_bytes", counting_read):
+            with mock.patch.object(
+                VaultManager, "_read_bounded", staticmethod(counting_read)
+            ):
                 pre = locked.restore_from_backup(created.path, OLD_PASSWORD)
             # La copia solo se leyó una vez: el cambio posterior no afecta.
             self.assertEqual(reads["candidate"], 1)

@@ -41,6 +41,27 @@ from core.mouse_led_hid import (  # noqa: E402
 )
 
 
+class DlogSymlinkTests(unittest.TestCase):
+    def test_dlog_refuses_symlink_at_debug_path(self) -> None:
+        if not getattr(os, "O_NOFOLLOW", 0):
+            self.skipTest("O_NOFOLLOW no disponible en esta plataforma")
+        import tempfile
+
+        from core import mouse_led
+
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "victim.log"
+            target.write_text("contenido previo\n", encoding="utf-8")
+            link = Path(tmp) / "devhub-mouse-led.log"
+            link.symlink_to(target)
+            with mock.patch.object(mouse_led, "DEBUG_LOG", str(link)), \
+                mock.patch.dict(os.environ, {"DEVHUB_MOUSE_LED_DEBUG": "1"}):
+                mouse_led.dlog("traza que no debe seguir el enlace")
+            self.assertEqual(
+                target.read_text(encoding="utf-8"), "contenido previo\n"
+            )
+
+
 class PacketTests(unittest.TestCase):
     def test_prologue_packet_matches_upstream(self) -> None:
         # Prólogo «desactivar memoria onboard» de g203-led/gdevd
@@ -338,7 +359,15 @@ class UdevTests(unittest.TestCase):
                 self.assertTrue(kwargs.get("start_new_session"))
             first = seen[0][0]
             self.assertEqual(first[1:4], ["install", "-m", "0644"])
-            self.assertIn(str(src), first)
+            # Anti-TOCTOU: pkexec copia un temporal privado con los
+            # bytes verificados, nunca la ruta del bundle.
+            install_src = Path(first[4])
+            self.assertNotEqual(install_src, src)
+            self.assertTrue(install_src.name.startswith("devhub-udev-"))
+            self.assertEqual(
+                install_src.read_bytes(), rules_body().encode("utf-8")
+            )
+            install_src.unlink(missing_ok=True)
             self.assertIn(str(target), first)
             self.assertIn("udevadm", seen[1][0][1])
             self.assertEqual(seen[1][0][2:], ["control", "--reload-rules"])

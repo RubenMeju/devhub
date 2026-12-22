@@ -81,8 +81,20 @@ def dlog(message: str) -> None:
         import time as _time
 
         stamp = _time.strftime("%H:%M:%S")
-        with open(DEBUG_LOG, "a", encoding="utf-8", errors="replace") as fh:
-            fh.write(f"[{stamp}] {message}\n")
+        # Append endurecido: O_NOFOLLOW (si la plataforma lo ofrece)
+        # rechaza un symlink plantado en la ruta fija de /tmp, y el
+        # modo 0600 evita que la traza sea legible por otros usuarios
+        # en ficheros recién creados. El append normal seguía
+        # symlinks con el umask por defecto.
+        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+        nofollow = getattr(os, "O_NOFOLLOW", 0)
+        if nofollow:
+            flags |= nofollow
+        fd = os.open(DEBUG_LOG, flags, 0o600)
+        try:
+            os.write(fd, f"[{stamp}] {message}\n".encode("utf-8", "replace"))
+        finally:
+            os.close(fd)
     except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
         logger.debug("core/mouse_led.py:dlog fallo ignorado: %r", exc)
 

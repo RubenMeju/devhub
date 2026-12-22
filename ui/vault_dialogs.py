@@ -253,15 +253,24 @@ class MasterPasswordDialog(QDialog):
         self._validating = True
         QTimer.singleShot(0, self._reset_validating)
         password = self.password_edit.text()
-        if len(password) < MIN_MASTER_PASSWORD_LENGTH:
-            self._show_error(
-                f"La contraseña debe tener al menos "
-                f"{MIN_MASTER_PASSWORD_LENGTH} caracteres."
-            )
-            # Hacer el error perceptible sin borrar nada: foco + texto
-            # seleccionado para corregir de inmediato.
+        # El mínimo solo aplica al CREAR: en desbloqueo se acepta
+        # cualquier contraseña no vacía (las bóvedas legacy abiertas
+        # con contraseñas de 8–11 caracteres —anterior mínimo— siguen
+        # entrando; core decide si es la correcta).
+        if self._mode == self.MODE_CREATE:
+            if len(password) < MIN_MASTER_PASSWORD_LENGTH:
+                self._show_error(
+                    f"La contraseña debe tener al menos "
+                    f"{MIN_MASTER_PASSWORD_LENGTH} caracteres."
+                )
+                # Hacer el error perceptible sin borrar nada: foco + texto
+                # seleccionado para corregir de inmediato.
+                self.password_edit.setFocus()
+                self.password_edit.selectAll()
+                return
+        elif not password:
+            self._show_error("Introduce la contraseña maestra.")
             self.password_edit.setFocus()
-            self.password_edit.selectAll()
             return
         if self._mode == self.MODE_CREATE and self.confirm_edit is not None:
             if password != self.confirm_edit.text():

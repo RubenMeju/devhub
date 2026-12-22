@@ -107,14 +107,16 @@ def set_enabled(enabled: bool, executable: str | None = None) -> bool:
     desktop_file = _linux_autostart_file()
     if enabled:
         try:
-            desktop_file.parent.mkdir(parents=True, exist_ok=True)
-            desktop_file.write_text(
-                _desktop_entry(target), encoding="utf-8"
+            # Atómico vía helper canónico (mkstemp O_EXCL en el mismo
+            # directorio): el write_text directo seguía un symlink
+            # plantado en ~/.config/autostart/devhub.desktop.
+            from core.atomic_write import atomic_write_bytes
+
+            atomic_write_bytes(
+                desktop_file,
+                _desktop_entry(target).encode("utf-8"),
+                mode=0o644,
             )
-            try:
-                os.chmod(desktop_file, 0o644)
-            except OSError:
-                pass
             return True
         except OSError:
             return False

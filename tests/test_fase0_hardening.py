@@ -70,6 +70,64 @@ class DialogSecretPurgeTests(unittest.TestCase):
         self.assertEqual(dialog.key_edit.text(), "")
 
 
+class MasterPasswordMinimumTests(unittest.TestCase):
+    """Mínimo 12 solo al crear; bóvedas legacy (8–11) siguen entrando."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        from PySide6.QtWidgets import QApplication
+
+        cls._app = QApplication.instance() or QApplication([])
+
+    def test_unlock_dialog_accepts_legacy_short_password(self) -> None:
+        from ui.vault_dialogs import MasterPasswordDialog
+
+        dialog = MasterPasswordDialog(MasterPasswordDialog.MODE_UNLOCK)
+        dialog.password_edit.setText("vieja-12345")  # 11 caracteres
+        dialog._validate()
+        self.assertEqual(dialog.password(), "vieja-12345")
+        self.assertTrue(dialog.error_label.isHidden())
+
+    def test_create_dialog_rejects_11_chars(self) -> None:
+        from PySide6.QtWidgets import QDialog
+
+        from ui.vault_dialogs import MasterPasswordDialog
+
+        dialog = MasterPasswordDialog(MasterPasswordDialog.MODE_CREATE)
+        dialog.password_edit.setText("once-123456")  # 11 caracteres
+        dialog.confirm_edit.setText("once-123456")
+        dialog._validate()
+        self.assertFalse(dialog.error_label.isHidden())
+        self.assertIn("12", dialog.error_label.text())
+        self.assertNotEqual(dialog.result(), QDialog.DialogCode.Accepted)
+
+    def test_create_dialog_accepts_12_chars(self) -> None:
+        from ui.vault_dialogs import MasterPasswordDialog
+
+        dialog = MasterPasswordDialog(MasterPasswordDialog.MODE_CREATE)
+        dialog.password_edit.setText("doce-1234567")  # 12 caracteres
+        dialog.confirm_edit.setText("doce-1234567")
+        dialog._validate()
+        self.assertEqual(dialog.password(), "doce-1234567")
+
+    def test_core_create_rejects_11_and_unlocks_legacy_11(self) -> None:
+        import tempfile
+
+        from core.vault_manager import VaultError, VaultManager
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "vault.enc")
+            with self.assertRaises(VaultError):
+                VaultManager(path).create("once-123456")
+            self.assertFalse(Path(path).exists())
+            # Simula una bóveda legacy creada con el antiguo mínimo de 8.
+            with mock.patch(
+                "core.vault_manager.MIN_MASTER_PASSWORD_LENGTH", 8
+            ):
+                VaultManager(path).create("vieja-12345")
+            VaultManager(path).unlock("vieja-12345")
+
+
 class _FakeCache:
     def __init__(self) -> None:
         self.synced: tuple[list, bool] | None = None

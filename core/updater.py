@@ -28,6 +28,7 @@ import hashlib
 import os
 import stat
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -247,7 +248,13 @@ def download_asset(
     """
     validate_download_url(url, allow_file_url=allow_file_url)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dest.with_suffix(dest.suffix + ".part")
+    # Temporal mkstemp (O_EXCL, 0600, nombre impredecible) en el
+    # propio directorio: el antiguo ``<dest>.part`` fijo se abría
+    # siguiendo symlinks y era predecible para otro proceso local.
+    tmp_fd, tmp_name = tempfile.mkstemp(
+        prefix=f"{dest.name}.", suffix=".part", dir=str(dest.parent)
+    )
+    tmp = Path(tmp_name)
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     deadline = time.monotonic() + max_seconds
     try:
@@ -269,7 +276,8 @@ def download_asset(
             if total > max_bytes:
                 raise OSError("la descarga supera el tamaño máximo permitido")
             done = 0
-            with open(tmp, "wb") as fh:
+            with os.fdopen(tmp_fd, "wb") as fh:
+                tmp_fd = None  # fdopen ya es dueño del descriptor
                 while True:
                     chunk = response.read(CHUNK_BYTES)
                     if not chunk:
@@ -290,6 +298,11 @@ def download_asset(
                 fh.flush()
                 os.fsync(fh.fileno())
     except BaseException:
+        if tmp_fd is not None:
+            try:
+                os.close(tmp_fd)
+            except OSError:
+                pass
         try:
             tmp.unlink(missing_ok=True)
         except OSError:

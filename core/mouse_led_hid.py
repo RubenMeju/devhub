@@ -665,13 +665,43 @@ def install_udev_rules(run_fn=None) -> bool:
         # bundle (persistencia root vía RUN+= si el árbol de la app es
         # escribible). Solo se copia si coincide byte a byte con lo que
         # genera rules_body(); un symlink como origen tampoco vale.
+        # Además se copian ESOS bytes verificados a un temporal privado
+        # (mkstemp O_EXCL 0600, nombre impredecible) y es ese temporal el
+        # que instala pkexec: verificar la ruta del bundle y que root
+        # copie la misma ruta dejaba una ventana TOCTOU mientras el
+        # usuario tarda en autenticar en el prompt de pkexec.
         try:
             import stat as _stat
+            import tempfile as _tempfile
 
             if _stat.S_ISLNK(src.lstat().st_mode):
                 return False
-            if src.read_bytes() != rules_body().encode("utf-8"):
+            verified = src.read_bytes()
+            if verified != rules_body().encode("utf-8"):
                 return False
+            # Barrido best-effort de temporales de sesiones anteriores
+            # (el de la sesión en curso no se borra: el prompt de pkexec
+            # es asíncrono y `install` lo lee tras la autenticación).
+            try:
+                cutoff = time.time() - 3600
+                for stale in Path(_tempfile.gettempdir()).glob(
+                    "devhub-udev-*.rules"
+                ):
+                    try:
+                        if stale.stat().st_mtime < cutoff:
+                            stale.unlink()
+                    except OSError:
+                        pass
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("core/mouse_led_hid.py:install_udev_rules fallo ignorado: %r", exc)
+            fd, tmp_name = _tempfile.mkstemp(
+                prefix="devhub-udev-", suffix=".rules"
+            )
+            with os.fdopen(fd, "wb") as fout:
+                fout.write(verified)
+                fout.flush()
+                os.fsync(fout.fileno())
+            install_src = Path(tmp_name)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("core/mouse_led_hid.py:install_udev_rules fallo ignorado: %r", exc)
             return False
@@ -689,7 +719,7 @@ def install_udev_rules(run_fn=None) -> bool:
             "start_new_session": True,
         }
         launcher(  # noqa: S603 - argv fijo, rutas literales
-            ["pkexec", "install", "-m", "0644", str(src),
+            ["pkexec", "install", "-m", "0644", str(install_src),
              str(system_rules_path())],
             **kwargs,
         )

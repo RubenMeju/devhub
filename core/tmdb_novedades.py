@@ -101,9 +101,13 @@ def _save_cache(items: list[dict[str, Any]], base_dir: str | Path | None = None)
     except (TypeError, ValueError):
         return
     try:
-        tmp = cache_file.with_suffix(".tmp")
-        tmp.write_text(text, encoding="utf-8")
-        tmp.replace(cache_file)
+        # Helper canónico: temporal mkstemp O_EXCL en el mismo
+        # directorio (0600) + replace atómico. El antiguo
+        # ``with_suffix(".tmp")`` fijo seguía symlinks y dejaba la
+        # caché con permisos por defecto del umask.
+        from core.atomic_write import atomic_write_bytes
+
+        atomic_write_bytes(cache_file, text.encode("utf-8"), mode=0o600)
     except OSError:
         pass
 

@@ -127,7 +127,9 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: requirements.txt
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
 
       - name: Bibliotecas Qt del sistema (solo runtime) + ffmpeg
         run: |
@@ -243,12 +245,14 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: requirements.txt
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
 
       - name: Dependencias + pytest
         run: |
           python -m pip install "pip==26.3.1"
-          python -m pip install -r requirements.txt pytest==9.2.0 pytest-xdist==3.9.0
+          python -m pip install -r requirements.txt -r requirements-dev.txt
 
       # Best-effort: excluir el árbol del trabajo y TEMP del antivirus
       # acelera mucho la suite (miles de ficheros temporales). Si falla,
@@ -287,12 +291,14 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: requirements.txt
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
 
       - name: Dependencias + pytest
         run: |
           python -m pip install "pip==26.3.1"
-          python -m pip install -r requirements.txt pytest==9.2.0 pytest-xdist==3.9.0
+          python -m pip install -r requirements.txt -r requirements-dev.txt
 
       - name: Exclusión antivirus (best-effort)
         shell: pwsh
