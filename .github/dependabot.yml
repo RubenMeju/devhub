@@ -2,9 +2,10 @@
 # release.yml) y paquetes pip (requirements.txt + requirements-dev.txt).
 #
 # PySide6 >= 6.13 está bloqueado a propósito en pyproject.toml y
-# requirements.txt (bug SIGABRT en CPython 3.10, ver requirements.txt
-# §FASE FINAL): sin estos ignore, Dependabot abriría PRs que el
-# proyecto no puede fusionar, en bucle.
+# requirements.txt (el bug SIGABRT de 6.12.0 exige re-validar la PoC
+# en cp312 antes de subir; ver requirements.txt §FASE FINAL): sin
+# estos ignore, Dependabot abriría PRs que el proyecto no puede
+# fusionar, en bucle.
 version: 2
 updates:
   - package-ecosystem: "github-actions"

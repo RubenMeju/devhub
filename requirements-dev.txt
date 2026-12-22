@@ -12,9 +12,9 @@ pytest-xdist==3.9.0
 pytest-cov==7.1.0
 ruff==0.17.8
 mypy==2.5.0
-# 6.131.0: última con wheel py3-none-any para el CPython 3.10 de CI
-# (las 6.148+ exigen >=3.10.2/ruedas por ABI). Verificado por descarga.
+# 6.131.0: última con wheel py3-none-any (las 6.148+ ya no publican
+# rueda universal para el rango soportado). Verificado por descarga.
 hypothesis==6.131.0
-# Piloto mutation (ver [tool.mutmut] en pyproject): py3-none-any,
-# compatible con CPython 3.10 de CI. No entra en el gate rápido.
+# Piloto mutation (ver [tool.mutmut] en pyproject): py3-none-any.
+# No entra en el gate rápido.
 mutmut==3.10.0

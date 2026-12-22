@@ -20,7 +20,8 @@
 # pero 6.12.1 la supera (3/3 ejecuciones) en cp310 y cp312, con subconjunto
 # de la suite DevHub en verde sobre 6.12.1. El pin coordinado Essentials+
 # Addons+shiboken6==6.12.1 se valida además con la suite completa y el
-# build del AppImage en CI (cp310) antes de publicar release alguna.
+# build del AppImage en CI (bundle CPython 3.12 standalone desde F4;
+# la PoC se re-ejecuta en cp312: 3/3 limpio) antes de publicar release alguna.
 #
 # PySide6_Essentials (NO el metapaquete PySide6): contiene los módulos Qt
 # que DevHub necesita (Core, Gui, Widgets, Network, Svg, Qml/Quick base)
@@ -41,9 +42,10 @@ shiboken6==6.12.1
 psutil==7.2.2
 cryptography==51.0.1
 cffi==2.1.1
-# pycparser 3.11 (NO 3.12): pycparser>=3.12 exige Python>=3.11 y el bundle
-# AppImage usa Python 3.10 (Jammy). BSD-3-Clause en ambas; pycparser solo
-# actúa en tiempo de construcción FFI de cffi (cryptography viaja en wheel
-# precompilado), impacto nulo en runtime. El venv de desarrollo (3.12)
-# puede llevar 3.12; la distribución fija 3.11 por el bundle.
+# pycparser 3.11 (NO 3.12): el pin venía impuesto por el antiguo bundle
+# Python 3.10 (pycparser>=3.12 exige >=3.11); se mantiene tras el corte
+# a CPython 3.12 standalone (pura Python, verificada en el spike F4).
+# BSD-3-Clause en ambas; pycparser solo actúa en tiempo de construcción
+# FFI de cffi (cryptography viaja en wheel precompilado), impacto nulo
+# en runtime. El venv de desarrollo (3.12) lleva 3.12.
 pycparser==3.11

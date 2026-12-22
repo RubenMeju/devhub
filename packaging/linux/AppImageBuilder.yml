@@ -2,7 +2,9 @@
 #
 # Base: Ubuntu 22.04 Jammy (glibc 2.35) para máxima compatibilidad:
 # Mint 21.x / Ubuntu 22.04 (nativo) y Mint 22.x / Ubuntu 24.04 (hacia atrás).
-# Python del bundle: 3.10 (versión nativa de Jammy; Jammy no distribuye 3.12).
+# Python del bundle: 3.12.16 standalone (python-build-standalone, baseline
+# x86_64, GLIBC máximo 2.17 en el intérprete y 2.34 en las wheels: el
+# spike F4 verificó que no exige subir la base Jammy).
 #
 # Construir:
 #   1. appimage-builder --recipe packaging/linux/AppImageBuilder.yml --skip-test
@@ -29,7 +31,7 @@ AppDir:
     # El entry point es el intérprete (ELF requerido por el runtime AppRun v2);
     # el script de la app se pasa como argumento. Los lanzadores
     # usr/bin/{devhub,devhub-task,devhub-notify} quedan para uso vía AppDir.
-    exec: usr/bin/python3.10
+    exec: usr/bin/python3.12
     exec_args: $APPDIR/usr/src/devhub/main.py $@
 
   apt:
@@ -41,8 +43,6 @@ AppDir:
       - sourceline: 'deb http://archive.ubuntu.com/ubuntu/ jammy-updates main restricted universe multiverse'
         key_url: 'http://keyserver.ubuntu.com/pks/lookup?op=get&search=0x871920D1991BC93C'
     include:
-      - python3.10
-      - python3.10-venv
       - libgl1
       - libegl1
       - libxkbcommon0
@@ -71,14 +71,14 @@ AppDir:
   runtime:
     env:
       PATH: '${APPDIR}/usr/bin:${PATH}'
-      # Python del bundle (3.10 de Jammy).
+      # Python del bundle (3.12 standalone extraído en usr/).
       PYTHONHOME: '${APPDIR}/usr'
-      PYTHONPATH: '${APPDIR}/usr/lib/python3.10/site-packages'
+      PYTHONPATH: '${APPDIR}/usr/lib/python3.12/site-packages'
       # Qt empaquetado vía wheels PySide6 (sin mezclar con el Qt del sistema).
-      LD_LIBRARY_PATH: '${APPDIR}/usr/lib/python3.10/site-packages/PySide6/Qt/lib:${APPDIR}/usr/lib/python3.10/site-packages/PySide6:${APPDIR}/usr/lib:${LD_LIBRARY_PATH}'
-      QT_PLUGIN_PATH: '${APPDIR}/usr/lib/python3.10/site-packages/PySide6/Qt/plugins:${APPDIR}/usr/lib/qt6/plugins:${QT_PLUGIN_PATH}'
-      QT_QPA_PLATFORM_PLUGIN_PATH: '${APPDIR}/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/platforms'
-      QML2_IMPORT_PATH: '${APPDIR}/usr/lib/python3.10/site-packages/PySide6/Qt/qml:${QML2_IMPORT_PATH}'
+      LD_LIBRARY_PATH: '${APPDIR}/usr/lib/python3.12/site-packages/PySide6/Qt/lib:${APPDIR}/usr/lib/python3.12/site-packages/PySide6:${APPDIR}/usr/lib:${LD_LIBRARY_PATH}'
+      QT_PLUGIN_PATH: '${APPDIR}/usr/lib/python3.12/site-packages/PySide6/Qt/plugins:${APPDIR}/usr/lib/qt6/plugins:${QT_PLUGIN_PATH}'
+      QT_QPA_PLATFORM_PLUGIN_PATH: '${APPDIR}/usr/lib/python3.12/site-packages/PySide6/Qt/plugins/platforms'
+      QML2_IMPORT_PATH: '${APPDIR}/usr/lib/python3.12/site-packages/PySide6/Qt/qml:${QML2_IMPORT_PATH}'
       # Sin QT_QPA_PLATFORMTHEME forzado: Qt elige wayland/xcb según sesión.
 
   test:
@@ -96,14 +96,22 @@ AppDir:
       use_host_x: true
 
   after_bundle:
-    # Instala dependencias Python dentro del AppDir para el Python del
-    # bundle (3.10 de Jammy). El pip del host es 3.12, así que se le
-    # constriñe a wheels compatibles con cp310/multi-plataforma manylinux
-    # (los wheels abi3/cp310 sirven en 3.10; Jammy = glibc 2.35).
+    # Python del bundle: CPython 3.12.16 standalone (python-build-
+    # standalone, baseline x86_64) fijado por URL + SHA256. Jammy no
+    # distribuye 3.12 y el de apt es 3.10 (EOL); el standalone pide
+    # GLIBC<=2.17 (verificado) y las wheels <=2.34, así que la base
+    # Jammy/glibc 2.35 se conserva. Se extrae en usr/ (mismo prefijo
+    # que usaba el Python de apt: bin/python3.12 + lib/python3.12).
+    - "wget -q https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz -O /tmp/devhub-cpython-3.12.16.tar.gz"
+    - "echo '482ab7e324d42b0701f9ae88a8a86e9591b84a9a89d69e91d760796474609aad  /tmp/devhub-cpython-3.12.16.tar.gz' | sha256sum -c -"
+    - "mkdir -p AppDir/usr && tar -xzf /tmp/devhub-cpython-3.12.16.tar.gz -C AppDir/usr --strip-components=1"
+    - test -x AppDir/usr/bin/python3.12
+    # Instala dependencias Python dentro del AppDir CON el intérprete
+    # del bundle (wheels cp312; abi3 de PySide6 sirve igual).
     # requirements.txt fija versiones exactas con PySide6_Essentials +
     # PySide6_Addons (este último solo por QtMultimedia, con poda abajo;
     # sin WebEngine/Pdf): no usar rangos ni el metapaquete PySide6.
-    - "pip3 install --target AppDir/usr/lib/python3.10/site-packages --python-version 3.10 --implementation cp --abi cp310 --platform manylinux_2_35_x86_64 --platform manylinux_2_34_x86_64 --platform manylinux_2_28_x86_64 --platform manylinux2014_x86_64 --platform linux_x86_64 --platform any --platform none --only-binary=:all: -r requirements.txt"
+    - "AppDir/usr/bin/python3.12 -m pip install --target AppDir/usr/lib/python3.12/site-packages --python-version 3.12 --implementation cp --abi cp312 --platform manylinux_2_34_x86_64 --platform manylinux_2_28_x86_64 --platform manylinux2014_x86_64 --platform linux_x86_64 --platform any --platform none --only-binary=:all: -r requirements.txt"
     # Copia el código y assets (sin venv, sin .git, sin datos personales).
     # NOTE: assets/ es necesario en el bundle: ui/tray.py resuelve el icono
     # como <src>/assets/devhub.svg (con fallback al tema si falta).
@@ -138,9 +146,9 @@ AppDir:
     # su propio AppRun v2 (usa runtime.env de arriba). AppRun.sh queda como
     # referencia/documentación del entorno equivalente.
     - mkdir -p AppDir/usr/bin
-    # AppRun y el lanzador invocan usr/bin/python3; el paquete apt instala
-    # python3.10 (nativo de Jammy), así que se crea el enlace esperado.
-    - ln -sf python3.10 AppDir/usr/bin/python3
+    # AppRun y el lanzador invocan usr/bin/python3; el standalone trae
+    # bin/python3.12, así que se crea el enlace esperado.
+    - ln -sf python3.12 AppDir/usr/bin/python3
     - cp packaging/linux/devhub-launcher.sh AppDir/usr/bin/devhub
     - ln -sf devhub AppDir/usr/bin/devhub-task
     - ln -sf devhub AppDir/usr/bin/devhub-notify
@@ -149,7 +157,7 @@ AppDir:
     # clásica usr/lib/qt6/plugins (además de QT_PLUGIN_PATH en runtime.env).
     # Evita mezclar bibliotecas Qt del sistema con las empaquetadas.
     - mkdir -p AppDir/usr/lib/qt6
-    - ln -sfn ../python3.10/site-packages/PySide6/Qt/plugins AppDir/usr/lib/qt6/plugins
+    - ln -sfn ../python3.12/site-packages/PySide6/Qt/plugins AppDir/usr/lib/qt6/plugins
     # Guarda LGPL: requirements.txt fija PySide6_Essentials + PySide6_Addons
     # (sin metapaquete PySide6). La 6.11.3 traía WebEngine (Chromium) y
     # Pdf DENTRO del wheel de Addons (la 6.12.1 ya no: verificado en el
@@ -159,112 +167,112 @@ AppDir:
     # al final, tras la poda, junto a las del resto de Addons.
     # Poda WebEngine (Chromium, innecesario; evita ~100 MB y el proceso
     # auxiliar QtWebEngineProcess con sandbox).
-    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/QtWebEngineCore.abi3.so AppDir/usr/lib/python3.10/site-packages/PySide6/QtWebEngineCore.pyi AppDir/usr/lib/python3.10/site-packages/PySide6/QtWebEngineQuick.abi3.so AppDir/usr/lib/python3.10/site-packages/PySide6/QtWebEngineQuick.pyi AppDir/usr/lib/python3.10/site-packages/PySide6/QtWebEngineWidgets.abi3.so AppDir/usr/lib/python3.10/site-packages/PySide6/QtWebEngineWidgets.pyi
-    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6WebEngineCore.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6WebEngineQuick.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6WebEngineQuickDelegatesQml.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6WebEngineWidgets.so.6
-    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/libexec/QtWebEngineProcess
-    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/resources/icudtl.dat AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/resources/v8_context_snapshot.bin AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/resources/qtwebengine_devtools_resources.pak AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/resources/qtwebengine_resources.pak AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/resources/qtwebengine_resources_100p.pak AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/resources/qtwebengine_resources_200p.pak
-    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/translations/qtwebengine_*.qm
-    - rm -rf AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/translations/qtwebengine_locales AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtWebEngine
+    - rm -f AppDir/usr/lib/python3.12/site-packages/PySide6/QtWebEngineCore.abi3.so AppDir/usr/lib/python3.12/site-packages/PySide6/QtWebEngineCore.pyi AppDir/usr/lib/python3.12/site-packages/PySide6/QtWebEngineQuick.abi3.so AppDir/usr/lib/python3.12/site-packages/PySide6/QtWebEngineQuick.pyi AppDir/usr/lib/python3.12/site-packages/PySide6/QtWebEngineWidgets.abi3.so AppDir/usr/lib/python3.12/site-packages/PySide6/QtWebEngineWidgets.pyi
+    - rm -f AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6WebEngineCore.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6WebEngineQuick.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6WebEngineQuickDelegatesQml.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6WebEngineWidgets.so.6
+    - rm -f AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/libexec/QtWebEngineProcess
+    - rm -f AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/resources/icudtl.dat AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/resources/v8_context_snapshot.bin AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/resources/qtwebengine_devtools_resources.pak AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/resources/qtwebengine_resources.pak AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/resources/qtwebengine_resources_100p.pak AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/resources/qtwebengine_resources_200p.pak
+    - rm -f AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/translations/qtwebengine_*.qm
+    - rm -rf AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/translations/qtwebengine_locales AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/qml/QtWebEngine
     # Poda Pdf (DevHub no abre PDF; el plugin imageformats/libqpdf.so se
     # poda más abajo con los huérfanos; qml/QtQuick/Pdf también).
-    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/QtPdf.abi3.so AppDir/usr/lib/python3.10/site-packages/PySide6/QtPdf.pyi AppDir/usr/lib/python3.10/site-packages/PySide6/QtPdfWidgets.abi3.so AppDir/usr/lib/python3.10/site-packages/PySide6/QtPdfWidgets.pyi
-    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6Pdf.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6PdfQuick.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6PdfWidgets.so.6
+    - rm -f AppDir/usr/lib/python3.12/site-packages/PySide6/QtPdf.abi3.so AppDir/usr/lib/python3.12/site-packages/PySide6/QtPdf.pyi AppDir/usr/lib/python3.12/site-packages/PySide6/QtPdfWidgets.abi3.so AppDir/usr/lib/python3.12/site-packages/PySide6/QtPdfWidgets.pyi
+    - rm -f AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6Pdf.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6PdfQuick.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6PdfWidgets.so.6
     # LED del G203 en Ocio: la regla udev que la app auto-instala con
     # pkexec DEBE viajar en el bundle (cero pasos manuales en Mint).
     - test -e AppDir/usr/src/devhub/assets/udev/60-devhub-g203.rules
     # Reproductor integrado: estos bindings/libs/plugins DEBEN existir.
     # Sin ellos el paquete arranca pero Ocio cae a reproductor externo.
-    - test -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtMultimedia.abi3.so
-    - test -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtMultimediaWidgets.abi3.so
-    - test -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6Multimedia.so.6
-    - test -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6MultimediaWidgets.so.6
-    - test -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/multimedia/libffmpegmediaplugin.so
+    - test -e AppDir/usr/lib/python3.12/site-packages/PySide6/QtMultimedia.abi3.so
+    - test -e AppDir/usr/lib/python3.12/site-packages/PySide6/QtMultimediaWidgets.abi3.so
+    - test -e AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6Multimedia.so.6
+    - test -e AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6MultimediaWidgets.so.6
+    - test -e AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/plugins/multimedia/libffmpegmediaplugin.so
     # Versiones FFmpeg del wheel 6.12.1 (verificado listando el wheel
     # de Addons; la 6.11.3 traía 61/61/59/5/8): libavcodec.so.63,
     # libavformat.so.63, libavutil.so.61, libswresample.so.7,
     # libswscale.so.10.
-    - test -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libavcodec.so.63
-    - test -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libavformat.so.63
-    - test -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libavutil.so.61
-    - test -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libswresample.so.7
-    - test -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libswscale.so.10
+    - test -e AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libavcodec.so.63
+    - test -e AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libavformat.so.63
+    - test -e AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libavutil.so.61
+    - test -e AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libswresample.so.7
+    - test -e AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libswscale.so.10
     # Poda Addons: bindings no usados por DevHub (varios solo-GPL:
     # Charts, Graphs, DataVisualization, HttpServer, NetworkAuth, ...;
     # el resto innecesarios: 3D, Location, NFC, Serial, WebSockets, ...).
     # Se conservan QtMultimedia y QtMultimediaWidgets (ver guardas arriba).
     # QtSpatialAudio también se poda: nada lo referencia (verificado por
     # NEEDED tras el build; QMediaPlayer usa libQt6Multimedia, no Spatial).
-    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/Qt3DAnimation.abi3.so AppDir/usr/lib/python3.10/site-packages/PySide6/Qt3DAnimation.pyi AppDir/usr/lib/python3.10/site-packages/PySide6/Qt3DCore.abi3.so AppDir/usr/lib/python3.10/site-packages/PySide6/Qt3DCore.pyi AppDir/usr/lib/python3.10/site-packages/PySide6/Qt3DExtras.abi3.so AppDir/usr/lib/python3.10/site-packages/PySide6/Qt3DExtras.pyi AppDir/usr/lib/python3.10/site-packages/PySide6/Qt3DInput.abi3.so AppDir/usr/lib/python3.10/site-packages/PySide6/Qt3DInput.pyi AppDir/usr/lib/python3.10/site-packages/PySide6/Qt3DLogic.abi3.so AppDir/usr/lib/python3.10/site-packages/PySide6/Qt3DLogic.pyi AppDir/usr/lib/python3.10/site-packages/PySide6/Qt3DRender.abi3.so AppDir/usr/lib/python3.10/site-packages/PySide6/Qt3DRender.pyi
-    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/QtBluetooth.abi3.so AppDir/usr/lib/python3.10/site-packages/PySide6/QtBluetooth.pyi AppDir/usr/lib/python3.10/site-packages/PySide6/QtCanvasPainter.abi3.so AppDir/usr/lib/python3.10/site-packages/PySide6/QtCanvasPainter.pyi AppDir/usr/lib/python3.10/site-packages/PySide6/QtCharts.abi3.so AppDir/usr/lib/python3.10/site-packages/PySide6/QtCharts.pyi AppDir/usr/lib/python3.10/site-packages/PySide6/QtDataVisualization.abi3.so AppDir/usr/lib/python3.10/site-packages/PySide6/QtDataVisualization.pyi
-    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/QtGraphs.abi3.so AppDir/usr/lib/python3.10/site-packages/PySide6/QtGraphs.pyi AppDir/usr/lib/python3.10/site-packages/PySide6/QtGraphsWidgets.abi3.so AppDir/usr/lib/python3.10/site-packages/PySide6/QtGraphsWidgets.pyi AppDir/usr/lib/python3.10/site-packages/PySide6/QtHttpServer.abi3.so AppDir/usr/lib/python3.10/site-packages/PySide6/QtHttpServer.pyi AppDir/usr/lib/python3.10/site-packages/PySide6/QtLocation.abi3.so AppDir/usr/lib/python3.10/site-packages/PySide6/QtLocation.pyi AppDir/usr/lib/python3.10/site-packages/PySide6/QtNetworkAuth.abi3.so AppDir/usr/lib/python3.10/site-packages/PySide6/QtNetworkAuth.pyi
-    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/QtNfc.abi3.so AppDir/usr/lib/python3.10/site-packages/PySide6/QtNfc.pyi AppDir/usr/lib/python3.10/site-packages/PySide6/QtPositioning.abi3.so AppDir/usr/lib/python3.10/site-packages/PySide6/QtPositioning.pyi AppDir/usr/lib/python3.10/site-packages/PySide6/QtQuick3D.abi3.so AppDir/usr/lib/python3.10/site-packages/PySide6/QtQuick3D.pyi AppDir/usr/lib/python3.10/site-packages/PySide6/QtRemoteObjects.abi3.so AppDir/usr/lib/python3.10/site-packages/PySide6/QtRemoteObjects.pyi AppDir/usr/lib/python3.10/site-packages/PySide6/QtScxml.abi3.so AppDir/usr/lib/python3.10/site-packages/PySide6/QtScxml.pyi
-    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/QtSensors.abi3.so AppDir/usr/lib/python3.10/site-packages/PySide6/QtSensors.pyi AppDir/usr/lib/python3.10/site-packages/PySide6/QtSerialBus.abi3.so AppDir/usr/lib/python3.10/site-packages/PySide6/QtSerialBus.pyi AppDir/usr/lib/python3.10/site-packages/PySide6/QtSerialPort.abi3.so AppDir/usr/lib/python3.10/site-packages/PySide6/QtSerialPort.pyi AppDir/usr/lib/python3.10/site-packages/PySide6/QtSpatialAudio.abi3.so AppDir/usr/lib/python3.10/site-packages/PySide6/QtSpatialAudio.pyi AppDir/usr/lib/python3.10/site-packages/PySide6/QtStateMachine.abi3.so AppDir/usr/lib/python3.10/site-packages/PySide6/QtStateMachine.pyi
-    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/QtTextToSpeech.abi3.so AppDir/usr/lib/python3.10/site-packages/PySide6/QtTextToSpeech.pyi AppDir/usr/lib/python3.10/site-packages/PySide6/QtWebChannel.abi3.so AppDir/usr/lib/python3.10/site-packages/PySide6/QtWebChannel.pyi AppDir/usr/lib/python3.10/site-packages/PySide6/QtWebSockets.abi3.so AppDir/usr/lib/python3.10/site-packages/PySide6/QtWebSockets.pyi AppDir/usr/lib/python3.10/site-packages/PySide6/QtWebView.abi3.so AppDir/usr/lib/python3.10/site-packages/PySide6/QtWebView.pyi
+    - rm -f AppDir/usr/lib/python3.12/site-packages/PySide6/Qt3DAnimation.abi3.so AppDir/usr/lib/python3.12/site-packages/PySide6/Qt3DAnimation.pyi AppDir/usr/lib/python3.12/site-packages/PySide6/Qt3DCore.abi3.so AppDir/usr/lib/python3.12/site-packages/PySide6/Qt3DCore.pyi AppDir/usr/lib/python3.12/site-packages/PySide6/Qt3DExtras.abi3.so AppDir/usr/lib/python3.12/site-packages/PySide6/Qt3DExtras.pyi AppDir/usr/lib/python3.12/site-packages/PySide6/Qt3DInput.abi3.so AppDir/usr/lib/python3.12/site-packages/PySide6/Qt3DInput.pyi AppDir/usr/lib/python3.12/site-packages/PySide6/Qt3DLogic.abi3.so AppDir/usr/lib/python3.12/site-packages/PySide6/Qt3DLogic.pyi AppDir/usr/lib/python3.12/site-packages/PySide6/Qt3DRender.abi3.so AppDir/usr/lib/python3.12/site-packages/PySide6/Qt3DRender.pyi
+    - rm -f AppDir/usr/lib/python3.12/site-packages/PySide6/QtBluetooth.abi3.so AppDir/usr/lib/python3.12/site-packages/PySide6/QtBluetooth.pyi AppDir/usr/lib/python3.12/site-packages/PySide6/QtCanvasPainter.abi3.so AppDir/usr/lib/python3.12/site-packages/PySide6/QtCanvasPainter.pyi AppDir/usr/lib/python3.12/site-packages/PySide6/QtCharts.abi3.so AppDir/usr/lib/python3.12/site-packages/PySide6/QtCharts.pyi AppDir/usr/lib/python3.12/site-packages/PySide6/QtDataVisualization.abi3.so AppDir/usr/lib/python3.12/site-packages/PySide6/QtDataVisualization.pyi
+    - rm -f AppDir/usr/lib/python3.12/site-packages/PySide6/QtGraphs.abi3.so AppDir/usr/lib/python3.12/site-packages/PySide6/QtGraphs.pyi AppDir/usr/lib/python3.12/site-packages/PySide6/QtGraphsWidgets.abi3.so AppDir/usr/lib/python3.12/site-packages/PySide6/QtGraphsWidgets.pyi AppDir/usr/lib/python3.12/site-packages/PySide6/QtHttpServer.abi3.so AppDir/usr/lib/python3.12/site-packages/PySide6/QtHttpServer.pyi AppDir/usr/lib/python3.12/site-packages/PySide6/QtLocation.abi3.so AppDir/usr/lib/python3.12/site-packages/PySide6/QtLocation.pyi AppDir/usr/lib/python3.12/site-packages/PySide6/QtNetworkAuth.abi3.so AppDir/usr/lib/python3.12/site-packages/PySide6/QtNetworkAuth.pyi
+    - rm -f AppDir/usr/lib/python3.12/site-packages/PySide6/QtNfc.abi3.so AppDir/usr/lib/python3.12/site-packages/PySide6/QtNfc.pyi AppDir/usr/lib/python3.12/site-packages/PySide6/QtPositioning.abi3.so AppDir/usr/lib/python3.12/site-packages/PySide6/QtPositioning.pyi AppDir/usr/lib/python3.12/site-packages/PySide6/QtQuick3D.abi3.so AppDir/usr/lib/python3.12/site-packages/PySide6/QtQuick3D.pyi AppDir/usr/lib/python3.12/site-packages/PySide6/QtRemoteObjects.abi3.so AppDir/usr/lib/python3.12/site-packages/PySide6/QtRemoteObjects.pyi AppDir/usr/lib/python3.12/site-packages/PySide6/QtScxml.abi3.so AppDir/usr/lib/python3.12/site-packages/PySide6/QtScxml.pyi
+    - rm -f AppDir/usr/lib/python3.12/site-packages/PySide6/QtSensors.abi3.so AppDir/usr/lib/python3.12/site-packages/PySide6/QtSensors.pyi AppDir/usr/lib/python3.12/site-packages/PySide6/QtSerialBus.abi3.so AppDir/usr/lib/python3.12/site-packages/PySide6/QtSerialBus.pyi AppDir/usr/lib/python3.12/site-packages/PySide6/QtSerialPort.abi3.so AppDir/usr/lib/python3.12/site-packages/PySide6/QtSerialPort.pyi AppDir/usr/lib/python3.12/site-packages/PySide6/QtSpatialAudio.abi3.so AppDir/usr/lib/python3.12/site-packages/PySide6/QtSpatialAudio.pyi AppDir/usr/lib/python3.12/site-packages/PySide6/QtStateMachine.abi3.so AppDir/usr/lib/python3.12/site-packages/PySide6/QtStateMachine.pyi
+    - rm -f AppDir/usr/lib/python3.12/site-packages/PySide6/QtTextToSpeech.abi3.so AppDir/usr/lib/python3.12/site-packages/PySide6/QtTextToSpeech.pyi AppDir/usr/lib/python3.12/site-packages/PySide6/QtWebChannel.abi3.so AppDir/usr/lib/python3.12/site-packages/PySide6/QtWebChannel.pyi AppDir/usr/lib/python3.12/site-packages/PySide6/QtWebSockets.abi3.so AppDir/usr/lib/python3.12/site-packages/PySide6/QtWebSockets.pyi AppDir/usr/lib/python3.12/site-packages/PySide6/QtWebView.abi3.so AppDir/usr/lib/python3.12/site-packages/PySide6/QtWebView.pyi
     # Poda Addons: bibliotecas Qt de los módulos retirados. Se conservan
     # libQt6Multimedia{,Widgets}, MultimediaQuick (referenciado por el
     # plugin FFmpeg vía QML) y las FFmpeg empaquetadas (libav*/libsw*).
-    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt63DAnimation.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt63DCore.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt63DExtras.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt63DInput.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt63DLogic.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt63DQuick.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt63DQuickAnimation.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt63DQuickExtras.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt63DQuickInput.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt63DQuickLogic.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt63DQuickRender.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt63DQuickScene2D.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt63DQuickScene3D.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt63DRender.so.6
-    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6Bluetooth.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6CanvasPainter.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6Charts.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6ChartsQml.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6DataVisualization.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6DataVisualizationQml.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6Graphs.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6Graphs2DImpl.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6GraphsWidgets.so.6
-    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6HttpServer.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6Location.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6NetworkAuth.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6Nfc.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6Positioning.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6PositioningQuick.so.6
-    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6Quick3D.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6Quick3DAssetImport.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6Quick3DAssetUtils.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6Quick3DEffects.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6Quick3DGlslParser.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6Quick3DHelpers.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6Quick3DHelpersImpl.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6Quick3DIblBaker.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6Quick3DParticleEffects.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6Quick3DParticles.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6Quick3DPhysics.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6Quick3DPhysicsHelpers.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6Quick3DRuntimeRender.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6Quick3DSpatialAudio.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6Quick3DUtils.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6Quick3DXr.so.6
-    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6RemoteObjects.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6RemoteObjectsQml.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6Scxml.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6ScxmlQml.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6Sensors.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6SensorsQuick.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6SerialBus.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6SerialPort.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6ShaderTools.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6SpatialAudio.so.6
-    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6StateMachine.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6StateMachineQml.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6TextToSpeech.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6VirtualKeyboard.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6VirtualKeyboardQml.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6VirtualKeyboardSettings.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6WebChannel.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6WebChannelQuick.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6WebSockets.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6WebView.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6WebViewQuick.so.6
+    - rm -f AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt63DAnimation.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt63DCore.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt63DExtras.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt63DInput.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt63DLogic.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt63DQuick.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt63DQuickAnimation.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt63DQuickExtras.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt63DQuickInput.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt63DQuickLogic.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt63DQuickRender.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt63DQuickScene2D.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt63DQuickScene3D.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt63DRender.so.6
+    - rm -f AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6Bluetooth.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6CanvasPainter.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6Charts.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6ChartsQml.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6DataVisualization.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6DataVisualizationQml.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6Graphs.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6Graphs2DImpl.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6GraphsWidgets.so.6
+    - rm -f AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6HttpServer.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6Location.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6NetworkAuth.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6Nfc.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6Positioning.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6PositioningQuick.so.6
+    - rm -f AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6Quick3D.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6Quick3DAssetImport.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6Quick3DAssetUtils.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6Quick3DEffects.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6Quick3DGlslParser.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6Quick3DHelpers.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6Quick3DHelpersImpl.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6Quick3DIblBaker.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6Quick3DParticleEffects.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6Quick3DParticles.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6Quick3DPhysics.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6Quick3DPhysicsHelpers.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6Quick3DRuntimeRender.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6Quick3DSpatialAudio.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6Quick3DUtils.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6Quick3DXr.so.6
+    - rm -f AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6RemoteObjects.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6RemoteObjectsQml.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6Scxml.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6ScxmlQml.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6Sensors.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6SensorsQuick.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6SerialBus.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6SerialPort.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6ShaderTools.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6SpatialAudio.so.6
+    - rm -f AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6StateMachine.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6StateMachineQml.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6TextToSpeech.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6VirtualKeyboard.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6VirtualKeyboardQml.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6VirtualKeyboardSettings.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6WebChannel.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6WebChannelQuick.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6WebSockets.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6WebView.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6WebViewQuick.so.6
     # Poda Addons: plugins exclusivos de los módulos retirados.
     # Se conserva plugins/multimedia (FFmpeg) y todo lo de Essentials.
-    - rm -rf AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/assetimporters AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/canbus AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/geometryloaders AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/geoservices AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/position AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/renderers AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/renderplugins AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/sceneparsers AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/scxmldatamodel AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/sensors AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/texttospeech AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/webview
+    - rm -rf AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/plugins/assetimporters AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/plugins/canbus AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/plugins/geometryloaders AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/plugins/geoservices AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/plugins/position AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/plugins/renderers AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/plugins/renderplugins AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/plugins/sceneparsers AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/plugins/scxmldatamodel AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/plugins/sensors AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/plugins/texttospeech AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/plugins/webview
     # Poda Addons: QML de los módulos retirados (DevHub no usa QML).
     # Se conservan QtMultimedia y Qt5Compat.
-    - rm -rf AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/Qt3D AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtCharts AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtDataVisualization AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtGraphs AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtLocation AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtPositioning AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtQuick3D AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtRemoteObjects AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtScxml AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtSensors AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtTextToSpeech AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtWebChannel AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtWebSockets AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtWebView
+    - rm -rf AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/qml/Qt3D AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/qml/QtCharts AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/qml/QtDataVisualization AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/qml/QtGraphs AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/qml/QtLocation AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/qml/QtPositioning AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/qml/QtQuick3D AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/qml/QtRemoteObjects AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/qml/QtScxml AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/qml/QtSensors AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/qml/QtTextToSpeech AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/qml/QtWebChannel AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/qml/QtWebSockets AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/qml/QtWebView
     # Poda huérfanos: plugins/qml que referencian bibliotecas podadas o
     # jamás instaladas (Pdf, Quick3D, StateMachine, Timeline, ...). Qt los
     # omitiría con un aviso; se retiran para un bundle sin dependencias
     # rotas. DevHub no usa QML.
-    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/imageformats/libqpdf.so
-    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/egldeviceintegrations/libqeglfs-kms-integration.so
-    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/qmltooling/libqmldbg_quick3dprofiler.so
-    - rm -rf AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtQuick/Scene2D AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtQuick/Scene3D AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtQuick/Timeline AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtQuick/Pdf AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtQml/StateMachine AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/Qt5Compat/GraphicalEffects/private
+    - rm -f AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/plugins/imageformats/libqpdf.so
+    - rm -f AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/plugins/egldeviceintegrations/libqeglfs-kms-integration.so
+    - rm -f AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/plugins/qmltooling/libqmldbg_quick3dprofiler.so
+    - rm -rf AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/qml/QtQuick/Scene2D AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/qml/QtQuick/Scene3D AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/qml/QtQuick/Timeline AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/qml/QtQuick/Pdf AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/qml/QtQml/StateMachine AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/qml/Qt5Compat/GraphicalEffects/private
     # Poda huérfanos II (Essentials): plugins de desarrollo y de módulos
     # ausentes. Se conservan compose/ibus (métodos de entrada) y el resto
     # de platforminputcontexts. Los drivers SQL con dependencias de
     # clientes de BD (ibase/mimer/mysql/oci/psql) se conservan: son
     # opcionales y Qt los omite si falta el cliente (documentado).
-    - rm -rf AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/designer
-    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/platforminputcontexts/libqtvirtualkeyboardplugin.so
-    - rm -rf AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtQuick/VirtualKeyboard
+    - rm -rf AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/plugins/designer
+    - rm -f AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/plugins/platforminputcontexts/libqtvirtualkeyboardplugin.so
+    - rm -rf AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/qml/QtQuick/VirtualKeyboard
     # Guardas: fallar si reaparece cualquier fichero podado de Addons.
     # NOTA: QtVirtualKeyboard no trae binding .abi3.so en el wheel 6.11.3
     # (solo libs); se poda la lib abajo y se guarda la ausencia del binding.
     # WebEngine/Pdf llegaron con Addons 6.11.3 (la 6.12.1 ya no los trae
     # en el wheel, verificado) y se podaron arriba: su
     # ausencia total (bindings, libs, proceso, recursos y qml) se guarda.
-    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtWebEngineCore.abi3.so
-    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtWebEngineWidgets.abi3.so
-    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtPdf.abi3.so
-    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtPdfWidgets.abi3.so
-    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6WebEngineCore.so.6
-    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6Pdf.so.6
-    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/libexec/QtWebEngineProcess
-    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/resources/qtwebengine_resources.pak
-    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtWebEngine
-    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtCharts.abi3.so
-    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtGraphs.abi3.so
-    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtGraphsWidgets.abi3.so
-    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtDataVisualization.abi3.so
-    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtVirtualKeyboard.abi3.so
-    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtHttpServer.abi3.so
-    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtNetworkAuth.abi3.so
-    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/QtSpatialAudio.abi3.so
-    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6SpatialAudio.so.6
-    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6Charts.so.6
-    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6Quick3D.so.6
-    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/geoservices
-    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtCharts
-    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/imageformats/libqpdf.so
-    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/egldeviceintegrations/libqeglfs-kms-integration.so
-    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtQuick/Pdf
-    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtQml/StateMachine
-    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/designer
-    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtQuick/VirtualKeyboard
+    - test ! -e AppDir/usr/lib/python3.12/site-packages/PySide6/QtWebEngineCore.abi3.so
+    - test ! -e AppDir/usr/lib/python3.12/site-packages/PySide6/QtWebEngineWidgets.abi3.so
+    - test ! -e AppDir/usr/lib/python3.12/site-packages/PySide6/QtPdf.abi3.so
+    - test ! -e AppDir/usr/lib/python3.12/site-packages/PySide6/QtPdfWidgets.abi3.so
+    - test ! -e AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6WebEngineCore.so.6
+    - test ! -e AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6Pdf.so.6
+    - test ! -e AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/libexec/QtWebEngineProcess
+    - test ! -e AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/resources/qtwebengine_resources.pak
+    - test ! -e AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/qml/QtWebEngine
+    - test ! -e AppDir/usr/lib/python3.12/site-packages/PySide6/QtCharts.abi3.so
+    - test ! -e AppDir/usr/lib/python3.12/site-packages/PySide6/QtGraphs.abi3.so
+    - test ! -e AppDir/usr/lib/python3.12/site-packages/PySide6/QtGraphsWidgets.abi3.so
+    - test ! -e AppDir/usr/lib/python3.12/site-packages/PySide6/QtDataVisualization.abi3.so
+    - test ! -e AppDir/usr/lib/python3.12/site-packages/PySide6/QtVirtualKeyboard.abi3.so
+    - test ! -e AppDir/usr/lib/python3.12/site-packages/PySide6/QtHttpServer.abi3.so
+    - test ! -e AppDir/usr/lib/python3.12/site-packages/PySide6/QtNetworkAuth.abi3.so
+    - test ! -e AppDir/usr/lib/python3.12/site-packages/PySide6/QtSpatialAudio.abi3.so
+    - test ! -e AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6SpatialAudio.so.6
+    - test ! -e AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6Charts.so.6
+    - test ! -e AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6Quick3D.so.6
+    - test ! -e AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/plugins/geoservices
+    - test ! -e AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/qml/QtCharts
+    - test ! -e AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/plugins/imageformats/libqpdf.so
+    - test ! -e AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/plugins/egldeviceintegrations/libqeglfs-kms-integration.so
+    - test ! -e AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/qml/QtQuick/Pdf
+    - test ! -e AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/qml/QtQml/StateMachine
+    - test ! -e AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/plugins/designer
+    - test ! -e AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/qml/QtQuick/VirtualKeyboard
     # Poda LGPL (Fase 3): el wheel oficial de Essentials incluye 4 módulos
     # solo-GPL que DevHub jamás carga (verificado: sin bindings, sin imports,
     # sin NEEDED inverso, sin plugins activos; DevHub es app widgets sin QML,
@@ -279,20 +287,20 @@ AppDir:
     #    también retirado; DevHub no usa QtQuick).
     # Se conservan libQt6QuickVectorImage* y libQt6WaylandClient (LGPL,
     # necesarios para QtQuick/sesiones Wayland).
-    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6Lottie.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6LottieVectorImageGenerator.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6LottieVectorImageHelpers.so.6
-    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6WaylandCompositor.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6WaylandEglCompositorHwIntegration.so.6
-    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6QmlCompiler.so.6
-    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6QuickTimeline.so.6 AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6QuickTimelineBlendTrees.so.6
-    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/vectorimageformats/libqlottievectorimage.so
-    - rm -f AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/wayland-graphics-integration-server/libqt-wayland-compositor-shm-emulation-server.so AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/wayland-graphics-integration-server/libqt-wayland-compositor-wayland-eglstream-controller.so AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/wayland-graphics-integration-server/libqt-wayland-compositor-drm-egl-server-buffer.so AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/wayland-graphics-integration-server/libqt-wayland-compositor-wayland-egl.so AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/wayland-graphics-integration-server/libqt-wayland-compositor-linux-dmabuf-v1.so AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/wayland-graphics-integration-server/libqt-wayland-compositor-vulkan-server.so AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/wayland-graphics-integration-server/libqt-wayland-compositor-linux-dmabuf-unstable-v1.so AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/wayland-graphics-integration-server/libqt-wayland-compositor-dmabuf-server-buffer.so
-    - rm -rf AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtWayland/Compositor
+    - rm -f AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6Lottie.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6LottieVectorImageGenerator.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6LottieVectorImageHelpers.so.6
+    - rm -f AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6WaylandCompositor.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6WaylandEglCompositorHwIntegration.so.6
+    - rm -f AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6QmlCompiler.so.6
+    - rm -f AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6QuickTimeline.so.6 AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6QuickTimelineBlendTrees.so.6
+    - rm -f AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/plugins/vectorimageformats/libqlottievectorimage.so
+    - rm -f AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/plugins/wayland-graphics-integration-server/libqt-wayland-compositor-shm-emulation-server.so AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/plugins/wayland-graphics-integration-server/libqt-wayland-compositor-wayland-eglstream-controller.so AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/plugins/wayland-graphics-integration-server/libqt-wayland-compositor-drm-egl-server-buffer.so AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/plugins/wayland-graphics-integration-server/libqt-wayland-compositor-wayland-egl.so AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/plugins/wayland-graphics-integration-server/libqt-wayland-compositor-linux-dmabuf-v1.so AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/plugins/wayland-graphics-integration-server/libqt-wayland-compositor-vulkan-server.so AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/plugins/wayland-graphics-integration-server/libqt-wayland-compositor-linux-dmabuf-unstable-v1.so AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/plugins/wayland-graphics-integration-server/libqt-wayland-compositor-dmabuf-server-buffer.so
+    - rm -rf AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/qml/QtWayland/Compositor
     # Guardas: fallar si reaparece cualquier fichero podado.
-    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6Lottie.so.6
-    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6WaylandCompositor.so.6
-    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6QmlCompiler.so.6
-    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/lib/libQt6QuickTimeline.so.6
-    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/plugins/vectorimageformats/libqlottievectorimage.so
-    - test ! -e AppDir/usr/lib/python3.10/site-packages/PySide6/Qt/qml/QtWayland/Compositor
+    - test ! -e AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6Lottie.so.6
+    - test ! -e AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6WaylandCompositor.so.6
+    - test ! -e AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6QmlCompiler.so.6
+    - test ! -e AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/lib/libQt6QuickTimeline.so.6
+    - test ! -e AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/plugins/vectorimageformats/libqlottievectorimage.so
+    - test ! -e AppDir/usr/lib/python3.12/site-packages/PySide6/Qt/qml/QtWayland/Compositor
     # Materiales legales LGPL (Qt/PySide6): accesibles dentro del paquete.
     # El código no lee estas rutas; son para el usuario (Acerca de → licencias).
     # docs/BUILDING.md viaja DENTRO del paquete para que THIRD-PARTY-NOTICES.md

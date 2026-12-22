@@ -14,6 +14,7 @@ Manifiesto con procedencias y hashes: `docs/DEPENDENCY-MANIFEST.md`.
 | Componente | Versión | Licencia de distribución | Origen binario |
 |---|---|---|---|
 | DevHub | 0.4.0 (`core/version.py`) | MIT | este repositorio |
+| CPython (intérprete, solo AppImage) | 3.12.16 | PSF-2.0 | `python-build-standalone` 20261215, `x86_64-unknown-linux-gnu-install_only_stripped` (SHA256 `482ab7e3…aad`, ver manifiesto) |
 | PySide6_Essentials | 6.12.1 | LGPL-3.0-only (elegido) | `pip install PySide6_Essentials==6.12.1` (PyPI/Qt) |
 | PySide6_Addons | 6.12.1 | LGPL-3.0-only (elegido; ver nota) | `pip install PySide6_Addons==6.12.1` (PyPI/Qt) |
 | Shiboken6 | 6.12.1 | LGPL-3.0-only (elegido) | dependencia de Essentials (`shiboken6==6.12.1`) |
@@ -26,8 +27,10 @@ Manifiesto con procedencias y hashes: `docs/DEPENDENCY-MANIFEST.md`.
 
 `pyproject.toml` declara solo pisos mínimos (`>=`); la distribución
 usa siempre `requirements.txt`. Herramientas SOLO de desarrollo (no
-redistribuidas): Python, pip/venv, PyInstaller, appimage-builder,
-appimagetool, Inno Setup 6, pytest/unittest.
+redistribuidas): el Python/pip/venv de desarrollo, PyInstaller,
+appimage-builder, appimagetool, Inno Setup 6, pytest/unittest.
+(El CPython 3.12.16 standalone del AppImage SÍ se redistribuye: es la
+fila CPython de la tabla.)
 
 Módulos Qt usados: QtCore, QtGui, QtWidgets, QtNetwork, QtSvg
 (todos *Qt Essentials*, disponibles bajo LGPL; QtSvg renderiza
@@ -63,7 +66,7 @@ QtOpenGL, QtPrintSupport, QtHelp, QtUiTools, QtTest, QtXml,
 QtConcurrent y sus plugins. Si un futuro análisis demuestra que
 alguno puede excluirse sin romper el arranque, documentarlo aquí.
 
-### Restricciones del wheel cp310 (bundle Python 3.10)
+### Restricciones del runtime Qt (histórico cp310; bundle actual cp312)
 
 FASE FINAL (2026-11-21; pin actualizado a 6.12.1 el 2026-12-21 tras el PoC de abajo): la 6.11.3 se fijó porque la
 6.12.0 pierde una referencia del singleton `True` por emisión Qt→Python
@@ -80,9 +83,16 @@ ninguna ruta repetitiva usa `disconnect(callable)`.
 > CPython 3.12), y un subconjunto de tests de DevHub pasa sobre 6.12.1.
 > Conclusión: 6.12.0 quedó atrás; el tope pasa a `<6.13` en
 > `pyproject.toml`/Dependabot. La distribución **pasa a 6.12.1** con este cambio
-> y se valida con la suite completa + build del AppImage en CI (cp310) antes de publicar release alguna.
+> y se valida con la suite completa + build del AppImage en CI antes de publicar release alguna.
 
-El wheel `manylinux cp310` de PySide6 6.12.1 exige además evitar los
+**Spike F4 (2026-12-21):** 6.12.1 sigue siendo la última versión del
+trío en PyPI. La sonda corregida (lee la versión de los metadatos del
+wheel; `PySide6.__version__` no existe en 6.12.1) pasa ×3 en CPython
+3.12.16 standalone con `pip install --target` de los pins, y el
+escaneo GLIBC del target da máximo 2.34 (≤ 2.35 de Jammy): el bundle
+pasa a CPython 3.12 standalone sin subir la base (ver §4).
+
+El wheel `manylinux` de PySide6 6.12.1 exige además evitar los
 patrones que ya eran fatales en el bundle extraído (válidos para
 cualquier 6.x; aislados con sondas mínimas):
 
@@ -96,18 +106,24 @@ cualquier 6.x; aislados con sondas mínimas):
   fatal en finalización. `MediaScanThread` publica `results` por
   atributo y solo transporta el error por la señal.
 - Regla general: en el bundle, ninguna tarjeta/vista puede emitir
-  miles de operaciones Qt en ráfaga. `tests/test_placeholder_stress.py`
-  aborta si el bug reaparece (pasa en ambos entornos con el código
-  correcto).
+  miles de operaciones Qt en ráfaga. (El antiguo
+  `tests/test_placeholder_stress.py`, que documentaba el bug cp310,
+  se retiró con el corte a cp312 de la Fase 4; las protecciones de
+  código se conservan.)
 
 El cierre del proceso usa `os._exit()` tras `app.exec()` (ver
 `main.py`): con el heap ya tocado por el wheelset, la finalización del
 intérprete puede abortar aun tras un apagado limpio; la salida forzada
-no pierde datos (toda la persistencia es atómica y síncrona).
+no pierde datos (toda la persistencia es atómica y síncrona). El spike
+F4 verificó ×5 salidas limpias sin `os._exit` en cp312 (widget
+mínimo): su retirada queda para tras validar el bundle completo en CI.
 
 Python de desarrollo: 3.12 (venv con pycparser 3.12).
-Python del bundle AppImage: 3.10 (Jammy), por eso la distribución fija
-`pycparser==3.11` (3.12 exige Python >=3.11) y añade la plataforma
+Python del bundle AppImage: 3.12.16 standalone (python-build-standalone,
+baseline x86_64; GLIBC máximo 2.17 en el intérprete y 2.34 en las
+wheels, verificado por escaneo en el spike F4). La distribución mantiene
+`pycparser==3.11` (pura Python, verificada bajo cp312 en el spike; el
+pin ya no lo impone el intérprete del bundle) y añade la plataforma
 `manylinux_2_34` (las ruedas Qt 6.12.1 son `...-manylinux_2_34`).
 Ver `packaging/linux/AppImageBuilder.yml`.
 
@@ -124,6 +140,11 @@ El "código fuente correspondiente" es el de los proyectos originales.
   - https://code.qt.io/cgit/qt/qt5.git/ (supermódulo, etiqueta de la 6.12.1)
   - https://download.qt.io/official_releases/qt/6.11/
   - Licencias en Qt: https://doc.qt.io/qt-6/licensing.html
+- CPython 3.12.16 (solo bundle AppImage):
+  https://github.com/astral-sh/python-build-standalone (release
+  20261215, `cpython-3.12.16+20261215-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz`,
+  SHA256 fijado en la receta AppImage); fuentes CPython en
+  https://github.com/python/cpython (etiqueta v3.12.16).
 - psutil 7.2.2: https://github.com/giampaolo/psutil (etiqueta release-7.2.2)
 - cryptography 51.0.1: https://github.com/pyca/cryptography
 - cffi 2.1.1: https://github.com/python-cffi/cffi
@@ -197,7 +218,7 @@ docker run --rm --privileged \
   -v /tmp/devhub-head.tar.gz:/src/devhub-head.tar.gz \
   ubuntu:22.04 bash -c '
   export DEBIAN_FRONTEND=noninteractive
-  apt-get update && apt-get install -y python3.10 python3.10-venv \
+  apt-get update && apt-get install -y \
     python3-pip squashfs-tools file git wget fuse libfuse2 patchelf \
     zsync desktop-file-utils gtk-update-icon-cache
   python3 -m pip install "packaging==21.3" appimage-builder
@@ -212,10 +233,13 @@ sufijo (`-rc1`) para no sobrescribir el histórico de `dist/`.
 
 Qué hace la receta:
 
-1. Instala Python 3.10 + libs base vía apt (Jammy), más `libpulse0`
-   y `libasound2` (audio del reproductor).
-2. `pip install --target AppDir/usr/lib/python3.10/site-packages -r requirements.txt`
-   (fijado `==`, con ruedas `manylinux` compatibles con glibc 2.35;
+1. Instala libs base vía apt (Jammy), más `libpulse0`
+   y `libasound2` (audio del reproductor). El Python del bundle NO
+   viene de apt: la receta descarga CPython 3.12.16 standalone
+   (python-build-standalone, URL+SHA256 fijados) y lo extrae en
+   `AppDir/usr/`; el Python de sistema solo ejecuta appimage-builder.
+2. `AppDir/usr/bin/python3.12 -m pip install --target AppDir/usr/lib/python3.12/site-packages -r requirements.txt`
+   (fijado `==`, ruedas `cp312` compatibles con glibc 2.35;
    instala Essentials + Addons — este último solo por QtMultimedia).
 3. Guardas de presencia Multimedia/FFmpeg y de ausencia de WebEngine/Pdf
    (nunca instalados).
@@ -237,7 +261,7 @@ cierre limpio con código 0 y SHA256 registrado.
 
 ## 5. Reconstruir en Windows (onedir, sin onefile)
 
-En Windows 10/11 con Python 3.10 y PyInstaller 6+ (el CI usa
+En Windows 10/11 con Python 3.12 y PyInstaller 6+ (el CI usa
 `windows-2025`):
 
 ```bat
@@ -283,7 +307,7 @@ reempaquetar. Vías LGPL 4(d)(0)/4(d)(1):
 
 - Opción A (recomendada, mecanismo de biblioteca compartida):
   1. Extraer: `DevHub-*.AppImage --appimage-extract`
-  2. Sustituir `squashfs-root/usr/lib/python3.10/site-packages/PySide6/`
+  2. Sustituir `squashfs-root/usr/lib/python3.12/site-packages/PySide6/`
       por una compilación compatible (misma versión mayor, ABI manylinux,
       Qt 6.11.x interface-compatible).
   3. Reempaquetar con `appimage-builder` o `appimagetool`.
@@ -293,7 +317,7 @@ reempaquetar. Vías LGPL 4(d)(0)/4(d)(1):
   + fuente Qt/PySide6 (§2) para generar un AppImage propio.
 
 Limitación: el usuario necesita herramientas (appimagetool) y una
-compilación Qt/PySide6 compatible con glibc 2.35 / Python 3.10.
+compilación Qt/PySide6 compatible con glibc 2.35 / Python 3.12.
 
 ### 6.2 Windows onedir
 

@@ -94,7 +94,7 @@ Lo comparto públicamente por si le resulta útil a alguien más. Eres libre de 
  
 ## 📦 Requisitos
  
-- **Python 3.10+** (desarrollo actual con Python 3.12).
+- **Python 3.12+** para desarrollo desde código (el AppImage trae su propio CPython 3.12 standalone; no requiere Python del sistema).
 - Dependencias fijadas en `requirements.txt` para distribución; `pyproject.toml` declara solo pisos mínimos (ver `docs/BUILDING.md` §1 y `docs/DEPENDENCY-MANIFEST.md`).
 <details>
 <summary>📚 <b>Ver versiones fijadas</b></summary>

@@ -3,7 +3,7 @@
 HERE="$(dirname "$(readlink -f "$0")")/../.."
 SRC="$HERE/usr/src/devhub"
 PYTHON="$HERE/usr/bin/python3"
-SITE="$HERE/usr/lib/python3.10/site-packages"
+SITE="$HERE/usr/lib/python3.12/site-packages"
 export LD_LIBRARY_PATH="$SITE/PySide6/Qt/lib:$SITE/PySide6:$HERE/usr/lib:${LD_LIBRARY_PATH}"
 export QT_PLUGIN_PATH="$SITE/PySide6/Qt/plugins:$HERE/usr/lib/qt6/plugins:${QT_PLUGIN_PATH}"
 export QT_QPA_PLATFORM_PLUGIN_PATH="$SITE/PySide6/Qt/plugins/platforms"

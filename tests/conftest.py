@@ -38,9 +38,6 @@ SLOW_MODULES = frozenset({
     "test_tmdb_cache_p1",
     # Backend multimedia real + generación de clips con ffmpeg.
     "test_resume_sync",
-    # Stress con cientos de placeholders (documenta un SIGABRT del
-    # wheel cp310): útil en serie, ruido en paralelo.
-    "test_placeholder_stress",
 })
 
 # (módulo, clase) fuera del gate rápido. El resto del fichero sí corre.

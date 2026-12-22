@@ -32,7 +32,7 @@ desinstalación, sustitución de DLL):
 | `publish` (Release) | Inputs de download-artifact v8 y action-gh-release v3 verificados contra su `action.yml`; CI no lo ejerce (solo dispatch con tag) | Primer dispatch real con tag (crea borrador revisable) |
 
 Requisitos del equipo de prueba: Windows 10 1809+ / 11 x64,
-usuario estándar (sin administrador), Python 3.10+ solo si se
+usuario estándar (sin administrador), Python 3.12+ solo si se
 reconstruye desde fuente.
 
 ## 1. Instalación

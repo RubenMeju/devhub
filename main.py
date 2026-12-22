@@ -184,13 +184,15 @@ def main() -> int:
     window.start_update_checks()
     window.start_ocio_scan()
     code = app.exec()
-    # Salida forzada del proceso: el intérprete empaquetado (PySide6 cp310,
-    # Python 3.10 de Jammy) puede abortar con heap corrupto durante la
+    # Salida forzada del proceso: en el antiguo bundle cp310 el
+    # intérprete empaquetado podía abortar con heap corrupto durante la
     # finalización de Python, DESPUÉS de un apagado por lo demás limpio
     # (workers drenados, bóveda/config/tareas sincronizadas: toda la
     # persistencia es atómica y síncrona). os._exit evita esa fase de GC
     # sin perder datos. No oculta fallos previos: solo se alcanza tras
-    # un retorno limpio de app.exec().
+    # un retorno limpio de app.exec(). (El spike F4 verificó salidas
+    # limpias sin os._exit en cp312; su retirada irá tras validar el
+    # bundle completo en CI.)
     try:
         sys.stdout.flush()
     except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log

@@ -17,6 +17,16 @@ La licencia MIT de DevHub cubre únicamente el código propio de DevHub
 No se aplica a las dependencias de terceros listadas abajo, que
 conservan sus propias licencias.
 
+### CPython (intérprete redistribuido en el AppImage)
+
+- CPython 3.12.16 — intérprete incluido en el AppImage Linux vía
+  `python-build-standalone` (release 20261215, baseline x86_64,
+  `install_only_stripped`; SHA256 verificado en la receta). En Windows
+  el intérprete lo aporta PyInstaller desde el Python del CI.
+  Licencia: PSF License Agreement (Python Software Foundation),
+  texto en https://docs.python.org/3.12/license.html. El código fuente
+  está en https://github.com/python/cpython (etiqueta v3.12.16).
+
 ## 2. Qt y PySide6 (LGPL-3.0-only, a elección GPL)
 
 Componentes **redistribuidos** (dentro del AppImage / carpeta onedir):
@@ -149,14 +159,16 @@ porque `pip install -r requirements.txt` (fijado) las incluye:
   del paquete). Origen: https://github.com/python-cffi/cffi
 - pycparser 3.11 — analizador C usado por cffi.
   Licencia: BSD-3-Clause. Origen: https://github.com/eliben/pycparser
-  (la distribución fija 3.11 porque el bundle AppImage usa Python 3.10
-  y pycparser>=3.12 exige Python>=3.11; el venv de desarrollo lleva 3.12).
+  (pin histórico del bundle Python 3.10; mantenido tras el corte a
+  CPython 3.12 por inercia verificada —pura Python—; el venv de
+  desarrollo lleva 3.12).
 
 ## 6. Dependencias SOLO de desarrollo (NO redistribuidas)
 
 No entran en el AppImage ni en la carpeta onedir de Windows:
 
-- Python 3.12 (desarrollo) / Python 3.10 de Jammy (bundle AppImage, vía apt).
+- Python 3.12 (desarrollo; el del bundle AppImage se redistribuye vía
+  standalone, ver §1 CPython).
 - `pip`, `venv` (instalación de dependencias).
 - PyInstaller (construcción Windows, `pip install pyinstaller`).
 - appimage-builder / appimagetool (construcción AppImage).

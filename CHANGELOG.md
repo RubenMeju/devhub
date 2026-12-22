@@ -83,6 +83,20 @@ La versión actual vive en `core/version.py`.
   en fake `update_config`, `setValue` con señales bloqueadas y
   `load_config` mockeado en notifications; verificado que la suite ya
   no toca `~/.config/devhub/config.json`. Cobertura global 60,3% → 61,9%.
+- **Auditoría 2026-12, Fase 4 (corte a CPython 3.12):** el bundle deja
+  Python 3.10 (EOL) — AppImage con CPython **3.12.16 standalone**
+  (python-build-standalone 20261215, fijado por URL+SHA256 en la receta;
+  GLIBC máximo 2.34 < 2.35: la compatibilidad Mint 21/Ubuntu 22.04 se
+  conserva), CI completo en 3.12 (`release.yml`/`slow-weekly.yml`,
+  validaciones del bundle a `python3.12`), `requires-python>=3.12`,
+  ruff `py312`, mypy 3.12, docs sincronizadas (BUILDING/manifiesto/
+  notices con la procedencia PSF del standalone). PySide6 sigue en
+  **6.12.1** (última publicada; la PoC corregida pasa ×3 en cp312 y el
+  tope `<6.13` se mantiene). `tests/test_placeholder_stress.py` retirado
+  (documentaba el bug cp310, ya inaplicable). Verificado con build real
+  del AppImage en Docker Jammy (extracción + arranque offscreen OK);
+  la validación formal es el primer CI tras publicar. Pendiente tras
+  ese CI: retirar `os._exit` de `main.py` (Fase 4b).
 - **Dependencias (Dependabot, 9 PRs mergeados):** `cryptography`
   50.0.2 → 51.0.1 (probado con la suite de bóveda/actualizador;
   manifiesto y tablas de distribución sincronizados, hash PyPI de

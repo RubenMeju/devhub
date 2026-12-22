@@ -2,17 +2,19 @@
 name = "devhub"
 dynamic = ["version"]
 description = "Developer Hub: monitor del sistema, tareas, bóveda y centro multimedia."
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 # Pisos mínimos de compatibilidad. La DISTRIBUCIÓN (AppImage/Windows) no
 # usa estos rangos: instala versiones exactas desde requirements.txt
 # (PySide6_Essentials==6.12.1, etc.). Ver docs/BUILDING.md §1.
 dependencies = [
     # <6.13: 6.12.0 perdía una referencia de True por emisión Qt→Python
-    # (SIGABRT en CPython 3.10). PoC 2026-12-21 (scripts/probe_pyside_sigabrt.py):
+    # (SIGABRT en CPython 3.10). PoC (scripts/probe_pyside_sigabrt.py):
     # 6.12.0 aborta en cp310 (control válido) pero 6.12.1 sobrevive
     # 10.000 emisiones/desconexiones en cp310 (x3) y cp312, y la suite
-    # DevHub pasa sobre 6.12.1. El pin de distribución coordinado
-    # (Essentials+Addons+shiboken6) pasa a 6.12.1 y se valida en CI.
+    # DevHub pasa sobre 6.12.1 (última versión publicada a 2026-12).
+    # Toda subida futura del trío exige re-ejecutar la PoC en cp312.
+    # El pin de distribución coordinado (Essentials+Addons+shiboken6)
+    # pasa a 6.12.1 y se valida en CI.
     "PySide6_Essentials>=6.5,<6.13",
     "PySide6_Addons>=6.5,<6.13",
     "psutil>=5.9",
@@ -39,9 +41,9 @@ version = {attr = "core.version.__version__"}
 # Cobertura en CI (job test-fast-linux con pytest-cov): ratchet con
 # fail_under (abajo). Medido 57% solo-líneas al fijarlo (50); con
 # branch=true (Fase 1) la suite rápida mide 58% combinado y el umbral
-# sube a 55; tras S1/S2 (59% medido) sube a 56. Queda ~3pt de margen
-# para la varianza Python 3.12 local vs 3.10 de CI, y debe SUBIR al
-# tocar módulos: nunca bajarlo para hacer pasar un PR. Mínimos por
+# sube a 55; tras S1/S2 (59% medido) sube a 56. Tras la Fase 3 (61,9%
+# medido en local) se mantiene en 56 hasta ver la medida en CI 3.12:
+# debe SUBIR al tocar módulos, nunca bajarlo. Mínimos por
 # fichero: scripts/check_file_coverage.py.
 source = ["core", "ui"]
 omit = ["tests/*", "*/__pycache__/*"]
@@ -64,7 +66,7 @@ fail_under = 56
 # worker / cleanup; patrón B1: log debug + noqa). Completado en las
 # oleadas 2A/2B/2C-UI/2C-core (2026-12): el ratchet quedó vacío salvo
 # tests/* (exentos a propósito) y el E402 documentado de abajo.
-target-version = "py310"
+target-version = "py312"
 line-length = 100
 extend-exclude = ["venv", "dist", "build", "dist-installer"]
 
@@ -105,7 +107,7 @@ pytest_add_cli_args_test_selection = [
 # en módulos concretos (invarianza de list, opcionales). El job de CI
 # lo ejecuta sin bloquear; el objetivo es que baje hasta poder
 # activarlo como gate por módulo limpio, no subir el ruido.
-python_version = "3.10"
+python_version = "3.12"
 ignore_missing_imports = true
 warn_unused_ignores = false
 exclude = ["venv/", "dist/", "build/"]
