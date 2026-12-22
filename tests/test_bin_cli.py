@@ -100,6 +100,48 @@ class EarlyCliTests(unittest.TestCase):
         self.assertIsNone(_cli_early_exit(["devhub"]))
         self.assertIsNone(_cli_early_exit(["devhub", "--minimized"]))
 
+    def test_media_paths_from_argv_filters_flags_missing_and_dirs(self) -> None:
+        from main import _media_paths_from_argv
+
+        with tempfile.TemporaryDirectory() as tmp:
+            video = Path(tmp) / "clip.mkv"
+            video.write_bytes(b"\x00")
+            audio = Path(tmp) / "Tema.mp3"
+            audio.write_bytes(b"\x00")
+            texto = Path(tmp) / "notas.txt"
+            texto.write_bytes(b"\x00")
+            argv = [
+                "devhub",
+                "--minimized",
+                str(video),
+                str(Path(tmp) / "fantasma.mp4"),
+                tmp,
+                str(texto),
+                str(audio),
+                "--otra-flag",
+            ]
+            self.assertEqual(
+                _media_paths_from_argv(argv), [str(video), str(audio)]
+            )
+        self.assertEqual(_media_paths_from_argv(["devhub"]), [])
+        self.assertEqual(_media_paths_from_argv([]), [])
+
+    def test_packaged_desktop_declares_video_mime_types(self) -> None:
+        # Sin MimeType el gestor de archivos nunca ofrece DevHub en
+        # «Abrir con» para un vídeo, aunque Exec lleve %F.
+        text = (PROJECT_ROOT / "packaging/linux/devhub.desktop").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("MimeType=", text)
+        for mime in (
+            "video/x-matroska",
+            "video/mp4",
+            "video/x-msvideo",
+            "video/webm",
+        ):
+            self.assertIn(mime, text)
+        self.assertIn("%F", text)
+
 
 class TaskParserTests(unittest.TestCase):
     def test_subcommands_parse(self) -> None:

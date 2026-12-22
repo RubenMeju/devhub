@@ -1069,16 +1069,34 @@ def parse_episode(
         show = _clean_show_name(show_raw)
         if len(show) <= 2:
             show = ""
+    # Folder-chain candidate (innermost non-season folder wins). It is
+    # the fallback when the filename gave no usable show, and it also
+    # wins over a short all-caps/digit code prefix ("SOA 7x01..." inside
+    # "Hijos de la anarquía/T7"): those codes are season-pack shorthand,
+    # not the show title, and keeping them split T7 into a phantom
+    # "SOA" series apart from T1-T6 (grouping requires keys of >= 4
+    # chars to prefix-merge). Legit short titles keep the filename
+    # candidate unless a longer folder name says otherwise.
+    folder_show = ""
+    for folder in folder_names:
+        if _season_from_folder(folder) is not None and not _clean_show_name(
+            _strip_season_words(folder)
+        ):
+            continue  # season-only folder ("temp1", "t10")
+        candidate = _clean_show_name(folder)
+        if candidate and len(candidate) > 2:
+            folder_show = candidate
+            break
     if not show:
-        for folder in folder_names:
-            if _season_from_folder(folder) is not None and not _clean_show_name(
-                _strip_season_words(folder)
-            ):
-                continue  # season-only folder ("temp1", "t10")
-            candidate = _clean_show_name(folder)
-            if candidate and len(candidate) > 2:
-                show = candidate
-                break
+        show = folder_show
+    elif (
+        folder_show
+        and len(folder_show) > len(show)
+        and len(show) <= 3
+        and " " not in show
+        and (show.isupper() or show.isdigit())
+    ):
+        show = folder_show
     if not show:
         show, _year = parse_filename(video_path)
 

@@ -641,6 +641,191 @@ class StartupScanTests(unittest.TestCase):
             finally:
                 self._close(tab)
 
+    # -- Integración MainWindow: arranque en frío y reapertura -------
+    # El escaneo de arranque ya no se programa en MainWindow.__init__:
+    # la fuente única es main.py tras mostrar la ventana
+    # (window.start_ocio_scan()). Estos tests fijan ese contrato y la
+    # re-escaneo al reabrir desde bandeja/segunda instancia.
+
+    def _make_window(self, tmp: str, series_folder: str):
+        from unittest import mock
+
+        from core.media_manager import MediaManager
+        from core.vault_manager import VaultManager
+        from ui import vault_tab as vault_mod
+        from ui.main_window import MainWindow
+        from ui.tmdb_worker_registry import TmdbWorkerRegistry
+
+        root = Path(tmp)
+        vault = VaultManager(str(root / "vault.enc"))
+        vault.create("test-arranque-ficticia")
+        config = {
+            "close_to_tray": False,
+            "window": {},
+            "media": {
+                "movies_folder": "",
+                "series_folder": series_folder,
+                "music_folder": "",
+                "download_folders": [],
+                "scan_on_startup": True,
+            },
+        }
+        with mock.patch.object(
+            vault_mod.VaultTab, "_startup", lambda self: None
+        ), mock.patch(
+            "ui.main_window.MonitorThread.start", lambda self: None
+        ), mock.patch("ui.tasks_tab.TasksTab.start", lambda self: None):
+            window = MainWindow(
+                config=config,
+                vault=vault,
+                worker_registry=TmdbWorkerRegistry(self._app),
+            )
+        window.ocio_tab._media_manager = MediaManager(str(root / "hist.json"))
+        return window
+
+    def _wait_scan_done(self, tab, timeout_s: float = 15.0) -> bool:
+        """Espera a que un escaneo dispare y termine.
+
+        Una carpeta diminuta puede escanearse entera dentro de un solo
+        ``processEvents`` sin que se observe ``_is_scanning=True``; la
+        señal fiable de fin es que ``_last_scan`` sea un dict nuevo
+        (se reemplaza en éxito y en error) y que no quede escaneo en
+        curso. Capturar el dict previo hace la espera robusta también
+        para el segundo escaneo dentro del mismo segundo.
+        """
+        import time
+
+        baseline = getattr(tab, "_last_scan", None)
+        deadline = time.time() + timeout_s
+        while time.time() < deadline:
+            self._pump()
+            finished = getattr(tab, "_last_scan", None)
+            if (
+                finished is not None
+                and finished is not baseline
+                and not getattr(tab, "_is_scanning", False)
+            ):
+                thread = getattr(tab, "_scan_thread", None)
+                try:
+                    running = thread is not None and thread.isRunning()
+                except RuntimeError:
+                    running = False  # deleteLater ya lo destruyó: terminó
+                if not running:
+                    return True
+            time.sleep(0.02)
+        return False
+
+    def _close_window(self, window) -> None:
+        try:
+            window.shutdown()
+            window.deleteLater()
+            self._pump()
+        except Exception:
+            pass
+
+    def test_mainwindow_startup_scan_is_explicit_not_from_constructor(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            t1 = root / "series" / "Casa Grande" / "T1"
+            t1.mkdir(parents=True)
+            (t1 / "Casa.Grande.1x01.mkv").write_bytes(b"\x00")
+            window = self._make_window(tmp, str(root / "series"))
+            try:
+                window.show()
+                self._pump()
+                tab = window.ocio_tab
+                # El constructor ya no programa el escaneo…
+                self.assertFalse(tab._is_scanning)
+                self.assertEqual(getattr(tab, "_series_episodes", []), [])
+                # …lo programa main.py tras mostrar (start_ocio_scan).
+                window.start_ocio_scan()
+                self.assertTrue(self._wait_scan_done(tab))
+                self.assertFalse(tab._is_scanning)
+                self.assertIsNone(tab._last_scan.get("error"))
+                self.assertEqual(len(tab._series_episodes), 1)
+                self.assertEqual(tab._series_episodes[0]["season"], 1)
+            finally:
+                self._close_window(window)
+
+    def test_mainwindow_reopen_from_tray_rescans_new_episode(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            series_root = root / "series"
+            t1 = series_root / "Casa Grande" / "T1"
+            t1.mkdir(parents=True)
+            (t1 / "Casa.Grande.1x01.mkv").write_bytes(b"\x00")
+            window = self._make_window(tmp, str(series_root))
+            try:
+                window.show()
+                window.start_ocio_scan()
+                tab = window.ocio_tab
+                self.assertTrue(self._wait_scan_done(tab))
+                self.assertEqual(len(tab._series_episodes), 1)
+                # Capítulo nuevo metido mientras la app seguía viva
+                # (bandeja): al reabrir debe aparecer sin escanear a mano.
+                t2 = series_root / "Casa Grande" / "T2"
+                t2.mkdir(parents=True)
+                (t2 / "CAG 2x01.mkv").write_bytes(b"\x00")
+                window.show_from_external()
+                self.assertTrue(self._wait_scan_done(tab))
+                self.assertEqual(len(tab._series_episodes), 2)
+                from core.media_manager import build_series_groups
+
+                groups = build_series_groups(tab._series_episodes)
+                self.assertEqual(len(groups), 1)
+                self.assertEqual(sorted(groups[0]["seasons"].keys()), [1, 2])
+            finally:
+                self._close_window(window)
+
+    def test_mainwindow_missing_folder_at_start_recovers_on_reopen(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            series_root = root / "series"  # aún no existe (disco sin montar)
+            window = self._make_window(tmp, str(series_root))
+            try:
+                window.show()
+                window.start_ocio_scan()
+                tab = window.ocio_tab
+                self.assertTrue(self._wait_scan_done(tab))
+                self.assertIsNotNone(tab._last_scan.get("error"))
+                self.assertEqual(getattr(tab, "_series_episodes", []), [])
+                # El disco aparece después: al reabrir se rescanea.
+                t1 = series_root / "Casa Grande" / "T1"
+                t1.mkdir(parents=True)
+                (t1 / "Casa.Grande.1x01.mkv").write_bytes(b"\x00")
+                window.show_from_external()
+                self.assertTrue(self._wait_scan_done(tab))
+                self.assertIsNone(tab._last_scan.get("error"))
+                self.assertEqual(len(tab._series_episodes), 1)
+            finally:
+                self._close_window(window)
+
+    def test_open_media_path_switches_to_ocio_and_plays(self) -> None:
+        # «Abrir con DevHub»: la ventana salta a Ocio y cede la ruta a
+        # play_external_file (el camino de drag&drop), sin lanzar.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            series_root = root / "series"
+            series_root.mkdir(parents=True)
+            movie = root / "suelto.mkv"
+            movie.write_bytes(b"\x00")
+            window = self._make_window(tmp, str(series_root))
+            try:
+                window.show()
+                tab = window.ocio_tab
+                played: list[str] = []
+                tab.play_external_file = played.append  # type: ignore[attr-defined]
+                window.open_media_path(str(movie))
+                self._pump()
+                self.assertEqual(played, [str(movie)])
+                self.assertEqual(
+                    window.tabs.currentIndex(),
+                    window.tabs.indexOf(tab),
+                )
+                self.assertTrue(window.isVisible())
+            finally:
+                self._close_window(window)
+
     def test_rail_and_grid_defer_binding_when_hidden(self) -> None:
         from ui.rail_widget import RailWidget, VirtualCardGrid
 

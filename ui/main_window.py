@@ -301,10 +301,10 @@ class MainWindow(QMainWindow):
 
         self._center_on_screen()
         self.setup_tray()
-        # Escaneo de Ocio al arrancar: diferido al primer turno del
-        # event loop (la ventana ya existe; no compite con su
-        # construcción). Respeta scan_on_startup en OcioTab.
-        self.start_ocio_scan()
+        # Sin escaneo aquí: la programación única y autoritativa la hace
+        # main.py tras mostrar la ventana (start_ocio_scan). Programarla
+        # también desde el constructor duplicaba el timer de arranque y
+        # dejaba dos fuentes de verdad para el mismo disparo.
 
     # ------------------------------------------------------------------
     # Comprobación de actualizaciones (informativa, manual)
@@ -326,7 +326,11 @@ class MainWindow(QMainWindow):
         checker.start_delayed()
 
     def start_ocio_scan(self) -> None:
-        """Programa el escaneo de arranque de Ocio (no bloquea)."""
+        """Programa el escaneo de Ocio al abrir (no bloquea).
+
+        Fuente única: main.py tras mostrar la ventana en el arranque, y
+        show_from_external() al reabrir desde bandeja/segunda instancia.
+        Respeta ``scan_on_startup`` dentro de OcioTab."""
         try:
             QTimer.singleShot(0, self._deferred_ocio_scan)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
@@ -959,20 +963,60 @@ class MainWindow(QMainWindow):
             return  # quedarse en bandeja, sin mostrar ventana
         self.start_maximized()
 
+    def _window_can_show(self) -> bool:
+        """False durante el drenaje de apagado (H-2C-03)."""
+        workers = getattr(self, "tmdb_workers", None)
+        return not (
+            getattr(self, "_deferred_quit", False)
+            or (workers is not None and workers.is_draining)
+        )
+
+    def _show_window_front(self) -> None:
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
     def show_from_external(self) -> None:
         """Mostrar y traer al frente (segunda instancia, clic en bandeja).
 
         H-2C-03: durante el drenaje de apagado no se reabre la ventana,
         para no permitir nuevos workers tras el vaciado.
         """
-        workers = getattr(self, "tmdb_workers", None)
-        if self._deferred_quit or (
-            workers is not None and workers.is_draining
-        ):
+        if not self._window_can_show():
             return
-        self.show()
-        self.raise_()
-        self.activateWindow()
+        self._show_window_front()
+        # Reabrir es "al abrir la aplicación" para el usuario: si el
+        # proceso seguía en bandeja, los capítulos añadidos mientras
+        # tanto solo aparecen re-escaneando. Dispara el mismo escaneo
+        # de arranque (guardián anti-doble en OcioTab: no-op si ya hay
+        # uno en curso o scan_on_startup está desactivado). También
+        # recupera el caso de arranque con el disco aún sin montar.
+        self.start_ocio_scan()
+
+    def open_media_path(self, path: str) -> None:
+        """Mostrar la ventana, saltar a Ocio y reproducir ``path``.
+
+        Es el destino de «Abrir con DevHub» (arranque con ruta en argv
+        o mensaje ``play:`` de una segunda instancia). Reutiliza el
+        mismo camino que arrastrar un fichero sobre la app
+        (``play_external_file``). Nunca lanza.
+        """
+        try:
+            if not path or not self._window_can_show():
+                return
+            self._show_window_front()
+            try:
+                index = self.tabs.indexOf(self.ocio_tab)
+                if index >= 0:
+                    self.tabs.setCurrentIndex(index)
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/main_window.py:open_media_path salto de pestaña falló: %r", exc)
+            play = getattr(getattr(self, "ocio_tab", None), "play_external_file", None)
+            if callable(play):
+                play(str(path))
+            self.start_ocio_scan()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:open_media_path fallo ignorado: %r", exc)
 
     def _realign_config_refs(self, fresh: dict) -> None:
         """M-1: alinea window/ocio/tasks al mismo objeto persistido."""

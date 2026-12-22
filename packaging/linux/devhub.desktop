@@ -3,9 +3,13 @@ Type=Application
 Name=DevHub
 GenericName=Developer Hub
 Comment=Monitor del sistema, tareas, bóveda y centro multimedia
-Exec=devhub %U
+Exec=devhub %F
 Icon=devhub
 Terminal=false
+# Tipos que el reproductor integrado sabe abrir (VIDEO_EXTENSIONS):
+# sin esta clave el gestor de archivos nunca ofrece DevHub en
+# «Abrir con» para un vídeo.
+MimeType=video/x-matroska;video/mp4;video/x-msvideo;video/webm;
 Categories=Development;Utility;
 Keywords=dev;monitor;tasks;vault;media;
 StartupWMClass=devhub

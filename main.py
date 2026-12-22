@@ -29,7 +29,7 @@ def _cli_early_exit(argv: list[str]) -> int | None:
     if "--help" in argv or "-h" in argv:
         text = (
             "devhub — centro multimedia y bóveda\n"
-            "Uso: devhub [--minimized] [--help] [--version]\n"
+            "Uso: devhub [--minimized] [fichero multimedia...] [--help] [--version]\n"
         )
     elif "--version" in argv:
         try:
@@ -48,6 +48,39 @@ def _cli_early_exit(argv: list[str]) -> int | None:
         except Exception:  # noqa: BLE001 - stdout irrecuperable en windowed: salida por código
             pass
     return 0
+
+
+def _media_paths_from_argv(argv: list[str]) -> list[str]:
+    """Rutas a ficheros multimedia pasados en argv («Abrir con DevHub»).
+
+    Ignora flags (``--minimized``…), directorios y ficheros inexistentes
+    o no multimedia. La validación fina (que el fichero se pueda
+    reproducir) la hace ``play_external_file`` en la ventana; aquí solo
+    se filtra por extensión conocida. Nunca lanza.
+    """
+    try:
+        from core.media_manager import VIDEO_EXTENSIONS
+
+        extensions = set(VIDEO_EXTENSIONS)
+    except Exception:  # noqa: BLE001 - fallback documentado: extensiones base
+        extensions = {".mp4", ".mkv", ".avi", ".webm"}
+    try:
+        from core.music_manager import AUDIO_EXTENSIONS
+
+        extensions.update(AUDIO_EXTENSIONS)
+    except Exception:  # noqa: BLE001 - el audio es opcional en este filtro
+        pass
+    paths: list[str] = []
+    for token in (argv or [])[1:]:
+        if not token or token.startswith("-"):
+            continue
+        try:
+            candidate = Path(token).expanduser()
+            if candidate.is_file() and candidate.suffix.lower() in extensions:
+                paths.append(str(candidate))
+        except (OSError, ValueError):
+            continue
+    return paths
 
 
 def main() -> int:
@@ -79,9 +112,17 @@ def main() -> int:
 
         _level_name = os.environ.get("DEVHUB_LOG_LEVEL", "INFO").upper()
         _level = getattr(_logging, _level_name, _logging.INFO)
-        _log.setLevel(_level)
+        # Handler en el logger raíz + nivel en los árboles propios
+        # (devhub/ui/core): antes el handler vivía solo en "devhub" con
+        # propagate=False, y los loggers ui.*/core.* (p. ej. los fallos
+        # del escaneo de Ocio en ui.ocio_tab) nunca llegaban a
+        # devhub.log. El nivel se fija por árbol propio, no en raíz,
+        # para no activar el INFO de librerías de terceros.
+        _root = _logging.getLogger()
+        for _name in ("devhub", "ui", "core"):
+            _logging.getLogger(_name).setLevel(_level)
         if not any(
-            getattr(h, "_devhub_file", False) for h in _log.handlers
+            getattr(h, "_devhub_file", False) for h in _root.handlers
         ):
             _fh = _logging.handlers.RotatingFileHandler(
                 _data_dir / "devhub.log",
@@ -96,8 +137,7 @@ def main() -> int:
                     "%(asctime)s %(levelname)s %(name)s: %(message)s"
                 )
             )
-            _log.addHandler(_fh)
-            _log.propagate = False
+            _root.addHandler(_fh)
     except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
         _log.debug("main.py:main fallo ignorado: %r", exc)
 
@@ -143,11 +183,16 @@ def main() -> int:
         _log.warning("apply_theme falló: %r", exc)
 
     minimized = "--minimized" in sys.argv
+    # «Abrir con DevHub»: rutas multimedia en argv (pueden venir vacías).
+    # Si ya hay una instancia viva, se le reenvían por el socket
+    # (mensaje play:<ruta>) para que reproduzca sin abrir otra ventana.
+    media_paths = _media_paths_from_argv(sys.argv)
 
     # Instancia única antes de crear la ventana: la segunda instancia avisa
-    # a la primera (mensaje "show") y termina sin mostrar nada.
+    # a la primera (mensaje "show", más play:<ruta> si venía un fichero)
+    # y termina sin mostrar nada.
     try:
-        single = SingleInstance()
+        single = SingleInstance(open_paths=media_paths)
     except SingleInstanceBusy:
         try:
             sys.stderr.write("DevHub ya está en ejecución.\n")
@@ -174,15 +219,19 @@ def main() -> int:
         )
         return 1
     single.set_on_show(window.show_from_external)
+    single.set_on_open(window.open_media_path)
 
     app.aboutToQuit.connect(window.shutdown)
     app.aboutToQuit.connect(single.release)
-    if minimized:
+    if minimized and not media_paths:
         window.start_minimized()
     else:
         window.start_maximized()
     window.start_update_checks()
     window.start_ocio_scan()
+    if media_paths:
+        # Abrir con DevHub desde cero: mostrar y reproducir el fichero.
+        window.open_media_path(media_paths[0])
     code = app.exec()
     # Salida forzada del proceso: en el antiguo bundle cp310 el
     # intérprete empaquetado podía abortar con heap corrupto durante la

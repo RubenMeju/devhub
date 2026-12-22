@@ -2,8 +2,13 @@
 
 Sin archivos de bloqueo permanentes: si la app muere, el socket local se
 libera con el proceso (y se limpia un socket huérfano con
-``QLocalServer.removeServer``). La segunda instancia envía ``"show"`` a la
-primera y termina limpiamente.
+``QLocalServer.removeServer``). La segunda instancia envía ``"show"`` a
+la primera y termina limpiamente.
+
+Protocolo por líneas (UTF-8): ``show`` pide mostrar la ventana;
+``play:<ruta>`` (una por línea, rutas sin saltos de línea) pide además
+reproducir ese fichero en la instancia viva — es el canal de «Abrir
+con DevHub» desde el gestor de archivos cuando la app ya corre.
 """
 
 from __future__ import annotations
@@ -12,7 +17,7 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
-from PySide6.QtCore import QObject
+from PySide6.QtCore import QObject, Qt
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 _logger = logging.getLogger(__name__)
@@ -30,18 +35,29 @@ class SingleInstance(QObject):
     def __init__(
         self,
         on_show_requested: Callable[[], None] | None = None,
+        *,
+        on_open_requested: Callable[[str], None] | None = None,
+        open_paths: list[str] | None = None,
         parent: Any = None,
     ):
         super().__init__(parent)
         self._server: QLocalServer | None = None
         self._on_show = on_show_requested
+        self._on_open = on_open_requested
+        self._buffers: dict[int, str] = {}
 
         # ¿Hay servidor activo? Intentar conectar.
         probe = QLocalSocket()
         probe.connectToServer(SERVER_NAME)
         if probe.waitForConnected(500):
             try:
-                probe.write(b"show\n")
+                lines = ["show"]
+                for path in open_paths or []:
+                    # Una ruta por línea: las que traigan saltos no se
+                    # pueden codificar en este protocolo mínimo.
+                    if path and "\n" not in path and "\r" not in path:
+                        lines.append(f"play:{path}")
+                probe.write(("\n".join(lines) + "\n").encode("utf-8", "replace"))
                 probe.flush()
                 probe.waitForBytesWritten(500)
             finally:
@@ -64,21 +80,86 @@ class SingleInstance(QObject):
         """Registra (o sustituye) el callback de "mostrar ventana"."""
         self._on_show = callback
 
+    def set_on_open(self, callback: Callable[[str], None] | None) -> None:
+        """Registra (o sustituye) el callback de "abrir/reproducir ruta"."""
+        self._on_open = callback
+
     def _handle_connection(self) -> None:
         if self._server is None:
             return
         socket = self._server.nextPendingConnection()
         if socket is None:
             return
-        socket.deleteLater()
-        if self._on_show is not None:
-            try:
-                self._on_show()
-            except Exception as exc:  # noqa: BLE001 - callback ajeno: nunca romper el bucle del servidor
-                _logger.debug("callback on_show falló: %s", type(exc).__name__)
+        # Leer las directivas (show/play:<ruta>) a medida que llegan; el
+        # socket vive hasta desconectarse. Métodos enlazados (nunca
+        # lambdas que capturen el socket: al destruirse con conexiones
+        # vivas, PySide6 puede segfault) y sender() para identificarlo.
+        # La lectura inmediata cubre al llamante manual (tests) y datos
+        # ya encolados.
+        socket.readyRead.connect(
+            self._on_socket_ready, Qt.ConnectionType.UniqueConnection
+        )
+        socket.disconnected.connect(
+            self._on_socket_disconnected, Qt.ConnectionType.UniqueConnection
+        )
+        self._read_socket(socket)
+
+    def _on_socket_ready(self) -> None:
+        socket = self.sender()
+        if socket is not None:
+            self._read_socket(socket)
+
+    def _on_socket_disconnected(self) -> None:
+        socket = self.sender()
+        if socket is not None:
+            self._socket_disconnected(socket)
+
+    def _read_socket(self, socket: Any, *, final: bool = False) -> None:
+        key = id(socket)
+        try:
+            data = bytes(socket.readAll()).decode("utf-8", "replace")
+        except Exception as exc:  # noqa: BLE001 - socket ajeno caído: ignorar
+            _logger.debug("lectura de instancia única falló: %s", type(exc).__name__)
+            self._buffers.pop(key, None)
+            return
+        text = self._buffers.get(key, "") + data
+        lines = text.split("\n")
+        if final:
+            self._buffers.pop(key, None)
+        else:
+            # Último fragmento sin terminar: esperar al resto.
+            self._buffers[key] = lines.pop() if lines else ""
+        for raw in lines:
+            line = raw.strip()
+            if line:
+                self._dispatch_line(line)
+
+    def _socket_disconnected(self, socket: Any) -> None:
+        self._read_socket(socket, final=True)
+        self._buffers.pop(id(socket), None)
+        try:
+            socket.deleteLater()
+        except (RuntimeError, AttributeError):
+            pass
+
+    def _dispatch_line(self, line: str) -> None:
+        try:
+            if line == "show":
+                if self._on_show is not None:
+                    self._on_show()
+            elif line.startswith("play:"):
+                path = line[len("play:"):]
+                if path and self._on_open is not None:
+                    self._on_open(path)
+                elif path and self._on_show is not None:
+                    # Sin callback de apertura: al menos mostrarse.
+                    self._on_show()
+        except Exception as exc:  # noqa: BLE001 - callback ajeno: nunca romper el bucle del servidor
+            _logger.debug("callback de instancia única falló: %s", type(exc).__name__)
 
     def release(self) -> None:
         """Libera el servidor (también ocurre al destruir el objeto)."""
+        self._buffers.clear()
         if self._server is not None:
             try:
                 self._server.close()

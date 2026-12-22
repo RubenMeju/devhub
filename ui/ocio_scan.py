@@ -186,6 +186,10 @@ class OcioScanMixin:
         en cierre o sin nada que escanear). Nunca lanza."""
         try:
             if self._is_closing() or self._is_scanning:
+                logger.debug(
+                    "ui/ocio_scan.py:maybe_start_scan_on_startup omitido "
+                    "(cerrando o ya escaneando)"
+                )
                 return False
             from core.config import sanitize_download_folders
 
@@ -193,6 +197,10 @@ class OcioScanMixin:
             if not isinstance(media_config, dict):
                 media_config = {}
             if not media_config.get("scan_on_startup", True):
+                logger.debug(
+                    "ui/ocio_scan.py:maybe_start_scan_on_startup omitido "
+                    "(scan_on_startup desactivado)"
+                )
                 return False
             try:
                 download_folders = sanitize_download_folders(
@@ -207,8 +215,22 @@ class OcioScanMixin:
                 or media_config.get("music_folder", "")
                 or download_folders
             ):
+                logger.debug(
+                    "ui/ocio_scan.py:maybe_start_scan_on_startup omitido "
+                    "(sin carpetas configuradas)"
+                )
                 return False
-            return bool(self._start_scan())
+            started = bool(self._start_scan())
+            if started:
+                logger.info(
+                    "ui/ocio_scan.py:escaneo de biblioteca al abrir iniciado"
+                )
+            else:
+                logger.debug(
+                    "ui/ocio_scan.py:maybe_start_scan_on_startup no inició "
+                    "escaneo (guardia de _start_scan)"
+                )
+            return started
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/ocio_scan.py:maybe_start_scan_on_startup fallo ignorado: %r", exc)
             return False
@@ -741,6 +763,11 @@ class OcioScanMixin:
 
         # Handle errors
         if error:
+            logger.warning(
+                "ui/ocio_scan.py:escaneo de biblioteca fallido (mode=%s): %s",
+                mode,
+                error,
+            )
             self.progress_bar.setVisible(False)
             self.progress_label.setText("")
             self._set_scan_spinning(False)
@@ -915,6 +942,14 @@ class OcioScanMixin:
             "partial": is_partial,
             "note": combined_note,
         }
+        logger.info(
+            "ui/ocio_scan.py:escaneo de biblioteca completado: %s películas, "
+            "%s series (%s episodios)%s",
+            total_movies,
+            total_shows,
+            total_episodes,
+            f" [parcial: {combined_note}]" if is_partial else "",
+        )
         # The library is now known: refresh history cards so series can
         # resolve posters and "next episode" actions.
         try:

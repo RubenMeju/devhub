@@ -182,6 +182,61 @@ class SingleInstanceTests(unittest.TestCase):
             finally:
                 first.release()
 
+    def test_play_line_dispatches_open_callback(self) -> None:
+        from PySide6.QtNetwork import QLocalSocket
+
+        import core.singleinstance as _singleinstance
+
+        with mock.patch.object(_singleinstance, "SERVER_NAME",
+                               self._server_name):
+            first = _singleinstance.SingleInstance()
+            try:
+                shown: list[str] = []
+                opened: list[str] = []
+                first.set_on_show(lambda: shown.append("show"))
+                first.set_on_open(opened.append)
+                probe = QLocalSocket()
+                probe.connectToServer(_singleinstance.SERVER_NAME)
+                self.assertTrue(probe.waitForConnected(2000))
+                probe.write(b"show\nplay:/tmp/ejemplo.mkv\n")
+                probe.waitForBytesWritten(2000)
+                probe.disconnectFromServer()
+                # La señal newConnection y el readyRead llegan con el
+                # bucle; el llamamiento manual cubre el caso encolado.
+                for _ in range(20):
+                    self._app.processEvents()
+                    first._handle_connection()
+                    if opened:
+                        break
+                self._app.processEvents()
+                self.assertEqual(opened, ["/tmp/ejemplo.mkv"])
+                self.assertIn("show", shown)
+            finally:
+                first.release()
+
+    def test_second_instance_forwards_open_paths_then_busy(self) -> None:
+        import time
+
+        import core.singleinstance as _singleinstance
+
+        with mock.patch.object(_singleinstance, "SERVER_NAME",
+                               self._server_name):
+            first = _singleinstance.SingleInstance()
+            try:
+                opened: list[str] = []
+                first.set_on_open(opened.append)
+                with self.assertRaises(_singleinstance.SingleInstanceBusy):
+                    _singleinstance.SingleInstance(
+                        open_paths=["/tmp/segunda instancia.mkv"]
+                    )
+                deadline = time.time() + 5
+                while time.time() < deadline and not opened:
+                    self._app.processEvents()
+                    time.sleep(0.02)
+                self.assertEqual(opened, ["/tmp/segunda instancia.mkv"])
+            finally:
+                first.release()
+
 
 class CloseToTrayConfigTests(unittest.TestCase):
     def test_defaults_include_tray_and_autostart_keys(self) -> None:

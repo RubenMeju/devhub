@@ -58,6 +58,58 @@ class ParseEpisodeTests(unittest.TestCase):
         self.assertEqual(r["show"], "Fuller House")
         self.assertEqual((r["season"], r["episode"]), (1, 13))
 
+    def test_short_code_prefix_uses_folder_show(self) -> None:
+        # "SOA 7x01" season-pack shorthand inside the show folder: the
+        # folder name wins, otherwise T7 splits into a phantom "SOA"
+        # series apart from T1-T6 of the same show.
+        r = _ep(
+            "/shows/Hijos de la anarquía/T7/SOA 7x01 [Mega Descargas].mp4",
+            "/shows",
+        )
+        self.assertEqual(r["show"], "Hijos de la anarquía")
+        self.assertEqual(r["show_key"], "sonsofanarchy")
+        self.assertEqual((r["season"], r["episode"]), (7, 1))
+
+    def test_short_code_prefix_without_folder_show_keeps_filename(self) -> None:
+        # No usable folder show name (season-only / 1-char folders):
+        # the filename candidate is kept as before.
+        r = _ep("/shows/x/T7/SOA 7x01.mkv", "/shows")
+        self.assertEqual(r["show"], "SOA")
+        self.assertEqual((r["season"], r["episode"]), (7, 1))
+
+    def test_short_code_and_named_episodes_group_as_one_show(self) -> None:
+        paths = [
+            "/shows/Hijos de la anarquía/T1/"
+            "Sons of Anarchy (Hijos de la Anarquía) 1x01 Piloto.avi",
+            "/shows/Hijos de la anarquía/T7/SOA 7x01 [Mega Descargas].mp4",
+            "/shows/Hijos de la anarquía/T7/SOA 7x02 [Mega Descargas].mp4",
+        ]
+        eps = []
+        for path in paths:
+            parsed = _ep(path, "/shows")
+            eps.append(
+                {
+                    "id": path,
+                    "path": path,
+                    "title": parsed["show"],
+                    "kind": "series",
+                    "folder": "",
+                    "poster": None,
+                    "year": None,
+                    "show": parsed["show"],
+                    "show_key": parsed["show_key"],
+                    "season": parsed["season"],
+                    "episode": parsed["episode"],
+                    "episode_title": parsed["episode_title"],
+                    "episode_label": "",
+                }
+            )
+        groups = build_series_groups(eps)
+        self.assertEqual(len(groups), 1)
+        self.assertEqual(groups[0]["show_key"], "sonsofanarchy")
+        self.assertEqual(sorted(groups[0]["seasons"].keys()), [1, 7])
+        self.assertEqual(groups[0]["episode_count"], 3)
+
     def test_bare_number(self) -> None:
         r = _ep("/shows/cosas de gemelas/Cosas de gemelas - 01 La nueva canguro.avi", "/shows")
         self.assertEqual(r["show"], "Cosas de gemelas")
