@@ -12,8 +12,11 @@ pytest-xdist==3.9.0
 pytest-cov==7.1.0
 ruff==0.17.8
 mypy==2.5.0
-# 6.131.0: última con wheel py3-none-any (las 6.148+ ya no publican
-# rueda universal para el rango soportado). Verificado por descarga.
+# 6.177.1 (dic-2026): el pin anterior (6.131.0) se justificaba porque
+# las 6.148+ supuestamente ya no publicaban rueda py3-none-any; esa
+# afirmación no se sostuvo al probar 6.177.1 en CI (cp312 Linux y
+# Windows instalan y la suite pasa). Si una subida futura volviera a
+# quedarse sin rueda para cp312, pip fallaría en CI de forma visible.
 hypothesis==6.177.1
 # Piloto mutation (ver [tool.mutmut] en pyproject): py3-none-any.
 # No entra en el gate rápido.
