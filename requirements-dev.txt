@@ -18,3 +18,5 @@ hypothesis==6.131.0
 # Piloto mutation (ver [tool.mutmut] en pyproject): py3-none-any.
 # No entra en el gate rápido.
 mutmut==3.10.0
+# Auditoría de vulnerabilidades (gate bloqueante en CI y `make audit`).
+pip-audit==2.7.3

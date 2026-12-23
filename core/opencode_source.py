@@ -138,12 +138,13 @@ def find_executable() -> Path | None:
             return candidate
     env_override = os.environ.get("OPENCODE_BIN")
     if env_override and env_override.strip():
+        env_candidate: Path | None = None
         try:
-            candidate = Path(env_override.strip()).expanduser()
+            env_candidate = Path(env_override.strip()).expanduser()
         except (TypeError, ValueError, RuntimeError):
-            candidate = None
-        if candidate is not None and _is_valid_executable(candidate):
-            return candidate
+            env_candidate = None
+        if env_candidate is not None and _is_valid_executable(env_candidate):
+            return env_candidate
     for raw in CONVENTIONAL_CLI_PATHS:
         try:
             candidate = Path(raw).expanduser()
@@ -1535,19 +1536,19 @@ def collect(executable: Path | str | None = None,
             resolve_db_path(exe, timeout=min(timeout, 15))
     except Exception:  # noqa: BLE001 - collect() degrada sin lanzar (contrato)
         resolved_db = None
-    enriched: list[dict[str, Any]] = []
+    enriched_all: list[dict[str, Any]] = []
     sqlite_complete = False
     db_warning = None
     if resolved_db is not None and resolved_db.is_file():
         try:
-            enriched, sqlite_complete = sqlite_inventory(
+            enriched_all, sqlite_complete = sqlite_inventory(
                 resolved_db, limit=max(
                     limit * 4, _MAX_SESSIONS_INVENTORY))
         except OpencodeError as exc:
             db_warning = str(exc)
     sessions = merge_sessions(
-        [normalize_session(r) for r in cli_raw],
-        enriched,
+        [s for r in cli_raw if (s := normalize_session(r)) is not None],
+        enriched_all,
     )
     # Sessions known only to SQLite (beyond the CLI limit window) still
     # count: cli_raw is capped, the DB read is wider.
@@ -1561,7 +1562,7 @@ def collect(executable: Path | str | None = None,
     status = {
         "available": True,
         "reason": None if cli_ok else "cli_failed",
-        "method": "cli+sqlite" if enriched else "cli",
+        "method": "cli+sqlite" if enriched_all else "cli",
         "warning": warnings or None,
         "version": version,
         "db_path": str(resolved_db) if resolved_db else None,

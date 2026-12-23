@@ -280,7 +280,8 @@ class ImagePipelineService(QObject):
                 # No unirse a una decodificación condenada: retirar el
                 # registro (sus suscriptores se descartan aquí; si siguen
                 # vigentes volverán a pedir) y crear una petición fresca.
-                self._reqs.pop(existing_id, None)
+                if existing_id is not None:
+                    self._reqs.pop(existing_id, None)
                 self._drop_req_tokens(existing)
                 with self._lock:
                     self._dead_reqs.discard(existing_id)

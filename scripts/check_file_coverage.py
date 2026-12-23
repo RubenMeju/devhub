@@ -65,6 +65,18 @@ THRESHOLDS: dict[str, float] = {
     "ui/settings_tabs_general.py": 62.0,
     "ui/settings_tabs_updates.py": 65.0,
     "ui/about.py": 42.0,
+    # Auditoría 2026-12-23 (Fase 3): módulos de la biblioteca musical,
+    # medidos con la suite rápida (combinado líneas+ramas):
+    # music_cache 77,1 / music_covers 80,9 / music_mini_player 74,0 /
+    # music_cover_downloader 62,6 / music_page 59,3 / music_tags 54,5 /
+    # music_queue_panel 49,0. Umbrales con margen (varianza CI).
+    "core/music_cache.py": 65.0,
+    "ui/music_covers.py": 70.0,
+    "ui/music_mini_player.py": 62.0,
+    "core/music_cover_downloader.py": 52.0,
+    "ui/music_page.py": 48.0,
+    "core/music_tags.py": 45.0,
+    "ui/music_queue_panel.py": 38.0,
 }
 
 #: Ficheros exentos del mínimo (con motivo; el ratchet del 1 % tampoco

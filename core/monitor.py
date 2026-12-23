@@ -84,7 +84,7 @@ class MetricsCollector:
         self._self_pid = os.getpid()
         # Fase C: tasas de red (B/s por delta entre muestras). El tracker
         # guarda el baseline; la primera muestra emite 0/0.
-        self._net_tracker = None
+        self._net_tracker: Any = None
 
     # ------------------------------------------------------------------
     # Warm-up

@@ -45,6 +45,9 @@ version = {attr = "core.version.__version__"}
 # medido en local) se mantiene en 56 hasta ver la medida en CI 3.12:
 # debe SUBIR al tocar módulos, nunca bajarlo. Mínimos por
 # fichero: scripts/check_file_coverage.py.
+# Auditoría 2026-12-23 (Fase 3): medido 63,2 % combinado con la suite
+# rápida sobre el árbol que incluye la biblioteca musical → el ratchet
+# sube a 60. Seguirá subiendo al mejorar módulos, nunca bajará.
 source = ["core", "ui"]
 omit = ["tests/*", "*/__pycache__/*"]
 # Fase 1 (auditoría 2026-12): cobertura de ramas además de líneas;
@@ -53,7 +56,7 @@ branch = true
 
 [tool.coverage.report]
 show_missing = true
-fail_under = 56
+fail_under = 60
 
 [tool.ruff]
 # Gate bloqueante en CI (job test-fast-linux): errores de sintaxis y
@@ -102,11 +105,10 @@ pytest_add_cli_args_test_selection = [
 ]
 
 [tool.mypy]
-# Informativo por ahora (sin --strict): 66 errores conocidos en core
-# (medido con mypy 2.5.0, 2026-12-21; eran 67 con 1.19.1)
-# en módulos concretos (invarianza de list, opcionales). El job de CI
-# lo ejecuta sin bloquear; el objetivo es que baje hasta poder
-# activarlo como gate por módulo limpio, no subir el ruido.
+# Gate bloqueante en CI sobre core (sin --strict): core quedó en 0
+# errores el 2026-12-23 (auditoría Fase 3; eran 70 en 19 ficheros, 66
+# documentados antes). ui/ sigue informativo (~700 errores): subirlo a
+# gate por módulo limpio cuando baje, como se hizo con core.
 python_version = "3.12"
 ignore_missing_imports = true
 warn_unused_ignores = false

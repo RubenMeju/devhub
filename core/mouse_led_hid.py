@@ -50,6 +50,7 @@ import subprocess
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 
 logger = logging.getLogger(__name__)
@@ -434,8 +435,8 @@ def _windows_g203_paths() -> list[tuple[str, int]]:
         import ctypes  # noqa: PLC0415 - WinDLL solo existe en Windows
         from ctypes import wintypes
 
-        setupapi = ctypes.WinDLL("setupapi")
-        hid = ctypes.WinDLL("hid")
+        setupapi = ctypes.WinDLL("setupapi")  # type: ignore[attr-defined]
+        hid = ctypes.WinDLL("hid")  # type: ignore[attr-defined]
 
         guid = ctypes.create_string_buffer(16)
         if not hid.HidD_GetHidGuid(guid):
@@ -553,10 +554,10 @@ def windows_write_report(packet: bytes) -> bool:
             return False
         import ctypes  # noqa: PLC0415 - WinDLL solo existe en Windows
 
-        hid = ctypes.WinDLL("hid")
+        hid = ctypes.WinDLL("hid")  # type: ignore[attr-defined]
         for path, _pid in _windows_g203_paths():
             try:
-                handle = ctypes.windll.kernel32.CreateFileW(
+                handle = ctypes.windll.kernel32.CreateFileW(  # type: ignore[attr-defined]
                     path,
                     0x40000000,  # GENERIC_WRITE
                     0x00000001 | 0x00000002,  # SHARE READ|WRITE
@@ -579,7 +580,7 @@ def windows_write_report(packet: bytes) -> bool:
                 continue
             finally:
                 try:
-                    ctypes.windll.kernel32.CloseHandle(handle)
+                    ctypes.windll.kernel32.CloseHandle(handle)  # type: ignore[attr-defined]
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                     logger.debug("core/mouse_led_hid.py:windows_write_report fallo ignorado: %r", exc)
         return False
@@ -711,7 +712,7 @@ def install_udev_rules(run_fn=None) -> bool:
         # copia + fija 0644 en una operación; luego udevadm). Cada
         # llamada es binario+rutas literales, sin interpolación.
         launcher = run_fn or subprocess.Popen
-        kwargs = {
+        kwargs: dict[str, Any] = {
             "stdin": subprocess.DEVNULL,
             "stdout": subprocess.DEVNULL,
             "stderr": subprocess.DEVNULL,

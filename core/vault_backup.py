@@ -624,7 +624,7 @@ def _try_nb_interprocess_lock(lock_path: Path):
 
         try:
             os.lseek(fd, 0, os.SEEK_SET)
-            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)  # type: ignore[attr-defined]
             return ("msvcrt", fd)
         except OSError:
             os.close(fd)
@@ -651,7 +651,7 @@ def _release_nb_lock(handle) -> None:
 
             try:
                 os.lseek(fd, 0, os.SEEK_SET)
-                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)  # type: ignore[attr-defined]
             except OSError:
                 pass
     finally:

@@ -90,15 +90,32 @@ jobs:
         continue-on-error: true
         run: python -m ruff check --select S core ui main.py
 
+      - name: Ruff S bloqueante (módulos core limpios)
+        run: |
+          python -m ruff check --select S \
+            core/atomic_write.py core/autostart.py core/config.py \
+            core/downloads_service.py core/drives_info.py core/filelock.py \
+            core/history_progress.py core/image_pipeline.py \
+            core/mouse_led_hid.py core/music_cache.py core/netstats.py \
+            core/opencode_cache.py core/opencode_usage.py \
+            core/platform_utils.py core/singleinstance.py core/stats.py \
+            core/storage_info.py core/task_manager.py core/tmdb_key_store.py \
+            core/tmdb_legacy_migration.py core/tmdb_novedades.py \
+            core/vault_backup.py core/vault_envelope.py core/version.py \
+            core/watch_sessions.py
+
       - name: pip-audit (gate bloqueante, pins directos)
         run: |
           python -m pip install "pip-audit==2.7.3"
           python -m pip_audit -r requirements.txt --no-deps --disable-pip
           python -m pip_audit -r requirements-dev.txt --no-deps --disable-pip
 
-      - name: MyPy (informativo, baseline en pyproject)
-        continue-on-error: true
+      - name: MyPy (gate bloqueante en core; ui informativo aparte)
         run: python -m mypy core --ignore-missing-imports
+
+      - name: MyPy ui (informativo)
+        continue-on-error: true
+        run: python -m mypy ui --ignore-missing-imports
 
       - name: Suite rápida Linux (paralela, cobertura con ratchet)
         run: python -m pytest tests/ -m "not slow" -n 4 -q --durations=15 -p no:cacheprovider --cov=core --cov=ui --cov-report=term --cov-report=xml

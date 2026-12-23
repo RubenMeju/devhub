@@ -517,7 +517,7 @@ class IdleInhibitor:
             ES_CONTINUOUS = 0x80000000
             ES_SYSTEM_REQUIRED = 0x00000001
             ES_DISPLAY_REQUIRED = 0x00000002
-            ctypes.windll.kernel32.SetThreadExecutionState(
+            ctypes.windll.kernel32.SetThreadExecutionState(  # type: ignore[attr-defined]
                 ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED
             )
             self._windows_held = True
@@ -531,6 +531,6 @@ class IdleInhibitor:
         try:
             import ctypes
 
-            ctypes.windll.kernel32.SetThreadExecutionState(0x80000000)
+            ctypes.windll.kernel32.SetThreadExecutionState(0x80000000)  # type: ignore[attr-defined]
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("core/idle_inhibit.py:_release_windows fallo ignorado: %r", exc)

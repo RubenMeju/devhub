@@ -150,17 +150,17 @@ def parse_history_episode(record: Mapping[str, Any]) -> dict[str, Any] | None:
     except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
         logger.debug("core/history_progress.py:parse_history_episode fallo ignorado: %r", exc)
         return None
-    season = parsed.get("season")
-    episode = parsed.get("episode")
-    if season is None or episode is None:
+    raw_season = parsed.get("season")
+    raw_episode = parsed.get("episode")
+    if raw_season is None or raw_episode is None:
         return None
     try:
-        season_n = int(season)
-        episode_n = int(episode)
+        parsed_season = int(raw_season)
+        parsed_episode = int(raw_episode)
     except (TypeError, ValueError):
         return None
     title = parsed.get("episode_title") or None
-    return {"season": season_n, "episode": episode_n, "episode_title": title}
+    return {"season": parsed_season, "episode": parsed_episode, "episode_title": title}
 
 
 def series_line(season: int, episode: int) -> str:
@@ -474,7 +474,7 @@ def remaining_text(progress_ms: Any, duration_ms: Any) -> str:
 
 
 def _display_watched_ts(display: Mapping[str, Any]) -> float:
-    item = display.get("item") if isinstance(display.get("item"), Mapping) else {}
+    item = dict(display.get("item") or {}) if isinstance(display.get("item"), Mapping) else {}
     return _watched_ts(item.get("watched_at") or display.get("watched_at"))
 
 
@@ -482,17 +482,17 @@ def _display_progress(display: Mapping[str, Any]) -> dict[str, Any]:
     progress = display.get("progress")
     if isinstance(progress, dict):
         return dict(progress)
-    item = display.get("item") if isinstance(display.get("item"), Mapping) else {}
+    item = dict(display.get("item") or {}) if isinstance(display.get("item"), Mapping) else {}
     return movie_progress(
         item.get("progress_ms"), item.get("duration_ms"), item.get("watched_at")
     )
 
 
 def _display_episode_sort_key(display: Mapping[str, Any]) -> tuple[int, int, float]:
-    series = display.get("series") if isinstance(display.get("series"), Mapping) else {}
+    series = dict(display.get("series") or {}) if isinstance(display.get("series"), Mapping) else {}
     season = series.get("season")
     episode = series.get("episode")
-    item = display.get("item") if isinstance(display.get("item"), Mapping) else {}
+    item = dict(display.get("item") or {}) if isinstance(display.get("item"), Mapping) else {}
 
     def _num(value: Any, fallback: int) -> int:
         try:
@@ -511,8 +511,8 @@ def _display_episode_sort_key(display: Mapping[str, Any]) -> tuple[int, int, flo
 def _entry_search_text(title: str, episodes: list[dict[str, Any]]) -> str:
     parts: list[str] = [title]
     for ep in episodes:
-        item = ep.get("item") if isinstance(ep.get("item"), Mapping) else {}
-        series = ep.get("series") if isinstance(ep.get("series"), Mapping) else {}
+        item = dict(ep.get("item") or {}) if isinstance(ep.get("item"), Mapping) else {}
+        series = dict(ep.get("series") or {}) if isinstance(ep.get("series"), Mapping) else {}
         parts.append(str(ep.get("title") or ""))
         parts.append(str(series.get("episode_title") or ""))
         parts.append(str(series.get("line") or ""))
@@ -544,7 +544,7 @@ def build_history_entries(
         kind = str(display.get("kind") or "movie")
         if kind == "series":
             key = _canonical_show_key(display.get("title"))
-            item = display.get("item") if isinstance(display.get("item"), Mapping) else {}
+            item = dict(display.get("item") or {}) if isinstance(display.get("item"), Mapping) else {}
             if not key:
                 key = f"__path__:{item.get('path') or display.get('title')}"
             if key not in groups:
@@ -612,7 +612,7 @@ def _series_entry(
     rep = max(episodes_raw, key=_display_watched_ts)
     rep_item = dict(rep.get("item") or {}) if isinstance(rep.get("item"), Mapping) else {}
     rep_progress = _display_progress(rep)
-    rep_series = rep.get("series") if isinstance(rep.get("series"), Mapping) else {}
+    rep_series = dict(rep.get("series") or {}) if isinstance(rep.get("series"), Mapping) else {}
 
     # Episodio a medias más reciente (prioridad de reanudación, como
     # ``select_resume_episode``): manda sobre el representativo.

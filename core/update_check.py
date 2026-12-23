@@ -81,13 +81,11 @@ def _compare_pre(
     for left_id, right_id in zip(left, right):
         if left_id == right_id:
             continue
-        left_num = isinstance(left_id, int)
-        right_num = isinstance(right_id, int)
-        if left_num and right_num:
+        if isinstance(left_id, int) and isinstance(right_id, int):
             return -1 if left_id < right_id else 1
-        if left_num:
+        if isinstance(left_id, int):
             return -1  # numérico < alfanumérico
-        if right_num:
+        if isinstance(right_id, int):
             return 1
         return -1 if left_id < right_id else 1
     if len(left) == len(right):

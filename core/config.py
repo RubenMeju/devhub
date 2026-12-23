@@ -1360,16 +1360,18 @@ def sanitize_weather_settings(
             place = raw_place.strip()[:120]
         try:
             # bool explícito no es coordenada (float(True) == 1.0).
+            raw_latitude = raw.get("latitude")
+            raw_longitude = raw.get("longitude")
             latitude = (
-                float(raw.get("latitude"))
-                if isinstance(raw.get("latitude"), (int, float))
-                and not isinstance(raw.get("latitude"), bool)
+                float(raw_latitude)
+                if isinstance(raw_latitude, (int, float))
+                and not isinstance(raw_latitude, bool)
                 else None
             )
             longitude = (
-                float(raw.get("longitude"))
-                if isinstance(raw.get("longitude"), (int, float))
-                and not isinstance(raw.get("longitude"), bool)
+                float(raw_longitude)
+                if isinstance(raw_longitude, (int, float))
+                and not isinstance(raw_longitude, bool)
                 else None
             )
         except (TypeError, ValueError):

@@ -262,6 +262,7 @@ def download_asset(
     # Temporal mkstemp (O_EXCL, 0600, nombre impredecible) en el
     # propio directorio: el antiguo ``<dest>.part`` fijo se abría
     # siguiendo symlinks y era predecible para otro proceso local.
+    tmp_fd: int | None
     tmp_fd, tmp_name = tempfile.mkstemp(
         prefix=f"{dest.name}.", suffix=".part", dir=str(dest.parent)
     )

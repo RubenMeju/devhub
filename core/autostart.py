@@ -71,8 +71,8 @@ def is_enabled(executable: str | None = None) -> bool:
         try:
             root, subkey = _windows_run_key()
             with root:
-                with winreg.OpenKey(root, subkey, 0, winreg.KEY_READ) as key:
-                    value, _ = winreg.QueryValueEx(key, APP_ID)
+                with winreg.OpenKey(root, subkey, 0, winreg.KEY_READ) as key:  # type: ignore[attr-defined]
+                    value, _ = winreg.QueryValueEx(key, APP_ID)  # type: ignore[attr-defined]
         except OSError:
             return False
         if executable is None:
@@ -93,19 +93,19 @@ def set_enabled(enabled: bool, executable: str | None = None) -> bool:
             root, subkey = _windows_run_key()
             with root:
                 if enabled:
-                    with winreg.OpenKey(
-                        root, subkey, 0, winreg.KEY_SET_VALUE
+                    with winreg.OpenKey(  # type: ignore[attr-defined]
+                        root, subkey, 0, winreg.KEY_SET_VALUE  # type: ignore[attr-defined]
                     ) as key:
-                        winreg.SetValueEx(
-                            key, APP_ID, 0, winreg.REG_SZ,
+                        winreg.SetValueEx(  # type: ignore[attr-defined]
+                            key, APP_ID, 0, winreg.REG_SZ,  # type: ignore[attr-defined]
                             f"{_quote_executable(target)} {MINIMIZED_FLAG}",
                         )
                 else:
                     try:
-                        with winreg.OpenKey(
-                            root, subkey, 0, winreg.KEY_SET_VALUE
+                        with winreg.OpenKey(  # type: ignore[attr-defined]
+                            root, subkey, 0, winreg.KEY_SET_VALUE  # type: ignore[attr-defined]
                         ) as key:
-                            winreg.DeleteValue(key, APP_ID)
+                            winreg.DeleteValue(key, APP_ID)  # type: ignore[attr-defined]
                     except FileNotFoundError:
                         pass
             return True

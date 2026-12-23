@@ -260,10 +260,10 @@ def acquire_config_lock(
                 _release_interprocess(fd)
             return
         deadline = time.monotonic() + max(0.0, float(timeout_s))
-        fd: int | None = None
-        while fd is None:
-            fd = _acquire_interprocess_nb(lock_path)
-            if fd is not None:
+        retry_fd: int | None = None
+        while retry_fd is None:
+            retry_fd = _acquire_interprocess_nb(lock_path)
+            if retry_fd is not None:
                 break
             if time.monotonic() >= deadline:
                 raise ConfigLockTimeout(
@@ -273,8 +273,8 @@ def acquire_config_lock(
         try:
             yield
         finally:
-            assert fd is not None
-            _release_interprocess(fd)
+            assert retry_fd is not None
+            _release_interprocess(retry_fd)
     finally:
         if hold_thread:
             try:

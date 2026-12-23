@@ -474,6 +474,8 @@ class VaultManager:
                 raise VaultCorruptedError(
                     f"No se pudo leer la bóveda: {exc}") from exc
 
+        if text is None:
+            raise VaultCorruptedError("El archivo de la bóveda no es válido.")
         try:
             envelope = json.loads(text)
         except (json.JSONDecodeError, RecursionError) as exc:

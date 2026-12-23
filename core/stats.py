@@ -563,7 +563,7 @@ def _episodes_by_show(
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("core/stats.py:<módulo> fallo ignorado: %r", exc)
             continue
-    shows = []
+    shows: list[dict[str, Any]] = []
     for key, eps in grouped.items():
         try:
             bucket = names.get(key, {})

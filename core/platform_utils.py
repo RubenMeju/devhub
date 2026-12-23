@@ -228,7 +228,7 @@ def open_path_in_explorer(path: Path | str) -> bool:
         if is_windows():
             import os as _os
 
-            _os.startfile(target)  # noqa: S606 - ruta local verificada
+            _os.startfile(target)  # noqa: S606 - ruta local verificada  # type: ignore[attr-defined]
             return True
         launch_detached(["xdg-open", target])
         return True
@@ -247,7 +247,7 @@ def set_windows_app_id(app_id: str = "devhub.devhub") -> None:
     try:
         import ctypes
 
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(app_id)
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(app_id)  # type: ignore[attr-defined]
     except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
         logger.debug("core/platform_utils.py:set_windows_app_id fallo ignorado: %r", exc)
 
@@ -285,12 +285,12 @@ def _secure_file_windows_acl(path: Path) -> tuple[bool, str]:
         return False, f"ctypes no disponible: {exc}"
 
     try:
-        advapi32 = ctypes.windll.advapi32
+        advapi32 = ctypes.windll.advapi32  # type: ignore[attr-defined]
 
         # --- SID del usuario actual: proceso -> token -> GetTokenInformation.
-        GetCurrentProcess = ctypes.windll.kernel32.GetCurrentProcess
+        GetCurrentProcess = ctypes.windll.kernel32.GetCurrentProcess  # type: ignore[attr-defined]
         GetCurrentProcess.restype = wintypes.HANDLE
-        OpenProcessToken = ctypes.windll.advapi32.OpenProcessToken
+        OpenProcessToken = ctypes.windll.advapi32.OpenProcessToken  # type: ignore[attr-defined]
         OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD,
                                      ctypes.POINTER(wintypes.HANDLE)]
         OpenProcessToken.restype = wintypes.BOOL
@@ -379,7 +379,7 @@ def _secure_file_windows_acl(path: Path) -> tuple[bool, str]:
                 )
             finally:
                 try:
-                    ctypes.windll.kernel32.LocalFree(new_dacl)
+                    ctypes.windll.kernel32.LocalFree(new_dacl)  # type: ignore[attr-defined]
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                     logger.debug("core/platform_utils.py:_secure_file_windows_acl fallo ignorado: %r", exc)
             if res != 0:
@@ -387,7 +387,7 @@ def _secure_file_windows_acl(path: Path) -> tuple[bool, str]:
             return True, "ACL NTFS aplicada (solo usuario actual)"
         finally:
             try:
-                ctypes.windll.kernel32.CloseHandle(token)
+                ctypes.windll.kernel32.CloseHandle(token)  # type: ignore[attr-defined]
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("core/platform_utils.py:_secure_file_windows_acl fallo ignorado: %r", exc)
     except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log

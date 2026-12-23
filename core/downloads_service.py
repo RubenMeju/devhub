@@ -18,6 +18,7 @@ import re
 import shutil
 import tempfile
 from pathlib import Path
+from collections.abc import Sequence
 from typing import Any
 
 
@@ -195,7 +196,7 @@ def _has_game_tag(text: str) -> bool:
     return bool(_GAME_MARKERS_RE.search(str(text)))
 
 
-def is_excluded_download(path: str | Path, roots: list[str | Path] | None = None) -> bool:
+def is_excluded_download(path: str | Path, roots: Sequence[str | Path] | None = None) -> bool:
     """True si el archivo no debe aparecer en Descargadas.
 
     Excluye vídeos de juegos (por grupo de scene, por instaladores

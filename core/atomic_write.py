@@ -24,7 +24,7 @@ import shutil
 import tempfile
 import time
 from pathlib import Path
-from typing import Callable
+from typing import BinaryIO, Callable
 
 from core.filelock import fdopen_owning, fsync_parent_dir
 
@@ -69,7 +69,7 @@ def ensure_private_parent(path: Path) -> Path:
 
 def _write_to_temp(
     parent: Path,
-    write_fn: Callable[[object], None],
+    write_fn: Callable[[BinaryIO], object],
     mode: int,
 ) -> Path:
     """Escribe vía ``write_fn`` en un temporal del directorio y lo
@@ -139,7 +139,7 @@ def atomic_copy_file_no_overwrite(
     except OSError:
         src_stat = None
 
-    def _copy(handle: object) -> None:
+    def _copy(handle: BinaryIO) -> None:
         with open(src, "rb") as source_handle:
             shutil.copyfileobj(
                 source_handle, handle, _COPY_CHUNK_BYTES  # type: ignore[arg-type]
@@ -185,7 +185,7 @@ def atomic_copy_file(
     except OSError:
         src_stat = None
 
-    def _copy(handle: object) -> None:
+    def _copy(handle: BinaryIO) -> None:
         with open(src, "rb") as source_handle:
             shutil.copyfileobj(
                 source_handle, handle, _COPY_CHUNK_BYTES  # type: ignore[arg-type]

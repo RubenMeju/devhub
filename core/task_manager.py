@@ -283,7 +283,7 @@ class TaskManager:
                     os.chmod(temporary, 0o600)
                 except OSError:
                     pass
-            _replace_with_retry(temporary, self.path)
+            _replace_with_retry(Path(temporary), self.path)
             if not is_windows():
                 try:
                     self.path.chmod(0o600)
@@ -531,17 +531,17 @@ class TaskManager:
                 ),
                 "started_at": min(
                     (
-                        parse_timestamp(task.get("started_at"))
+                        ts
                         for task in tasks
-                        if parse_timestamp(task.get("started_at"))
+                        if (ts := parse_timestamp(task.get("started_at"))) is not None
                     ),
                     default=None,
                 ),
                 "finished_at": max(
                     (
-                        parse_timestamp(task.get("finished_at"))
+                        ts
                         for task in tasks
-                        if parse_timestamp(task.get("finished_at"))
+                        if (ts := parse_timestamp(task.get("finished_at"))) is not None
                     ),
                     default=None,
                 ),

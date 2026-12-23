@@ -162,7 +162,7 @@ def _read_windows_label(mount: str) -> str | None:
     try:
         import ctypes
 
-        kernel32 = ctypes.windll.kernel32
+        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
         volume_name = ctypes.create_unicode_buffer(256)
         root = mount
         if not root.endswith(("\\", "/")):
@@ -231,7 +231,7 @@ def _looks_removable(partition: Any, windows: bool) -> bool | None:
             try:
                 import ctypes
 
-                drive_type = ctypes.windll.kernel32.GetDriveTypeW(
+                drive_type = ctypes.windll.kernel32.GetDriveTypeW(  # type: ignore[attr-defined]
                     ctypes.c_wchar_p(mount)
                 )
                 # 2 = removable, 4 = remote, 5 = cdrom.
@@ -279,7 +279,7 @@ def collect_drives(
     if label_fn is None:
         label_fn = _default_label_fn
     try:
-        partitions = list(partitions_fn(all=False))
+        partitions = list(partitions_fn(all=False))  # type: ignore[call-arg]
     except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
         logger.debug("core/drives_info.py:<módulo> fallo ignorado: %r", exc)
         return []
@@ -372,7 +372,7 @@ def usage_text(drive: DriveInfo) -> str:
         from core.storage_info import format_bytes
     except Exception as exc:  # pragma: no cover - degradado sin import  # noqa: BLE001 - nunca lanza: fallback documentado + log
         logger.debug("core/drives_info.py:usage_text fallo ignorado: %r", exc)
-        def format_bytes(num: Any) -> str:  # type: ignore[no-redef]
+        def format_bytes(num: Any) -> str:  # type: ignore[no-redef,misc]
             return "—" if num is None else str(num)
 
     if not drive.available or drive.total is None or drive.used is None:
