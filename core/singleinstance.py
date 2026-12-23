@@ -14,10 +14,11 @@ con DevHub» desde el gestor de archivos cuando la app ya corre.
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable
 from typing import Any
 
-from PySide6.QtCore import QObject, Qt
+from PySide6.QtCore import QCoreApplication, QObject, Qt
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 _logger = logging.getLogger(__name__)
@@ -55,7 +56,12 @@ class SingleInstance(QObject):
         # ¿Hay servidor activo? Intentar conectar.
         probe = QLocalSocket()
         probe.connectToServer(SERVER_NAME)
-        if probe.waitForConnected(500):
+        # 500 ms se quedaba corto en Windows bajo carga (named pipe):
+        # el probe expiraba antes de vaciar el buffer y el
+        # disconnectFromServer descartaba las rutas encoladas. Con
+        # servidor ausente el connect falla al instante, así que el
+        # timeout largo no penaliza el arranque normal.
+        if probe.waitForConnected(2000):
             try:
                 lines = ["show"]
                 for path in open_paths or []:
@@ -65,7 +71,29 @@ class SingleInstance(QObject):
                         lines.append(f"play:{path}")
                 probe.write(("\n".join(lines) + "\n").encode("utf-8", "replace"))
                 probe.flush()
-                probe.waitForBytesWritten(500)
+                if not probe.waitForBytesWritten(2000):
+                    # Segundo intento antes de cortar: desconectar con
+                    # datos en vuelo los perdería en silencio.
+                    probe.waitForBytesWritten(2000)
+                # ACK del servidor (protocolo): en Windows, si el
+                # cliente cierra el named pipe antes de que el servidor
+                # acepte la conexión, los datos en vuelo se pierden.
+                # Esperar el "ok" garantiza que leyó y despachó las
+                # líneas antes de cortar; un servidor sin ACK agota el
+                # plazo y se corta igual (best-effort). La espera
+                # bombea processEvents en trozos: un waitForReadyRead
+                # único bloquea sin entregar la señal newConnection
+                # del servidor cuando ambos viven en el mismo hilo
+                # (tests; en la app real son procesos distintos).
+                ack_deadline = time.monotonic() + 2.0
+                while time.monotonic() < ack_deadline:
+                    if probe.waitForReadyRead(50):
+                        try:
+                            probe.readAll()
+                        except (RuntimeError, AttributeError):
+                            pass
+                        break
+                    QCoreApplication.processEvents()
             finally:
                 probe.disconnectFromServer()
             raise SingleInstanceBusy()
@@ -145,10 +173,23 @@ class SingleInstance(QObject):
         else:
             # Último fragmento sin terminar: esperar al resto.
             self._buffers[key] = lines.pop() if lines else ""
+        dispatched = 0
         for raw in lines:
             line = raw.strip()
             if line:
                 self._dispatch_line(line)
+                dispatched += 1
+        # ACK al emisor cuando se despachó alguna línea completa:
+        # confirma que llegaron antes de que cierre el socket
+        # (crítico en Windows, donde cerrar el named pipe antes de
+        # aceptar puede descartar los datos). Best-effort: si el
+        # emisor ya cortó, la escritura se descarta sin ruido.
+        if dispatched:
+            try:
+                socket.write(b"ok\n")
+                socket.flush()
+            except (RuntimeError, AttributeError, OSError):
+                pass
 
     def _socket_disconnected(self, socket: Any) -> None:
         self._read_socket(socket, final=True)
