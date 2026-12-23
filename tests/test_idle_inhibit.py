@@ -504,6 +504,66 @@ class PlayerWiringTests(unittest.TestCase):
         finally:
             self._teardown(w)
 
+    def test_mouse_led_pref_off_never_acquires(self) -> None:
+        """Con mouse_led_off_in_fullscreen=False: FS+Playing no apaga
+        el LED (sin acquire); con la preferencia ON, FS+Paused sí."""
+        w = self._widget()
+        try:
+            _playing, _paused = self._playback_states()
+            if _playing is None or _paused is None:
+                self.skipTest("Sin QtMultimedia no se puede simular estado")
+            gov = mock.Mock()
+            gov.is_active = False
+            gov.acquire.return_value = True
+            w._mouse_led = gov
+            w._player = mock.Mock()
+            w._is_fullscreen = True
+            w._led_retry_at_ms = 0.0
+            # Preferencia OFF: nunca adquirir; liberar por si estaba.
+            w._mouse_led_off_in_fullscreen = False
+            w._player.playbackState.return_value = _playing
+            w._sync_mouse_led()
+            gov.acquire.assert_not_called()
+            gov.release.assert_called_once_with()
+            gov.reset_mock()
+            gov.is_active = False
+            # Preferencia ON + pausa en FS: hold tambien en Paused.
+            w._mouse_led_off_in_fullscreen = True
+            w._player.playbackState.return_value = _paused
+            w._sync_mouse_led()
+            gov.acquire.assert_called_once_with()
+        finally:
+            self._teardown(w)
+
+    def test_mouse_led_setter_applies_immediately_in_fs(self) -> None:
+        """El setter re-sincroniza al momento: apagar la preferencia
+        a media reproduccion en FS restaura el LED; reactivarla lo
+        vuelve a apagar sin salir de FS."""
+        w = self._widget()
+        try:
+            _playing, _paused = self._playback_states()
+            if _playing is None:
+                self.skipTest("Sin QtMultimedia no se puede simular Playing")
+            gov = mock.Mock()
+            gov.is_active = False
+            gov.acquire.return_value = True
+            w._mouse_led = gov
+            w._player = mock.Mock()
+            w._player.playbackState.return_value = _playing
+            w._is_fullscreen = True
+            w._led_retry_at_ms = 0.0
+            w.set_mouse_led_off_in_fullscreen(False)
+            gov.acquire.assert_not_called()
+            gov.release.assert_called_once_with()
+            gov.reset_mock()
+            gov.is_active = False
+            w._led_retry_at_ms = 0.0
+            w.set_mouse_led_off_in_fullscreen(True)
+            gov.acquire.assert_called_once_with()
+            self.assertTrue(w._mouse_led_off_in_fullscreen)
+        finally:
+            self._teardown(w)
+
 
 class ReapTests(unittest.TestCase):
     """_reap cosecha al hijo también cuando hay que matarlo (sin zombies)."""

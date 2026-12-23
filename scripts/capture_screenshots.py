@@ -88,7 +88,6 @@ def _seed_config(tmp_root: Path) -> dict:
         "music_folder": "",
         "download_folders": [],
         "scan_on_startup": True,
-        "download_posters": False,
     })
     CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
     CONFIG_FILE.write_text(

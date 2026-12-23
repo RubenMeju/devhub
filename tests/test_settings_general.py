@@ -148,16 +148,23 @@ class SettingsGeneralTests(_DialogFixture):
     def test_advanced_changed_clamps_and_reports(self) -> None:
         from core.config import (
             TASK_HISTORY_LIMIT_MAX,
-            TASK_POLL_INTERVAL_MAX_MS,
+            sanitize_task_history_limit,
         )
+
+        # Sanitizador (lo consumen devhub-task/devhub-notify): clamp
+        # 50-5000; bool/no numérico -> 500. Nunca lanza.
+        self.assertEqual(sanitize_task_history_limit(None), 500)
+        self.assertEqual(sanitize_task_history_limit(True), 500)
+        self.assertEqual(sanitize_task_history_limit("x"), 500)
+        self.assertEqual(sanitize_task_history_limit(1), 50)
+        self.assertEqual(sanitize_task_history_limit(10**9),
+                         TASK_HISTORY_LIMIT_MAX)
+        self.assertEqual(sanitize_task_history_limit(77), 77)
 
         with tempfile.TemporaryDirectory() as tmp:
             sink: list = []
             dlg = self._make_dialog(tmp, sink=sink)
             # Sin bloquear, setValue dispararía el handler (y la config real).
-            dlg.spin_task_poll.blockSignals(True)
-            dlg.spin_task_poll.setValue(10**9)
-            dlg.spin_task_poll.blockSignals(False)
             dlg.spin_task_history_limit.blockSignals(True)
             dlg.spin_task_history_limit.setValue(10**9)
             dlg.spin_task_history_limit.blockSignals(False)
@@ -165,10 +172,8 @@ class SettingsGeneralTests(_DialogFixture):
                             side_effect=_fake_update_factory({})):
                 dlg._on_advanced_changed()
             self.assertEqual(
-                sink[-1]["task_poll_interval_ms"], TASK_POLL_INTERVAL_MAX_MS)
-            self.assertEqual(
                 sink[-1]["task_history_limit"], TASK_HISTORY_LIMIT_MAX)
-            self.assertIn("Opciones avanzadas guardadas",
+            self.assertIn("Límite de tareas guardado",
                           dlg.general_status.text())
 
     def test_reset_defaults_no_then_yes_preserves_internal_keys(self) -> None:
@@ -226,7 +231,6 @@ class SettingsGeneralTests(_DialogFixture):
                         "headset_low_enabled": False,
                     },
                     "monitor_interval_ms": 999999,
-                    "task_poll_interval_ms": 1000,
                     "task_history_limit": 500,
                 })
             self.assertFalse(dlg.chk_close_to_tray.isChecked())
@@ -337,6 +341,97 @@ class SettingsUpdatesTests(_DialogFixture):
             self.assertFalse(dlg.spin_update_interval.isEnabled())
             self.assertIn("9.9.9", dlg.update_skipped_label.text())
             self.assertIn("2026-06-15", dlg.lbl_last_update_check.text())
+
+
+class SettingsPlaybackLedTests(_DialogFixture):
+    """Toggle LED del raton en Reproduccion: persiste y se aplica en
+    caliente al reproductor (hot-apply de _save_media)."""
+
+    def test_mouse_led_toggle_persists_and_hot_applies(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sink: list = []
+            dlg = self._make_dialog(
+                tmp,
+                extra={"media": {"mouse_led_off_in_fullscreen": True}},
+                sink=sink,
+            )
+            self.assertTrue(dlg.chk_mouse_led_off.isChecked())
+            player = mock.Mock()
+            ocio = mock.Mock()
+            ocio._player_widget = player
+            dlg._ocio = ocio
+            base = {"media": {"mouse_led_off_in_fullscreen": True}}
+            with mock.patch("core.config.update_config",
+                            side_effect=_fake_update_factory(base)):
+                dlg._on_mouse_led_off_toggled(False)
+            self.assertFalse(
+                sink[-1]["media"]["mouse_led_off_in_fullscreen"])
+            player.set_mouse_led_off_in_fullscreen.assert_called_once_with(
+                False)
+            with mock.patch("core.config.update_config",
+                            side_effect=_fake_update_factory(sink[-1])):
+                dlg._on_mouse_led_off_toggled(True)
+            self.assertTrue(
+                sink[-1]["media"]["mouse_led_off_in_fullscreen"])
+
+
+class SettingsNetworkPingTests(_DialogFixture):
+    """Latencia de red: host/puerto editables antes de activar y
+    primera activacion persistente (host+enabled atomicos)."""
+
+    def test_ping_fields_editable_when_disabled(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dlg = self._make_dialog(tmp)
+            self.assertFalse(dlg.chk_ping.isChecked())
+            self.assertTrue(dlg.ping_host_edit.isEnabled())
+            self.assertTrue(dlg.spin_ping_port.isEnabled())
+
+    def test_first_activation_persists_host_and_enabled(self) -> None:
+        from core.config import sanitize_network_settings
+
+        with tempfile.TemporaryDirectory() as tmp:
+            sink: list = []
+            dlg = self._make_dialog(tmp, sink=sink)
+            base = {"network": {"ping_enabled": False,
+                                "ping_host": "", "ping_port": 443}}
+            # Texto aun sin guardar (sin editingFinished): al activar
+            # debe persistirse junto con enabled en la misma escritura.
+            dlg.ping_host_edit.setText("192.168.1.1")
+            with mock.patch("core.config.update_config",
+                            side_effect=_fake_update_factory(base)):
+                dlg.chk_ping.setChecked(True)
+            self.assertTrue(sink[-1]["network"]["ping_enabled"])
+            self.assertEqual(sink[-1]["network"]["ping_host"],
+                             "192.168.1.1")
+            self.assertEqual(
+                sanitize_network_settings(sink[-1]["network"]),
+                (True, "192.168.1.1", 443),
+            )
+            self.assertTrue(dlg.ping_host_edit.isEnabled())
+            self.assertTrue(dlg.spin_ping_port.isEnabled())
+
+    def test_activation_without_host_stays_off(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sink: list = []
+            dlg = self._make_dialog(tmp, sink=sink)
+            dlg.ping_host_edit.setText("")
+            with mock.patch.object(dlg, "refresh", lambda: None):
+                dlg._on_ping_enabled_toggled(True)
+            self.assertEqual(sink, [])
+            self.assertIn("Indica primero un host",
+                          dlg.network_status.text())
+
+    def test_port_saved_without_host_while_disabled(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sink: list = []
+            dlg = self._make_dialog(tmp, sink=sink)
+            base = {"network": {"ping_enabled": False,
+                                "ping_host": "", "ping_port": 443}}
+            with mock.patch("core.config.update_config",
+                            side_effect=_fake_update_factory(base)):
+                dlg.spin_ping_port.setValue(8443)
+            self.assertEqual(sink[-1]["network"]["ping_port"], 8443)
+            self.assertFalse(sink[-1]["network"]["ping_enabled"])
 
 
 if __name__ == "__main__":

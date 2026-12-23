@@ -52,7 +52,8 @@ class _FakeTaskManager:
 
     instances: list["_FakeTaskManager"] = []
 
-    def __init__(self) -> None:
+    def __init__(self, *args, history_limit: int = 500, **kwargs) -> None:
+        self.history_limit = history_limit
         self.added: list[dict] = []
         self.finished: list[dict] = []
         self.notified: list = []
@@ -250,6 +251,24 @@ class TaskRunTests(unittest.TestCase):
         self.assertEqual(finished[0]["exit_code"], 7)
         self.assertEqual(cleared, [False])
 
+    def test_history_limit_comes_from_config(self) -> None:
+        mod = _load_task()
+        with tempfile.TemporaryDirectory() as tmp:
+            parser = mod.build_parser()
+            start = parser.parse_args(
+                ["start", "-p", "api", "--cwd", tmp, "--command", "build"]
+            )
+            with mock.patch("core.config.load_config",
+                            return_value={"task_history_limit": 77}), \
+                    mock.patch.object(mod, "TaskManager", _FakeTaskManager), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(mod._start(start), 0)
+        self.assertEqual(_FakeTaskManager.instances[-1].history_limit, 77)
+        # Config corrupta/ilegible: fallback 500, el CLI no se rompe.
+        with mock.patch("core.config.load_config",
+                        side_effect=RuntimeError("boom")):
+            self.assertEqual(mod._task_history_limit(), 500)
+
 
 class NotifyCliTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -301,6 +320,20 @@ class NotifyCliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         notify.assert_not_called()
         self.assertTrue(_FakeTaskManager.instances[-1].added[0]["notified"])
+
+    def test_history_limit_comes_from_config(self) -> None:
+        mod = _load_notify()
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch("core.config.load_config",
+                            return_value={"task_history_limit": 99}), \
+                    mock.patch.object(mod, "TaskManager", _FakeTaskManager), \
+                    mock.patch.object(mod, "notify_task_finished",
+                                      return_value=True), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                code = mod.main(["-p", "api", "--cwd", tmp, "aviso"])
+        self.assertEqual(code, 0)
+        limites = [inst.history_limit for inst in _FakeTaskManager.instances]
+        self.assertEqual(limites, [99, 99])
 
 
 if __name__ == "__main__":

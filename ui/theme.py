@@ -899,11 +899,11 @@ def apply_theme(
         QColor(TEXT_FAINT if theme == "dark" else muted),
     )
     app.setPalette(palette)
-    stylesheet = APP_QSS + WEATHER_QSS + DASH_QSS + VAULT_QSS
+    stylesheet = APP_QSS + WEATHER_QSS + DASH_QSS + VAULT_QSS + MUSIC_QSS
     if theme == "dark-high-contrast":
-        stylesheet += HIGH_CONTRAST_QSS + WEATHER_HC_QSS
+        stylesheet += HIGH_CONTRAST_QSS + WEATHER_HC_QSS + MUSIC_HC_QSS
     if density == "compact":
-        stylesheet += COMPACT_QSS + WEATHER_COMPACT_QSS
+        stylesheet += COMPACT_QSS + WEATHER_COMPACT_QSS + MUSIC_COMPACT_QSS
     app.setStyleSheet(stylesheet)
 
 
@@ -1472,6 +1472,178 @@ QLabel#ocioHistoryContinueSub {{
 QLabel#ocioHistoryPageLabel {{
     color: {TEXT_MUTED};
     font-size: 12px;
+}}
+"""
+
+# ---------- Música de Ocio: selectores acotados ----------
+# Solo objectName de ui/music_page.py, ui/music_mini_player.py,
+# ui/music_queue_panel.py y la carátula de audio de ui/player_widget.py.
+# Se compone en apply_theme ANTES de las capas HC/compacta (como DASH_QSS)
+# para que esas variantes prevalezcan a igual especificidad. Los botones
+# reutilizan #primaryButton/#ghostButton/#segmentButton de APP_QSS.
+MUSIC_QSS = f"""
+QWidget#musicMiniPlayer {{
+    background-color: {SURFACE};
+    border-top: 1px solid {BORDER};
+}}
+QWidget#musicMiniPlayer QLabel {{
+    color: {TEXT};
+    background: transparent;
+    border: none;
+}}
+QLabel#miniTitle {{
+    font-size: 13px;
+    font-weight: 700;
+}}
+QLabel#miniArtist {{
+    color: {TEXT_MUTED};
+    font-size: 12px;
+}}
+QLabel#musicStatus {{
+    color: {TEXT_MUTED};
+    font-size: 12px;
+}}
+QLabel#musicEq {{
+    color: {ACCENT};
+    font-size: 12px;
+    font-weight: 700;
+}}
+QWidget#ocioMusicPage QListWidget#musicTrackList,
+QWidget#ocioMusicPage QListWidget#musicAlbumList,
+QListWidget#musicQueueList {{
+    background: transparent;
+    border: none;
+    outline: none;
+    font-size: 13px;
+}}
+QWidget#ocioMusicPage QListWidget#musicTrackList::item,
+QWidget#ocioMusicPage QListWidget#musicAlbumList::item,
+QListWidget#musicQueueList::item {{
+    padding: 6px 8px;
+    border-radius: 7px;
+    color: {TEXT};
+}}
+QWidget#ocioMusicPage QListWidget#musicTrackList::item:hover,
+QWidget#ocioMusicPage QListWidget#musicAlbumList::item:hover,
+QListWidget#musicQueueList::item:hover {{
+    background-color: {SURFACE_HOVER};
+}}
+QWidget#ocioMusicPage QListWidget#musicTrackList::item:selected,
+QWidget#ocioMusicPage QListWidget#musicAlbumList::item:selected,
+QListWidget#musicQueueList::item:selected {{
+    background-color: {INFO_BG};
+    color: {TEXT};
+}}
+QWidget#ocioMusicPage QPushButton:focus {{
+    border: 1px solid {ACCENT};
+}}
+QLabel#musicPageTitle {{
+    color: {TEXT};
+    font-size: 15px;
+    font-weight: 700;
+}}
+QLabel#musicStats,
+QLabel#musicCrumb {{
+    color: {TEXT_MUTED};
+    font-size: 12px;
+}}
+QLabel#musicSectionLabel {{
+    color: {TEXT_MUTED};
+    font-size: 12px;
+    font-weight: 700;
+}}
+QLabel#musicDetailTitle {{
+    color: {TEXT};
+    font-size: 22px;
+    font-weight: 800;
+}}
+QLabel#musicDetailSub {{
+    color: {TEXT_MUTED};
+    font-size: 13px;
+}}
+QLabel#musicEmptyView {{
+    color: {TEXT_MUTED};
+    font-size: 13px;
+}}
+QLabel#musicQueueCount {{
+    color: {TEXT};
+    font-size: 14px;
+    font-weight: 700;
+}}
+QLabel#musicQueueHint {{
+    color: {TEXT_MUTED};
+    font-size: 12px;
+}}
+QLabel#musicNowTitle {{
+    color: {TEXT};
+    font-size: 17px;
+    font-weight: 800;
+    background: transparent;
+}}
+QLabel#musicNowArtist {{
+    color: {TEXT};
+    font-size: 13px;
+    background: transparent;
+}}
+QLabel#musicNowAlbum {{
+    color: {TEXT_MUTED};
+    font-size: 12px;
+    background: transparent;
+}}
+QLabel#musicNowCover {{
+    background: transparent;
+}}
+QPushButton#musicRepeatBtn[repeat_one="true"] {{
+    background-color: {INFO_BG};
+    border: 1px solid {ACCENT};
+    color: {TEXT};
+}}
+QPushButton#musicAlbumArtistBtn {{
+    background: transparent;
+    border: none;
+    padding: 0px;
+    color: {TEXT_MUTED};
+    font-size: 13px;
+    text-align: left;
+}}
+QPushButton#musicAlbumArtistBtn:hover {{
+    color: {TEXT};
+    background: transparent;
+}}
+QFrame#musicAlbumHeader,
+QFrame#musicTrackRow {{
+    background-color: {SURFACE};
+    border: 1px solid {BORDER};
+    border-radius: 10px;
+}}
+QLabel#musicDialogTitle {{
+    color: {TEXT};
+    font-size: 18px;
+    font-weight: 800;
+}}
+QLabel#musicDialogSub,
+QLabel#musicTrackSub {{
+    color: {TEXT_MUTED};
+    font-size: 12px;
+}}
+QLabel#musicDialogSection {{
+    color: {TEXT_MUTED};
+    font-size: 12px;
+    font-weight: 700;
+}}
+QLabel#musicDialogEmpty {{
+    color: {TEXT_MUTED};
+    font-size: 13px;
+}}
+QLabel#musicTrackTitle {{
+    color: {TEXT};
+    font-size: 14px;
+    font-weight: 700;
+}}
+QLabel#musicTrackNum {{
+    color: {TEXT_MUTED};
+    font-size: 16px;
+    font-weight: 800;
 }}
 """
 
@@ -2222,5 +2394,51 @@ QLabel#weatherIcon {
 }
 QLabel#weatherDesc {
     font-size: 12pt;
+}
+"""
+
+# Música de Ocio bajo apariencia: alto contraste refuerza selección/bordes;
+# densidad compacta solo recorta rellenos, sin bajar de 12px los metadatos.
+MUSIC_HC_QSS = """
+QWidget#ocioMusicPage QListWidget#musicTrackList::item:selected,
+QWidget#ocioMusicPage QListWidget#musicAlbumList::item:selected,
+QListWidget#musicQueueList::item:selected {
+    background-color: #66b3ff;
+    color: #000000;
+}
+QLabel#musicStatus,
+QLabel#miniArtist,
+QLabel#musicStats,
+QLabel#musicCrumb,
+QLabel#musicSectionLabel,
+QLabel#musicDetailSub,
+QLabel#musicEmptyView,
+QLabel#musicQueueHint,
+QLabel#musicNowAlbum {
+    color: #d0d0d8;
+}
+QLabel#musicNowTitle,
+QLabel#musicDetailTitle,
+QLabel#musicPageTitle,
+QLabel#miniTitle {
+    color: #ffffff;
+}
+QPushButton#musicRepeatBtn[repeat_one="true"] {
+    border: 1px solid #66b3ff;
+    color: #ffffff;
+}
+"""
+
+MUSIC_COMPACT_QSS = """
+QWidget#ocioMusicPage QListWidget#musicTrackList::item,
+QWidget#ocioMusicPage QListWidget#musicAlbumList::item,
+QListWidget#musicQueueList::item {
+    padding: 4px 8px;
+}
+QLabel#musicDetailTitle {
+    font-size: 19px;
+}
+QLabel#musicNowTitle {
+    font-size: 15px;
 }
 """

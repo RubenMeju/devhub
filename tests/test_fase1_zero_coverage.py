@@ -430,7 +430,7 @@ class PosterDialogConstructionTests(_QtBase):
         self.assertEqual(
             dialog.selections(),
             {"movies": True, "series": True,
-             "downloads": True, "only_missing": True},
+             "downloads": True, "music": False, "only_missing": True},
         )
         self.assertIn("hasta 6 elementos", dialog.info_label.text())
 

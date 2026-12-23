@@ -24,6 +24,10 @@ def _kind_fallback_text(kind: str) -> str:
         return "🎤 Cantante"
     if kind == "musicdir":
         return "📁 Carpeta"
+    if kind == "musiccollection":
+        return "📁 Colección"
+    if kind == "musicplaylist":
+        return "🎵 Lista"
     return "📺 Serie"
 
 
@@ -36,6 +40,10 @@ def _kind_glyph(kind: str) -> str:
         return "🎤"
     if kind == "musicdir":
         return "📁"
+    if kind == "musiccollection":
+        return "📁"
+    if kind == "musicplaylist":
+        return "🎵"
     return "📺"
 
 
@@ -61,6 +69,7 @@ class MediaCard(QFrame):
         card_width: int = 200,
         image_service=None,
         transparent: bool = False,
+        square: bool = False,
     ):
         super().__init__(parent)
         self._item_id = item_id
@@ -77,7 +86,9 @@ class MediaCard(QFrame):
         # si hay servicio, la tarjeta pide el póster al pipeline y valida
         # cada resultado por (token, item_id, generación).
         self._card_width = max(120, int(card_width))
-        self._card_height = (self._card_width * 3) // 2
+        # Música: portadas cuadradas 1:1 (un póster 2:3 las recortaba).
+        self._square = bool(square)
+        self._card_height = self._card_width if self._square else (self._card_width * 3) // 2
         self._image_service = image_service
         self._bound_item_id: str | None = None
         self._bind_generation = 0
@@ -520,18 +531,40 @@ class MediaCard(QFrame):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
         rect = QRectF(0, 0, self._card_width, self._card_height)
+        # Variación sutil y determinista por título (evita una parrilla
+        # de placeholders idénticos sin salir de la paleta del tema).
+        try:
+            import zlib
+
+            peak = 26 + (zlib.crc32(str(self._title).encode("utf-8", "ignore")) % 26)
+        except Exception:  # noqa: BLE001 - el placeholder nunca rompe la tarjeta
+            peak = 38
         # Un solo fillRect con degradado cacheado: cientos de drawLine por
         # tarjeta abortan el wheel PySide6 cp310 (none_dealloc).
-        painter.fillRect(rect, placeholder_gradient(self._card_height, 38))
-
-        painter.setFont(placeholder_font(14, True))
+        painter.fillRect(rect, placeholder_gradient(self._card_height, peak))
 
         text_rect = QRectF(20, 20, self._card_width - 40, self._card_height - 40)
         painter.setPen(QColor(TEXT))
-        painter.drawText(text_rect, Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, self._title)
+
+        is_music = str(self._kind or "").startswith("music") or self._square
+        if is_music:
+            words = []
+            for w in str(self._title or "").replace("&", " ").split():
+                letters = [c for c in w if c.isalpha()]
+                if letters:
+                    words.append(letters[0])
+            initials = "".join(words[:2]).upper() or "♪"
+            font_size = max(28, int(self._card_width * 0.34))
+            painter.setFont(placeholder_font(font_size, True))
+            painter.drawText(text_rect, Qt.AlignmentFlag.AlignCenter, initials)
+        else:
+            painter.setFont(placeholder_font(14, True))
+            painter.drawText(text_rect, Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, self._title)
 
         painter.setFont(placeholder_font(24))
-        kind_text = _kind_glyph(self._kind)
+        kind_text = _kind_glyph(self._kind) if str(self._kind or "") in (
+            "movie", "music", "musicartist", "musicdir", "musiccollection", "musicplaylist",
+        ) else _kind_glyph(self._kind)
         painter.drawText(text_rect, Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignHCenter, kind_text)
 
         painter.end()

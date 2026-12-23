@@ -28,6 +28,22 @@ from core.task_manager import (  # noqa: E402
 )
 
 
+def _task_history_limit() -> int:
+    """``task_history_limit`` de config para ``TaskManager`` (fallback 500).
+
+    Se lee tarde (tras parsear args): --help/--version no lo pagan y una
+    config corrupta degrada al default en vez de romper el CLI.
+    """
+    try:
+        from core.config import load_config, sanitize_task_history_limit
+
+        return sanitize_task_history_limit(
+            load_config().get("task_history_limit", 500)
+        )
+    except Exception:  # noqa: BLE001 - CLI sin logger: config ilegible degrada a 500
+        return 500
+
+
 def _common_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "-p",
@@ -183,7 +199,7 @@ def _run(args: argparse.Namespace) -> int:
         executable = parts
 
     project = _project_name(args, cwd)
-    manager = TaskManager()
+    manager = TaskManager(history_limit=_task_history_limit())
     started = now_iso()
     try:
         task = manager.add_task(
@@ -271,7 +287,7 @@ def _start(args: argparse.Namespace) -> int:
 
     project = _project_name(args, cwd)
     try:
-        task = TaskManager().add_task(
+        task = TaskManager(history_limit=_task_history_limit()).add_task(
             project,
             command=args.command,
             status=STATUS_RUNNING,
@@ -290,7 +306,7 @@ def _start(args: argparse.Namespace) -> int:
 
 
 def _finish(args: argparse.Namespace) -> int:
-    manager = TaskManager()
+    manager = TaskManager(history_limit=_task_history_limit())
     try:
         task = manager.get_task(args.task_id)
     except TaskError as exc:
@@ -343,7 +359,9 @@ def _finish(args: argparse.Namespace) -> int:
 
 def _clear(args: argparse.Namespace) -> int:
     try:
-        removed = TaskManager().clear(include_running=args.all)
+        removed = TaskManager(history_limit=_task_history_limit()).clear(
+            include_running=args.all
+        )
     except TaskError as exc:
         print(f"devhub-task: {exc}", file=sys.stderr)
         return 1

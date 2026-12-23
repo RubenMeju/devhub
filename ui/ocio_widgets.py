@@ -108,8 +108,9 @@ class LibraryGridWidget(QWidget):
                 item_id=item["id"],
                 title=item["title"],
                 kind=item["kind"],
-                poster_path=item.get("poster"),
+                poster_path=item.get("cover") or item.get("poster"),
                 subtitle=item.get("subtitle"),
+                square=str(item.get("kind") or "").startswith("music"),
             )
             card.clicked.connect(lambda iid, it=item: self.clicked.emit(it))
             card.double_clicked.connect(lambda iid, it=item: self.card_double_clicked.emit(it))

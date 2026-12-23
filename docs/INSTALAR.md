@@ -82,7 +82,11 @@ app funciona igual sin mostrar ningún error.
   permisos de administrador por esto). Si tienes OpenRGB instalado,
   DevHub lo usa como respaldo con los perfiles `devhub-off` /
   `devhub-on`.
-- **Desactivar:** variable de entorno `DEVHUB_NO_MOUSE_LED=1`.
+- **Desactivar:** en **Ajustes → Reproducción → «Apagar el LED del
+  ratón en pantalla completa»** (activado por defecto; al desactivarlo
+  el LED nunca se apaga, ni siquiera se pide la contraseña de arriba).
+  Como interruptor de emergencia sigue funcionando la variable de
+  entorno `DEVHUB_NO_MOUSE_LED=1`, que tiene precedencia sobre Ajustes.
 - **Límites:** solo Logitech G203 (Prodigy/Lightsync). G Hub y
   DevHub no deben pelearse por el ratón: si usas G Hub, cierra
   DevHub o viceversa mientras ves la película.

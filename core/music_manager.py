@@ -8,8 +8,10 @@ MVP simple (sin dependencias nuevas):
 - Reutiliza el historial de ``MediaManager`` (kind="music") para
   continuar escuchando / "Últimos Vistos" sin cambiar esquemas.
 
-Sin tags ID3/Vorbis en esta fase (evita añadir mutagen). Si en el
-futuro se quiere, este módulo es el punto de extensión.
+Las tags ID3/Vorbis/MP4/ASF se leen con ``core.music_tags``
+(mutagen opcional, degradación total sin él): mandan sobre el nombre
+de archivo, que manda sobre las carpetas. Sin tags, comportamiento
+histórico intacto.
 """
 
 from __future__ import annotations
@@ -63,16 +65,175 @@ _GENERIC_FOLDER_RE = _re.compile(
 
 _YEAR_LEAD_RE = _re.compile(r"^\s*(?:19|20)\d{2}\b")
 
+# Segmento final de carpeta que solo indica el disco dentro del álbum
+# ("CD 1", "cd2", "Disc 2", "Vol. 1") y nunca un álbum por sí mismo.
+_DISC_SEGMENT_RE = _re.compile(
+    r"^\s*(?:cd|disco?|dvd|vol(?:umen)?|\.?vol\.?)\s*\d{1,2}\s*$",
+    _re.IGNORECASE,
+)
+
+# Raíces de catálogo que son colección/género y no un cantante, cuando
+# no hay tags suficientes para deducirlo por diversidad de artistas.
+_COLLECTION_TOPS = frozenset({
+    "dance", "bachata", "reggaeton", "regueton", "technorumba",
+    "techno rumba", "flamenco", "musikeo", "verano", "marzo",
+})
+
+_FEAT_RE = _re.compile(r"(?i)\b(?:feat\.?|ft\.?|featuring)\b.*$")
+
 
 def _norm_key(text: str) -> str:
-    """Clave de agrupado: minúsculas, sin tildes, solo alfanumérico."""
+    """Clave de agrupado v2: minúsculas, sin tildes, solo alfanumérico.
+
+    Unifica las variantes reales de la biblioteca: ``&`` y la palabra
+    ``and`` equivalen a ``y`` ("Andy & Lucas" == "Andy y lucas",
+    "Fito & Fitipaldis" == "Fito y Fitipaldis") y se recorta lo que
+    sigue a un feat. ("X feat. Y" agrupa con X).
+    """
     try:
         folded = _unicodedata.normalize("NFKD", str(text or ""))
         ascii_txt = "".join(c for c in folded if not _unicodedata.combining(c))
-        return _re.sub(r"[^a-z0-9]+", "", ascii_txt.lower())
+        low = ascii_txt.lower()
+        # Recortar featuring antes de cualquier otra cosa.
+        low = _FEAT_RE.split(low, maxsplit=1)[0] if "feat" in low or "ft" in low else low
+        low = low.replace("&", " y ")
+        low = _re.sub(r"\band\b", "y", low)
+        return _re.sub(r"[^a-z0-9]+", "", low)
     except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
         logger.debug("core/music_manager.py:_norm_key fallo ignorado: %r", exc)
         return ""
+
+
+def _clean_album_display_name(leaf: str, root_name: str = "") -> str:
+    """Nombre visible de álbum: quita año inicial y basura de release.
+
+    "1994 - LAGRIMAS DE AMOR" -> "LAGRIMAS DE AMOR";
+    "Maria.Carrasco_Pequeno.Deseo.[2012][www.todotorrent.com]" ->
+    "Maria Carrasco Pequeno Deseo". Sin año inicial se conserva tal cual.
+    """
+    try:
+        text = str(leaf or "").strip()
+        if not text:
+            return root_name or "Música"
+        text = _re.sub(r"\[.*?\]", " ", text)
+        text = _re.sub(r"^\s*(?:19|20)\d{2}\s*[-–—.:]\s*", "", text)
+        text = _re.sub(r"[._]+", " ", text)
+        text = _re.sub(r"\s+", " ", text).strip(" -–—·")
+        return text or str(leaf)
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/music_manager.py:_clean_album_display_name fallo ignorado: %r", exc)
+        return str(leaf or root_name or "Música")
+
+
+# Artistas-basura frecuentes en tags de descarga: no crean cantante.
+_JUNK_ARTIST_KEYS = frozenset({
+    "unknown", "unknownartist", "artist", "varios", "variosartistas",
+    "various", "variousartists", "interpretedesconocido", "desconocido",
+    "artista desconocido", "sinartista",
+})
+
+
+def _is_junk_artist_key(key: str) -> bool:
+    try:
+        k = str(key or "")
+        return k in _JUNK_ARTIST_KEYS or k.startswith("www")
+    except Exception:  # noqa: BLE001 - defensivo
+        return False
+
+
+# Sufijos de descarga/disco en el nombre del artista que no forman
+# parte de su identidad ("Camela - [EMG]", "Camela - Cd-2",
+# "Thalia (2003)", "Camela en concierto").
+_ARTIST_SUFFIX_RE = _re.compile(
+    r"(?i)(?:\s*[-–—]\s*(?:emg|www\.\S+|\S+\.(?:com|es|net|org)\S*"
+    r"|cd\s*-?\s*\d+|disc\s*\d+|vol(?:umen)?\.?\s*\d+)"
+    r"|\s+(?:en\s+concierto|en\s+vivo|en\s+directo)"
+    r"|\s*[-–—]\s*(?:en\s+concierto|en\s+vivo|en\s+directo|live)"
+    r"|\s*\(\s*(?:19|20)\d{2}\s*\)"
+    r"|\s+emg)\s*$"
+)
+
+
+def _clean_artist_name(raw: str) -> str:
+    """Nombre de artista visible sin sufijos basura de descarga.
+
+    "Camela - [EMG]" -> "Camela"; "Thalia (2003)" -> "Thalia";
+    "Camela en concierto" -> "Camela"; "Kiko & Shara" intacto.
+    """
+    try:
+        text = str(raw or "").strip()
+        if not text:
+            return ""
+        text = _re.sub(r"\[[^\]]*\]", " ", text)
+        previous = None
+        while previous != text:
+            previous = text
+            text = _ARTIST_SUFFIX_RE.sub("", text).strip()
+            text = text.strip(" -–—·")
+        text = _re.sub(r"\s+", " ", text).strip(" -–—·")
+        return text or str(raw or "").strip()
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/music_manager.py:_clean_artist_name fallo ignorado: %r", exc)
+        return str(raw or "").strip()
+
+
+# Alias verificados sobre la biblioteca real (diagnóstico 2026-12):
+# erratas de una letra en tags/carpetas que las reglas no alcanzan.
+_ARTIST_ALIASES: dict[str, str] = {
+    "pinpinela": "pimpinela",
+}
+
+
+def _artist_key(text: str) -> str:
+    """Clave de identidad de cantante: limpia + normalizada + plegada.
+
+    El plegado fonético mínimo (`sh→s`, `th→t`) unifica grafías
+    reales de la biblioteca: "Kiko & Shara" == "KiKo Y SaRa",
+    "Shakira" == "Sakira", "Thalia" == "Talia". No se pliegan
+    `s/z` ni `b/v` para no fusionar artistas distintos (Sara≠Zara).
+    """
+    try:
+        folded = _norm_key(_clean_artist_name(text))
+        folded = folded.replace("sh", "s").replace("th", "t")
+        return _ARTIST_ALIASES.get(folded, folded)
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/music_manager.py:_artist_key fallo ignorado: %r", exc)
+        return _norm_key(text)
+
+
+def _is_junk_artist_name(raw: str) -> bool:
+    """Nombres-basura de tags de descarga: "(FlowActivo.Com)", "www.…"."""
+    try:
+        text = str(raw or "").strip().lower()
+        if not text:
+            return True
+        return (
+            text.startswith("(")
+            or text.startswith("www")
+            or text.startswith("by ")
+            or ".com" in text
+            or "http" in text
+            or _is_junk_artist_key(_norm_key(text))
+        )
+    except Exception:  # noqa: BLE001 - defensivo
+        return False
+
+
+def _years_in_leaf(rel_dir: str) -> set[int]:
+    """Años (19xx/20xx) que aparecen en el nombre de la carpeta hoja."""
+    try:
+        leaf = Path(str(rel_dir or "")).name
+        return {int(y) for y in _re.findall(r"(?<!\d)((?:19|20)\d{2})(?!\d)", leaf)}
+    except Exception:  # noqa: BLE001 - defensivo: sin años legibles
+        return set()
+
+
+def _is_disc_segment(name: str) -> bool:
+    try:
+        return bool(_DISC_SEGMENT_RE.match(str(name or "").strip()))
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/music_manager.py:_is_disc_segment fallo ignorado: %r", exc)
+        return False
 
 
 def _strip_container_words(name: str) -> str:
@@ -124,14 +285,16 @@ def _folder_artist_candidate(folder_name: str) -> tuple[str, str]:
         # "Artista - Resto" (álbum o colección con nombre de artista).
         if " - " in name:
             first = name.split(" - ", 1)[0].strip()
-            first = _strip_container_words(first)
-            key = _norm_key(first)
-            if key and key not in _GENERIC_FOLDERS and len(key) >= 3:
+            first = _clean_artist_name(_strip_container_words(first))
+            gkey = _norm_key(first)
+            key = _artist_key(first)
+            if key and gkey not in _GENERIC_FOLDERS and len(key) >= 3:
                 return key, first
             return "", ""
-        cleaned = _strip_container_words(name)
-        key = _norm_key(cleaned)
-        if not key or key in _GENERIC_FOLDERS or len(key) < 3:
+        cleaned = _clean_artist_name(_strip_container_words(name))
+        gkey = _norm_key(cleaned)
+        key = _artist_key(cleaned)
+        if not key or gkey in _GENERIC_FOLDERS or len(key) < 3:
             return "", ""
         # "Discografia Pimpinela" ya quedó en "Pimpinela" tras limpiar.
         return key, cleaned
@@ -151,8 +314,34 @@ def parse_music_filename(filename: str | Path) -> tuple[str, str, int | None]:
     from core.media_manager import parse_filename
 
     raw = Path(str(filename)).stem.strip()
+    # Nº de pista líder ("01 - Artista - Título"): fuera antes de dividir,
+    # o contaría como primer segmento. El llamante del escaneo ya lo quita,
+    # pero la función debe ser correcta en solitario.
+    try:
+        _lead_no, raw = parse_track_no(raw)
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/music_manager.py:parse_music_filename fallo ignorado: %r", exc)
     if " - " in raw:
-        artist_raw, _, title_raw = raw.partition(" - ")
+        segments = [s.strip() for s in raw.split(" - ") if s.strip()]
+        if len(segments) >= 3:
+            # "Artista - Álbum - (NN -) Título" (y variantes con track nº
+            # intermedio: "Artista - Álbum - 01 - Título"): artista es el
+            # primer segmento y título el último sin su nº de pista.
+            segments = [s for s in segments]
+            while len(segments) > 2:
+                _n, _rest = parse_track_no(segments[-1])
+                if _n is not None:
+                    segments[-1] = _rest
+                    break
+                # Si el penúltimo es un nº suelto, tampoco es el título.
+                if _re.fullmatch(r"\d{1,3}", segments[-2]):
+                    segments.pop(-2)
+                    continue
+                break
+            artist_raw = segments[0]
+            title_raw = segments[-1]
+        else:
+            artist_raw, title_raw = segments[0], segments[1] if len(segments) > 1 else ""
         artist_raw, title_raw = artist_raw.strip(), title_raw.strip()
         if artist_raw and title_raw:
             try:
@@ -220,13 +409,20 @@ def split_artist_album_title(stem: str) -> tuple[str, str, str]:
     """Divide ``Artista - Álbum - Título`` o ``Artista - Título``.
 
     Devuelve ``(artist, album, title)`` con ``album=""`` si solo hay dos
-    partes. Sin separador, todo es título.
+    partes. Sin separador, todo es título. Un segmento numérico de nº
+    de pista antes del título ("Artista - Álbum - 01 - Tema") se
+    descarta para que no se pegue al artista ni al álbum.
     """
     try:
         parts = [p.strip() for p in str(stem or "").split(" - ")]
         parts = [p for p in parts if p]
+        while len(parts) >= 4 and _re.fullmatch(r"\d{1,3}", parts[-2]):
+            parts.pop(-2)
         if len(parts) >= 3:
             title = parts[-1]
+            _tn, title_clean = parse_track_no(title)
+            if _tn is not None and title_clean:
+                title = title_clean
             album = parts[-2]
             artist = " - ".join(parts[:-2])
             return artist, album, title
@@ -261,6 +457,56 @@ def resolve_track_artist(
     except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
         logger.debug("core/music_manager.py:<módulo> fallo ignorado: %r", exc)
         rest = stem
+    # Carpetas ancestras primero (de la más profunda a la raíz):
+    # hacen falta para detectar tags intercambiadas/basura antes de
+    # fiarse del artista del tag. Con dos candidatos distintos
+    # ("Discografia Pimpinela" > "Buena onda [00]") la profunda es el
+    # álbum y la superior el artista; con uno solo, esa es ("Estopa").
+    rel = str(track.get("rel_dir") or "")
+    parts = list(Path(rel).parts) if rel else []
+    found: list[tuple[str, str]] = []
+    for part in reversed(parts):
+        if _YEAR_LEAD_RE.match(part.strip()):
+            continue  # álbum con año: no es artista
+        fkey, fdisplay = _folder_artist_candidate(part)
+        if fkey and all(fkey != k for k, _ in found):
+            found.append((fkey, fdisplay))
+
+    # Tags intercambiadas o basura de rip: el artista del tag no es
+    # ninguna carpeta, pero el ÁLBUM del tag sí (entero o su primer
+    # segmento "Artista - Álbum") coincide con una carpeta ancestro
+    # que no es la más profunda. Casos reales: álbum de Fito con
+    # artista="Los Sueños Locos"/álbum="Fito & Fitipaldis", y el rip
+    # de Malu con artista="mione"/álbum="Malu - Vive". Exige ≥2
+    # candidatas para no pisar artistas diversos en carpetas de género.
+    try:
+        album_tag = str(track.get("album") or "").strip()
+        if album_tag and len(found) >= 2:
+            cand_keys = {k for k, _ in found}
+            deepest_key = found[0][0]
+            probes = [
+                _artist_key(album_tag),
+                _artist_key(album_tag.split(" - ", 1)[0]),
+            ]
+            for probe in probes:
+                if probe and probe in cand_keys and probe != deepest_key:
+                    for cand_key, cand_disp in found:
+                        if cand_key == probe:
+                            return cand_key, cand_disp
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: seguir con el tag
+        logger.debug("core/music_manager.py:resolve_track_artist fallo ignorado: %r", exc)
+
+    # 1-2. Artista ya resuelto al escanear (tag manda; si no, parse del
+    # nombre) tiene prioridad sobre re-dividir el stem en crudo: con
+    # >=4 segmentos ("Artista - Álbum - 01 - Tema") la división ingenua
+    # pegaba el álbum al nombre del artista.
+    parsed = _clean_artist_name(
+        str(track.get("album_artist") or track.get("artist") or "").strip()
+    )
+    if parsed and not _is_junk_artist_name(parsed):
+        key = _artist_key(parsed)
+        if key and len(key) >= 3:
+            return key, parsed
     artist, _album, _title = split_artist_album_title(rest)
     if artist.strip():
         try:
@@ -271,31 +517,44 @@ def resolve_track_artist(
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("core/music_manager.py:<módulo> fallo ignorado: %r", exc)
             display = artist.strip()
-        key = _norm_key(display)
-        if key and len(key) >= 3:
+        display = _clean_artist_name(display)
+        key = _artist_key(display)
+        if key and len(key) >= 3 and not _is_junk_artist_name(display):
             return key, display
-    parsed = str(track.get("artist") or "").strip()
-    if parsed:
-        key = _norm_key(parsed)
-        if key and len(key) >= 3:
-            return key, parsed
-    # 3. Ancestras (de la más profunda a la raíz). Si la cadena contiene
-    # dos candidatos distintos (p. ej. "Discografia Pimpinela" >
-    # "Buena onda [00]"), la profunda es el álbum y la superior el
-    # artista: gana la más cercana a la raíz. Con una sola candidata,
-    # esa es el artista ("Estopa", "Melendi").
-    rel = str(track.get("rel_dir") or "")
-    parts = list(Path(rel).parts) if rel else []
-    found: list[tuple[str, str]] = []
-    for part in reversed(parts):
-        if _YEAR_LEAD_RE.match(part.strip()):
-            continue  # álbum con año: no es artista
-        key, display = _folder_artist_candidate(part)
-        if key and all(key != k for k, _ in found):
-            found.append((key, display))
+    # 3. Ancestras (ya calculadas arriba).
     if len(found) >= 2:
         return found[-1]
     if len(found) == 1:
+        # Carpeta "Artista Álbum" sin separador bajo un contenedor genérico
+        # ("Cantantes/David Civera Perdoname/08-David Civera-Eres Unica"):
+        # si el stem empieza por un prefijo de la carpeta seguido de
+        # separador, ese prefijo es el artista y el resto, el álbum.
+        try:
+            _ckey, cdisp = found[0]
+            cand_words = _re.findall(r"[\wÀ-ÿ]+", cdisp.lower())
+            rest_words = _re.findall(r"[\wÀ-ÿ]+", str(rest or "").lower())
+            if len(cand_words) >= 2 and len(rest_words) > 1:
+                disp_words = cdisp.split()
+                # Prefijo de >=2 palabras ("David Civera" en "David
+                # Civera Perdoname"): con 1 sola palabra casi cualquier
+                # título que empiece igual daría un artista falso.
+                for k in range(min(len(cand_words) - 1, len(disp_words)), 1, -1):
+                    if rest_words[:k] == cand_words[:k] and len(rest_words) > k:
+                        disp = " ".join(disp_words[:k]).strip(" -–—·")
+                        key = _artist_key(disp)
+                        if key and len(key) >= 3:
+                            return key, disp
+                # Excepción: carpeta de 2 palabras y stem con guion
+                # directo tras la primera ("Estopa Grande" +
+                # "Estopa-Cancion.mp3" -> "Estopa").
+                if len(cand_words) == 2 and rest_words[:1] == cand_words[:1]:
+                    if _re.match(r"^\s*\S+\s*[-–—]", str(rest or "")):
+                        disp = disp_words[0].strip(" -–—·") if disp_words else ""
+                        key = _artist_key(disp)
+                        if key and len(key) >= 3:
+                            return key, disp
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/music_manager.py:resolve_track_artist fallo ignorado: %r", exc)
         return found[0]
     # Los genéricos ("Discografías", "Cantantes"...) no puntúan: seguir.
     # 4. Colección: primera carpeta bajo la raíz.
@@ -312,20 +571,492 @@ def resolve_track_artist(
     return "", ""
 
 
+def _own_artist(track: dict[str, Any]) -> tuple[str, str]:
+    """Artista propio de la pista (tag o nombre), sin mirar carpetas.
+
+    Es la fuente para detectar colecciones diversas y para reagrupar
+    por álbum de tags: una carpeta "Dance" con 30 artistas propios
+    distintos es una colección, no un cantante.
+    """
+    try:
+        raw = _clean_artist_name(
+            str(track.get("album_artist") or track.get("artist") or "").strip()
+        )
+        if raw:
+            key = _artist_key(raw)
+            if key and len(key) >= 3 and not _is_junk_artist_name(raw):
+                return key, raw
+        # Nombre de archivo "Artista - ..." sin tag ya parseado a artist.
+        stem = Path(str(track.get("path") or "")).stem
+        _no, rest = parse_track_no(stem)
+        artist, _alb, _title = split_artist_album_title(rest)
+        artist = _clean_artist_name(artist.strip())
+        if artist:
+            key = _artist_key(artist)
+            if key and len(key) >= 3 and not _is_junk_artist_name(artist):
+                return key, artist
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/music_manager.py:_own_artist fallo ignorado: %r", exc)
+    return "", ""
+
+
+def _merged_track_order(item: dict[str, Any]) -> tuple:
+    """Orden dentro de un álbum fusionado: disco, nº de pista, título."""
+    try:
+        disc = item.get("disc_no")
+        disc_n = int(disc) if isinstance(disc, int) and not isinstance(disc, bool) else 1
+    except Exception:  # noqa: BLE001 - defensivo, orden estable igualmente
+        disc_n = 1
+    try:
+        no = item.get("track_no")
+        has_no = 0 if (no is not None and int(no) > 0) else 1
+        num = int(no) if no is not None else 10**6
+    except (TypeError, ValueError):
+        has_no, num = 1, 10**6
+    return (disc_n, has_no, num, str(item.get("title") or "").lower(), str(item.get("path") or ""))
+
+
+_DISC_SUFFIX_RE = _re.compile(r"(?i)\s*(?:cd|disco?|dvd)\s*\d{1,2}\s*$")
+
+
+def _disc_merge_key(rel_dir: str) -> tuple[str, int, str] | None:
+    """(clave_grupo, nº disco, prefijo) si la carpeta es/sufijo de disco.
+
+    "2003 - EN CONCIERTO/CD 1" -> (padre, 1, "2003 - EN CONCIERTO");
+    "Dj Marta Vol1 Cd2" -> (padre, 2, "Dj Marta Vol1"). None si no aplica.
+    """
+    try:
+        rel = str(rel_dir or "")
+        if not rel:
+            return None
+        parts = list(Path(rel).parts)
+        leaf = parts[-1]
+        parent = "/".join(parts[:-1])
+        if _is_disc_segment(leaf):
+            m = _re.search(r"\d+", leaf)
+            return (parent, int(m.group(0)) if m else 1, Path(parent).name if parent else leaf)
+        m = _DISC_SUFFIX_RE.search(leaf)
+        if m:
+            prefix = leaf[: m.start()].strip(" -–—·")
+            if prefix:
+                num_m = _re.search(r"\d+\s*$", leaf)
+                return (parent, int(num_m.group(0)) if num_m else 1, prefix)
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/music_manager.py:_disc_merge_key fallo ignorado: %r", exc)
+    return None
+
+
+def _merge_disc_albums(albums: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Fusiona álbumes que solo difieren en el disco (CD1/CD2…).
+
+    Un álbum con sufijo de disco en solitario se renombra sin el sufijo
+    ("DJ Marta Vol. 2 CD1" -> "DJ Marta Vol. 2") pero no se fusiona.
+    """
+    try:
+        groups: dict[str, list[dict[str, Any]]] = {}
+        order: list[str] = []
+        singles: list[dict[str, Any]] = []
+        for album in albums:
+            info = _disc_merge_key(str(album.get("rel_dir") or ""))
+            if info is None:
+                singles.append(album)
+                continue
+            parent, _disc_n, prefix = info
+            gkey = parent + "|" + _norm_key(prefix)
+            if gkey not in groups:
+                groups[gkey] = []
+                order.append(gkey)
+            groups[gkey].append(album)
+        out: list[dict[str, Any]] = list(singles)
+        for gkey in order:
+            members = groups[gkey]
+            if len(members) == 1:
+                album = members[0]
+                info = _disc_merge_key(str(album.get("rel_dir") or ""))
+                if info and info[2]:
+                    album = dict(album)
+                    album["title"] = _clean_album_display_name(info[2])
+                out.append(album)
+                continue
+            tracks_merged: list[dict[str, Any]] = []
+            for member in members:
+                # Nº de disco desde la carpeta ("CD 2" -> 2) cuando la
+                # pista no trae disc de tags: sin esto, el nº de pista
+                # (que se reinicia en cada disco) intercala CD1/CD2.
+                _info = _disc_merge_key(str(member.get("rel_dir") or ""))
+                disc_n = _info[1] if _info else None
+                for t in (member.get("tracks") or []):
+                    track = dict(t)
+                    if disc_n and not (
+                        isinstance(track.get("disc_no"), int)
+                        and not isinstance(track.get("disc_no"), bool)
+                        and int(track.get("disc_no") or 0) > 0
+                    ):
+                        track["disc_no"] = disc_n
+                    tracks_merged.append(track)
+            tracks_merged.sort(key=_merged_track_order)
+            first = dict(members[0])
+            parent, _n, prefix = _disc_merge_key(str(first.get("rel_dir") or "")) or ("", 1, "")
+            first["tracks"] = tracks_merged
+            first["track_count"] = len(tracks_merged)
+            first["rel_dir"] = parent
+            first["disc_dirs"] = [str(m.get("rel_dir") or "") for m in members]
+            first["title"] = _clean_album_display_name(prefix or str(first.get("title") or ""))
+            first["subtitle"] = (
+                f"🎵 {len(tracks_merged)} {'canción' if len(tracks_merged) == 1 else 'canciones'}"
+            )
+            cover = next((t.get("cover") for t in tracks_merged if t.get("cover")), None)
+            if cover:
+                first["cover"] = cover
+                first["poster"] = cover
+            out.append(first)
+        out.sort(key=lambda a: (str(a.get("rel_dir") or "") != "", str(a.get("rel_dir") or "").lower()))
+        return out
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/music_manager.py:_merge_disc_albums fallo ignorado: %r", exc)
+        return albums
+
+
+def _regroup_by_album_tag(albums: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Fusiona por (artista propio, álbum de tags) entre carpetas.
+
+    Solo fusiona cuando el mismo álbum-tag aparece en >=2 carpetas
+    distintas (p. ej. el mismo disco descargado dos veces o partido
+    en subcarpetas). Si todo está en una carpeta, no toca nada: el
+    álbum por carpeta ya coincide con el de tags.
+    """
+    try:
+        buckets: dict[tuple[str, str], dict[str, Any]] = {}
+        for album in albums:
+            rel = str(album.get("rel_dir") or "")
+            for t in (album.get("tracks") or []):
+                tag = str(t.get("album") or "").strip()
+                if not tag:
+                    continue
+                akey, adisp = _own_artist(t)
+                if not akey:
+                    akey, adisp = resolve_track_artist(t)
+                bkey = (akey or "", _norm_key(tag))
+                if not bkey[1]:
+                    continue
+                bucket = buckets.setdefault(bkey, {
+                    "tracks": [], "rels": set(), "tag": tag, "artist": adisp,
+                })
+                bucket["tracks"].append(t)
+                bucket["rels"].add(rel)
+                bucket["tag"] = tag
+        def _bucket_years_ok(bucket: dict[str, Any]) -> bool:
+            years: set[int] = set()
+            for rel_name in bucket["rels"]:
+                years |= _years_in_leaf(str(rel_name))
+            return len(years) <= 1
+
+        multi = {
+            k: v for k, v in buckets.items()
+            if len(v["rels"]) >= 2 and _bucket_years_ok(v)
+        }
+        if not multi:
+            return albums
+        taken: set[str] = set()
+        for bucket in multi.values():
+            for t in bucket["tracks"]:
+                taken.add(str(t.get("path") or ""))
+        out: list[dict[str, Any]] = []
+        for album in albums:
+            kept = [t for t in (album.get("tracks") or []) if str(t.get("path") or "") not in taken]
+            if not kept:
+                continue
+            clone = dict(album)
+            clone["tracks"] = kept
+            clone["track_count"] = len(kept)
+            out.append(clone)
+        for (akey, ntag), bucket in multi.items():
+            ordered = sorted(bucket["tracks"], key=_merged_track_order)
+            # Carpetas duplicadas del mismo disco: la misma pista dos
+            # veces (mismo disco/nº/título) se queda una sola. Un
+            # reprise legítimo se distingue por su nº de pista.
+            tracks_merged = []
+            seen_keys: set[tuple] = set()
+            dropped_paths: list[str] = []
+            for t in ordered:
+                tno = t.get("track_no")
+                dno = t.get("disc_no")
+                dkey = (
+                    int(dno) if isinstance(dno, int) and not isinstance(dno, bool) else 1,
+                    int(tno) if isinstance(tno, int) and not isinstance(tno, bool) else None,
+                    _norm_key(str(t.get("title") or "")),
+                )
+                if dkey[1] is not None and dkey in seen_keys:
+                    # Copia duplicada descartada: se marca para que el
+                    # fallback de sueltas no la resurrecte en "Varios".
+                    dropped_paths.append(str(t.get("path") or ""))
+                    continue
+                seen_keys.add(dkey)
+                tracks_merged.append(t)
+            cover = next((t.get("cover") for t in tracks_merged if t.get("cover")), None)
+            out.append({
+                "id": f"musicalbum:{akey or 'varios'}:{ntag}",
+                "kind": "musicdir",
+                "title": str(bucket["tag"]),
+                "album_tag": str(bucket["tag"]),
+                "rel_dir": sorted(bucket["rels"])[0],
+                "subtitle": (
+                    f"🎵 {len(tracks_merged)} "
+                    f"{'canción' if len(tracks_merged) == 1 else 'canciones'}"
+                ),
+                "track_count": len(tracks_merged),
+                "tracks": tracks_merged,
+                "dropped_paths": dropped_paths,
+                "poster": cover,
+                "cover": cover,
+                "artist_key": akey,
+                "artist": str(bucket["artist"] or ""),
+            })
+        out.sort(key=lambda a: (str(a.get("rel_dir") or "") != "", str(a.get("rel_dir") or "").lower()))
+        return out
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/music_manager.py:_regroup_by_album_tag fallo ignorado: %r", exc)
+        return albums
+
+
+def _collection_tops(tracks: list[dict[str, Any]]) -> dict[str, str]:
+    """{norm_key(top): display} de raíces que son colección/género.
+
+    Por nombre conocido (Dance, Bachata…) o por diversidad: >=8 pistas
+    con >=4 artistas propios distintos cubiertos en >=50 % de pistas.
+    Los contenedores genéricos (Cantantes, Discografias) nunca lo son.
+    """
+    try:
+        known = {_norm_key(x) for x in _COLLECTION_TOPS}
+        stats: dict[str, dict[str, Any]] = {}
+        for t in tracks or []:
+            rel = str(t.get("rel_dir") or "")
+            if not rel:
+                continue
+            top = Path(rel).parts[0] if Path(rel).parts else ""
+            if not top or _norm_key(top) in _GENERIC_FOLDERS:
+                continue
+            entry = stats.setdefault(_norm_key(top), {
+                "display": top, "total": 0, "own": set(), "covered": 0, "counter": {},
+            })
+            entry["total"] += 1
+            akey, _ad = _own_artist(t)
+            if akey and not _is_junk_artist_key(akey):
+                entry["own"].add(akey)
+                entry["covered"] += 1
+                counter = entry["counter"]
+                counter[akey] = int(counter.get(akey) or 0) + 1
+        known_tokens = {
+            "dance", "bachata", "reggaeton", "regueton", "flamenco",
+            "musikeo", "verano", "marzo",
+        }
+        result: dict[str, str] = {}
+        for nkey, entry in stats.items():
+            total = int(entry["total"] or 0)
+            own_counter: dict[str, int] = entry.get("counter") or {}
+            covered: int = int(entry.get("covered") or 0)
+            top_share = (
+                (max(own_counter.values()) / covered) if own_counter and covered else 1.0
+            )
+            # Nombre conocido por token ("verano 2011", "2018 flamenco"):
+            # solo cuenta si además no hay un artista dominante, para
+            # no tragarse artistas reales con una palabra de género.
+            disp_folded = _unicodedata.normalize(
+                "NFKD", str(entry.get("display") or "")
+            )
+            disp_ascii = "".join(
+                c for c in disp_folded if not _unicodedata.combining(c)
+            ).lower()
+            tokens = set(_re.findall(r"[a-z0-9]+", disp_ascii))
+            token_known = bool(tokens & known_tokens) and top_share < 0.4
+            # Diversa Y no concentrada: un artista real con invitados
+            # (Fito: 60 % suyo) no es colección; Dance/Bachata sí
+            # (su artista más frecuente baja del 40 % de lo cubierto).
+            diverse = (
+                total >= 8
+                and len(entry["own"]) >= 4
+                and total > 0
+                and (covered / total) >= 0.5
+                and top_share < 0.4
+            )
+            if nkey in known or diverse or token_known:
+                # Nombre visible: conserva el año si no va delante
+                # ("verano 2011"), quita basura de release.
+                disp = (
+                    _clean_album_display_name(str(entry["display"]))
+                    or str(entry["display"])
+                )
+                result[nkey] = disp
+        return result
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/music_manager.py:_collection_tops fallo ignorado: %r", exc)
+        return {}
+
+
+def _merge_duplicate_albums(albums: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Fusiona álbumes duplicados del mismo artista con el mismo título.
+
+    Cubre la carpeta duplicada con tags intercambiadas (p. ej. las dos
+    copias de «Los sueños locos» de Fito): mismo `artist_key`, mismo
+    título limpio y año compatible → un álbum, pistas deduplicadas
+    por (disco, nº, título). Mismo título con años distintos se
+    respeta como ediciones separadas.
+    """
+    try:
+        groups: dict[tuple[str, str, tuple], list[dict[str, Any]]] = {}
+        order: list[tuple[str, str, tuple]] = []
+        passthrough: list[dict[str, Any]] = []
+        for album in albums:
+            akey = str(album.get("artist_key") or "")
+            rel = str(album.get("rel_dir") or "")
+            # Clave de título con plegado mínimo (sh→s, th→t, k→c) y
+            # sin año final: "Los Suenos lokos" y "Los sueños locos"
+            # son el mismo disco; "Thalia" y "Thalia (2002)", también.
+            title_key = (
+                _norm_key(_clean_album_display_name(str(album.get("title") or "")))
+                .replace("sh", "s").replace("th", "t").replace("k", "c")
+            )
+            title_key = _re.sub(r"(?:19|20)\d{2}$", "", title_key)
+            if not akey or not rel or not title_key:
+                passthrough.append(album)
+                continue
+            # Firma de año: homónimos de años distintos ("Thalia"
+            # 1990/2002/2003) no comparten grupo; solo se fusionan
+            # copias con la misma firma (año de pistas o de carpeta).
+            eff_years = set(_years_in_leaf(rel))
+            ay = album.get("album_year")
+            if isinstance(ay, int) and not isinstance(ay, bool):
+                eff_years.add(int(ay))
+            gkey = (akey, title_key, tuple(sorted(eff_years)))
+            if gkey not in groups:
+                groups[gkey] = []
+                order.append(gkey)
+            groups[gkey].append(album)
+        out: list[dict[str, Any]] = list(passthrough)
+        for gkey in order:
+            members = groups[gkey]
+            if len(members) == 1:
+                out.append(members[0])
+                continue
+            years = {
+                int(a["album_year"]) for a in members
+                if isinstance(a.get("album_year"), int)
+                and not isinstance(a.get("album_year"), bool)
+            }
+            for member in members:
+                years |= _years_in_leaf(str(member.get("rel_dir") or ""))
+            if len(years) > 1:
+                # Homónimos de años distintos (p. ej. "Thalia (2002)"
+                # y "Thalia (2003)"): ediciones distintas, no duplicado.
+                out.extend(members)
+                continue
+            members_sorted = sorted(members, key=lambda a: str(a.get("rel_dir") or ""))
+            merged = dict(members_sorted[0])
+            tracks: list[dict[str, Any]] = []
+            dropped_paths: list[str] = []
+
+            def _disc(track: dict[str, Any]) -> int:
+                d = track.get("disc_no")
+                return int(d) if isinstance(d, int) and not isinstance(d, bool) else 1
+
+            def _tno(track: dict[str, Any]) -> int | None:
+                n = track.get("track_no")
+                return int(n) if isinstance(n, int) and not isinstance(n, bool) else None
+
+            def _dup_title_key(track: dict[str, Any]) -> str:
+                # Título para dedupe: sin artículo inicial ("A la luna…"
+                # y "La luna…" son la misma pista en rips distintos).
+                folded = _unicodedata.normalize(
+                    "NFKD", str(track.get("title") or "")
+                )
+                ascii_txt = "".join(
+                    c for c in folded if not _unicodedata.combining(c)
+                ).lower()
+                words = _re.findall(r"[a-z0-9]+", ascii_txt)
+                while words and words[0] in {
+                    "el", "la", "los", "las", "a", "un", "una",
+                }:
+                    words.pop(0)
+                return "".join(words)
+
+            for member in members_sorted:
+                for t in (member.get("tracks") or []):
+                    track = dict(t)
+                    # Duplicada si ya hay una copia con mismo disco y
+                    # título y (mismo nº, o alguna de las dos sin nº):
+                    # la copia buena a veces no lleva nº en el nombre.
+                    is_dup = any(
+                        _disc(kept) == _disc(track)
+                        and _dup_title_key(kept) == _dup_title_key(track)
+                        and (
+                            _tno(kept) is None
+                            or _tno(track) is None
+                            or _tno(kept) == _tno(track)
+                        )
+                        for kept in tracks
+                    )
+                    if is_dup:
+                        dropped_paths.append(str(track.get("path") or ""))
+                        continue
+                    tracks.append(track)
+            tracks.sort(key=_merged_track_order)
+            merged["tracks"] = tracks
+            if dropped_paths:
+                merged["dropped_paths"] = dropped_paths
+            merged["track_count"] = len(tracks)
+            merged["subtitle"] = (
+                f"🎵 {len(tracks)} {'canción' if len(tracks) == 1 else 'canciones'}"
+            )
+            merged["disc_dirs"] = [
+                str(m.get("rel_dir") or "") for m in members_sorted
+            ]
+            cover = next((t.get("cover") for t in tracks if t.get("cover")), None)
+            if cover:
+                merged["cover"] = cover
+                merged["poster"] = cover
+            fy = next(
+                (m.get("folder_year") for m in members_sorted
+                 if isinstance(m.get("folder_year"), int)
+                 and not isinstance(m.get("folder_year"), bool)),
+                None,
+            )
+            if fy:
+                merged["folder_year"] = fy
+            out.append(merged)
+        out.sort(
+            key=lambda a: (
+                str(a.get("rel_dir") or "") != "",
+                str(a.get("rel_dir") or "").lower(),
+            )
+        )
+        return out
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/music_manager.py:_merge_duplicate_albums fallo ignorado: %r", exc)
+        return albums
+
+
 def build_music_library(
     tracks: list[dict[str, Any]],
     root_name: str = "",
 ) -> dict[str, Any]:
-    """Agrupa por cantante: ``{artists, singles, albums}``.
+    """Agrupa por cantante: ``{artists, collections, singles, albums}``.
 
-    - ``artists``: 1 tarjeta por cantante con sus álbumes (grupos
-      ``musicdir``) ordenados por año y sus sueltas. Incluye colecciones
-      de género ("Bachata") como artista-colección.
+    - ``artists``: 1 tarjeta por cantante real con sus álbumes (grupos
+      ``musicdir``) ordenados por año y sus sueltas.
+    - ``collections``: tarjetas ``musiccollection`` por raíz-género
+      (Dance, Bachata, Reggaeton…): mismos campos que un cantante pero
+      sin fingir que son una persona. Se detectan por nombre conocido
+      o por diversidad de artistas propios (tags/nombre) en la carpeta.
     - ``singles``: pistas sin cantante resolvible fuera de todo álbum
       (normalmente la raíz). Suelen ser pocas.
-    - ``albums``: todos los grupos ``musicdir`` (compatibilidad).
+    - ``albums``: todos los grupos ``musicdir`` (compatibilidad),
+      con CD1/CD2 fusionados y álbumes reagrupados por tag si el mismo
+      disco aparece en varias carpetas.
     """
     albums = build_music_groups(tracks, root_name=root_name)
+    albums = _regroup_by_album_tag(albums)
+    albums = _merge_disc_albums(albums)
+    collection_tops = _collection_tops(tracks)
 
     # Año del álbum = año más común de sus pistas.
     for album in albums:
@@ -338,7 +1069,14 @@ def build_music_library(
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("core/music_manager.py:<módulo> fallo ignorado: %r", exc)
                 continue
-        album["album_year"] = max(set(years), key=years.count) if years else None
+        if years:
+            album["album_year"] = max(set(years), key=years.count)
+        else:
+            fy = album.get("folder_year")
+            album["album_year"] = (
+                fy if isinstance(fy, int) and not isinstance(fy, bool)
+                and 1900 <= fy <= 2100 else None
+            )
 
     # Clave de cantante por álbum (voto mayoritario de sus pistas).
     for album in albums:
@@ -361,15 +1099,49 @@ def build_music_library(
             album["artist_key"] = ""
             album["artist"] = ""
 
+    # Álbumes duplicados del mismo artista (carpeta copia): uno solo.
+    albums = _merge_duplicate_albums(albums)
+
+    # Artista visible por pista: muchas pistas no traen artista propio
+    # (sin tag ni "Artista -" en el nombre) y sin esto la vista de
+    # Canciones y su buscador no pueden mostrarlo ni encontrarlo.
+    # Se anota el resuelto del álbum cuando coincide con el de la
+    # pista; en su defecto, el resuelto propio de la pista.
+    for album in albums:
+        akey = str(album.get("artist_key") or "")
+        adisp = str(album.get("artist") or "")
+        for t in (album.get("tracks") or []):
+            try:
+                if t.get("display_artist"):
+                    continue
+                tk, tdisp = resolve_track_artist(t)
+                chosen = ""
+                if tk and tk == akey and tdisp:
+                    chosen = tdisp
+                elif adisp and tk and tk == akey:
+                    chosen = adisp
+                elif tdisp and tk == akey:
+                    chosen = tdisp
+                elif not akey and tdisp:
+                    chosen = tdisp
+                if chosen:
+                    t["display_artist"] = chosen
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: pista sin anotar
+                logger.debug("core/music_manager.py:display_artist fallo ignorado: %r", exc)
+                continue
+
     # Pistas sueltas de la raíz sin cantante -> "Varios".
     artists_map: dict[str, dict[str, Any]] = {}
+    collections_map: dict[str, dict[str, Any]] = {}
     singles: list[dict[str, Any]] = []
 
-    def _ensure(key: str, disp: str) -> dict[str, Any]:
-        if key not in artists_map:
-            artists_map[key] = {
-                "id": f"musicartist:{key}",
-                "kind": "musicartist",
+    def _ensure(key: str, disp: str, *, collection: bool = False) -> dict[str, Any]:
+        target = collections_map if collection else artists_map
+        if key not in target:
+            kind = "musiccollection" if collection else "musicartist"
+            target[key] = {
+                "id": f"{kind}:{key}",
+                "kind": kind,
                 "title": disp or key,
                 "artist_key": key,
                 "artist": disp or key,
@@ -377,10 +1149,11 @@ def build_music_library(
                 "loose_tracks": [],
                 "track_count": 0,
                 "album_count": 0,
+                "duration_ms": None,
                 "poster": None,
                 "cover": None,
             }
-        return artists_map[key]
+        return target[key]
 
     for album in albums:
         rel = str(album.get("rel_dir") or "")
@@ -404,7 +1177,7 @@ def build_music_library(
                 continue
             try:
                 top = Path(rel).parts[0]
-                key = _norm_key(_strip_container_words(top)) or _norm_key(top)
+                key = _artist_key(_strip_container_words(top)) or _artist_key(top)
                 disp = _strip_container_words(top) or top
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("core/music_manager.py:<módulo> fallo ignorado: %r", exc)
@@ -414,6 +1187,17 @@ def build_music_library(
                 album["artist"] = disp
             else:
                 continue
+        # Raíz-género (Dance/Bachata/…): colección, no cantante. El álbum
+        # conserva su artista propio votado si lo tiene; si el voto era
+        # la propia colección, se vacía para no fingir una persona.
+        top_key = _norm_key(Path(rel).parts[0]) if rel and Path(rel).parts else ""
+        if rel and top_key in collection_tops:
+            if str(album.get("artist_key") or "") == top_key:
+                album["artist_key"] = ""
+                album["artist"] = ""
+            entry = _ensure(top_key, collection_tops[top_key], collection=True)
+            entry["albums"].append(album)
+            continue
         entry = _ensure(key, str(album.get("artist") or disp or key))
         if not rel:
             # Grupo raíz: sus pistas son sueltas del artista si lo tiene.
@@ -439,6 +1223,10 @@ def build_music_library(
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("core/music_manager.py:<módulo> fallo ignorado: %r", exc)
                 continue
+        # Copias descartadas al fusionar duplicados: ya están
+        # representadas por su copia buena; no resurrectarlas.
+        for dropped in (album.get("dropped_paths") or []):
+            grouped_paths.add(str(dropped or ""))
     for t in (tracks or []):
         try:
             if str(t.get("path") or "") not in grouped_paths:
@@ -447,46 +1235,188 @@ def build_music_library(
             logger.debug("core/music_manager.py:<módulo> fallo ignorado: %r", exc)
             continue
 
+    # Sueltas sin album: anotar su artista resuelto propio si falta.
+    for t in singles:
+        try:
+            if not t.get("display_artist"):
+                _tk, _tdisp = resolve_track_artist(t)
+                if _tdisp:
+                    t["display_artist"] = _tdisp
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: pista sin anotar
+            logger.debug("core/music_manager.py:display_artist fallo ignorado: %r", exc)
+            continue
+
     # Sueltas sin cantante (raíz u huérfanas) -> tarjeta "Varios".
     if singles:
         varios = _ensure("varios", "Varios")
         varios["loose_tracks"].extend(singles)
 
-    artists: list[dict[str, Any]] = []
-    for key, entry in artists_map.items():
-        entry["albums"].sort(
-            key=lambda a: (
-                0 if a.get("album_year") is not None else 1,
-                int(a.get("album_year") or 9999),
-                str(a.get("title") or "").lower(),
+    def _finish(entries: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+        finished: list[dict[str, Any]] = []
+        for _key, entry in entries.items():
+            entry["albums"].sort(
+                key=lambda a: (
+                    0 if a.get("album_year") is not None else 1,
+                    int(a.get("album_year") or 9999),
+                    str(a.get("title") or "").lower(),
+                )
             )
-        )
-        flat: list[dict[str, Any]] = list(entry["loose_tracks"])
-        for album in entry["albums"]:
-            flat.extend(album.get("tracks") or [])
-        entry["track_count"] = len(flat)
-        entry["album_count"] = len(entry["albums"])
-        n_alb = entry["album_count"]
-        n_tr = entry["track_count"]
-        if n_alb and n_tr:
-            entry["subtitle"] = (
-                f"🎤 {n_alb} {'álbum' if n_alb == 1 else 'álbumes'} · "
-                f"🎵 {n_tr} {'canción' if n_tr == 1 else 'canciones'}"
-            )
-        elif n_alb:
-            entry["subtitle"] = f"🎤 {n_alb} {'álbum' if n_alb == 1 else 'álbumes'}"
-        else:
-            entry["subtitle"] = f"🎵 {n_tr} {'canción' if n_tr == 1 else 'canciones'}"
-        for album in entry["albums"]:
-            cover = album.get("cover") or album.get("poster")
-            if cover and not entry.get("cover"):
-                entry["cover"] = cover
-                entry["poster"] = cover
-                break
-        artists.append(entry)
+            flat: list[dict[str, Any]] = list(entry["loose_tracks"])
+            for album in entry["albums"]:
+                flat.extend(album.get("tracks") or [])
+            entry["track_count"] = len(flat)
+            entry["album_count"] = len(entry["albums"])
+            # Duración total solo si hay duraciones reales conocidas.
+            total_ms = 0
+            known = 0
+            for t in flat:
+                d = t.get("duration_ms")
+                if isinstance(d, int) and not isinstance(d, bool) and d > 0:
+                    total_ms += d
+                    known += 1
+            entry["duration_ms"] = total_ms if known else None
+            # Nombre visible = variante más frecuente entre sus pistas
+            # (con la clave ya unificada: "Kiko & Shara" 11 gana a
+            # "KiKo Y SaRa" 10). Solo cantantes reales, no colecciones.
+            try:
+                if entry.get("kind") == "musicartist" and _key and _key != "varios":
+                    counts: dict[str, int] = {}
+                    first_seen: dict[str, int] = {}
+                    for t in flat:
+                        for cand in (
+                            t.get("artist"), t.get("album_artist"), t.get("display_artist"),
+                        ):
+                            name = _clean_artist_name(str(cand or ""))
+                            if name and _artist_key(name) == _key:
+                                if name not in counts:
+                                    first_seen[name] = len(first_seen)
+                                counts[name] = counts.get(name, 0) + 1
+                                break
+                    if counts:
+                        best = max(counts, key=lambda n: (counts[n], -first_seen[n]))
+                        entry["title"] = best
+                        entry["artist"] = best
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: se queda el primer nombre
+                logger.debug("core/music_manager.py:_finish fallo ignorado: %r", exc)
+            n_alb = entry["album_count"]
+            n_tr = entry["track_count"]
+            icon = "📁" if entry.get("kind") == "musiccollection" else "🎤"
+            if n_alb and n_tr:
+                entry["subtitle"] = (
+                    f"{icon} {n_alb} {'álbum' if n_alb == 1 else 'álbumes'} · "
+                    f"🎵 {n_tr} {'canción' if n_tr == 1 else 'canciones'}"
+                )
+            elif n_alb:
+                entry["subtitle"] = f"{icon} {n_alb} {'álbum' if n_alb == 1 else 'álbumes'}"
+            else:
+                entry["subtitle"] = f"🎵 {n_tr} {'canción' if n_tr == 1 else 'canciones'}"
+            for album in entry["albums"]:
+                cover = album.get("cover") or album.get("poster")
+                if cover and not entry.get("cover"):
+                    entry["cover"] = cover
+                    entry["poster"] = cover
+                    break
+            finished.append(entry)
+        finished.sort(key=lambda a: str(a.get("title") or "").lower())
+        return finished
 
-    artists.sort(key=lambda a: str(a.get("title") or "").lower())
-    return {"artists": artists, "singles": singles, "albums": albums}
+    artists = _finish(artists_map)
+    collections = _finish(collections_map)
+    return {
+        "artists": artists,
+        "collections": collections,
+        "singles": singles,
+        "albums": albums,
+    }
+
+
+def load_music_playlists(
+    root: str | Path,
+    tracks: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Playlists ``.m3u/.m3u8`` bajo la raíz, cruzadas con las pistas.
+
+    Devuelve tarjetas ``musicplaylist`` (misma forma que un cantante:
+    ``albums=[]``, ``loose_tracks=[…]``) para que la página de Música
+    las muestre en Colecciones. Las entradas no encontradas en la
+    biblioteca se ignoran; nunca lanza.
+    """
+    try:
+        root_path = Path(root).expanduser()
+        if not root_path.is_dir():
+            return []
+        by_path: dict[str, dict[str, Any]] = {}
+        by_name: dict[str, dict[str, Any]] = {}
+        for t in tracks or []:
+            p = str(t.get("path") or "")
+            if not p:
+                continue
+            by_path[p] = t
+            by_name.setdefault(Path(p).name.lower(), t)
+        playlists: list[dict[str, Any]] = []
+        seen_files: set[str] = set()
+        for playlist_path in sorted(root_path.rglob("*.m3u")) + sorted(root_path.rglob("*.m3u8")):
+            try:
+                if str(playlist_path) in seen_files:
+                    continue
+                seen_files.add(str(playlist_path))
+                text = playlist_path.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            matched: list[dict[str, Any]] = []
+            seen_tracks: set[str] = set()
+            for line in text.splitlines():
+                entry = line.strip().strip('"')
+                if not entry or entry.startswith("#"):
+                    continue
+                candidate = Path(entry)
+                if not candidate.is_absolute():
+                    candidate = playlist_path.parent / candidate
+                try:
+                    key = str(candidate)
+                    track = by_path.get(key)
+                    if track is None:
+                        track = by_name.get(candidate.name.lower())
+                except Exception:  # noqa: BLE001 - defensivo por línea
+                    track = None
+                if track is None:
+                    continue
+                tkey = str(track.get("path") or "")
+                if tkey in seen_tracks:
+                    continue
+                seen_tracks.add(tkey)
+                matched.append(track)
+            if not matched:
+                continue
+            total_ms = sum(
+                int(t["duration_ms"]) for t in matched
+                if isinstance(t.get("duration_ms"), int) and t.get("duration_ms")
+            )
+            cover = next((t.get("cover") for t in matched if t.get("cover")), None)
+            title = _clean_album_display_name(playlist_path.stem) or playlist_path.stem
+            # Quitar el típico "00 - " de los .m3u de descarga.
+            title = _re.sub(r"^\d{2}\s*[-–—·]\s*", "", title).strip() or playlist_path.stem
+            playlists.append({
+                "id": f"musicplaylist:{_norm_key(title) or playlist_path.stem}",
+                "kind": "musicplaylist",
+                "title": title,
+                "artist_key": "",
+                "artist": "",
+                "albums": [],
+                "loose_tracks": matched,
+                "track_count": len(matched),
+                "album_count": 0,
+                "duration_ms": total_ms or None,
+                "subtitle": f"🎵 {len(matched)} {'canción' if len(matched) == 1 else 'canciones'}",
+                "poster": cover,
+                "cover": cover,
+                "source_path": str(playlist_path),
+            })
+        playlists.sort(key=lambda p: str(p.get("title") or "").lower())
+        return playlists
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/music_manager.py:load_music_playlists fallo ignorado: %r", exc)
+        return []
 
 
 def find_folder_cover(folder: Path) -> str | None:
@@ -552,8 +1482,23 @@ class MusicManager:
         folder: str | Path,
         on_progress: Callable[[int, int], None] | None = None,
         is_cancelled: Callable[[], bool] | None = None,
+        *,
+        cover_cache_dir: Path | None = None,
     ) -> list[dict[str, Any]]:
         tracks: list[dict[str, Any]] = []
+        # Caché de portadas embebidas: DATA_DIR/music_covers por defecto.
+        _tags_cover_dir: Path | None = cover_cache_dir
+        if _tags_cover_dir is None:
+            try:
+                from core.music_tags import has_mutagen as _has_mutagen
+
+                if _has_mutagen():
+                    from core.config import DATA_DIR as _DATA_DIR
+
+                    _tags_cover_dir = Path(_DATA_DIR) / "music_covers"
+            except Exception as exc:  # noqa: BLE001 - sin tags, modo histórico
+                logger.debug("core/music_manager.py:scan_folder fallo ignorado: %r", exc)
+                _tags_cover_dir = None
         root = Path(folder).expanduser()
         if not root.exists() or not root.is_dir():
             return []
@@ -575,6 +1520,7 @@ class MusicManager:
             logger.debug("core/music_manager.py:<módulo> fallo ignorado: %r", exc)
 
         seen = 0
+        _embedded_cover_memo: dict[str, str] = {}
         for directory, _, files in os.walk(root):
             if is_cancelled is not None and is_cancelled():
                 break
@@ -601,6 +1547,62 @@ class MusicManager:
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                     logger.debug("core/music_manager.py:<módulo> fallo ignorado: %r", exc)
                     artist, title, year = "", audio_path.stem, None
+                # Tags del fichero (si hay lector): mandan sobre el nombre.
+                tags: dict[str, Any] = {}
+                album_tag = ""
+                album_artist_tag = ""
+                genre_tag = ""
+                disc_no_tag: int | None = None
+                try:
+                    from core.music_tags import read_music_tags
+
+                    if is_cancelled is not None and seen % 200 == 0 and is_cancelled():
+                        break
+                    # Portada embebida POR ÁLBUM: primera lectura sin
+                    # portada (barata); la extracción (bytes+sha+disco)
+                    # solo se repite para la primera pista de cada
+                    # (carpeta, álbum de tags). Así las recopilaciones
+                    # con portada distinta por canción no heredan la
+                    # portada de la primera pista de la carpeta.
+                    _memo_rel = ""
+                    try:
+                        _memo_rel = str(audio_path.parent.relative_to(root).as_posix())
+                        if _memo_rel == ".":
+                            _memo_rel = ""
+                    except Exception:  # noqa: BLE001 - sin memo si falla
+                        _memo_rel = ""
+                    tags = read_music_tags(audio_path, cover_cache_dir=None)
+                    _memo_key = _memo_rel + "|" + _norm_key(str(tags.get("album") or ""))
+                    if _memo_key in _embedded_cover_memo:
+                        tags["cover_path"] = _embedded_cover_memo[_memo_key]
+                    elif _tags_cover_dir is not None:
+                        _tags_cover = read_music_tags(
+                            audio_path, cover_cache_dir=_tags_cover_dir
+                        )
+                        if _tags_cover.get("cover_path"):
+                            _embedded_cover_memo[_memo_key] = str(_tags_cover["cover_path"])
+                            tags["cover_path"] = _tags_cover["cover_path"]
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("core/music_manager.py:scan_folder fallo ignorado: %r", exc)
+                    tags = {}
+                if tags.get("has_tags"):
+                    if str(tags.get("artist") or "").strip():
+                        artist = str(tags["artist"]).strip()
+                    album_artist_tag = str(tags.get("album_artist") or "").strip()
+                    if album_artist_tag and not str(tags.get("artist") or "").strip():
+                        artist = album_artist_tag
+                    tag_title = str(tags.get("title") or "").strip()
+                    if tag_title and not _re.fullmatch(r"(?i)track\s*\d+", tag_title):
+                        _tn, tag_title_clean = parse_track_no(tag_title)
+                        title = tag_title_clean or tag_title
+                    if isinstance(tags.get("year"), int):
+                        year = tags["year"]
+                    if isinstance(tags.get("track_no"), int) and tags["track_no"] > 0:
+                        track_no = tags["track_no"]
+                    if isinstance(tags.get("disc_no"), int) and tags["disc_no"] > 0:
+                        disc_no_tag = tags["disc_no"]
+                    album_tag = str(tags.get("album") or "").strip()
+                    genre_tag = str(tags.get("genre") or "").strip()
                 record = history_by_path.get(str(audio_path))
                 try:
                     rel_dir = str(audio_path.parent.relative_to(root).as_posix())
@@ -613,21 +1615,32 @@ class MusicManager:
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                     logger.debug("core/music_manager.py:<módulo> fallo ignorado: %r", exc)
                     depth = 0
+                embedded_cover = str(tags.get("cover_path") or "") or None
+                tag_duration = tags.get("duration_ms")
                 item = {
                     "id": _stable_id(audio_path),
                     "path": str(audio_path),
                     "title": title or audio_path.stem,
                     "artist": artist,
+                    "album_artist": album_artist_tag,
+                    "album": album_tag,
+                    "genre": genre_tag,
+                    "disc_no": disc_no_tag,
+                    "tags": bool(tags.get("has_tags")),
                     "kind": "music",
                     "folder": audio_path.parent.name or _scan_public_name(root),
                     "rel_dir": rel_dir,
                     "depth": depth,
                     "track_no": track_no,
-                    "poster": None,
+                    "poster": embedded_cover,
+                    "cover": embedded_cover,
                     "year": year,
                     "subtitle": artist,
                     "progress_ms": record.get("progress_ms") if record else None,
-                    "duration_ms": record.get("duration_ms") if record else None,
+                    "duration_ms": (
+                        tag_duration if isinstance(tag_duration, int) and tag_duration > 0
+                        else (record.get("duration_ms") if record else None)
+                        ),
                     "watched_at": record.get("watched_at") if record else None,
                 }
                 tracks.append(item)
@@ -637,6 +1650,10 @@ class MusicManager:
         try:
             cover_cache: dict[str, str | None] = {}
             for t in tracks:
+                if t.get("cover"):
+                    # Portada embebida (tags): manda sobre la de carpeta.
+                    t["poster"] = t["cover"]
+                    continue
                 rel = str(t.get("rel_dir") or "")
                 if rel in cover_cache:
                     t["cover"] = cover_cache[rel]
@@ -667,7 +1684,8 @@ def _group_display_name(rel_dir: str, root_name: str = "") -> str:
     try:
         if not rel_dir:
             return root_name or "Música"
-        return Path(rel_dir).name or rel_dir
+        leaf = Path(rel_dir).name or rel_dir
+        return _clean_album_display_name(leaf, root_name)
     except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
         logger.debug("core/music_manager.py:_group_display_name fallo ignorado: %r", exc)
         return rel_dir or "Música"
@@ -715,12 +1733,35 @@ def build_music_groups(
         cover = next((i.get("cover") for i in items if i.get("cover")), None)
         if cover is None:
             cover = next((i.get("poster") for i in items if i.get("poster")), None)
+        gid = f"musicdir:{rel or '.'}"
+        if cover is None:
+            # Respaldo: portada descargada en MEDIA_POSTERS_DIR por el
+            # botón «Descargar portadas → Música» (si existe).
+            try:
+                from core.music_cover_downloader import downloaded_music_cover
+
+                cover = downloaded_music_cover(gid)
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: sin respaldo
+                logger.debug(
+                    "core/music_manager.py:downloaded_music_cover fallo ignorado: %r", exc
+                )
+                cover = None
         count = len(items)
+        # Año de la carpeta ("1994 - LAGRIMAS…") como reserva: el título
+        # visible lo limpia, pero el año no debe perderse si ninguna
+        # pista trae año propio.
+        folder_year: int | None = None
+        try:
+            _ym = _re.match(r"\s*((?:19|20)\d{2})\b", Path(rel).name) if rel else None
+            folder_year = int(_ym.group(1)) if _ym else None
+        except Exception:  # noqa: BLE001 - sin año de carpeta si falla
+            folder_year = None
         groups.append(
             {
-                "id": f"musicdir:{rel or '.'}",
+                "id": gid,
                 "kind": "musicdir",
                 "title": _group_display_name(rel, root_name),
+                "folder_year": folder_year,
                 "rel_dir": rel,
                 "subtitle": f"🎵 {count} {'canción' if count == 1 else 'canciones'}",
                 "track_count": count,

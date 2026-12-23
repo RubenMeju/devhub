@@ -32,6 +32,8 @@ SESSION_HEARTBEAT_MS = 30000
 SKIP_MS = 20000
 
 # Atajos embebidos del reproductor (Qt.Key -> acción), sin modificadores.
+# Las teclas multimedia del sistema solo actúan sobre música (ver
+# PlayerWidget._handle_player_key: sin exigir visibilidad en ese caso).
 _PLAYER_KEY_ACTIONS = {
     Qt.Key.Key_Space: "play_toggle",
     Qt.Key.Key_Left: "seek_back",
@@ -40,6 +42,11 @@ _PLAYER_KEY_ACTIONS = {
     Qt.Key.Key_Down: "vol_down",
     Qt.Key.Key_M: "mute",
     Qt.Key.Key_F: "fullscreen",
+    Qt.Key.Key_MediaTogglePlayPause: "media_toggle",
+    Qt.Key.Key_MediaPlay: "media_play",
+    Qt.Key.Key_MediaPause: "media_pause",
+    Qt.Key.Key_MediaNext: "next_track",
+    Qt.Key.Key_MediaPrevious: "prev_track",
 }
 
 # Estilos del reproductor: un único acento (theme.py). Las firmas con

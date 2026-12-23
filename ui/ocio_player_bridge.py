@@ -34,12 +34,18 @@ logger = logging.getLogger("ui.ocio_tab")
 
 class OcioPlayerBridgeMixin:
     def _on_card_clicked(self, item: dict[str, Any]) -> None:
-        # Música por cantante: la tarjeta abre su ficha con álbumes;
-        # el álbum abre su ficha; la pista suelta reproduce.
-        if isinstance(item, dict) and item.get("kind") == "musicartist":
+        # Música: clic abre la página en línea (cantante/álbum); si la
+        # página no está disponible, respaldo a las fichas modales.
+        if isinstance(item, dict) and item.get("kind") in (
+            "musicartist", "musiccollection", "musicplaylist",
+        ):
+            if self._show_music_artist_page(dict(item)):
+                return
             self._open_music_artist_dialog(dict(item))
             return
         if isinstance(item, dict) and item.get("kind") == "musicdir":
+            if self._show_music_album_page(dict(item)):
+                return
             self._open_music_folder_dialog(dict(item))
             return
         if isinstance(item, dict) and item.get("kind") == "music":
@@ -281,7 +287,9 @@ class OcioPlayerBridgeMixin:
                 return
             self._play_item(episode)
             return
-        if isinstance(item, dict) and item.get("kind") == "musicartist":
+        if isinstance(item, dict) and item.get("kind") in (
+            "musicartist", "musiccollection", "musicplaylist",
+        ):
             self._play_music_artist(dict(item))
             return
         if isinstance(item, dict) and item.get("kind") == "musicdir":
@@ -472,6 +480,19 @@ class OcioPlayerBridgeMixin:
                 )
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/ocio_player_bridge.py:_ensure_player_widget fallo ignorado: %r", exc)
+            # Cola musical: autoplay al terminar tema, «anterior» y foto
+            # de estado para la mini-barra global (todas tolerantes).
+            for _sig_name, _slot in (
+                ("track_finished", self._on_music_track_finished),
+                ("prev_requested", self._on_music_prev_requested),
+                ("playback_state_changed", self._on_player_playback_state),
+            ):
+                try:
+                    _sig = getattr(widget, _sig_name, None)
+                    if _sig is not None:
+                        _sig.connect(_slot)
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/ocio_player_bridge.py:_ensure_player_widget fallo ignorado: %r", exc)
             # Volumen persistido (media.volume): el slider emite muchos
             # valores seguidos al arrastrar; se guarda con debounce.
             try:
@@ -498,7 +519,12 @@ class OcioPlayerBridgeMixin:
                     layout = QVBoxLayout(page)
                     layout.setContentsMargins(0, 0, 0, 0)
                     layout.setSpacing(0)
-                layout.addWidget(widget, 1)
+                # La barra de transporte musical (si existe) va ABAJO:
+                # el reproductor se inserta antes que ella.
+                if getattr(self, "_music_transport", None) is not None:
+                    layout.insertWidget(0, widget, 1)
+                else:
+                    layout.addWidget(widget, 1)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/ocio_player_bridge.py:_ensure_player_widget fallo ignorado: %r", exc)
             try:
@@ -557,6 +583,21 @@ class OcioPlayerBridgeMixin:
             player.set_autoplay_enabled(sanitize_autoplay_next(raw))
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/ocio_player_bridge.py:_open_in_player fallo ignorado: %r", exc)
+        # LED del ratón en pantalla completa (preferencia del usuario).
+        try:
+            from core.config import sanitize_mouse_led_off_in_fullscreen
+
+            media = self.config.get("media")
+            raw_led = (
+                media.get("mouse_led_off_in_fullscreen")
+                if isinstance(media, dict)
+                else None
+            )
+            player.set_mouse_led_off_in_fullscreen(
+                sanitize_mouse_led_off_in_fullscreen(raw_led)
+            )
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_open_in_player fallo ignorado: %r", exc)
         # Salida de audio recordada (auriculares/monitor/sistema).
         try:
             from core.config import sanitize_audio_output
@@ -607,6 +648,16 @@ class OcioPlayerBridgeMixin:
         self._player_item = dict(item)
         try:
             self.view_stack.setCurrentWidget(self.player_page)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_open_in_player fallo ignorado: %r", exc)
+        try:
+            self._music_push_state()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_open_in_player fallo ignorado: %r", exc)
+        try:
+            refresh = getattr(self, "_refresh_music_queue_panel", None)
+            if callable(refresh):
+                refresh()
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/ocio_player_bridge.py:_open_in_player fallo ignorado: %r", exc)
         return True
@@ -895,6 +946,180 @@ class OcioPlayerBridgeMixin:
             self._load_history()
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/ocio_player_bridge.py:_hide_player fallo ignorado: %r", exc)
+        try:
+            self._music_push_state()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_hide_player fallo ignorado: %r", exc)
+
+    # ------------------------------------------------------------------
+    # Control musical para la mini-barra global / transporte Now Playing.
+    # Toda la API es defensiva (nunca lanza) y delega en PlayerWidget
+    # (único dueño del QMediaPlayer) o en la cola de OcioTab.
+    # ------------------------------------------------------------------
+    def _on_player_playback_state(self, _payload: Any = None) -> None:
+        try:
+            push = getattr(self, "_music_push_state", None)
+            if callable(push):
+                push()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_on_player_playback_state fallo ignorado: %r", exc)
+
+    def _minimize_player(self) -> None:
+        """Minimiza (solo música): vuelve a la biblioteca SONANDO.
+
+        Guarda el progreso en pasivo y conmuta la vista sin detener:
+        el QMediaPlayer sigue y la mini-barra global toma el control.
+        Con vídeo no hace nada (Volver sigue deteniendo, como siempre).
+        """
+        try:
+            player = getattr(self, "_player_widget", None)
+            if player is None:
+                return
+            item = getattr(player, "_item", None) or {}
+            if str(item.get("kind") or "") != "music":
+                return
+            save = getattr(player, "save_progress_now", None)
+            if callable(save):
+                save()
+            self.view_stack.setCurrentWidget(self.library_page)
+            push = getattr(self, "_music_push_state", None)
+            if callable(push):
+                push()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_minimize_player fallo ignorado: %r", exc)
+
+    def _expand_player(self) -> None:
+        """Vuelve a la página del reproductor (desde la mini-barra)."""
+        try:
+            if getattr(self, "_player_widget", None) is None:
+                return
+            self.view_stack.setCurrentWidget(self.player_page)
+            push = getattr(self, "_music_push_state", None)
+            if callable(push):
+                push()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_expand_player fallo ignorado: %r", exc)
+
+    def music_toggle_play(self) -> None:
+        try:
+            player = getattr(self, "_player_widget", None)
+            toggle = getattr(player, "toggle_play", None)
+            if callable(toggle):
+                toggle()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:music_toggle_play fallo ignorado: %r", exc)
+
+    def music_next_track(self) -> None:
+        try:
+            advance = getattr(self, "_advance_music_queue", None)
+            if callable(advance):
+                advance()
+                return
+            player = getattr(self, "_player_widget", None)
+            nxt = getattr(player, "_next_item", None)
+            if isinstance(nxt, dict) and nxt:
+                self._on_player_next(dict(nxt))
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:music_next_track fallo ignorado: %r", exc)
+
+    def music_prev_track(self) -> None:
+        try:
+            prev = getattr(self, "_on_music_prev_requested", None)
+            if callable(prev):
+                prev()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:music_prev_track fallo ignorado: %r", exc)
+
+    def music_seek(self, position_ms: int) -> None:
+        """Seek durante arrastre (throttled por el reproductor)."""
+        try:
+            player = getattr(self, "_player_widget", None)
+            seek = getattr(player, "request_seek", None)
+            if callable(seek):
+                seek(int(position_ms), origin="slider")
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:music_seek fallo ignorado: %r", exc)
+
+    def music_seek_final(self, position_ms: int) -> None:
+        """Seek al soltar el slider (envía siempre el destino)."""
+        try:
+            player = getattr(self, "_player_widget", None)
+            seek = getattr(player, "request_seek", None)
+            if callable(seek):
+                seek(int(position_ms), origin="release")
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:music_seek_final fallo ignorado: %r", exc)
+
+    def music_set_volume(self, value: int) -> None:
+        try:
+            player = getattr(self, "_player_widget", None)
+            if player is None:
+                return
+            percent = max(0, min(100, int(value)))
+            slider = getattr(player, "volume_slider", None)
+            if slider is not None:
+                slider.setValue(percent)
+                return
+            handler = getattr(player, "_on_volume_changed", None)
+            if callable(handler):
+                handler(percent)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:music_set_volume fallo ignorado: %r", exc)
+
+    def music_toggle_mute(self) -> None:
+        try:
+            player = getattr(self, "_player_widget", None)
+            toggle = getattr(player, "toggle_mute", None)
+            if callable(toggle):
+                toggle()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:music_toggle_mute fallo ignorado: %r", exc)
+
+    def music_set_shuffle(self, enabled: bool) -> None:
+        try:
+            setter = getattr(self, "_music_set_shuffle", None)
+            if callable(setter):
+                setter(bool(enabled))
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:music_set_shuffle fallo ignorado: %r", exc)
+
+    def music_cycle_repeat(self) -> None:
+        try:
+            cycler = getattr(self, "_music_cycle_repeat", None)
+            if callable(cycler):
+                cycler()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:music_cycle_repeat fallo ignorado: %r", exc)
+
+    def _music_shortcut(self, action: str) -> None:
+        """Atajos Ctrl+Alt+… de Ocio: solo con música en curso."""
+        try:
+            player = getattr(self, "_player_widget", None)
+            item = getattr(player, "_item", None) or getattr(
+                self, "_player_item", None) or {}
+            if str(item.get("kind") or "") != "music":
+                return
+            act = str(action or "")
+            if act == "toggle":
+                self.music_toggle_play()
+            elif act == "next":
+                self.music_next_track()
+            elif act == "prev":
+                self.music_prev_track()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_music_shortcut fallo ignorado: %r", exc)
+
+    def music_stop(self) -> None:
+        """Detiene (✕ de la mini-barra): guarda, cierra y oculta la barra."""
+        try:
+            self._music_queue_active = False
+            self._music_queue_pos = -1
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:music_stop fallo ignorado: %r", exc)
+        try:
+            self._hide_player()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:music_stop fallo ignorado: %r", exc)
 
     def _on_next_requested(self, next_item: dict[str, Any]) -> None:
         """Abre el siguiente episodio en el reproductor integrado.

@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from ui.music_folder_dialog import _TrackRow
-from ui.theme import ACCENT, BG, BORDER, SURFACE, TEXT, TEXT_MUTED
+from ui.theme import BG
 
 
 class _AlbumHeader(QFrame):
@@ -33,15 +33,6 @@ class _AlbumHeader(QFrame):
         super().__init__(parent)
         self._album = dict(album)
         self.setObjectName("musicAlbumHeader")
-        self.setStyleSheet(
-            f"""
-            QFrame#musicAlbumHeader {{
-                background-color: {SURFACE};
-                border: 1px solid {BORDER};
-                border-radius: 10px;
-            }}
-            """
-        )
         layout = QHBoxLayout(self)
         layout.setContentsMargins(12, 8, 12, 8)
         layout.setSpacing(10)
@@ -53,30 +44,35 @@ class _AlbumHeader(QFrame):
         if isinstance(year, int) and not isinstance(year, bool):
             head += f" · {year}"
         title_label = QLabel(head)
+        title_label.setObjectName("musicTrackTitle")
         title_label.setWordWrap(True)
-        title_label.setStyleSheet(f"color: {TEXT}; font-size: 14px; font-weight: 700;")
         layout.addWidget(title_label, 1)
 
         sub = f"🎵 {count} {'canción' if count == 1 else 'canciones'}"
         sub_label = QLabel(sub)
-        sub_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
+        sub_label.setObjectName("musicDialogSub")
         layout.addWidget(sub_label)
 
         btn_open = QPushButton("Abrir")
+        btn_open.setObjectName("ghostButton")
         btn_open.setToolTip("Ver las canciones del álbum")
         btn_open.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_open.clicked.connect(lambda _=False: self.open_clicked.emit(dict(self._album)))
         layout.addWidget(btn_open)
 
         btn_play = QPushButton("▶")
+        btn_play.setObjectName("primaryButton")
         btn_play.setToolTip("Reproducir el álbum")
+        btn_play.setAccessibleName(f"Reproducir {title}")
         btn_play.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_play.setFixedWidth(44)
+        btn_play.setFixedSize(44, 36)
         btn_play.clicked.connect(lambda _=False: self.play_clicked.emit(dict(self._album)))
         layout.addWidget(btn_play)
 
         btn_add = QPushButton("+ Cola")
+        btn_add.setObjectName("ghostButton")
         btn_add.setToolTip("Añadir el álbum a la cola")
+        btn_add.setAccessibleName(f"Añadir {title} a la cola")
         btn_add.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_add.clicked.connect(lambda _=False: self.enqueue_clicked.emit(dict(self._album)))
         layout.addWidget(btn_add)
@@ -114,28 +110,43 @@ class MusicArtistDialog(QDialog):
         outer.setContentsMargins(16, 16, 16, 12)
         outer.setSpacing(10)
 
+        header_row = QHBoxLayout()
+        header_row.setSpacing(12)
+        try:
+            from ui.music_covers import cover_label
+
+            _cover_path = str(artist.get("cover") or artist.get("poster") or "")
+            if not _cover_path and albums:
+                _cover_path = str(albums[0].get("cover") or albums[0].get("poster") or "")
+            header_row.addWidget(cover_label(title, _cover_path, 64))
+        except Exception:  # noqa: BLE001 - cabecera sin portada si falla
+            pass
+        _head_col = QVBoxLayout()
+        _head_col.setSpacing(4)
         header = QLabel(f"🎤 {title}")
+        header.setObjectName("musicDialogTitle")
         header.setWordWrap(True)
-        header.setStyleSheet(f"color: {TEXT}; font-size: 18px; font-weight: 800;")
-        outer.addWidget(header)
+        _head_col.addWidget(header)
 
         sub_label = QLabel(str(artist.get("subtitle") or ""))
+        sub_label.setObjectName("musicDialogSub")
         sub_label.setWordWrap(True)
-        sub_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
-        outer.addWidget(sub_label)
+        _head_col.addWidget(sub_label)
+        header_row.addLayout(_head_col, 1)
+        outer.addLayout(header_row)
 
         actions = QHBoxLayout()
         actions.setSpacing(8)
         self.btn_play_all = QPushButton("▶ Reproducir artista")
+        self.btn_play_all.setObjectName("primaryButton")
+        self.btn_play_all.setEnabled(bool(albums or loose))
         self.btn_play_all.setToolTip("Reproduce sus álbumes en orden + sueltas")
         self.btn_play_all.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_play_all.setStyleSheet(
-            f"QPushButton {{ background-color: {ACCENT}; color: #08111c; "
-            "border: none; border-radius: 8px; padding: 8px 14px; font-weight: 700; }"
-        )
         self.btn_play_all.clicked.connect(self._on_play_all)
         actions.addWidget(self.btn_play_all)
         self.btn_enqueue_all = QPushButton("+ Añadir artista a la cola")
+        self.btn_enqueue_all.setObjectName("ghostButton")
+        self.btn_enqueue_all.setEnabled(bool(albums or loose))
         self.btn_enqueue_all.setToolTip("Añade todo el cantante a la cola")
         self.btn_enqueue_all.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_enqueue_all.clicked.connect(self._on_enqueue_all)
@@ -155,9 +166,7 @@ class MusicArtistDialog(QDialog):
 
         if albums:
             section = QLabel("Álbumes")
-            section.setStyleSheet(
-                f"color: {TEXT_MUTED}; font-size: 12px; font-weight: 700;"
-            )
+            section.setObjectName("musicDialogSection")
             rows.addWidget(section)
             for album in albums:
                 head = _AlbumHeader(album, parent=container)
@@ -167,9 +176,7 @@ class MusicArtistDialog(QDialog):
                 rows.addWidget(head)
         if loose:
             section = QLabel("Sueltas")
-            section.setStyleSheet(
-                f"color: {TEXT_MUTED}; font-size: 12px; font-weight: 700;"
-            )
+            section.setObjectName("musicDialogSection")
             rows.addWidget(section)
             for track in loose:
                 row = _TrackRow(track, self._watched, parent=container)
@@ -178,8 +185,8 @@ class MusicArtistDialog(QDialog):
                 rows.addWidget(row)
         if not albums and not loose:
             empty = QLabel("Este cantante no tiene canciones reproducibles.")
+            empty.setObjectName("musicDialogEmpty")
             empty.setWordWrap(True)
-            empty.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 13px;")
             rows.addWidget(empty)
 
         scroll.setWidget(container)
@@ -188,6 +195,7 @@ class MusicArtistDialog(QDialog):
         bottom = QHBoxLayout()
         bottom.addStretch(1)
         btn_close = QPushButton("Cerrar")
+        btn_close.setObjectName("ghostButton")
         btn_close.clicked.connect(self.accept)
         bottom.addWidget(btn_close)
         outer.addLayout(bottom)

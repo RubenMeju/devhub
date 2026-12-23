@@ -114,6 +114,18 @@ def _bind_card(
             except (TypeError, ValueError):
                 n = 0
             subtitle = f"📁 {n} {'canción' if n == 1 else 'canciones'}" if n else "📁 Carpeta"
+        elif kind in ("musiccollection", "musicplaylist"):
+            n_tr = item.get("track_count") or 0
+            try:
+                n_tr = int(n_tr)
+            except (TypeError, ValueError):
+                n_tr = 0
+            icon = "🎵" if kind == "musicplaylist" else "📁"
+            label = "Lista" if kind == "musicplaylist" else "Colección"
+            subtitle = (
+                f"{icon} {label} · 🎵 {n_tr} {'canción' if n_tr == 1 else 'canciones'}"
+                if n_tr else f"{icon} {label}"
+            )
         else:
             subtitle = "🎬 Película" if kind == "movie" else "📺 Serie"
     card.set_content(title, kind, str(subtitle))
@@ -153,6 +165,7 @@ class _CardPool:
         on_double_click,
         max_size: int = MAX_POOL,
         transparent_cards: bool = False,
+        square_cards: bool = False,
     ) -> None:
         self._cards: list[MediaCard] = []
         self._parent = parent
@@ -163,6 +176,7 @@ class _CardPool:
         self._on_double_click = on_double_click
         self._max_size = max(1, int(max_size))
         self._transparent_cards = bool(transparent_cards)
+        self._square_cards = bool(square_cards)
 
     def __len__(self) -> int:
         return len(self._cards)
@@ -179,6 +193,7 @@ class _CardPool:
                 card_width=self._card_width,
                 image_service=self._image_service,
                 transparent=self._transparent_cards,
+                square=self._square_cards,
             )
             card.clicked.connect(self._on_click)
             card.double_clicked.connect(self._on_double_click)
@@ -221,8 +236,10 @@ class RailWidget(QFrame):
         image_service: Any | None = None,
         progress_of: Any | None = None,
         parent: QWidget | None = None,
+        square_cards: bool = False,
     ) -> None:
         super().__init__(parent)
+        self._square_cards = bool(square_cards)
         self.setObjectName("railWidget")
         self.setStyleSheet(OCIO_HOME_QSS)
         self._card_width = max(120, int(card_width))
@@ -341,6 +358,7 @@ class RailWidget(QFrame):
             self._forward_click,
             self._forward_double_click,
             transparent_cards=False,
+            square_cards=self._square_cards,
         )
         self.row_layout.addWidget(self._trail_spacer)
 
@@ -551,6 +569,8 @@ class RailWidget(QFrame):
                 return int(self._pool._cards[0].sizeHint().height())
         except RuntimeError:
             pass
+        if getattr(self, "_square_cards", False):
+            return self._card_width + 62 + 2
         return (self._card_width * 3) // 2 + 62 + 2
 
     def _fit_height(self, need_bar: bool | None = None) -> None:
@@ -685,8 +705,10 @@ class VirtualCardGrid(QWidget):
         image_service: Any | None = None,
         progress_of: Any | None = None,
         parent: QWidget | None = None,
+        square_cards: bool = False,
     ) -> None:
         super().__init__(parent)
+        self._square_cards = bool(square_cards)
         self._card_width = max(120, int(card_width))
         self._prefetch_rows = max(0, int(prefetch_rows))
         self._image_service = image_service
@@ -727,6 +749,7 @@ class VirtualCardGrid(QWidget):
             self._image_service,
             self._forward_click,
             self._forward_double_click,
+            square_cards=self._square_cards,
         )
         # Espaciador superior persistente: la ventana virtual debe pintarse
         # a su altura real (first_row * row_h). Sin esto las tarjetas de la
@@ -812,6 +835,8 @@ class VirtualCardGrid(QWidget):
         return max(1, viewport // (self._card_width + SPACING))
 
     def _card_height(self) -> int:
+        if getattr(self, "_square_cards", False):
+            return self._card_width + 62
         return (self._card_width * 3) // 2 + 62
 
     def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt API

@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import Qt, QTimer, Signal, QUrl
-from PySide6.QtGui import QAction, QActionGroup  # noqa: F401 - re-export (namespace histórico)
+from PySide6.QtGui import QAction, QActionGroup, QPixmap  # noqa: F401 - re-export (namespace histórico)
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -123,6 +123,10 @@ class PlayerWidget(
     file_dropped = Signal(str)  # Archivo de vídeo arrastrado al reproductor
     audio_output_changed = Signal(str)  # Nueva salida de audio elegida
     volume_changed = Signal(int)  # Volumen elegido por el usuario (0-100)
+    track_finished = Signal(dict)  # EndOfMedia (autoplay musical lo consume OcioTab)
+    prev_requested = Signal()  # «Anterior» (solo música; decide OcioTab)
+    # Foto ligera del estado para la mini-barra global (throttled como la UI).
+    playback_state_changed = Signal(dict)
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -134,6 +138,10 @@ class PlayerWidget(
             logger.debug("ui/player_widget.py:__init__ fallo ignorado: %r", exc)
         self._item: dict[str, Any] | None = None
         self._next_item: dict[str, Any] | None = None
+        # Modo audio (Now Playing musical): carátula en vez de vídeo,
+        # sin pantalla completa ni OSD de vídeo (manda la de Ocio).
+        self._is_audio_mode = False
+        self._cover_cache_key: tuple[str, int] | None = None
         self._player: Any | None = None
         self._audio: Any | None = None
         self._video: Any | None = None
@@ -249,6 +257,10 @@ class PlayerWidget(
         # vida que la inhibición (ver core/mouse_led.py). Perezoso,
         # idempotente y silencioso; sin hardware soportado es no-op.
         self._mouse_led = None
+        # Apagar el LED en FS (media.mouse_led_off_in_fullscreen): ON
+        # por defecto (comportamiento histórico); OcioTab lo sincroniza
+        # desde config al abrir y Ajustes lo aplica en caliente.
+        self._mouse_led_off_in_fullscreen = True
         # Backoff de watchdogs (ver FS_WATCHDOG_RETRY_MS): instante
         # monotonic en ms hasta el que NO se reintenta cada mecanismo
         # tras un fallo. 0 = reintentar en el próximo sync/poll.
@@ -429,6 +441,55 @@ class PlayerWidget(
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/player_widget.py:_build_ui fallo ignorado: %r", exc)
             video_layout.addWidget(self._video)
+        # Carátula musical (modo audio): ocupa el hueco del vídeo y se
+        # muestra solo con música; el sink de vídeo queda intacto.
+        # Caja propia: carátula + metadatos (título/artista/álbum·año)
+        # estilados por MUSIC_QSS (#musicNow*), en vez de foto sobre
+        # negro sin contexto.
+        self.audio_box = QWidget()
+        self.audio_box.setObjectName("musicAudioBox")
+        # Sin esto Qt no pinta el background del stylesheet (tinte ambiental).
+        self.audio_box.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        _audio_layout = QVBoxLayout(self.audio_box)
+        _audio_layout.setContentsMargins(12, 16, 12, 16)
+        _audio_layout.setSpacing(8)
+        _audio_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.cover_label = QLabel("♪")
+        self.cover_label.setObjectName("musicNowCover")
+        self.cover_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        # Transparente: deja ver el tinte ambiental de la caja.
+        self.cover_label.setStyleSheet(
+            f"background: transparent; color: {TEXT_MUTED}; font-size: 64px;"
+        )
+        self.cover_label.setVisible(False)
+        _audio_layout.addWidget(self.cover_label)
+        self.audio_title_label = QLabel("")
+        self.audio_title_label.setObjectName("musicNowTitle")
+        self.audio_title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.audio_title_label.setWordWrap(False)
+        _audio_layout.addWidget(self.audio_title_label)
+        self.audio_artist_label = QLabel("")
+        self.audio_artist_label.setObjectName("musicNowArtist")
+        self.audio_artist_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.audio_artist_label.setWordWrap(False)
+        _audio_layout.addWidget(self.audio_artist_label)
+        self.audio_album_label = QLabel("")
+        self.audio_album_label.setObjectName("musicNowAlbum")
+        self.audio_album_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.audio_album_label.setWordWrap(False)
+        _audio_layout.addWidget(self.audio_album_label)
+        try:
+            from PySide6.QtWidgets import QSizePolicy as _SP2
+
+            for _lbl in (self.audio_title_label, self.audio_artist_label,
+                         self.audio_album_label):
+                _lbl.setSizePolicy(_SP2.Policy.Expanding, _SP2.Policy.Preferred)
+                # Sin fondo propio: debe verse el tinte de la caja.
+                _lbl.setStyleSheet("background: transparent;")
+        except Exception as exc:  # noqa: BLE001 - sin política si falla
+            logger.debug("ui/player_widget.py:_build_ui meta policy fallo ignorado: %r", exc)
+        self.audio_box.setVisible(False)
+        video_layout.addWidget(self.audio_box)
         try:
             # El contenedor es fondo negro opaco: no necesita repintar
             # el fondo bajo el vídeo nativo en cada frame (X11).
@@ -579,6 +640,40 @@ class PlayerWidget(
         try:
             if self._item is None or bool(getattr(self, "_is_fullscreen", False)):
                 return False
+            # Teclas multimedia del sistema: solo música, sin exigir
+            # visibilidad (con la música minimizada manda la mini-barra
+            # global, pero el teclado del equipo debe seguir sonando).
+            if action in (
+                    "media_toggle", "media_play", "media_pause",
+                    "next_track", "prev_track"):
+                _mitem = self._item or {}
+                if str(_mitem.get("kind") or "") != "music":
+                    return False
+                if action == "prev_track":
+                    self._on_prev_clicked()
+                    return True
+                if action == "next_track":
+                    if self._next_item is None:
+                        return False
+                    self._on_next_clicked()
+                    return True
+                try:
+                    from PySide6.QtMultimedia import QMediaPlayer as _P
+
+                    _playing = (
+                        self._player is not None
+                        and self._player.playbackState()
+                        == _P.PlaybackState.PlayingState
+                    )
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_widget.py:_handle_player_key fallo ignorado: %r", exc)
+                    _playing = False
+                if action == "media_play" and _playing:
+                    return True
+                if action == "media_pause" and not _playing:
+                    return True
+                self.toggle_play()
+                return True
             try:
                 if not self.isVisible():
                     return False
@@ -693,6 +788,11 @@ class PlayerWidget(
         # La OSD embebida es top-level: sigue la geometría del vídeo.
         try:
             self._sync_emb_overlay()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:resizeEvent fallo ignorado: %r", exc)
+        try:
+            self._refresh_cover_pixmap()
+            self._refresh_audio_meta()
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_widget.py:resizeEvent fallo ignorado: %r", exc)
 
@@ -877,6 +977,7 @@ class PlayerWidget(
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_widget.py:<módulo> fallo ignorado: %r", exc)
         self._refresh_series_buttons()
+        self._apply_audio_mode()
         self._refresh_file_buttons()
         path = str(item.get("path") or "")
         title = str(item.get("title") or "Sin título")
@@ -905,6 +1006,9 @@ class PlayerWidget(
             logger.debug("ui/player_widget.py:<módulo> fallo ignorado: %r", exc)
             self.title_label.setText(f"{title} · {subtitle}" if subtitle else title)
         self._sync_fs_title()
+        # Tras fijar los títulos (que pueden re-mostrar la cabecera),
+        # reaplicar el modo: en música la cabecera va oculta.
+        self._apply_audio_mode()
         self._set_status_message("")
         if not HAS_MULTIMEDIA or self._player is None:
             self.error_message.emit("Reproductor integrado no disponible en este paquete.")
@@ -995,6 +1099,7 @@ class PlayerWidget(
             return False
         # Registro de inicio (abierta, nunca vista por abrir): lo pide OcioTab.
         self._emit_save(force=True)
+        self._emit_playback_state()
         return True
 
     # ------------------------------------------------------------------
@@ -1020,11 +1125,329 @@ class PlayerWidget(
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_widget.py:_refresh_play_button fallo ignorado: %r", exc)
 
-    def _refresh_series_buttons(self) -> None:
-        """Botón 'Siguiente' visible solo para series con siguiente conocido."""
+    def playback_snapshot(self) -> dict:
+        """Foto ligera del estado actual (mini-barra global). Nunca lanza."""
+        try:
+            item = dict(self._item) if isinstance(self._item, dict) else {}
+            playing = False
+            paused = False
+            if self._player is not None:
+                try:
+                    from PySide6.QtMultimedia import QMediaPlayer as _P
+
+                    _st = self._player.playbackState()
+                    playing = _st == _P.PlaybackState.PlayingState
+                    paused = _st == _P.PlaybackState.PausedState
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_widget.py:playback_snapshot fallo ignorado: %r", exc)
+            muted = False
+            try:
+                muted = bool(self._audio.isMuted()) if self._audio is not None else False
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:playback_snapshot fallo ignorado: %r", exc)
+            status_text = ""
+            try:
+                _lbl = getattr(self, "status_label", None)
+                status_text = str(_lbl.text() or "") if _lbl is not None else ""
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:playback_snapshot fallo ignorado: %r", exc)
+            return {
+                "item": item,
+                "kind": str(item.get("kind") or ""),
+                "title": str(item.get("title") or ""),
+                "artist": str(item.get("artist") or item.get("subtitle") or ""),
+                "album": str(item.get("album") or ""),
+                "year": item.get("year"),
+                "status": status_text,
+                "cover": str(item.get("cover") or item.get("poster") or ""),
+                "active": bool(item),
+                "playing": bool(playing),
+                "paused": bool(paused),
+                "seeking_resume": bool(getattr(self, "_seeking_resume", False)),
+                "position_ms": int(self._position_ms or 0),
+                "duration_ms": int(self._duration_ms or 0),
+                "ended": bool(getattr(self, "_ended", False)),
+                "volume": int(getattr(self, "_volume_percent", 70) or 0),
+                "muted": bool(muted),
+                "has_next": bool(getattr(self, "_next_item", None)),
+            }
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:playback_snapshot fallo ignorado: %r", exc)
+            return {}
+
+    def _emit_playback_state(self) -> None:
+        """Publica `playback_state_changed` (mini-barra). Nunca lanza."""
+        try:
+            self.playback_state_changed.emit(self.playback_snapshot())
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_emit_playback_state fallo ignorado: %r", exc)
+
+    def _refresh_audio_meta(self) -> None:
+        """Metadatos Now Playing (título/artista/álbum·año). Nunca lanza."""
+        try:
+            if not bool(getattr(self, "_is_audio_mode", False)):
+                return
+            item = self._item or {}
+            title = str(item.get("title") or "Sin título")
+            artist = str(item.get("artist") or item.get("subtitle") or "").strip()
+            album_bits = [
+                str(item.get("album") or "").strip(),
+                str(item.get("year") or "").strip(),
+            ]
+            album = " · ".join(bit for bit in album_bits if bit)
+            for attr, full in (
+                ("audio_title_label", title),
+                ("audio_artist_label", artist),
+                ("audio_album_label", album),
+            ):
+                lbl = getattr(self, attr, None)
+                if lbl is None:
+                    continue
+                text = full
+                try:
+                    # Base de elisión: el ancho de la caja, no el del
+                    # label (recién creado mide su sizeHint y elidiría
+                    # a «Te…» en el primer frame).
+                    _box = getattr(self, "audio_box", None)
+                    width = int(_box.width() or 0) if _box is not None else 0
+                    if width <= 0:
+                        width = int(lbl.width() or 0)
+                    if width > 48 and full:
+                        text = lbl.fontMetrics().elidedText(
+                            full, Qt.TextElideMode.ElideRight, width - 24)
+                except Exception as exc:  # noqa: BLE001 - sin elidir si falla
+                    logger.debug("ui/player_widget.py:_refresh_audio_meta fallo ignorado: %r", exc)
+                    text = full
+                lbl.setText(text)
+                lbl.setToolTip(full)
+                lbl.setVisible(bool(full))
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: sin metadatos
+            logger.debug("ui/player_widget.py:_refresh_audio_meta fallo ignorado: %r", exc)
+
+    def _set_cover_crossfade(self, label: Any, pix: Any) -> None:
+        """Sustituye la carátula con fade breve (90+180 ms, discreto)."""
+        try:
+            if label is None or pix is None:
+                return
+            current = label.pixmap()
+            has_current = current is not None and not current.isNull()
+            if not has_current:
+                label.setPixmap(pix)
+                label.setText("")
+                return
+            from PySide6.QtCore import QEasingCurve, QPropertyAnimation
+            from PySide6.QtWidgets import QGraphicsOpacityEffect
+
+            effect = label.graphicsEffect()
+            if not isinstance(effect, QGraphicsOpacityEffect):
+                effect = QGraphicsOpacityEffect(label)
+                label.setGraphicsEffect(effect)
+            effect.setOpacity(1.0)
+            anim_out = QPropertyAnimation(effect, b"opacity", self)
+            anim_out.setDuration(90)
+            anim_out.setStartValue(1.0)
+            anim_out.setEndValue(0.15)
+            anim_out.setEasingCurve(QEasingCurve.Type.OutCubic)
+            anim_in = QPropertyAnimation(effect, b"opacity", self)
+            anim_in.setDuration(180)
+            anim_in.setStartValue(0.15)
+            anim_in.setEndValue(1.0)
+            anim_in.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+            def _swap() -> None:
+                try:
+                    label.setPixmap(pix)
+                    label.setText("")
+                except Exception as exc:  # noqa: BLE001 - el fade nunca rompe
+                    logger.debug("ui/player_widget.py:_set_cover_crossfade swap fallo ignorado: %r", exc)
+                try:
+                    anim_in.start()
+                except Exception as exc:  # noqa: BLE001 - sin fade-in si falla
+                    logger.debug("ui/player_widget.py:_set_cover_crossfade fade fallo ignorado: %r", exc)
+
+            anim_out.finished.connect(_swap)
+            previous = getattr(self, "_cover_fade_anim", None)
+            if previous is not None:
+                try:
+                    previous.stop()
+                except Exception:  # noqa: BLE001 - animación muerta: se ignora
+                    pass
+            self._cover_fade_anim = anim_out
+            self._cover_fade_anim_in = anim_in
+            anim_out.start()
+        except Exception as exc:  # noqa: BLE001 - corte directo si falla
+            logger.debug("ui/player_widget.py:_set_cover_crossfade fallo ignorado: %r", exc)
+            try:
+                label.setPixmap(pix)
+                label.setText("")
+            except Exception as exc:  # noqa: BLE001 - último recurso
+                logger.debug("ui/player_widget.py:_set_cover_crossfade fallo ignorado: %r", exc)
+
+    def set_music_ambient(self, enabled: bool) -> None:
+        """Activa/desactiva el tinte ambiental (Ajustes, en caliente)."""
+        try:
+            self._music_ambient = bool(enabled)
+            item = self._item or {}
+            path = str(item.get("cover") or item.get("poster") or "")
+            self._apply_ambient_tint(path)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: sin tinte si falla
+            logger.debug("ui/player_widget.py:set_music_ambient fallo ignorado: %r", exc)
+
+    def _apply_ambient_tint(self, path: str) -> None:
+        """Gradiente sutil del color dominante tras la carátula."""
+        try:
+            box = getattr(self, "audio_box", None)
+            if box is None:
+                return
+            if not bool(getattr(self, "_music_ambient", True)) or not path:
+                box.setStyleSheet("")
+                return
+            from ui.music_covers import dominant_color
+
+            color = dominant_color(path)
+            if color is None:
+                box.setStyleSheet("")
+                return
+            r, g, b = color.red(), color.green(), color.blue()
+            box.setStyleSheet(
+                "QWidget#musicAudioBox { background: qlineargradient("
+                "x1:0, y1:0, x2:0, y2:1,"
+                f" stop:0 rgba({r},{g},{b},52),"
+                f" stop:0.55 rgba({r},{g},{b},18),"
+                f" stop:1 rgba({r},{g},{b},0)); border: none; }}"
+            )
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: sin tinte si falla
+            logger.debug("ui/player_widget.py:_apply_ambient_tint fallo ignorado: %r", exc)
+
+    def _refresh_cover_pixmap(self) -> None:
+        """Carga/escala la carátula del tema actual (modo audio)."""
+        try:
+            if not bool(getattr(self, "_is_audio_mode", False)):
+                return
+            label = getattr(self, "cover_label", None)
+            if label is None:
+                return
+            item = self._item or {}
+            path = str(item.get("cover") or item.get("poster") or "")
+            dims: list[int] = []
+            for _dim in (label.width(), label.height()):
+                try:
+                    _val = int(_dim or 0)
+                except Exception as exc:  # noqa: BLE001 - dimensión a 0 si falla
+                    logger.debug("ui/player_widget.py:_refresh_cover_pixmap fallo ignorado: %r", exc)
+                    _val = 0
+                if _val > 0:
+                    dims.append(_val)
+            base = min(dims) if dims else 0
+            # Carátula contenida (no a pantalla completa): centrada
+            # sobre el fondo negro del contenedor.
+            size = min(max(base, 240), 360) if base > 0 else 320
+            dpr = 1.0
+            try:
+                dpr = float(label.devicePixelRatioF()) or 1.0
+            except Exception:  # noqa: BLE001 - DPR por defecto
+                dpr = 1.0
+            key = (path, size, round(dpr, 2))
+            if key == getattr(self, "_cover_cache_key", None):
+                return
+            self._cover_cache_key = key
+            pix = None
+            try:
+                from ui.music_covers import placeholder_pixmap, rounded_cover_pixmap
+
+                if path:
+                    pix = rounded_cover_pixmap(path, size, 12, dpr)
+                if pix is None:
+                    current = label.pixmap()
+                    if current is not None and not current.isNull():
+                        # Sin cover nueva: se conserva la anterior en vez
+                        # de parpadear a ♪ (carga de la siguiente pista).
+                        return
+                    pix = placeholder_pixmap(
+                        str(item.get("title") or ""), size, dpr)
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:_refresh_cover_pixmap fallo ignorado: %r", exc)
+                pix = None
+            if pix is not None and not pix.isNull():
+                self._set_cover_crossfade(label, pix)
+                self._apply_ambient_tint(path)
+            else:
+                label.setPixmap(QPixmap())
+                label.setText("♪")
+                self._apply_ambient_tint("")
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_refresh_cover_pixmap fallo ignorado: %r", exc)
+
+    def _apply_audio_mode(self) -> None:
+        """Ajusta la vista según si el item es música o vídeo. Nunca lanza."""
         try:
             item = self._item or {}
-            show = bool(self._next_item) and str(item.get("kind") or "") == "series"
+            audio = str(item.get("kind") or "") == "music"
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_apply_audio_mode fallo ignorado: %r", exc)
+            audio = False
+        self._is_audio_mode = bool(audio)
+        self._cover_cache_key = None
+        # Cabecera propia (Volver + título en dos niveles): en música
+        # duplica los datos y el Detener del transporte de Ocio, que es
+        # el único control visible en Now Playing. Se oculta entera.
+        try:
+            for _hdr in (
+                getattr(self, "btn_back", None),
+                getattr(self, "title_series", None),
+                getattr(self, "title_label", None),
+            ):
+                if _hdr is not None:
+                    _hdr.setVisible(not audio)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_apply_audio_mode fallo ignorado: %r", exc)
+        try:
+            if getattr(self, "_video", None) is not None:
+                self._video.setVisible(not audio)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_apply_audio_mode fallo ignorado: %r", exc)
+        try:
+            cover = getattr(self, "cover_label", None)
+            if cover is not None:
+                cover.setVisible(bool(audio))
+            _audio_box = getattr(self, "audio_box", None)
+            if _audio_box is not None:
+                _audio_box.setVisible(bool(audio))
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_apply_audio_mode fallo ignorado: %r", exc)
+        try:
+            bar = getattr(self, "_emb_bar", None)
+            setter = getattr(bar, "set_audio_mode", None)
+            if callable(setter):
+                setter(bool(audio))
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_apply_audio_mode fallo ignorado: %r", exc)
+        if audio:
+            self._refresh_audio_meta()
+            self._refresh_cover_pixmap()
+        try:
+            self._sync_emb_overlay()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_apply_audio_mode fallo ignorado: %r", exc)
+
+    def _refresh_series_buttons(self) -> None:
+        """Botón 'Siguiente' visible con siguiente conocido (series/música)."""
+        try:
+            item = self._item or {}
+            show = bool(self._next_item) and str(item.get("kind") or "") in (
+                "series", "music")
+            # Texto del botón grande según tipo (episodio/canción).
+            try:
+                if str(item.get("kind") or "") == "music":
+                    self.btn_next.setText("Reproducir siguiente canción")
+                    self.btn_next.setToolTip(
+                        "Reproduce la siguiente canción de la cola")
+                else:
+                    self.btn_next.setText("Reproducir siguiente episodio")
+                    self.btn_next.setToolTip(
+                        "Reproduce el siguiente episodio identificado en la biblioteca")
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:_refresh_series_buttons fallo ignorado: %r", exc)
             self.btn_next_inline.setVisible(show)
             if self._fs_overlay is not None:
                 try:
@@ -1749,6 +2172,7 @@ class PlayerWidget(
                     logger.debug("ui/player_widget.py:toggle_mute fallo ignorado: %r", exc)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_widget.py:toggle_mute fallo ignorado: %r", exc)
+        self._emit_playback_state()
 
     # -- Inhibición de bloqueo/suspensión (solo FS + play) ------------
 
@@ -2202,6 +2626,13 @@ class PlayerWidget(
             logger.debug("ui/player_widget.py:_on_back fallo ignorado: %r", exc)
         self.back_requested.emit()
 
+    def _on_prev_clicked(self) -> None:
+        """«Anterior» (música): decide OcioTab (reiniciar tema o previa)."""
+        try:
+            self.prev_requested.emit()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_on_prev_clicked fallo ignorado: %r", exc)
+
     def _on_next_clicked(self) -> None:
         if self._next_item is None:
             return
@@ -2408,7 +2839,10 @@ class PlayerWidget(
             return
         try:
             self._audio.setVolume(percent / 100.0)
-            if percent > 0 and bool(self._audio.isMuted()):
+            if percent == 0:
+                # Volumen a cero = silenciado también en el icono/estado.
+                self._audio.setMuted(True)
+            elif bool(self._audio.isMuted()):
                 self._audio.setMuted(False)
             self._refresh_mute_icon()
             if self._fs_overlay is not None:
@@ -2423,6 +2857,7 @@ class PlayerWidget(
                     logger.debug("ui/player_widget.py:_on_volume_changed fallo ignorado: %r", exc)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_widget.py:_on_volume_changed fallo ignorado: %r", exc)
+        self._emit_playback_state()
 
     def _sync_emb_remaining(self, position_ms: int, duration_ms: int) -> None:
         """Tiempo restante en la barra embebida (la FS ya lo lleva)."""
@@ -2482,13 +2917,15 @@ class PlayerWidget(
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_widget.py:_on_position_changed fallo ignorado: %r", exc)
             now_ui, last_ui = 0.0, 0.0
-        # Refrescar si pasaron 250 ms o hubo salto grande (>= 2 s, seek).
+        # Refrescar si pasaron 250 ms (100 ms en audio: sin decode de
+        # vídeo el seek del transport se veía a saltos) o salto >= 2 s.
         try:
             jump = abs(int(self._position_ms) - int(getattr(self, "_last_ui_position_ms", -10**12)))
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_widget.py:_on_position_changed fallo ignorado: %r", exc)
             jump = 10**12
-        if now_ui - last_ui >= 250 or jump >= 2000 or last_ui == 0.0:
+        _ui_interval = 100 if bool(getattr(self, "_is_audio_mode", False)) else 250
+        if now_ui - last_ui >= _ui_interval or jump >= 2000 or last_ui == 0.0:
             self._last_ui_update_ms = now_ui
             self._last_ui_position_ms = int(self._position_ms)
             if not self.seek_slider.isSliderDown():
@@ -2514,6 +2951,7 @@ class PlayerWidget(
                     )
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                     logger.debug("ui/player_widget.py:_on_position_changed fallo ignorado: %r", exc)
+            self._emit_playback_state()
         self._emit_save(force=False)
         # Fase A: alimentar el tracker AL FINAL del slot (solo escucha).
         try:
@@ -2569,6 +3007,7 @@ class PlayerWidget(
             self._update_next_state()
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_widget.py:_on_duration_changed fallo ignorado: %r", exc)
+        self._emit_playback_state()
 
     def _on_state_changed(self, _state: object) -> None:
         if self._player is None:
@@ -2615,7 +3054,10 @@ class PlayerWidget(
             import time as _time
 
             suppress_until = float(getattr(self, "_fs_flash_suppress_until", 0.0) or 0.0)
-            if _time.monotonic() >= suppress_until:
+            # En audio el flash tapaba la carátula: lo sustituye el
+            # crossfade de portada + el cambio de icono del transport.
+            if _time.monotonic() >= suppress_until and not bool(
+                    getattr(self, "_is_audio_mode", False)):
                 self._flash_center(bool(playing))
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_widget.py:_on_state_changed fallo ignorado: %r", exc)
@@ -2647,6 +3089,7 @@ class PlayerWidget(
             self._sync_mouse_led()
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_widget.py:_on_state_changed fallo ignorado: %r", exc)
+        self._emit_playback_state()
 
     def _on_media_status(self, status: object) -> None:
         try:
@@ -2699,8 +3142,14 @@ class PlayerWidget(
                 self._set_status_message("")
                 self._emit_save(force=True)
                 if self._next_item is not None:
-                    self.btn_next.setVisible(True)
-                    self._set_status_message("Episodio terminado: puedes reproducir el siguiente.")
+                    # En música manda el autoplay (track_finished); el
+                    # botón grande de vídeo no parpadea encima.
+                    if not bool(getattr(self, "_is_audio_mode", False)):
+                        self.btn_next.setVisible(True)
+                    if str((self._item or {}).get("kind") or "") == "music":
+                        self._set_status_message("Canción terminada.")
+                    else:
+                        self._set_status_message("Episodio terminado: puedes reproducir el siguiente.")
                 else:
                     self._set_status_message("Reproducción terminada.")
                 # Fase A: fin de medio cierra la sesión (una sola escritura).
@@ -2724,6 +3173,15 @@ class PlayerWidget(
                     self._sync_mouse_led()
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                     logger.debug("ui/player_widget.py:_on_media_status fallo ignorado: %r", exc)
+                # Autoplay musical: OcioTab decide repeat/siguiente/parar
+                # (la cola y los modos viven allí). Se emite AL FINAL,
+                # con sesión ya cerrada y progreso guardado.
+                try:
+                    self.track_finished.emit(
+                        dict(self._item) if isinstance(self._item, dict) else {})
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_widget.py:_on_media_status fallo ignorado: %r", exc)
+                self._emit_playback_state()
                 return
             if status in (_P.MediaStatus.BufferingMedia, _P.MediaStatus.StalledMedia):
                 # Antes se ignoraba: el vídeo parecía "ralentizado" o

@@ -5,12 +5,14 @@ Sin Qt ni E/S: opera sobre los dicts que ya produce ``MediaManager``
 ``core/tmdb_novedades.py``. Toda fecha/valoración procede de datos reales;
 nada se inventa.
 
-Inicio sencillo: solo cinco filas posibles, en este orden:
-1. "Continuar viendo" (progreso parcial real, ``en_progreso`` 0-95 %).
+Inicio sencillo: solo seis filas posibles, en este orden:
+1. "Continuar viendo" (progreso parcial real, ``en_progreso`` 0-95 %;
+   incluye cantantes con alguna pista a medias).
 2. "Novedades · Estrenos de cine" (TMDB, externas a la biblioteca).
 3. "Descargadas" (carpetas de descarga elegidas por el usuario).
-4. "Películas" (todas, por título estable).
-5. "Series" (todas, por título estable).
+4. "Tu música" (cantantes de la biblioteca, por título estable).
+5. "Películas" (todas, por título estable).
+6. "Series" (todas, por título estable).
 
 Sin "Vistos recientemente" (ocupaba demasiado), sin filas por género y
 sin filas por década. Filas solo si tienen contenido (``len > 0``).
@@ -174,6 +176,39 @@ def _shows_in_progress(
     return flagged
 
 
+def _music_artist_in_progress(item: dict[str, Any]) -> tuple[bool, float]:
+    """(¿alguna pista a medias?, última actividad) para un cantante."""
+    try:
+        from core.history_progress import movie_progress
+
+        best_ts = float("-inf")
+        in_progress = False
+        candidates: list[dict[str, Any]] = []
+        for album in (item.get("albums") or []):
+            if isinstance(album, dict):
+                candidates.extend(
+                    t for t in (album.get("tracks") or []) if isinstance(t, dict)
+                )
+        candidates.extend(
+            t for t in (item.get("loose_tracks") or []) if isinstance(t, dict)
+        )
+        for track in candidates:
+            try:
+                info = movie_progress(
+                    track.get("progress_ms"),
+                    track.get("duration_ms"),
+                    track.get("watched_at"),
+                )
+                if info.get("state") == "en_progreso":
+                    in_progress = True
+                best_ts = max(best_ts, watched_ts(track.get("watched_at")))
+            except Exception:  # noqa: BLE001 - defensivo por pista
+                continue
+        return in_progress, best_ts
+    except Exception:  # noqa: BLE001 - helper total: sin datos -> False
+        return False, float("-inf")
+
+
 def build_rows(
     movies: list[dict[str, Any]] | None,
     shows: list[dict[str, Any]] | None,
@@ -181,6 +216,9 @@ def build_rows(
     downloads: list[dict[str, Any]] | None = None,
     max_continue: int = 10,
     max_novedades: int = 15,
+    *,
+    music: list[dict[str, Any]] | None = None,
+    max_music: int = 0,
 ) -> list[Row]:
     """Construye las filas automáticas del Inicio. Sin filas vacías.
 
@@ -217,6 +255,14 @@ def build_rows(
         continuing.append((watched_ts(movie.get("watched_at")), item_id_of(movie), movie))
     for show, ts in _shows_in_progress(shows):
         continuing.append((ts, item_id_of(show), show))
+    # Música a medias: cantantes con alguna pista en progreso.
+    for artist in ([m for m in (music or []) if isinstance(m, dict)]):
+        try:
+            in_prog, ts = _music_artist_in_progress(artist)
+            if in_prog:
+                continuing.append((ts, item_id_of(artist), artist))
+        except Exception:  # noqa: BLE001 - defensivo por artista
+            continue
     try:
         dl_items = [d for d in (downloads or []) if isinstance(d, dict)]
     except TypeError:
@@ -260,7 +306,16 @@ def build_rows(
             )
         )
 
-    # 4-5. Películas y Series (todas, por título estable).
+    # 4. Tu música (cantantes, por título estable). Solo si se pasa la
+    # biblioteca musical: sin argumento, el Inicio no cambia.
+    music_items = [m for m in (music or []) if isinstance(m, dict)]
+    if music_items:
+        ordered_music = _sorted_by_title(music_items)
+        if int(max_music) > 0:
+            ordered_music = ordered_music[: int(max_music)]
+        rows.append(Row("music", "Tu música", ordered_music))
+
+    # 5-6. Películas y Series (todas, por título estable).
     if movies:
         rows.append(Row("movies", "Películas", _sorted_by_title(movies)))
     if shows:

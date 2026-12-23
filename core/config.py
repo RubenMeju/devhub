@@ -63,6 +63,8 @@ __all__ = [
     "ConfigLoadStatus",
     "purge_legacy_key_from_memory",
     "sanitize_download_folders",
+    "sanitize_mouse_led_off_in_fullscreen",
+    "sanitize_task_history_limit",
     "sanitize_network_settings",
     "sanitize_headset_low_setting",
     "sanitize_notifications_settings",
@@ -97,6 +99,9 @@ TASKS_FILE = DATA_DIR / "tasks.json"
 MEDIA_HISTORY_FILE = DATA_DIR / "media_history.json"
 MEDIA_POSTERS_DIR = DATA_DIR / "media_posters"
 MEDIA_TMDB_CACHE_FILE = DATA_DIR / "media_tmdb_cache.json"
+# Índice musical persistido: la biblioteca de música se carga desde aquí
+# al abrir; el escaneo de la carpeta es solo manual (core/music_cache.py).
+MUSIC_LIBRARY_FILE = DATA_DIR / "music_library.json"
 # Sesiones de visionado (Fase A): un JSON por línea, solo append.
 WATCH_SESSIONS_FILE = DATA_DIR / "watch_sessions.jsonl"
 
@@ -138,13 +143,14 @@ UPDATE_CHECK_DEFAULT_INTERVAL_HOURS = 24
 UPDATE_CHECK_MIN_INTERVAL_HOURS = 1
 UPDATE_CHECK_MAX_INTERVAL_HOURS = 168
 
-# Opciones avanzadas (requieren reinicio o se aplican en caliente el monitor).
+# Opciones avanzadas: intervalo del monitor (en caliente) y límite de
+# historial de tareas (lo consumen bin/devhub-task y bin/devhub-notify
+# vía sanitize_task_history_limit al crear su TaskManager).
 MONITOR_INTERVAL_MIN_MS = 250
 MONITOR_INTERVAL_MAX_MS = 10000
-TASK_POLL_INTERVAL_MIN_MS = 250
-TASK_POLL_INTERVAL_MAX_MS = 10000
 TASK_HISTORY_LIMIT_MIN = 50
 TASK_HISTORY_LIMIT_MAX = 5000
+TASK_HISTORY_LIMIT_DEFAULT = 500
 
 # Red (Fase C): velocidades siempre visibles (psutil, local);
 # latencia TCP opt-in, desactivada por defecto (sin host no hay red).
@@ -179,8 +185,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "minutes": AUTOLOCK_DEFAULT_MINUTES,
     },
     "monitor_interval_ms": 1500,
-    "task_poll_interval_ms": 1000,
-    "task_history_limit": 500,
+    "task_history_limit": TASK_HISTORY_LIMIT_DEFAULT,
     "close_to_tray": True,
     "tray_hint_shown": False,
     "start_on_boot": False,
@@ -197,10 +202,13 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # directorios aparecen en la fila «Descargadas» de Ocio. Vacío = oculto.
         "download_folders": [],
         "scan_on_startup": True,
-        "history_limit": 200,
         # Autoplay del siguiente episodio (Fase 4): activado por defecto;
         # los config antiguos (sin clave) migran a True por fusión.
         "autoplay_next": True,
+        # Apagar el LED del ratón G203 en pantalla completa (FS +
+        # Playing/Paused). ON por defecto (comportamiento histórico);
+        # DEVHUB_NO_MOUSE_LED=1 sigue teniendo precedencia como kill-switch.
+        "mouse_led_off_in_fullscreen": True,
         # Salida de audio del reproductor: "default" sigue la salida
         # predeterminada del sistema; cualquier otro valor es el id de
         # un QAudioDevice concreto (p. ej. auriculares o monitor).
@@ -209,12 +217,21 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # cambiarlo desde los controles del reproductor; el silencio
         # (mute) es transitorio y no se guarda.
         "volume": 70,
+        # Cola musical (Ocio): modo repeat ("off"|"all"|"one"), shuffle
+        # y si las canciones reanudan a mitad (False = siempre desde 0,
+        # comportamiento habitual en reproductores de música).
+        "music_repeat": "off",
+        "music_shuffle": False,
+        "music_resume": False,
+        # Mini-reproductor global (barra inferior en toda la app).
+        "music_mini_player": True,
+        # Tinte ambiental del reproductor musical según la carátula.
+        "music_ambient": True,
         # Legado: las bóvedas antiguas guardaban la key aquí en claro.
         # Siempre se purga al leer/escribir (L1); solo existe para que la
         # migración la detecte y la traslade a la bóveda. No documentar
         # como ubicación válida: la fuente única es app_data.tmdb.
         "tmdb_api_key": "",
-        "download_posters": True,
     },
     "window": {
         "width": 950,
@@ -909,11 +926,15 @@ def update_media_preferences(
     music_folder: Any = _KEEP,
     download_folders: Any = _KEEP,
     scan_on_startup: Any = _KEEP,
-    history_limit: Any = _KEEP,
-    download_posters: Any = _KEEP,
     autoplay_next: Any = _KEEP,
+    mouse_led_off_in_fullscreen: Any = _KEEP,
     audio_output: Any = _KEEP,
     volume: Any = _KEEP,
+    music_repeat: Any = _KEEP,
+    music_shuffle: Any = _KEEP,
+    music_resume: Any = _KEEP,
+    music_mini_player: Any = _KEEP,
+    music_ambient: Any = _KEEP,
 ) -> tuple[dict[str, Any], WriteResult]:
     """Conveniencia sobre update_config para Ocio (W4)."""
 
@@ -940,20 +961,16 @@ def update_media_preferences(
             if not isinstance(scan_on_startup, bool):
                 raise ConfigWriteError("Opción scan_on_startup no válida.")
             media["scan_on_startup"] = scan_on_startup
-        if history_limit is not _KEEP:
-            try:
-                n = int(history_limit)
-            except (TypeError, ValueError):
-                raise ConfigWriteError("history_limit no válido.")
-            media["history_limit"] = n
-        if download_posters is not _KEEP:
-            if not isinstance(download_posters, bool):
-                raise ConfigWriteError("Opción download_posters no válida.")
-            media["download_posters"] = download_posters
         if autoplay_next is not _KEEP:
             if not isinstance(autoplay_next, bool):
                 raise ConfigWriteError("Opción autoplay_next no válida.")
             media["autoplay_next"] = autoplay_next
+        if mouse_led_off_in_fullscreen is not _KEEP:
+            if not isinstance(mouse_led_off_in_fullscreen, bool):
+                raise ConfigWriteError(
+                    "Opción mouse_led_off_in_fullscreen no válida."
+                )
+            media["mouse_led_off_in_fullscreen"] = mouse_led_off_in_fullscreen
         if audio_output is not _KEEP:
             media["audio_output"] = sanitize_audio_output(audio_output)
         if volume is not _KEEP:
@@ -964,8 +981,91 @@ def update_media_preferences(
             except (TypeError, ValueError, OverflowError):
                 raise ConfigWriteError("Volumen no válido.")
             media["volume"] = max(0, min(100, vol))
+        if music_repeat is not _KEEP:
+            media["music_repeat"] = sanitize_music_repeat(music_repeat)
+        if music_shuffle is not _KEEP:
+            if not isinstance(music_shuffle, bool):
+                raise ConfigWriteError("Opción music_shuffle no válida.")
+            media["music_shuffle"] = music_shuffle
+        if music_resume is not _KEEP:
+            if not isinstance(music_resume, bool):
+                raise ConfigWriteError("Opción music_resume no válida.")
+            media["music_resume"] = music_resume
+        if music_mini_player is not _KEEP:
+            if not isinstance(music_mini_player, bool):
+                raise ConfigWriteError("Opción music_mini_player no válida.")
+            media["music_mini_player"] = music_mini_player
+        if music_ambient is not _KEEP:
+            if not isinstance(music_ambient, bool):
+                raise ConfigWriteError("Opción music_ambient no válida.")
+            media["music_ambient"] = music_ambient
 
     return update_config(_mut)
+
+
+def sanitize_music_repeat(raw: Any) -> str:
+    """Sanea ``media.music_repeat`` (cola musical de Ocio).
+
+    Solo ``"off"``/``"all"``/``"one"``; cualquier otro valor (incluido
+    ausente) -> ``"off"``. Nunca lanza.
+    """
+    try:
+        value = str(raw or "off").strip().lower()
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        _logger.debug("core/config.py:sanitize_music_repeat fallo ignorado: %r", exc)
+        return "off"
+    return value if value in ("off", "all", "one") else "off"
+
+
+def sanitize_music_shuffle(raw: Any) -> bool:
+    """Sanea ``media.music_shuffle``. Ausente/no booleano -> ``False``."""
+    try:
+        if isinstance(raw, bool):
+            return raw
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        _logger.debug("core/config.py:sanitize_music_shuffle fallo ignorado: %r", exc)
+    return False
+
+
+def sanitize_music_resume(raw: Any) -> bool:
+    """Sanea ``media.music_resume``.
+
+    Por defecto ``False``: las canciones empiezan desde 0:00 (como en
+    los reproductores de música habituales). Ausente/no booleano ->
+    ``False``. Nunca lanza.
+    """
+    try:
+        if isinstance(raw, bool):
+            return raw
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        _logger.debug("core/config.py:sanitize_music_resume fallo ignorado: %r", exc)
+    return False
+
+
+def sanitize_music_mini_player(raw: Any) -> bool:
+    """Sanea ``media.music_mini_player`` (mini-barra global).
+
+    Ausente/no booleano -> ``True`` (visible por defecto). Nunca lanza.
+    """
+    try:
+        if isinstance(raw, bool):
+            return raw
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        _logger.debug("core/config.py:sanitize_music_mini_player fallo ignorado: %r", exc)
+    return True
+
+
+def sanitize_music_ambient(raw: Any) -> bool:
+    """Sanea ``media.music_ambient`` (tinte ambiental musical).
+
+    Ausente/no booleano -> ``True`` (activado por defecto). Nunca lanza.
+    """
+    try:
+        if isinstance(raw, bool):
+            return raw
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        _logger.debug("core/config.py:sanitize_music_ambient fallo ignorado: %r", exc)
+    return True
 
 
 def sanitize_autoplay_next(raw: Any) -> bool:
@@ -980,6 +1080,39 @@ def sanitize_autoplay_next(raw: Any) -> bool:
     except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
         _logger.debug("core/config.py:sanitize_autoplay_next fallo ignorado: %r", exc)
     return True
+
+
+def sanitize_mouse_led_off_in_fullscreen(raw: Any) -> bool:
+    """Sanea ``media.mouse_led_off_in_fullscreen``.
+
+    Ausente o no booleano -> ``True`` (apagar el LED en FS, comportamiento
+    histórico; migración de configs antiguos). Nunca lanza.
+    """
+    try:
+        if isinstance(raw, bool):
+            return raw
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        _logger.debug(
+            "core/config.py:sanitize_mouse_led_off_in_fullscreen fallo ignorado: %r",
+            exc,
+        )
+    return True
+
+
+def sanitize_task_history_limit(raw: Any) -> int:
+    """Sanea ``task_history_limit`` (podas de ``TaskManager``).
+
+    Booleano/ausente/no numérico -> 500 (default histórico). Numérico
+    fuera de rango se limita a [50, 5000] (mismos límites que el spin
+    de Ajustes). Nunca lanza: lo consumen los CLI de bin/ sin Qt.
+    """
+    if isinstance(raw, bool):
+        return TASK_HISTORY_LIMIT_DEFAULT
+    try:
+        value = int(raw)  # type: ignore[arg-type]
+    except (TypeError, ValueError, OverflowError):
+        return TASK_HISTORY_LIMIT_DEFAULT
+    return max(TASK_HISTORY_LIMIT_MIN, min(TASK_HISTORY_LIMIT_MAX, value))
 
 
 #: Valor que sigue la salida predeterminada del sistema.

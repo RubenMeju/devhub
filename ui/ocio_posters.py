@@ -265,26 +265,41 @@ class OcioPostersMixin:
             logger.debug("ui/ocio_posters.py:_download_missing_posters fallo ignorado: %r", exc)
             download_folders = []
 
-        if not movies_folder and not series_folder and not download_folders:
+        if (
+            not movies_folder and not series_folder and not download_folders
+            and not media_config.get("music_folder")
+            and not getattr(self, "_music_groups", None)
+        ):
             return
 
         # Count current items in grids
         movies_count = len(self.movies_grid._all_items)
         series_count = len(self.series_grid._all_items)
         downloads_count = len(getattr(self, "_downloads_items", None) or [])
+        # Música: álbumes sin portada (ni de carpeta, ni embebida, ni
+        # ya descargada — el escáner ya aplica ese respaldo).
+        music_missing = [
+            g for g in (getattr(self, "_music_groups", None) or [])
+            if isinstance(g, dict) and not g.get("cover")
+        ]
+        music_count = len(music_missing)
 
         dialog = PosterDownloadDialog(
             self,
             movies_count=movies_count,
             series_count=series_count,
             downloads_count=downloads_count,
+            music_count=music_count,
         )
         if not dialog.exec():
             return
 
         selections = dialog.selections()
-        if not selections["movies"] and not selections["series"] and not selections.get("downloads"):
-            QMessageBox.warning(self, "Descarga de portadas", "Selecciona al menos una categoría (Películas, Series o Descargadas).")
+        if (
+            not selections["movies"] and not selections["series"]
+            and not selections.get("downloads") and not selections.get("music")
+        ):
+            QMessageBox.warning(self, "Descarga de portadas", "Selecciona al menos una categoría (Películas, Series, Descargadas o Música).")
             return
 
         folders = []
@@ -320,31 +335,70 @@ class OcioPostersMixin:
             "movies": bool(selections["movies"] and movies_folder),
             "series": bool(selections["series"] and series_folder),
             "downloads": bool(selections.get("downloads") and download_roots),
+            "music": bool(selections.get("music")),
         }
+
+        from core.config import MEDIA_POSTERS_DIR
+
+        poster_dir = Path(MEDIA_POSTERS_DIR)
+
+        # Música primero (iTunes, sin TMDB): si además hay lote TMDB,
+        # queda pendiente y se lanza al terminar la música.
+        if selections.get("music"):
+            all_groups = [
+                g for g in (getattr(self, "_music_groups", None) or [])
+                if isinstance(g, dict)
+            ]
+            if selections.get("only_missing", True):
+                music_albums = list(music_missing)
+            else:
+                # Re-descarga: álbumes sin portada local o cuya portada
+                # actual ya es la descargada (las de carpeta ganan en
+                # el escaneo y no merece la pena re-buscarlas).
+                _pdir = str(poster_dir)
+                music_albums = [
+                    g for g in all_groups
+                    if not g.get("cover")
+                    or str(g.get("cover") or "").startswith(_pdir)
+                ]
+            started_music = self._start_music_cover_download(
+                music_albums, poster_dir=poster_dir
+            )
+            if started_music:
+                self._pending_poster_job = (
+                    {
+                        "folders": folders,
+                        "kinds": kinds,
+                        "exclude": exclude,
+                        "tmdb": tmdb,
+                        "poster_dir": poster_dir,
+                    }
+                    if folders
+                    else None
+                )
+                return
+            if not folders:
+                return
 
         if not folders:
             return
+        self._launch_poster_thread(folders, kinds, exclude, tmdb, poster_dir)
 
+    def _launch_poster_thread(self, folders, kinds, exclude, tmdb, poster_dir) -> bool:
+        """Lanza el lote TMDB (películas/series/descargadas)."""
         self.btn_posters.setEnabled(False)
         self.btn_posters.setText("Descargando...")
         self.progress_bar.setVisible(False)
         self.progress_label.setText("")
         self._set_scan_spinning(True, tip="Descargando portadas…")
 
-        from core.config import MEDIA_POSTERS_DIR
-
-        poster_dir = Path(MEDIA_POSTERS_DIR)
-
-        # No duplicar workers: si ya hay uno en marcha se informa y se sale.
+        # No duplicar workers: si ya hay uno en marcha se sale.
         old_poster = getattr(self, "_poster_thread", None)
         try:
             if old_poster is not None and old_poster.isRunning():
-                return
+                return False
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-            logger.debug("ui/ocio_posters.py:_download_missing_posters fallo ignorado: %r", exc)
-
-        # Solo si el usuario marcó missing-only: filtramos dentro del
-        # descargador (que omite pósteres locales existentes).
+            logger.debug("ui/ocio_posters.py:_launch_poster_thread fallo ignorado: %r", exc)
 
         self._poster_thread = PosterDownloaderThread(
             self._media_manager,
@@ -370,10 +424,122 @@ class OcioPostersMixin:
                 self.btn_posters.setText("🖼️ Descargar portadas")
                 self.progress_bar.setVisible(False)
                 self._set_scan_spinning(False)
-                return
+                return False
         self._poster_thread.progress.connect(self._on_poster_progress)
         self._poster_thread.completed.connect(self._on_poster_completed)
         self._poster_thread.start()
+        return True
+
+    def _start_music_cover_download(self, albums, poster_dir) -> bool:
+        """Lanza el hilo de portadas de música. True si arrancó."""
+        try:
+            existing = getattr(self, "_music_cover_thread", None)
+            if existing is not None and existing.isRunning():
+                return False
+            from core.music_cover_downloader import MusicCoverDownloaderThread
+
+            thread = MusicCoverDownloaderThread(
+                list(albums or []), poster_dir, timeout=15.0, parent=self
+            )
+            registry = getattr(self, "_worker_registry", None)
+            if registry is not None:
+                try:
+                    accepted = registry.track(thread)
+                except RuntimeError:
+                    accepted = False
+                if not accepted:
+                    return False
+            self._music_cover_thread = thread
+            thread.progress.connect(self._on_poster_progress)
+            thread.completed.connect(self._on_music_covers_completed)
+            self.btn_posters.setEnabled(False)
+            self.btn_posters.setText("Descargando portadas de música…")
+            self.progress_bar.setVisible(False)
+            self.progress_label.setText("")
+            self._set_scan_spinning(True, tip="Descargando portadas de música…")
+            thread.start()
+            return True
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: sin lote de música
+            logger.debug("ui/ocio_posters.py:_start_music_cover_download fallo ignorado: %r", exc)
+            return False
+
+    def _on_music_covers_completed(self, payload: object) -> None:
+        """Fin del lote de música: refresca portadas y encadena TMDB."""
+        self._music_cover_thread = None
+        if self._is_closing():
+            return
+        data = payload if isinstance(payload, dict) else {}
+        downloaded = list(data.get("downloaded") or [])
+        already = list(data.get("already_had") or [])
+        errors = list(data.get("errors") or [])
+        self._music_cover_summary = {
+            "downloaded": len(downloaded),
+            "already": len(already),
+            "errors": len(errors),
+        }
+        # Re-agrupar con las portadas nuevas (el escáner las aplica
+        # como respaldo) sin re-escanear el disco.
+        try:
+            from core.music_manager import build_music_library
+
+            tracks = list(getattr(self, "_music_items", None) or [])
+            if tracks:
+                _root_name = ""
+                try:
+                    _root_name = Path(
+                        str(getattr(self, "_scan_current_music_folder", "") or "")
+                    ).name
+                except Exception:  # noqa: BLE001 - defensivo
+                    _root_name = ""
+                lib = build_music_library(tracks, root_name=_root_name or "Música")
+                playlists = [
+                    c for c in (getattr(self, "_music_collections", None) or [])
+                    if isinstance(c, dict) and c.get("kind") == "musicplaylist"
+                ]
+                self._music_artists = [
+                    dict(a) for a in (lib.get("artists") or []) if isinstance(a, dict)
+                ]
+                self._music_groups = [
+                    dict(g) for g in (lib.get("albums") or []) if isinstance(g, dict)
+                ]
+                self._music_collections = [
+                    dict(c) for c in (lib.get("collections") or []) if isinstance(c, dict)
+                ] + playlists
+                try:
+                    self.music_grid.set_items(
+                        self._music_artists or self._music_groups or tracks
+                    )
+                except Exception:  # noqa: BLE001 - nunca lanza
+                    pass
+                self._refresh_home_music()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: se conserva lo anterior
+            logger.debug("ui/ocio_posters.py:_on_music_covers_completed fallo ignorado: %r", exc)
+
+        pending = getattr(self, "_pending_poster_job", None)
+        self._pending_poster_job = None
+        if pending:
+            # Sin modal intermedio: el resumen TMDB final lo recoge todo.
+            self._launch_poster_thread(
+                pending.get("folders") or [],
+                pending.get("kinds") or [],
+                pending.get("exclude") or [],
+                pending.get("tmdb"),
+                pending.get("poster_dir"),
+            )
+            return
+        self._set_scan_spinning(False)
+        self.btn_posters.setEnabled(True)
+        self.btn_posters.setText("🖼️ Descargar portadas")
+        text = (
+            f"🎵 Portadas de música: {len(downloaded)} descargadas"
+            + (f" · {len(already)} ya estaban" if already else "")
+            + (f" · {len(errors)} sin encontrar" if errors else "")
+        )
+        try:
+            self.scan_label.setText(text)
+        except Exception:  # noqa: BLE001 - nunca lanza
+            pass
+        QMessageBox.information(self, "Descarga de portadas", text)
 
     def _is_poster_download_path(self, path: Any) -> bool:
         """True si ``path`` está bajo las carpetas de descarga del lote actual."""
@@ -507,6 +673,16 @@ class OcioPostersMixin:
         ]
         if dl_items or (getattr(self, "_poster_scopes", None) or {}).get("downloads"):
             summary_parts.append(f"Descargadas: {len(dl_items)}")
+        _music_summary = getattr(self, "_music_cover_summary", None) or {}
+        if _music_summary:
+            summary_parts.append(
+                f"Música: {_music_summary.get('downloaded', 0)} portadas nuevas"
+                + (
+                    f" ({_music_summary.get('errors', 0)} sin encontrar)"
+                    if _music_summary.get("errors")
+                    else ""
+                )
+            )
         summary_parts.extend(
             [
                 f"Portadas descargadas: {downloaded_count}",

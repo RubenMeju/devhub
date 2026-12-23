@@ -608,7 +608,15 @@ class PanelTabMixin:
             current_port = self.spin_ping_port.value()
             probe_host = host if host is not None else current_host
             probe_port = port if port is not None else current_port
-            _clean, error = validate_ping_target(probe_host, probe_port)
+            # Sin host y sin activar la sonda no hay nada que validar:
+            # los campos son editables antes de activar (puerto/host en
+            # preparación) y guardarlos no debe fallar ni revertirlos.
+            _validate = bool(str(probe_host or "").strip()) or enabled is True
+            _clean, error = (
+                validate_ping_target(probe_host, probe_port)
+                if _validate
+                else (probe_host, None)
+            )
             if error is not None:
                 self.refresh()
                 try:
@@ -677,12 +685,26 @@ class PanelTabMixin:
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                     logger.debug("ui/settings_tabs_panel.py:_on_ping_enabled_toggled fallo ignorado: %r", exc)
                 return
-        if not self._save_network(enabled=bool(checked)):
+        if bool(checked):
+            # Guardado atómico host+puerto+enabled: si solo se guardara
+            # ``enabled``, el saneado (sin host -> sonda apagada) lo
+            # revertiría al refrescar aunque hubiera texto en el campo.
+            try:
+                pending_port = int(self.spin_ping_port.value())
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/settings_tabs_panel.py:_on_ping_enabled_toggled fallo ignorado: %r", exc)
+                pending_port = 443
+            if not self._save_network(
+                enabled=True, host=pending_host, port=pending_port
+            ):
+                self.refresh()
+                return
+        elif not self._save_network(enabled=False):
             self.refresh()
             return
         try:
-            self.ping_host_edit.setEnabled(bool(checked))
-            self.spin_ping_port.setEnabled(bool(checked))
+            # Host/puerto quedan siempre editables (también apagada la
+            # sonda) para poder prepararlos antes de la primera activación.
             if bool(checked):
                 self.network_status.setText(
                     "Latencia activada: se abrirá una conexión TCP vacía "
@@ -767,5 +789,5 @@ class PanelTabMixin:
             self.spin_ping_port.setValue(int(ping_port))
         except (TypeError, ValueError):
             self.spin_ping_port.setValue(443)
-        self.ping_host_edit.setEnabled(bool(ping_enabled))
-        self.spin_ping_port.setEnabled(bool(ping_enabled))
+        # Host/puerto siempre editables: deben poder prepararse antes
+        # de la primera activación (si no, activar sería imposible).

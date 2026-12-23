@@ -92,12 +92,18 @@ class LazyPlayerWidgetTests(unittest.TestCase):
                 self.assertIs(first.parent(), tab.player_page)
                 layout = tab.player_page.layout()
                 self.assertIsNotNone(layout)
-                self.assertEqual(layout.count(), 1)
+                # Layout: reproductor (0) + barra de transporte musical
+                # Now Playing (1, siempre construida, oculta sin música).
                 self.assertIs(layout.itemAt(0).widget(), first)
+                transport = getattr(tab, "_music_transport", None)
+                expected = 2 if transport is not None else 1
+                self.assertEqual(layout.count(), expected)
+                if transport is not None:
+                    self.assertIs(layout.itemAt(1).widget(), transport)
                 # Segunda llamada: misma instancia, sin duplicar en layout.
                 second = tab._ensure_player_widget()
                 self.assertIs(second, first)
-                self.assertEqual(layout.count(), 1)
+                self.assertEqual(layout.count(), expected)
             finally:
                 self._teardown(tab)
 

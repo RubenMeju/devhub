@@ -182,14 +182,6 @@ class MediaTabMixin:
         self.chk_scan_startup.toggled.connect(self._on_scan_startup_toggled)
         layout.addWidget(self.chk_scan_startup)
 
-        self.chk_download_posters = QCheckBox("Descargar portadas desde TMDB")
-        self.chk_download_posters.setToolTip(
-            "Al escanear, busca en TMDB las portadas que falten"
-        )
-        self.chk_download_posters.toggled.connect(
-            self._on_download_posters_toggled
-        )
-        layout.addWidget(self.chk_download_posters)
         layout.addWidget(self._build_tmdb_group())
 
         # Acciones (antes en la cabecera de Ocio)
@@ -201,7 +193,7 @@ class MediaTabMixin:
         actions.addWidget(self.btn_scan_now)
 
         self.btn_posters_now = QPushButton("🖼️ Descargar portadas…")
-        self.btn_posters_now.setToolTip("Busca en TMDB las portadas que falten")
+        self.btn_posters_now.setToolTip("Descarga portadas de películas, series, descargadas y música")
         self.btn_posters_now.clicked.connect(self._on_posters_now)
         actions.addWidget(self.btn_posters_now)
         actions.addStretch(1)
@@ -865,7 +857,9 @@ class MediaTabMixin:
             return
         if self._save_media(music_folder=folder):
             self.music_edit.setText(folder)
-            self._trigger_scan()
+            # Música: sin escaneo automático al cambiar la carpeta; se
+            # invalida la caché y escanea el usuario desde su página.
+            self._notify_music_folder_changed()
 
     def _clear_media_folder(
         self, edit_attr: str, key: str, label: str
@@ -883,7 +877,10 @@ class MediaTabMixin:
         if self._save_media(**{key: ""}):
             if edit is not None:
                 edit.setText("")
-            self._trigger_scan()
+            if key == "music_folder":
+                self._notify_music_folder_changed()
+            else:
+                self._trigger_scan()
         else:
             self.refresh()
 
@@ -1052,12 +1049,10 @@ class MediaTabMixin:
             return False
         self._emit_fresh(fresh)
         # Refrescar Ocio solo cuando el cambio afecta a la biblioteca
-        # (evita lanzar escaneos al cambiar autoplay/audio/portadas).
+        # (evita lanzar escaneos al cambiar autoplay/audio/LED).
         if self._ocio is not None:
             try:
-                if "history_limit" in kwargs:
-                    self._ocio._load_history()
-                elif any(
+                if any(
                     key in kwargs
                     for key in (
                         "movies_folder",
@@ -1070,12 +1065,53 @@ class MediaTabMixin:
                     self._ocio._restore_folders()
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/settings_tabs_media.py:_save_media fallo ignorado: %r", exc)
+            # LED del ratón en FS: aplicarlo en caliente (apaga/restaura
+            # al momento si se está en pantalla completa).
+            if "mouse_led_off_in_fullscreen" in kwargs:
+                try:
+                    player = getattr(self._ocio, "_player_widget", None)
+                    if player is not None:
+                        player.set_mouse_led_off_in_fullscreen(
+                            bool(kwargs["mouse_led_off_in_fullscreen"])
+                        )
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/settings_tabs_media.py:_save_media fallo ignorado: %r", exc)
             # Salida de audio: aplicarla en caliente al reproductor.
             if "audio_output" in kwargs:
                 try:
                     player = getattr(self._ocio, "_player_widget", None)
                     if player is not None:
                         player.set_audio_output(kwargs["audio_output"])
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/settings_tabs_media.py:_save_media fallo ignorado: %r", exc)
+            # Cola musical: aplicar modos en caliente a Ocio.
+            if "music_shuffle" in kwargs:
+                try:
+                    setter = getattr(self._ocio, "_music_set_shuffle", None)
+                    if callable(setter):
+                        setter(bool(kwargs["music_shuffle"]))
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/settings_tabs_media.py:_save_media fallo ignorado: %r", exc)
+            if "music_repeat" in kwargs:
+                try:
+                    setter = getattr(self._ocio, "_music_set_repeat", None)
+                    if callable(setter):
+                        setter(str(kwargs["music_repeat"]))
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/settings_tabs_media.py:_save_media fallo ignorado: %r", exc)
+            if "music_ambient" in kwargs:
+                try:
+                    setter = getattr(self._ocio, "_music_set_ambient", None)
+                    if callable(setter):
+                        setter(bool(kwargs["music_ambient"]))
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/settings_tabs_media.py:_save_media fallo ignorado: %r", exc)
+            if "music_mini_player" in kwargs:
+                try:
+                    win = self._ocio.window() if self._ocio is not None else None
+                    refresh = getattr(win, "_on_music_playback_state", None)
+                    if callable(refresh):
+                        refresh(getattr(win, "_music_last_payload", {}) or {})
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                     logger.debug("ui/settings_tabs_media.py:_save_media fallo ignorado: %r", exc)
         return True
@@ -1092,9 +1128,19 @@ class MediaTabMixin:
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/settings_tabs_media.py:_on_scan_startup_toggled fallo ignorado: %r", exc)
 
-    def _on_download_posters_toggled(self, checked: bool) -> None:
-        if not self._save_media(download_posters=bool(checked)):
-            self.refresh()
+    def _notify_music_folder_changed(self) -> None:
+        """Avisa a Ocio del cambio de carpeta de música (sin escanear)."""
+        try:
+            if self._ocio is not None:
+                fn = getattr(self._ocio, "_music_folder_changed", None)
+                if callable(fn):
+                    fn()
+            self.media_status.setText(
+                "Carpeta de música actualizada. Pulsa «Buscar música "
+                "nueva» en la página Música para escanearla.")
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug(
+                "ui/settings_tabs_media.py:_notify_music_folder_changed fallo ignorado: %r", exc)
 
     def _trigger_scan(self) -> None:
         if self._ocio is None:
@@ -1177,6 +1223,3 @@ class MediaTabMixin:
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/settings_tabs_media.py:_refresh_media_from_config fallo ignorado: %r", exc)
         self.chk_scan_startup.setChecked(bool(media.get("scan_on_startup", True)))
-        self.chk_download_posters.setChecked(
-            bool(media.get("download_posters", True))
-        )

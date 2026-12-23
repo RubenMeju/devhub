@@ -24,6 +24,7 @@ Manifiesto con procedencias y hashes: `docs/DEPENDENCY-MANIFEST.md`.
 | cryptography | 51.0.1 | Apache-2.0 OR BSD-3-Clause | `pip install cryptography==51.0.1` |
 | cffi (transitiva de cryptography) | 2.1.1 | MIT-0 | `pip install cffi==2.1.1` |
 | pycparser (transitiva de cffi, distribución) | 3.11 | BSD-3-Clause | `pip install pycparser==3.11` |
+| mutagen | 1.47.0 | Expat/MIT | `pip install mutagen==1.47.0` (tags musicales; opcional en runtime) |
 
 `pyproject.toml` declara solo pisos mínimos (`>=`); la distribución
 usa siempre `requirements.txt`. Herramientas SOLO de desarrollo (no
@@ -150,6 +151,7 @@ El "código fuente correspondiente" es el de los proyectos originales.
 - cffi 2.1.1: https://github.com/python-cffi/cffi
 - pycparser 3.11 (distribución) / 3.12 (desarrollo):
   https://github.com/eliben/pycparser
+- mutagen 1.47.0: https://github.com/quodlibet/mutagen
 - Textos LGPL/GPL en este repo: `licenses/LGPL-3.0-only.txt`,
   `licenses/GPL-3.0-only.txt` (descargados de https://www.gnu.org/licenses/).
 - Resumen de obligaciones: https://www.qt.io/development/open-source-lgpl-obligations

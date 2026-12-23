@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ui.theme import ACCENT, BG, BORDER, SURFACE, TEXT, TEXT_MUTED
+from ui.theme import BG
 
 
 logger = logging.getLogger(__name__)
@@ -63,15 +63,6 @@ class _TrackRow(QFrame):
         super().__init__(parent)
         self._track = dict(track)
         self.setObjectName("musicTrackRow")
-        self.setStyleSheet(
-            f"""
-            QFrame#musicTrackRow {{
-                background-color: {SURFACE};
-                border: 1px solid {BORDER};
-                border-radius: 10px;
-            }}
-            """
-        )
         layout = QHBoxLayout(self)
         layout.setContentsMargins(12, 8, 12, 8)
         layout.setSpacing(10)
@@ -82,36 +73,40 @@ class _TrackRow(QFrame):
         except (TypeError, ValueError):
             num_text = "♪"
         num_label = QLabel(num_text)
+        num_label.setObjectName("musicTrackNum")
         num_label.setFixedWidth(34)
         num_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        num_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 16px; font-weight: 800;")
         layout.addWidget(num_label)
 
         info = QVBoxLayout()
         info.setSpacing(2)
         title = str(self._track.get("title") or "Sin título")
         title_label = QLabel(title)
+        title_label.setObjectName("musicTrackTitle")
         title_label.setWordWrap(True)
-        title_label.setStyleSheet(f"color: {TEXT}; font-size: 14px; font-weight: 700;")
         info.addWidget(title_label)
-        artist = str(self._track.get("artist") or "").strip()
+        artist = str(self._track.get("artist") or self._track.get("display_artist") or "").strip()
         state = _track_state(self._track, watched_paths)
         sub = f"{artist} · {state}" if artist else state
         sub_label = QLabel(sub)
+        sub_label.setObjectName("musicTrackSub")
         sub_label.setWordWrap(True)
-        sub_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
         info.addWidget(sub_label)
         layout.addLayout(info, 1)
 
         btn_play = QPushButton("▶")
+        btn_play.setObjectName("primaryButton")
         btn_play.setToolTip("Reproducir esta canción")
+        btn_play.setAccessibleName(f"Reproducir {title}")
         btn_play.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_play.setFixedWidth(44)
+        btn_play.setFixedSize(44, 36)
         btn_play.clicked.connect(lambda _=False: self.play_clicked.emit(dict(self._track)))
         layout.addWidget(btn_play)
 
         btn_add = QPushButton("+ Cola")
+        btn_add.setObjectName("ghostButton")
         btn_add.setToolTip("Añadir a la cola de reproducción")
+        btn_add.setAccessibleName(f"Añadir {title} a la cola")
         btn_add.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_add.clicked.connect(lambda _=False: self.enqueue_clicked.emit(dict(self._track)))
         layout.addWidget(btn_add)
@@ -145,10 +140,23 @@ class MusicFolderDialog(QDialog):
         outer.setContentsMargins(16, 16, 16, 12)
         outer.setSpacing(10)
 
+        header_row = QHBoxLayout()
+        header_row.setSpacing(12)
+        try:
+            from ui.music_covers import cover_label
+
+            _cover_path = str(group.get("cover") or group.get("poster") or "")
+            if not _cover_path and tracks:
+                _cover_path = str(tracks[0].get("cover") or tracks[0].get("poster") or "")
+            header_row.addWidget(cover_label(title, _cover_path, 64))
+        except Exception:  # noqa: BLE001 - cabecera sin portada si falla
+            pass
+        _head_col = QVBoxLayout()
+        _head_col.setSpacing(4)
         header = QLabel(f"📁 {title}")
+        header.setObjectName("musicDialogTitle")
         header.setWordWrap(True)
-        header.setStyleSheet(f"color: {TEXT}; font-size: 18px; font-weight: 800;")
-        outer.addWidget(header)
+        _head_col.addWidget(header)
 
         rel = str(group.get("rel_dir") or "")
         count = len(tracks)
@@ -156,22 +164,24 @@ class MusicFolderDialog(QDialog):
         if rel:
             sub += f" · {rel}"
         sub_label = QLabel(sub)
+        sub_label.setObjectName("musicDialogSub")
         sub_label.setWordWrap(True)
-        sub_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
-        outer.addWidget(sub_label)
+        _head_col.addWidget(sub_label)
+        header_row.addLayout(_head_col, 1)
+        outer.addLayout(header_row)
 
         actions = QHBoxLayout()
         actions.setSpacing(8)
         self.btn_play_all = QPushButton("▶ Reproducir carpeta")
+        self.btn_play_all.setObjectName("primaryButton")
         self.btn_play_all.setToolTip("Reproduce todas las canciones en orden")
         self.btn_play_all.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_play_all.setStyleSheet(
-            f"QPushButton {{ background-color: {ACCENT}; color: #08111c; "
-            "border: none; border-radius: 8px; padding: 8px 14px; font-weight: 700; }"
-        )
+        self.btn_play_all.setEnabled(bool(tracks))
         self.btn_play_all.clicked.connect(self._on_play_all)
         actions.addWidget(self.btn_play_all)
         self.btn_enqueue_all = QPushButton("+ Añadir carpeta a la cola")
+        self.btn_enqueue_all.setObjectName("ghostButton")
+        self.btn_enqueue_all.setEnabled(bool(tracks))
         self.btn_enqueue_all.setToolTip("Añade todas las canciones a la cola")
         self.btn_enqueue_all.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_enqueue_all.clicked.connect(self._on_enqueue_all)
@@ -196,8 +206,8 @@ class MusicFolderDialog(QDialog):
                 rows.addWidget(row)
         else:
             empty = QLabel("Esta carpeta no tiene canciones reproducibles.")
+            empty.setObjectName("musicDialogEmpty")
             empty.setWordWrap(True)
-            empty.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 13px;")
             rows.addWidget(empty)
         scroll.setWidget(container)
         outer.addWidget(scroll, 1)
@@ -205,6 +215,7 @@ class MusicFolderDialog(QDialog):
         bottom = QHBoxLayout()
         bottom.addStretch(1)
         btn_close = QPushButton("Cerrar")
+        btn_close.setObjectName("ghostButton")
         btn_close.clicked.connect(self.accept)
         bottom.addWidget(btn_close)
         outer.addLayout(bottom)

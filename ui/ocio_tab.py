@@ -33,7 +33,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from core.config import load_config
+from core.config import (
+    load_config,
+    sanitize_music_ambient,
+    sanitize_music_repeat,
+    sanitize_music_shuffle,
+)
 from core.media_manager import (
     MediaManager,
     MediaScanThread,
@@ -94,6 +99,16 @@ class OcioTab(
     # (activo, texto de estado): la ventana principal lo usa para
     # señalizar el escaneo en la pestaña Ocio sin visitarla.
     scan_state_changed = Signal(bool, str)
+    # Estado musical para la mini-barra global (payload dict; vacío =
+    # sin música activa). Lo consume MainWindow; nunca lanza al emitir.
+    music_playback_changed = Signal(dict)
+    # «Vista compacta» pulsada desde el transporte Now Playing:
+    # MainWindow la consume (modo compacto de toda la app).
+    music_compact_requested = Signal()
+    # Cambios estructurales de la cola (encolar/saltar/quitar/limpiar/
+    # cambio de tema): (copia de pistas, posición). Lo consume el modo
+    # compacto estilo Winamp de MainWindow para pintar su lista.
+    music_queue_changed = Signal(list, int)
 
     def __init__(
         self,
@@ -189,10 +204,37 @@ class OcioTab(
         self._music_items: list[dict[str, Any]] = []
         self._music_groups: list[dict[str, Any]] = []
         self._music_artists: list[dict[str, Any]] = []
+        self._music_collections: list[dict[str, Any]] = []
         self._music_thread = None
         self._music_queue: list[dict[str, Any]] = []
         self._music_queue_pos: int = -1
         self._music_queue_active: bool = False
+        # Modos de la cola musical (repeat/shuffle): se restauran desde
+        # media.music_repeat / media.music_shuffle y se persisten al
+        # cambiarlos desde los controles musicales (mini-barra/Now Playing).
+        _media_cfg = self.config.get("media")
+        _media_cfg = _media_cfg if isinstance(_media_cfg, dict) else {}
+        try:
+            self._music_repeat: str = sanitize_music_repeat(
+                _media_cfg.get("music_repeat"))
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_tab.py:__init__ fallo ignorado: %r", exc)
+            self._music_repeat = "off"
+        try:
+            self._music_shuffle: bool = sanitize_music_shuffle(
+                _media_cfg.get("music_shuffle"))
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_tab.py:__init__ fallo ignorado: %r", exc)
+            self._music_shuffle = False
+        try:
+            self._music_ambient: bool = sanitize_music_ambient(
+                _media_cfg.get("music_ambient"))
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_tab.py:__init__ fallo ignorado: %r", exc)
+            self._music_ambient = True
+        # Permutación de índices cuando shuffle está activo (None = se
+        # reconstruye perezosamente al validar contra la cola actual).
+        self._music_shuffle_order: list[int] | None = None
         self._home_novedades: list[dict[str, Any]] = []
         self._novedades_thread: _NovedadesFetchThread | None = None
         # H6: rutas detenidas expresamente (Detener = reiniciar): la
@@ -204,6 +246,12 @@ class OcioTab(
 
         self._build_ui()
         self._restore_folders()
+        # Biblioteca musical desde caché persistida: instantánea al
+        # abrir; el escaneo de la carpeta es solo manual (página Música).
+        try:
+            self.load_cached_music()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: sin caché si falla
+            logger.debug("ui/ocio_tab.py:__init__ caché musical fallo ignorado: %r", exc)
         # Fase 2D.2-c: estado inicial de indicadores (solo lectura local).
         self.refresh_tmdb_state()
         # Fase 1: la pestaña nace oculta (Dashboard es la inicial), así que
@@ -461,11 +509,14 @@ class OcioTab(
         self.btn_select_series.setVisible(False)
 
         self.btn_scan = QPushButton("🔄 Escanear bibliotecas")
+        self.btn_scan.setToolTip(
+            "Escanea películas, series y descargas. La música se busca "
+            "desde la página Música («Buscar música nueva»).")
         self.btn_scan.clicked.connect(self._start_scan)
         self.btn_scan.setVisible(False)
 
         self.btn_posters = QPushButton("🖼️ Descargar portadas")
-        self.btn_posters.setToolTip("Busca en TMDB las portadas que falten")
+        self.btn_posters.setToolTip("Descarga portadas de películas, series, descargadas y música")
         self.btn_posters.clicked.connect(self._download_missing_posters)
         self.btn_posters.setVisible(False)
 
@@ -686,6 +737,17 @@ class OcioTab(
                 self._home_stack.history_home_requested.connect(self._show_home_view)
                 self._home_stack.empty_action_requested.connect(self._on_stack_empty_action)
                 self._home_stack.home_more_requested.connect(self._on_rail_more)
+                # Página Música dedicada: intenciones directas (sin modales).
+                self._home_stack.music_play_track_requested.connect(self._on_music_dialog_play)
+                self._home_stack.music_play_album_requested.connect(self._on_music_folder_play)
+                self._home_stack.music_play_artist_requested.connect(self._on_music_artist_play)
+                self._home_stack.music_enqueue_requested.connect(self._on_music_enqueue)
+                self._home_stack.scan_music_requested.connect(
+                    lambda _=False: self.start_music_scan())
+            except (RuntimeError, AttributeError):
+                pass
+            try:
+                self.scan_state_changed.connect(self._on_scan_state_music)
             except (RuntimeError, AttributeError):
                 pass
             library_page_layout.addWidget(self._home_stack, 1)
@@ -739,6 +801,39 @@ class OcioTab(
         # es None y todos los usos toleran ese estado. La página queda
         # vacía (nunca visible sin player: solo se muestra al abrir).
         self._player_widget = None
+        # Transporte musical Now Playing (variante "transport"): se
+        # crea SIEMPRE (barato) y se inserta el PlayerWidget ANTES que
+        # él en _ensure_player_widget (queda abajo del todo). Solo se
+        # muestra con música activa (lo gobierna _music_push_state).
+        self._music_transport = None
+        try:
+            from ui.music_mini_player import MusicMiniPlayer
+
+            transport = MusicMiniPlayer(self.player_page, variant="transport")
+            transport.play_pause_requested.connect(self.music_toggle_play)
+            transport.next_requested.connect(self.music_next_track)
+            transport.prev_requested.connect(self.music_prev_track)
+            transport.seek_requested.connect(
+                lambda v: self.music_seek(int(v)))
+            transport.seek_released_requested.connect(
+                lambda v: self.music_seek_final(int(v)))
+            transport.volume_requested.connect(
+                lambda v: self.music_set_volume(int(v)))
+            transport.mute_requested.connect(self.music_toggle_mute)
+            transport.shuffle_toggled.connect(
+                lambda on=False: self.music_set_shuffle(bool(on)))
+            transport.repeat_requested.connect(self.music_cycle_repeat)
+            transport.queue_requested.connect(
+                lambda: self.show_music_queue_panel())
+            transport.minimize_requested.connect(self._minimize_player)
+            transport.compact_requested.connect(
+                lambda: self.music_compact_requested.emit())
+            transport.stop_requested.connect(self.music_stop)
+            player_page_layout.addWidget(transport)
+            self._music_transport = transport
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_tab.py:_build_player_page fallo ignorado: %r", exc)
+            self._music_transport = None
         self.view_stack.addWidget(self.player_page)
         self.view_stack.setCurrentWidget(self.library_page)
         # Arrastrar una película a Ocio (biblioteca o reproductor) la
@@ -952,6 +1047,22 @@ class OcioTab(
                 self._ocio_shortcuts.append(search_sc)
             except (RuntimeError, TypeError, AttributeError):
                 pass
+            # Transporte musical global de Ocio (solo actúa con música):
+            # Ctrl+Alt+Espacio play/pausa, ← anterior, → siguiente.
+            for seq, act in (
+                ("Ctrl+Alt+Space", "toggle"),
+                ("Ctrl+Alt+Left", "prev"),
+                ("Ctrl+Alt+Right", "next"),
+            ):
+                try:
+                    mus_sc = _QShortcut(seq, self)
+                    mus_sc.setContext(
+                        _Qt.ShortcutContext.WidgetWithChildrenShortcut)
+                    mus_sc.activated.connect(
+                        lambda _a=act: self._music_shortcut(_a))
+                    self._ocio_shortcuts.append(mus_sc)
+                except (RuntimeError, TypeError, AttributeError):
+                    continue
             self._ocio_shortcuts_installed = True
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/ocio_tab.py:_install_ocio_shortcuts fallo ignorado: %r", exc)
@@ -1132,6 +1243,8 @@ class OcioTab(
             self._show_movies_view()
         elif target == "series":
             self._show_series_view()
+        elif target == "music":
+            self._show_music_view()
         elif target == "continue":
             self._show_history_view(intent="continue")
         elif target in ("novedades", "downloads"):
@@ -1165,7 +1278,11 @@ class OcioTab(
                     logger.debug("ui/ocio_tab.py:_on_stack_empty_action fallo ignorado: %r", exc)
             else:
                 try:
-                    self._start_scan()
+                    # Música: solo su escaneo manual (nunca el global).
+                    if page == "music":
+                        self.start_music_scan()
+                    else:
+                        self._start_scan()
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                     logger.debug("ui/ocio_tab.py:_on_stack_empty_action fallo ignorado: %r", exc)
         elif page == "search":
@@ -1225,12 +1342,13 @@ class OcioTab(
             or []
         )
         matches: list[dict[str, Any]] = []
-        for item in list(movies) + list(shows) + list(music_artists) + list(novedades) + list(downloads):
+        music_collections = getattr(self, "_music_collections", None) or []
+        for item in list(movies) + list(shows) + list(music_artists) + list(music_collections) + list(novedades) + list(downloads):
             try:
                 hay = term in str(item.get("title", "")).lower()
                 if not hay:
                     hay = term in str(item.get("artist", "")).lower()
-                if not hay and item.get("kind") in ("musicdir", "musicartist"):
+                if not hay and item.get("kind") in ("musicdir", "musicartist", "musiccollection", "musicplaylist"):
                     hay = term in str(item.get("rel_dir", "")).lower()
                 if hay:
                     matches.append(item)
@@ -1372,13 +1490,20 @@ class OcioTab(
             self._home_movies = movies
             self._home_shows = shows
             try:
-                music_artists = [
-                    m for m in (getattr(self.music_grid, "_all_items", None) or [])
-                    if isinstance(m, dict)
-                    and m.get("kind", "musicartist") in ("musicartist", "musicdir", "music")
-                ]
+                # Fuente principal: el modelo del escaneo musical. La
+                # rejilla legacy (music_grid, oculta) queda de respaldo.
+                music_artists = list(getattr(self, "_music_artists", None) or [])
+                music_collections = list(getattr(self, "_music_collections", None) or [])
                 if not music_artists:
-                    music_artists = list(getattr(self, "_music_artists", None) or [])
+                    legacy = [
+                        m for m in (getattr(self.music_grid, "_all_items", None) or [])
+                        if isinstance(m, dict)
+                        and m.get("kind", "musicartist") in ("musicartist", "musicdir", "music")
+                    ]
+                    music_artists = [
+                        m for m in legacy
+                        if isinstance(m, dict) and m.get("kind") == "musicartist"
+                    ] or legacy
                 if not music_artists:
                     # Compat: escaneo antiguo solo con pistas planas.
                     flat = list(getattr(self, "_music_items", None) or [])
@@ -1388,14 +1513,12 @@ class OcioTab(
 
                             lib = build_music_library(flat, root_name="Música")
                             music_artists = [dict(a) for a in (lib.get("artists") or [])]
+                            if not music_collections:
+                                music_collections = [dict(c) for c in (lib.get("collections") or [])]
                         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                             logger.debug("ui/ocio_tab.py:_rebuild_home_rows fallo ignorado: %r", exc)
                             music_artists = []
-                # La página de Música muestra cantantes (1 tarjeta = 1 cantante).
-                music_artists = [
-                    m for m in music_artists
-                    if isinstance(m, dict) and m.get("kind") == "musicartist"
-                ] or music_artists
+                self._music_collections = music_collections
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/ocio_tab.py:_rebuild_home_rows fallo ignorado: %r", exc)
                 music_artists = list(getattr(self, "_music_artists", None) or [])
@@ -1419,7 +1542,10 @@ class OcioTab(
                 except (AttributeError, TypeError):
                     continue
             self._home_downloads = downloads
-            rows = build_rows(movies, shows, list(self._home_novedades), downloads)
+            rows = build_rows(
+                movies, shows, list(self._home_novedades), downloads,
+                music=list(music_artists),
+            )
             stack.home.set_rows(rows)
             try:
                 from core.row_model import norm_title
@@ -1430,16 +1556,22 @@ class OcioTab(
                 stack.series_page.set_model(
                     sorted(shows, key=lambda s: (norm_title(s.get("title")), str(s.get("id"))))
                 )
-                stack.music_page.set_model(
-                    sorted(
-                        list(getattr(self, "_home_music", None) or []),
-                        key=lambda s: (
-                            norm_title(s.get("title")),
-                            str(s.get("rel_dir") or ""),
-                            str(s.get("id")),
-                        ),
+                # Página Música dedicada: cantantes, álbumes, canciones
+                # y colecciones con su propia ordenación/búsqueda.
+                try:
+                    stack.music_page.set_library(
+                        artists=list(getattr(self, "_home_music", None) or []),
+                        albums=list(getattr(self, "_music_groups", None) or []),
+                        tracks=list(getattr(self, "_music_items", None) or []),
+                        collections=list(getattr(self, "_music_collections", None) or []),
                     )
-                )
+                    watched_fn = getattr(self, "_watched_paths", None)
+                    if callable(watched_fn):
+                        stack.music_page.set_watched_paths(watched_fn())
+                except AttributeError:
+                    stack.music_page.set_model(
+                        list(getattr(self, "_home_music", None) or [])
+                    )
                 novedades_sorted = sorted(
                     list(getattr(self, "_home_novedades", None) or []),
                     key=lambda n: (

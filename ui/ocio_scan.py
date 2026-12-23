@@ -209,10 +209,12 @@ class OcioScanMixin:
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/ocio_scan.py:maybe_start_scan_on_startup fallo ignorado: %r", exc)
                 download_folders = []
+            # La música nunca se escanea en automático: su índice se
+            # carga desde caché al abrir y solo se refresca a mano
+            # desde la página Música (start_music_scan).
             if not (
                 media_config.get("movies_folder", "")
                 or media_config.get("series_folder", "")
-                or media_config.get("music_folder", "")
                 or download_folders
             ):
                 logger.debug(
@@ -282,7 +284,6 @@ class OcioScanMixin:
 
         movies_folder = media_config.get("movies_folder", "")
         series_folder = media_config.get("series_folder", "")
-        music_folder = media_config.get("music_folder", "")
         try:
             download_folders = sanitize_download_folders(
                 media_config.get("download_folders", [])
@@ -291,7 +292,7 @@ class OcioScanMixin:
             logger.debug("ui/ocio_scan.py:_start_scan fallo ignorado: %r", exc)
             download_folders = []
 
-        if not movies_folder and not series_folder and not music_folder and not download_folders:
+        if not movies_folder and not series_folder and not download_folders:
             self._set_scan_no_folders_note()
             return False
 
@@ -327,20 +328,20 @@ class OcioScanMixin:
                 logger.debug("ui/ocio_scan.py:_start_scan fallo ignorado: %r", exc)
                 continue
         if not queue:
-            # Solo música: no hay fases de vídeo, pero sí escaneo musical.
-            try:
-                started_music = bool(self._start_music_scan(music_folder))
-            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                logger.debug("ui/ocio_scan.py:_start_scan fallo ignorado: %r", exc)
-                started_music = False
+            # Sin carpetas de vídeo/descargas nada que escanear aquí:
+            # la música solo se escanea a mano desde su página.
             self._is_scanning = False
             self.btn_scan.setEnabled(True)
             self.btn_scan.setText("🔄 Escanear bibliotecas")
             self.progress_bar.setVisible(False)
-            if not started_music:
-                self._set_scan_spinning(False)
+            self._set_scan_spinning(False)
+            try:
+                self.scan_label.setText(
+                    "Sin carpetas de vídeo. La música se busca desde la página Música.")
+            except RuntimeError:
+                pass
             self._emit_scan_state()
-            return started_music
+            return False
 
         # H6: no se limpia la biblioteca anterior al iniciar. Los grids
         # solo se actualizan al recibir resultados (éxito: reemplazo;
@@ -358,11 +359,8 @@ class OcioScanMixin:
             pass
         first_folder, first_mode = queue[0]
         self._scan_one(first_folder, first_mode)
-        # Música: hilo independiente en paralelo (no bloquea vídeo).
-        try:
-            self._start_music_scan(music_folder)
-        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-            logger.debug("ui/ocio_scan.py:_start_scan fallo ignorado: %r", exc)
+        # La música NO se escanea aquí (ni en arranque ni con este
+        # botón): solo a mano desde la página Música (start_music_scan).
         self._emit_scan_state()
         return True
 
@@ -461,7 +459,26 @@ class OcioScanMixin:
         except RuntimeError:
             self._music_thread = None
             return False
+        self._emit_scan_state()
         return True
+
+    def _on_scan_state_music(self, _active: bool = False, _text: str = "") -> None:
+        """Refleja en la página Música solo el escaneo musical (busy)."""
+        try:
+            running = False
+            thread = getattr(self, "_music_thread", None)
+            if thread is not None:
+                try:
+                    running = bool(thread.isRunning())
+                except RuntimeError:
+                    running = False
+            stack = getattr(self, "_home_stack", None)
+            mp = getattr(stack, "music_page", None)
+            setter = getattr(mp, "set_scan_busy", None)
+            if callable(setter):
+                setter(running)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_scan.py:_on_scan_state_music fallo ignorado: %r", exc)
 
     def _on_music_progress(self, files_seen: int, tracks_found: int) -> None:
         try:
@@ -487,43 +504,24 @@ class OcioScanMixin:
             self._emit_scan_state()
             return
         tracks = [dict(t) for t in (results or []) if isinstance(t, dict)]
-        self._music_items = tracks
+        folder = str(getattr(self, "_scan_current_music_folder", None) or "")
+        # La carpeta cambió durante el escaneo: descartar el resultado
+        # de la carpeta anterior (la caché/memoria ya se invalidaron).
         try:
-            from core.music_manager import build_music_groups, build_music_library
-        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-            logger.debug("ui/ocio_scan.py:_on_music_completed fallo ignorado: %r", exc)
-            build_music_groups = None  # type: ignore[assignment]
-            build_music_library = None  # type: ignore[assignment]
-        groups: list[dict[str, Any]] = []
-        artists: list[dict[str, Any]] = []
+            _current = str(
+                (self.config.get("media") or {}).get("music_folder", "") or "")
+        except Exception:  # noqa: BLE001 - sin contraste si la config falla
+            _current = folder
+        if folder and _current and folder != _current:
+            self._emit_scan_state()
+            return
+        self._apply_music_tracks(tracks, folder)
         try:
-            try:
-                from pathlib import Path as _P
+            from core.music_cache import save_music_library
 
-                _root = _P(str(getattr(self, "_scan_current_music_folder", None) or "")).name
-            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                logger.debug("ui/ocio_scan.py:_on_music_completed fallo ignorado: %r", exc)
-                _root = ""
-            if callable(build_music_library):
-                lib = build_music_library(tracks, root_name=_root or "Música")
-                artists = [dict(a) for a in (lib.get("artists") or []) if isinstance(a, dict)]
-                groups = [dict(g) for g in (lib.get("albums") or []) if isinstance(g, dict)]
-            elif callable(build_music_groups):
-                groups = build_music_groups(tracks, root_name=_root or "Música")
-        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-            logger.debug("ui/ocio_scan.py:_on_music_completed fallo ignorado: %r", exc)
-            groups = []
-            artists = []
-        self._music_groups = groups
-        self._music_artists = artists
-        try:
-            self.music_grid.set_items(artists or groups or tracks)
-        except RuntimeError:
-            pass
-        try:
-            self._refresh_home_music()
-        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-            logger.debug("ui/ocio_scan.py:_on_music_completed fallo ignorado: %r", exc)
+            save_music_library(tracks, folder)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: la UI ya está aplicada
+            logger.debug("ui/ocio_scan.py:_on_music_completed caché fallo ignorado: %r", exc)
         try:
             base = (self.scan_label.text() or "").strip()
             if tracks:
@@ -534,6 +532,141 @@ class OcioScanMixin:
         except RuntimeError:
             pass
         self._emit_scan_state()
+
+    def _apply_music_tracks(self, tracks: Any, folder: str) -> None:
+        """Construye la biblioteca desde tracks planos y la publica.
+
+        Es el único camino de aplicación (escaneo manual y caché al
+        abrir): asigna los modelos musicales, alimenta la rejilla
+        legacy, la página Música dedicada y el Home.
+        """
+        rows = [dict(t) for t in (tracks or []) if isinstance(t, dict)]
+        self._music_items = rows
+        try:
+            from core.music_manager import build_music_groups, build_music_library
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_scan.py:_apply_music_tracks fallo ignorado: %r", exc)
+            build_music_groups = None  # type: ignore[assignment]
+            build_music_library = None  # type: ignore[assignment]
+        groups: list[dict[str, Any]] = []
+        artists: list[dict[str, Any]] = []
+        collections: list[dict[str, Any]] = []
+        try:
+            try:
+                from pathlib import Path as _P
+
+                _root = _P(str(folder or "")).name
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_scan.py:_apply_music_tracks fallo ignorado: %r", exc)
+                _root = ""
+            if callable(build_music_library):
+                lib = build_music_library(rows, root_name=_root or "Música")
+                artists = [dict(a) for a in (lib.get("artists") or []) if isinstance(a, dict)]
+                collections = [dict(c) for c in (lib.get("collections") or []) if isinstance(c, dict)]
+                groups = [dict(g) for g in (lib.get("albums") or []) if isinstance(g, dict)]
+                # Playlists .m3u/.m3u8 del disco como colecciones extra.
+                try:
+                    from core.music_manager import load_music_playlists
+
+                    if folder:
+                        collections.extend(load_music_playlists(folder, rows))
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: las playlists son extra
+                    logger.debug("ui/ocio_scan.py:_apply_music_tracks playlists fallo ignorado: %r", exc)
+            elif callable(build_music_groups):
+                groups = build_music_groups(rows, root_name=_root or "Música")
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_scan.py:_apply_music_tracks fallo ignorado: %r", exc)
+            groups = []
+            artists = []
+            collections = []
+        self._music_groups = groups
+        self._music_artists = artists
+        self._music_collections = collections
+        try:
+            self.music_grid.set_items(artists or groups or rows)
+        except RuntimeError:
+            pass
+        # Página Música dedicada: push directo además del rebuild del
+        # Home (con _home_ready=False el rebuild no llega a la página).
+        try:
+            _stack = getattr(self, "_home_stack", None)
+            _mp = getattr(_stack, "music_page", None)
+            if _mp is not None:
+                _mp.set_library(
+                    artists=artists, albums=groups,
+                    tracks=rows, collections=collections)
+                try:
+                    _watched_fn = getattr(self, "_watched_paths", None)
+                    if callable(_watched_fn):
+                        _mp.set_watched_paths(_watched_fn())
+                except Exception as exc:  # noqa: BLE001 - sin ✓ frescos si falla
+                    logger.debug("ui/ocio_scan.py:_apply_music_tracks watched fallo ignorado: %r", exc)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_scan.py:_apply_music_tracks página fallo ignorado: %r", exc)
+        try:
+            self._refresh_home_music()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_scan.py:_apply_music_tracks home fallo ignorado: %r", exc)
+
+    def load_cached_music(self) -> bool:
+        """Carga el índice musical persistido (arranque, sin escanear)."""
+        try:
+            media = self.config.get("media") if isinstance(self.config, dict) else None
+            folder = str((media or {}).get("music_folder", "") or "").strip()
+            if not folder:
+                return False
+            from core.music_cache import load_music_library
+
+            tracks = load_music_library(folder)
+            if tracks is None:
+                return False
+            self._scan_current_music_folder = folder
+            self._apply_music_tracks(tracks, folder)
+            logger.info(
+                "ui/ocio_scan.py:biblioteca musical cargada desde caché (%d canciones)",
+                len(tracks))
+            return True
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: sin caché si falla
+            logger.debug("ui/ocio_scan.py:load_cached_music fallo ignorado: %r", exc)
+            return False
+
+    def start_music_scan(self) -> bool:
+        """Escaneo musical SOLO manual (botón de la página Música)."""
+        try:
+            media = self.config.get("media") if isinstance(self.config, dict) else None
+            folder = str((media or {}).get("music_folder", "") or "").strip()
+            if not folder:
+                try:
+                    self.scan_label.setText(
+                        "Configura la carpeta de música en Ajustes para escanearla.")
+                except RuntimeError:
+                    pass
+                return False
+            return bool(self._start_music_scan(folder))
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_scan.py:start_music_scan fallo ignorado: %r", exc)
+            return False
+
+    def _music_folder_changed(self) -> None:
+        """Invalida caché y memoria tras cambiar/borrar la carpeta musical."""
+        try:
+            from core.music_cache import delete_music_library
+
+            delete_music_library()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: se limpia la memoria igualmente
+            logger.debug("ui/ocio_scan.py:_music_folder_changed caché fallo ignorado: %r", exc)
+        try:
+            media = self.config.get("media") if isinstance(self.config, dict) else None
+            folder = str((media or {}).get("music_folder", "") or "").strip()
+            self._scan_current_music_folder = folder
+            self._apply_music_tracks([], folder)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_scan.py:_music_folder_changed fallo ignorado: %r", exc)
+        try:
+            self.scan_label.setText(
+                "Carpeta de música cambiada: pulsa «Buscar música nueva» en la página Música.")
+        except RuntimeError:
+            pass
 
     def _refresh_home_music(self) -> None:
         """Refresca solo el modelo musical del Home (sin rebuild completo)."""

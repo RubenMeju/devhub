@@ -196,9 +196,29 @@ class PlayerIdleMixin:
             logger.debug("ui/player_idle.py:_mouse_led_get fallo ignorado: %r", exc)
             return None
 
+    def set_mouse_led_off_in_fullscreen(self, enabled: bool) -> None:
+        """Activa/desactiva apagar el LED del ratón en FS. Nunca lanza.
+
+        Al cambiar el flag se re-sincroniza al momento: desactivarlo a
+        media reproducción en FS restaura el LED sin salir de FS, y
+        activarlo lo apaga en el acto. Con el flag apagado jamás se
+        llama a ``acquire()`` (ni prompt udev en Linux).
+        """
+        try:
+            self._mouse_led_off_in_fullscreen = bool(enabled)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_idle.py:set_mouse_led_off_in_fullscreen fallo ignorado: %r", exc)
+            return
+        try:
+            self._sync_mouse_led()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_idle.py:set_mouse_led_off_in_fullscreen fallo ignorado: %r", exc)
+
     def _sync_mouse_led(self) -> None:
         """Apaga el LED en FS + Playing/Paused; si no, lo restaura.
 
+        Con ``media.mouse_led_off_in_fullscreen`` desactivada nunca hay
+        hold: se libera al instante y jamás se llama a ``acquire()``.
         Sin gracia a diferencia de ``_sync_idle_inhibit``: al salir de
         FS el LED debe volver al instante a su estado anterior.
         Idempotente y silencioso; sin G203/ratbagctl/OpenRGB es no-op.
@@ -217,8 +237,10 @@ class PlayerIdleMixin:
                 logger.debug("ui/player_idle.py:_sync_mouse_led fallo ignorado: %r", exc)
                 state_playing = False
                 state_paused = False
-            hold = bool(getattr(self, "_is_fullscreen", False)) and (
-                state_playing or state_paused
+            hold = (
+                bool(getattr(self, "_mouse_led_off_in_fullscreen", True))
+                and bool(getattr(self, "_is_fullscreen", False))
+                and (state_playing or state_paused)
             )
             try:
                 gov = self._mouse_led_get()

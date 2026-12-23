@@ -296,6 +296,7 @@ class OcioHomeView(QWidget):
                     image_service=self._image_service,
                     progress_of=progress_percent,
                     parent=self.rows_container,
+                    square_cards=(row.row_id == "music"),
                 )
                 rail.clicked.connect(self.card_clicked.emit)
                 rail.card_double_clicked.connect(self.card_double_clicked.emit)
@@ -454,6 +455,12 @@ class OcioStack(QStackedWidget):
     history_clear_requested = Signal(str)
     history_home_requested = Signal()
     empty_action_requested = Signal(str)
+    # Intenciones de la página Música dedicada (ui/music_page.py).
+    music_play_track_requested = Signal(dict)
+    music_play_album_requested = Signal(dict)
+    music_play_artist_requested = Signal(dict)
+    music_enqueue_requested = Signal(dict)
+    scan_music_requested = Signal()
 
     HOME, MOVIES, SERIES, MUSIC, HISTORY, SEARCH, STATS = 0, 1, 2, 3, 4, 5, 6
     NOVEDADES, DOWNLOADS = 7, 8
@@ -508,18 +515,14 @@ class OcioStack(QStackedWidget):
         self.search_page.card_clicked.connect(self.card_clicked.emit)
         self.search_page.card_double_clicked.connect(self.card_double_clicked.emit)
         self.search_page.empty_action_requested.connect(self.empty_action_requested.emit)
-        self.music_page = _GridPage(
-            "No hay música en la biblioteca.",
-            image_service,
-            self,
-            title="Música",
-            empty_icon="🎵",
-            empty_cta="Abrir Ajustes…",
-            empty_cta_secondary="Escanear ahora",
-            page_id="music",
-        )
-        self.music_page.card_clicked.connect(self.card_clicked.emit)
-        self.music_page.card_double_clicked.connect(self.card_double_clicked.emit)
+        from ui.music_page import MusicPage
+
+        self.music_page = MusicPage(image_service=image_service, parent=self)
+        self.music_page.play_track_requested.connect(self.music_play_track_requested.emit)
+        self.music_page.play_album_requested.connect(self.music_play_album_requested.emit)
+        self.music_page.play_artist_requested.connect(self.music_play_artist_requested.emit)
+        self.music_page.enqueue_requested.connect(self.music_enqueue_requested.emit)
+        self.music_page.scan_music_requested.connect(self.scan_music_requested.emit)
         self.music_page.empty_action_requested.connect(self.empty_action_requested.emit)
         self.novedades_page = _GridPage(
             "No hay estrenos disponibles.",

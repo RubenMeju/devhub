@@ -99,31 +99,23 @@ class GeneralTabMixin:
         adv_layout.setSpacing(8)
         adv_layout.addWidget(
             self._make_info_label(
-                "Ajustes internos de Actividad (sondeo e historial de "
-                "tareas). Se aplican al reiniciar. El intervalo del "
-                "monitor del Dashboard vive en Panel."
+                "Ajustes internos de Actividad (historial de tareas). "
+                "El límite se aplica en la próxima ejecución de "
+                "devhub-task/devhub-notify. El intervalo del monitor "
+                "del Dashboard vive en Panel."
             )
         )
         adv_form = QFormLayout()
         adv_form.setSpacing(8)
-
-        self.spin_task_poll = QSpinBox()
-        self.spin_task_poll.setMinimum(250)
-        self.spin_task_poll.setMaximum(10000)
-        self.spin_task_poll.setSingleStep(250)
-        self.spin_task_poll.setSuffix(" ms")
-        self.spin_task_poll.setToolTip(
-            "Intervalo de sondeo de tareas (250-10000 ms). Requiere reinicio"
-        )
-        self.spin_task_poll.valueChanged.connect(self._on_advanced_changed)
-        adv_form.addRow("Sondeo de tareas:", self.spin_task_poll)
 
         self.spin_task_history_limit = QSpinBox()
         self.spin_task_history_limit.setMinimum(50)
         self.spin_task_history_limit.setMaximum(5000)
         self.spin_task_history_limit.setSingleStep(50)
         self.spin_task_history_limit.setToolTip(
-            "Máximo de tareas conservadas en el historial (50-5000)"
+            "Máximo de tareas completadas conservadas (50-5000). Al "
+            "bajarlo, la próxima ejecución de devhub-task elimina las "
+            "más antiguas; las tareas en curso nunca se podan."
         )
         self.spin_task_history_limit.valueChanged.connect(
             self._on_advanced_changed
@@ -291,18 +283,9 @@ class GeneralTabMixin:
             from core.config import (
                 TASK_HISTORY_LIMIT_MAX,
                 TASK_HISTORY_LIMIT_MIN,
-                TASK_POLL_INTERVAL_MAX_MS,
-                TASK_POLL_INTERVAL_MIN_MS,
                 update_config,
             )
 
-            poll_ms = max(
-                TASK_POLL_INTERVAL_MIN_MS,
-                min(
-                    TASK_POLL_INTERVAL_MAX_MS,
-                    int(self.spin_task_poll.value()),
-                ),
-            )
             history_limit = max(
                 TASK_HISTORY_LIMIT_MIN,
                 min(
@@ -312,7 +295,6 @@ class GeneralTabMixin:
             )
 
             def _mut(c: dict[str, Any]) -> None:
-                c["task_poll_interval_ms"] = poll_ms
                 c["task_history_limit"] = history_limit
 
             fresh, _res = update_config(_mut)
@@ -329,8 +311,7 @@ class GeneralTabMixin:
         self._emit_fresh(fresh)
         try:
             self.general_status.setText(
-                "Opciones avanzadas guardadas. El sondeo de tareas "
-                "se aplica al reiniciar."
+                f"Límite de tareas guardado: {history_limit}."
             )
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/settings_tabs_general.py:_on_advanced_changed fallo ignorado: %r", exc)
@@ -465,31 +446,23 @@ class GeneralTabMixin:
                 MONITOR_INTERVAL_MIN_MS,
                 TASK_HISTORY_LIMIT_MAX,
                 TASK_HISTORY_LIMIT_MIN,
-                TASK_POLL_INTERVAL_MAX_MS,
-                TASK_POLL_INTERVAL_MIN_MS,
             )
 
             monitor_ms = int(cfg.get("monitor_interval_ms", 1500))
-            poll_ms = int(cfg.get("task_poll_interval_ms", 1000))
             task_limit = int(cfg.get("task_history_limit", 500))
             monitor_ms = max(
                 MONITOR_INTERVAL_MIN_MS, min(MONITOR_INTERVAL_MAX_MS, monitor_ms)
-            )
-            poll_ms = max(
-                TASK_POLL_INTERVAL_MIN_MS,
-                min(TASK_POLL_INTERVAL_MAX_MS, poll_ms),
             )
             task_limit = max(
                 TASK_HISTORY_LIMIT_MIN,
                 min(TASK_HISTORY_LIMIT_MAX, task_limit),
             )
         except (TypeError, ValueError):
-            monitor_ms, poll_ms, task_limit = 1500, 1000, 500
+            monitor_ms, task_limit = 1500, 500
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/settings_tabs_general.py:_refresh_general_from_config fallo ignorado: %r", exc)
-            monitor_ms, poll_ms, task_limit = 1500, 1000, 500
+            monitor_ms, task_limit = 1500, 500
         self.spin_monitor_interval.setValue(monitor_ms)
-        self.spin_task_poll.setValue(poll_ms)
         self.spin_task_history_limit.setValue(task_limit)
         try:
             from core import autostart as _autostart

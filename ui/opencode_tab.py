@@ -1641,10 +1641,3 @@ class OpencodeTab(QWidget):
         if moment is None:
             return PLACEHOLDER
         return moment.astimezone().strftime("%d/%m/%Y %H:%M")
-
-    @staticmethod
-    def _config_int(value: Any, fallback: int) -> int:
-        try:
-            return int(value)
-        except (TypeError, ValueError):
-            return fallback

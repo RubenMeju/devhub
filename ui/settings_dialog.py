@@ -351,9 +351,8 @@ class SettingsDialog(
     def _block_signals(self, block: bool) -> None:
         for w in (
             getattr(self, "chk_scan_startup", None),
-            getattr(self, "chk_download_posters", None),
             getattr(self, "chk_autoplay_next", None),
-            getattr(self, "spin_history", None),
+            getattr(self, "chk_mouse_led_off", None),
             getattr(self, "combo_audio_output", None),
             getattr(self, "chk_close_to_tray", None),
             getattr(self, "chk_autostart", None),
@@ -361,7 +360,6 @@ class SettingsDialog(
             getattr(self, "spin_notif_expire", None),
             getattr(self, "chk_headset_low", None),
             getattr(self, "spin_monitor_interval", None),
-            getattr(self, "spin_task_poll", None),
             getattr(self, "spin_task_history_limit", None),
             getattr(self, "chk_autolock", None),
             getattr(self, "spin_autolock", None),

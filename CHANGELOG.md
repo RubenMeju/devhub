@@ -5,6 +5,92 @@ La versión actual vive en `core/version.py`.
 
 ## [No publicado]
 
+- **Música (Ocio): tags reales, organización nueva y página dedicada.**
+  El escáner lee por fin las etiquetas de los ficheros
+  (`core/music_tags.py` con mutagen opcional, degradación total sin él:
+  artista/álbum/año/nº de pista/disco/género/duración y portada
+  embebida extraída a `DATA_DIR/music_covers`), con prioridad
+  tags > nombre de archivo > carpeta. La biblioteca se reorganiza en
+  **cantantes reales** (normalización v2: `Andy & Lucas` == `Andy y
+  lucas`, sin feat.), **colecciones** de género (Dance, Bachata,
+  Reggaeton… dejan de ser «cantantes») con las playlists `.m3u` del
+  disco importadas, **álbumes** fusionando `CD1/CD2` y reagrupando por
+  álbum de tags entre carpetas, y nombres de álbum limpios (sin año
+  inicial ni basura de release). La pestaña Música es ahora una página
+  propia (`ui/music_page.py`): sub-vistas Cantantes/Álbumes/Canciones/
+  Colecciones, búsqueda local, ordenación (A–Z, más canciones/álbumes,
+  escuchados hace poco), totales y duración, tarjetas cuadradas 1:1
+  con iniciales si no hay portada, y páginas en línea de cantante y de
+  álbum con migas y portada grande (se jubilan las fichas modales
+  encadenadas, que quedan de respaldo). El Inicio gana la fila
+  «Tu música» y «Continuar viendo» incluye cantantes a medias; la cola
+  muestra portada y duración y se reordena arrastrando. Sin mover ni
+  renombrar ningún fichero: todo es organización virtual.
+  Correcciones de la re-auditoría posterior: orden correcto al
+  fusionar CD1/CD2 (nº de disco desde la carpeta), alias MP4
+  (`©art/trkn`), colecciones por token («verano 2011») sin tragarse
+  artistas reales, artista resuelto visible en la vista Canciones y
+  su buscador, listas de detalle también con Enter, portada embebida
+  memoizada por álbum (no por carpeta), año de carpeta como reserva y
+  deduplicado al fusionar el mismo disco desde carpetas duplicadas, y
+  unificación de cantantes partidos por grafía o sufijos basura
+  («Kiko & Shara»/«KiKo Y SaRa», «Camela - [EMG]», «Pinpinela», tags
+  intercambiadas artista↔álbum) en una sola discografía. Además, el
+  diálogo «Descargar portadas» (Ajustes/Ocio) gana la categoría
+  **Música**: descarga las carátulas que faltan de los álbumes desde
+  Deezer (con iTunes de respaldo y reintentos, sin clave TMDB),
+  buscando por el álbum real de las tags de las canciones y con
+  rescate por año de lanzamiento; el escaneo las aplica como respaldo.
+- **Música (Ocio): mini-reproductor global, vista compacta y cola
+  completa.** Nueva mini-barra musical bajo las pestañas principales
+  (visible en Dashboard, Bóveda y Ocio mientras suena música, con
+  carátula, anterior/play/siguiente, seek, volumen, shuffle/repeat y
+  botón de cola), modo compacto estilo Winamp con un botón (ventana
+  pequeña redimensionable con memoria de tamaño: portada miniatura,
+  tiempos, transporte con stop y lista de reproducción siempre visible;
+  soltar ficheros/carpetas de audio sobre ella los añade a la cola),
+  barra Now
+  Playing en la página del reproductor (carátula en vez del rectángulo
+  de vídeo, sin pantalla completa ni OSD de vídeo, botón Minimizar que
+  sigue sonando) y panel de cola no modal (saltar/quitar/limpiar).
+  **Bug corregido:** la cola musical no avanzaba sola —al terminar una
+  canción había que pulsar «siguiente episodio»— (`_advance_music_queue`
+  no tenía llamantes y el autoplay estaba capado a series); ahora hay
+  avance automático con modos repeat (off/toda/una) y shuffle
+  (`media.music_repeat/music_shuffle`), anterior musical (reinicia el
+  tema si llevas >3 s), canciones siempre desde 0:00 salvo
+  `media.music_resume`, atajos `Ctrl+Alt+Espacio/←/→` y teclas
+  multimedia del sistema para música. Nuevas preferencias en Ajustes →
+  Reproducción (mini-barra, shuffle, repeat, reanudar) aplicadas en
+  caliente; de paso, refrescar esa pestaña ya no persiste valores
+  (señales bloqueadas durante el refresh).
+- **Ajustes (Fase 0): nuevo toggle «Apagar el LED del ratón en pantalla
+  completa»** en Ajustes → Reproducción
+  (`media.mouse_led_off_in_fullscreen`, activado por defecto): hasta
+  ahora el apagado del LED del G203 en pantalla completa solo podía
+  desactivarse con `DEVHUB_NO_MOUSE_LED=1`. El cambio se aplica en
+  caliente (a media reproducción restaura/apaga al momento) y con la
+  opción desactivada jamás se toca el hardware —ni se pide la
+  contraseña de la regla udev en Linux—; la variable de entorno
+  conserva la precedencia como kill-switch. **Bug corregido:** la
+  sonda de latencia de Ajustes → Panel no podía activarse por primera
+  vez (el campo Host quedaba deshabilitado con la sonda apagada pero
+  se exigía un host para activarla); ahora host y puerto son siempre
+  editables y al activar se guardan host+puerto+enabled en una sola
+  escritura.
+- **Ajustes (controles muertos): eliminados y cableado.** Fuera tres
+  controles sin lector: «Descargar portadas desde TMDB» (Biblioteca;
+  la descarga es manual y el opt-in real es la clave TMDB),
+  «Historial conservado» (Reproducción; el tope real es 5000 en disco
+  + paginación de 50) y «Sondeo de tareas» (General → Avanzado; no
+  existe poller en Actividad). Sus claves (`media.download_posters`,
+  `media.history_limit`, `task_poll_interval_ms`) desaparecen de
+  `DEFAULT_CONFIG`/`update_media_preferences`; las claves viejas en
+  `config.json` quedan inertes. En cambio «Límite de tareas»
+  (`task_history_limit`) ahora sí se aplica: `bin/devhub-task` y
+  `bin/devhub-notify` pasan el valor de config (saneado 50–5000,
+  fallback 500) a `TaskManager`, que poda las completadas más
+  antiguas al escribir.
 - **Auditoría 2026-12, seguimiento P0/P1 (CI Windows + hardening):** los
   jobs `test-fast/slow-windows` instalan ahora `requirements-dev.txt`
   completo (antes solo `pytest` a mano: la colección fallaba en limpio

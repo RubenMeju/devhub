@@ -70,6 +70,10 @@ class PlayerFullscreenMixin:
         equipo (ver ``core/idle_inhibit.py``); al salir se libera.
         """
         try:
+            # Música: sin pantalla completa de vídeo (Now Playing manda).
+            if bool(getattr(self, "_is_audio_mode", False)) and not bool(
+                    getattr(self, "_is_fullscreen", False)):
+                return
             if self._is_fullscreen:
                 self.exit_fullscreen()
             else:
@@ -955,6 +959,10 @@ class PlayerFullscreenMixin:
                 show = bool(self.isVisible()) and not bool(
                     getattr(self, "_is_fullscreen", False)
                 )
+                # Modo audio: la OSD de vídeo se oculta; manda la barra
+                # de transporte musical de Ocio en el layout.
+                if show and bool(getattr(self, "_is_audio_mode", False)):
+                    show = False
                 if show:
                     try:
                         show = bool(

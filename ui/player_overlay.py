@@ -829,6 +829,26 @@ class ControlOverlay(QWidget):
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_overlay.py:set_status fallo ignorado: %r", exc)
 
+    def set_audio_mode(self, enabled: bool) -> None:
+        """Modo audio: oculta pistas, ±20 s y el botón de pantalla completa.
+
+        La barra embebida queda oculta en audio (manda el transporte
+        musical de Ocio), pero el estado se restaura al volver a vídeo.
+        """
+        try:
+            on = bool(enabled)
+            for btn in (self.btn_tracks, self.btn_back20, self.btn_fwd20):
+                try:
+                    btn.setVisible(not on)
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_overlay.py:set_audio_mode fallo ignorado: %r", exc)
+            try:
+                self.btn_fullscreen.setVisible(not on)
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_overlay.py:set_audio_mode fallo ignorado: %r", exc)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:set_audio_mode fallo ignorado: %r", exc)
+
     def set_series_next_visible(self, visible: bool) -> None:
         """Muestra u oculta el botón de siguiente episodio."""
         try:

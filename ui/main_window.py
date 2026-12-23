@@ -161,6 +161,14 @@ class MainWindow(QMainWindow):
             )
         except (TypeError, RuntimeError, AttributeError):
             pass
+        # Mini-reproductor musical global + panel compacto: viven bajo
+        # las pestañas (visibles en todas) y solo aparecen con música
+        # en curso. El dueño del QMediaPlayer sigue siendo OcioTab.
+        self._compact_mode = False
+        self._compact_prev_geometry = None
+        self._compact_prev_minimum = None
+        self._music_last_payload: dict = {}
+        self._build_music_players(outer)
         try:
             self.vault_tab.vaultStateChanged.connect(
                 self.ocio_tab.on_vault_state_changed,
@@ -879,6 +887,296 @@ class MainWindow(QMainWindow):
             dlg.exec()
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/main_window.py:<módulo> fallo ignorado: %r", exc)
+
+    # ------------------------------------------------------------------
+    # Mini-reproductor musical global + modo compacto de la app.
+    # MainWindow solo hospeda y reenvía intenciones a OcioTab (dueño
+    # del reproductor y de la cola); nunca toca el QMediaPlayer.
+    # ------------------------------------------------------------------
+    def _ocio_call(self, name: str, *args: Any) -> None:
+        try:
+            fn = getattr(getattr(self, "ocio_tab", None), name, None)
+            if callable(fn):
+                fn(*args)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logging.getLogger(__name__).debug(
+                "ui/main_window.py:_ocio_call fallo ignorado: %r", exc)
+
+    def _wire_music_widget(self, widget: Any) -> None:
+        try:
+            widget.play_pause_requested.connect(
+                lambda: self._ocio_call("music_toggle_play"))
+            widget.next_requested.connect(
+                lambda: self._ocio_call("music_next_track"))
+            widget.prev_requested.connect(
+                lambda: self._ocio_call("music_prev_track"))
+            widget.seek_requested.connect(
+                lambda v: self._ocio_call("music_seek", int(v)))
+            widget.seek_released_requested.connect(
+                lambda v: self._ocio_call("music_seek_final", int(v)))
+            widget.volume_requested.connect(
+                lambda v: self._ocio_call("music_set_volume", int(v)))
+            widget.mute_requested.connect(
+                lambda: self._ocio_call("music_toggle_mute"))
+            widget.shuffle_toggled.connect(
+                lambda on=False: self._ocio_call("music_set_shuffle", bool(on)))
+            widget.repeat_requested.connect(
+                lambda: self._ocio_call("music_cycle_repeat"))
+            widget.queue_requested.connect(
+                lambda: self._ocio_call("show_music_queue_panel"))
+            widget.expand_requested.connect(
+                lambda: self._ocio_call("_expand_player"))
+            widget.minimize_requested.connect(
+                lambda: self._ocio_call("_minimize_player"))
+            widget.stop_requested.connect(
+                lambda: self._ocio_call("music_stop"))
+            widget.compact_requested.connect(self.toggle_compact_mode)
+            # Lista Winamp del panel compacto + arrastre de ficheros.
+            try:
+                widget.queue_jump_requested.connect(
+                    lambda i: self._ocio_call("_music_queue_jump", int(i)))
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logging.getLogger(__name__).debug(
+                    "ui/main_window.py:_wire_music_widget fallo ignorado: %r", exc)
+            try:
+                widget.queue_remove_requested.connect(
+                    lambda i: self._ocio_call("_music_queue_remove", int(i)))
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logging.getLogger(__name__).debug(
+                    "ui/main_window.py:_wire_music_widget fallo ignorado: %r", exc)
+            try:
+                widget.queue_reorder_requested.connect(
+                    lambda order: self._ocio_call(
+                        "music_queue_reorder", list(order)))
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logging.getLogger(__name__).debug(
+                    "ui/main_window.py:_wire_music_widget fallo ignorado: %r", exc)
+            try:
+                widget.enqueue_files_requested.connect(
+                    lambda paths: self._ocio_call(
+                        "enqueue_media_paths", list(paths)))
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logging.getLogger(__name__).debug(
+                    "ui/main_window.py:_wire_music_widget fallo ignorado: %r", exc)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logging.getLogger(__name__).debug(
+                "ui/main_window.py:_wire_music_widget fallo ignorado: %r", exc)
+
+    def _build_music_players(self, outer: Any) -> None:
+        try:
+            from ui.music_mini_player import MusicMiniPlayer
+
+            self._music_mini = MusicMiniPlayer(self, variant="mini")
+            self._wire_music_widget(self._music_mini)
+            outer.addWidget(self._music_mini)
+            self._music_compact_panel = MusicMiniPlayer(
+                self, variant="compact")
+            self._wire_music_widget(self._music_compact_panel)
+            self._music_compact_panel.setVisible(False)
+            outer.addWidget(self._music_compact_panel)
+            try:
+                self.ocio_tab.music_playback_changed.connect(
+                    self._on_music_playback_state,
+                    Qt.ConnectionType.UniqueConnection,
+                )
+            except (TypeError, RuntimeError, AttributeError):
+                pass
+            try:
+                compact_sig = getattr(
+                    self.ocio_tab, "music_compact_requested", None)
+                if compact_sig is not None:
+                    compact_sig.connect(
+                        self.toggle_compact_mode,
+                        Qt.ConnectionType.UniqueConnection,
+                    )
+            except (TypeError, RuntimeError, AttributeError):
+                pass
+            try:
+                queue_sig = getattr(
+                    self.ocio_tab, "music_queue_changed", None)
+                if queue_sig is not None:
+                    queue_sig.connect(
+                        self._on_music_queue_changed,
+                        Qt.ConnectionType.UniqueConnection,
+                    )
+            except (TypeError, RuntimeError, AttributeError):
+                pass
+            # Al cambiar de pestaña, reevaluar la mini-barra (en Ocio
+            # con Now Playing abierto se oculta; en el resto, manda).
+            try:
+                # Sin UniqueConnection: con un callable (lambda) Qt la
+                # rechaza en silencio y el cambio de pestaña no llegaría.
+                self.tabs.currentChanged.connect(
+                    lambda _i: self._on_music_playback_state(
+                        dict(getattr(self, "_music_last_payload", {}) or {}))
+                )
+            except (TypeError, RuntimeError, AttributeError):
+                pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logging.getLogger(__name__).debug(
+                "ui/main_window.py:_build_music_players fallo ignorado: %r", exc)
+            self._music_mini = None
+            self._music_compact_panel = None
+
+    def _music_mini_enabled(self) -> bool:
+        try:
+            from core.config import sanitize_music_mini_player
+
+            media = self.config.get("media") if isinstance(
+                getattr(self, "config", None), dict) else None
+            raw = media.get("music_mini_player") if isinstance(media, dict) else None
+            return sanitize_music_mini_player(raw)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logging.getLogger(__name__).debug(
+                "ui/main_window.py:_music_mini_enabled fallo ignorado: %r", exc)
+            return True
+
+    def _on_music_playback_state(self, payload: dict) -> None:
+        try:
+            data = dict(payload) if isinstance(payload, dict) else {}
+            self._music_last_payload = data
+            mini = getattr(self, "_music_mini", None)
+            if mini is not None:
+                if self._music_mini_enabled() and not getattr(
+                        self, "_compact_mode", False):
+                    mini.set_state(data)
+                    # Si Now Playing ya está en pantalla (pestaña Ocio
+                    # visible y reproductor abierto), la mini-barra
+                    # duplicaría portada y controles: se oculta hasta
+                    # minimizar o cambiar de pestaña.
+                    try:
+                        ocio_current = (
+                            self.tabs.currentWidget() is self.ocio_tab)
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logging.getLogger(__name__).debug(
+                            "ui/main_window.py:_on_music_playback_state fallo ignorado: %r", exc)
+                        ocio_current = False
+                    if ocio_current and data.get("now_playing"):
+                        mini.setVisible(False)
+                else:
+                    mini.setVisible(False)
+            panel = getattr(self, "_music_compact_panel", None)
+            if panel is not None:
+                panel.set_state(data)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logging.getLogger(__name__).debug(
+                "ui/main_window.py:_on_music_playback_state fallo ignorado: %r", exc)
+
+    def _on_music_queue_changed(self, tracks: Any, pos: int) -> None:
+        """Pinta la lista Winamp del panel compacto (cambios estructurales)."""
+        try:
+            panel = getattr(self, "_music_compact_panel", None)
+            setter = getattr(panel, "set_queue", None)
+            if callable(setter):
+                setter(list(tracks) if isinstance(tracks, (list, tuple)) else [],
+                       int(pos))
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logging.getLogger(__name__).debug(
+                "ui/main_window.py:_on_music_queue_changed fallo ignorado: %r", exc)
+
+    def _compact_saved_size(self) -> Any:
+        """Tamaño recordado del modo compacto (QSettings), o None."""
+        try:
+            from PySide6.QtCore import QSettings
+
+            raw = str(QSettings("DevHub", "DevHub").value(
+                "ocio/compact_size", "") or "")
+            parts = raw.lower().split("x")
+            if len(parts) != 2:
+                return None
+            width = max(340, min(900, int(parts[0].strip())))
+            height = max(420, min(1100, int(parts[1].strip())))
+            from PySide6.QtCore import QSize
+
+            return QSize(width, height)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logging.getLogger(__name__).debug(
+                "ui/main_window.py:_compact_saved_size fallo ignorado: %r", exc)
+            return None
+
+    def toggle_compact_mode(self) -> None:
+        """Toda la app ⇄ panel reproductor compacto (solo con música)."""
+        try:
+            if getattr(self, "_compact_mode", False):
+                self._exit_compact_mode()
+                return
+            payload = getattr(self, "_music_last_payload", {}) or {}
+            if not payload.get("active"):
+                return
+            panel = getattr(self, "_music_compact_panel", None)
+            if panel is None:
+                return
+            self._compact_prev_geometry = self.geometry()
+            self._compact_prev_minimum = self.minimumSize()
+            self._compact_mode = True
+            self.tabs.setVisible(False)
+            mini = getattr(self, "_music_mini", None)
+            if mini is not None:
+                mini.setVisible(False)
+            panel.set_state(dict(payload))
+            # Lista Winamp al entrar: foto actual de la cola de Ocio.
+            try:
+                ocio_q = getattr(self.ocio_tab, "_music_queue", None) or []
+                ocio_pos = getattr(self.ocio_tab, "_music_queue_pos_int", None)
+                panel.set_queue(
+                    list(ocio_q),
+                    int(ocio_pos()) if callable(ocio_pos) else -1,
+                )
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logging.getLogger(__name__).debug(
+                    "ui/main_window.py:toggle_compact_mode fallo ignorado: %r", exc)
+            panel.setVisible(True)
+            self.setMinimumSize(340, 420)
+            saved_size = self._compact_saved_size()
+            if saved_size is not None:
+                self.resize(saved_size)
+            else:
+                self.resize(400, 560)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logging.getLogger(__name__).debug(
+                "ui/main_window.py:toggle_compact_mode fallo ignorado: %r", exc)
+
+    def _exit_compact_mode(self) -> None:
+        try:
+            # Recordar el tamaño elegido en compacto (si sigue pequeño).
+            try:
+                if self.width() < 600:
+                    from PySide6.QtCore import QSettings
+
+                    QSettings("DevHub", "DevHub").setValue(
+                        "ocio/compact_size",
+                        f"{self.width()}x{self.height()}",
+                    )
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logging.getLogger(__name__).debug(
+                    "ui/main_window.py:_exit_compact_mode fallo ignorado: %r", exc)
+            self._compact_mode = False
+            panel = getattr(self, "_music_compact_panel", None)
+            if panel is not None:
+                panel.setVisible(False)
+            self.tabs.setVisible(True)
+            prev_min = getattr(self, "_compact_prev_minimum", None)
+            if prev_min is not None:
+                try:
+                    self.setMinimumSize(prev_min)
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logging.getLogger(__name__).debug(
+                        "ui/main_window.py:_exit_compact_mode fallo ignorado: %r", exc)
+            prev_geo = getattr(self, "_compact_prev_geometry", None)
+            if prev_geo is not None:
+                try:
+                    self.setGeometry(prev_geo)
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logging.getLogger(__name__).debug(
+                        "ui/main_window.py:_exit_compact_mode fallo ignorado: %r", exc)
+            # Restaurar la mini-barra según la última foto musical.
+            payload = getattr(self, "_music_last_payload", {}) or {}
+            mini = getattr(self, "_music_mini", None)
+            if mini is not None and self._music_mini_enabled():
+                mini.set_state(dict(payload))
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logging.getLogger(__name__).debug(
+                "ui/main_window.py:_exit_compact_mode fallo ignorado: %r", exc)
 
     def _on_tab_changed(self, index: int) -> None:
         # Fase 3: al abandonar Ocio con reproducción activa, guardado

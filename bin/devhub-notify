@@ -22,6 +22,22 @@ from core.task_manager import (  # noqa: E402
 )
 
 
+def _task_history_limit() -> int:
+    """``task_history_limit`` de config para ``TaskManager`` (fallback 500).
+
+    Se lee tarde (tras parsear args): --help no lo paga y una config
+    corrupta degrada al default en vez de romper el CLI.
+    """
+    try:
+        from core.config import load_config, sanitize_task_history_limit
+
+        return sanitize_task_history_limit(
+            load_config().get("task_history_limit", 500)
+        )
+    except Exception:  # noqa: BLE001 - CLI sin logger: config ilegible degrada a 500
+        return 500
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="devhub-notify",
@@ -104,7 +120,7 @@ def main(argv: list[str] | None = None) -> int:
     # error sin haber avisado (el llamante puede reintentar con su
     # fallback sin duplicar el aviso).
     try:
-        task = TaskManager().add_task(
+        task = TaskManager(history_limit=_task_history_limit()).add_task(
             project,
             status=args.status,
             message=message,
@@ -128,7 +144,9 @@ def main(argv: list[str] | None = None) -> int:
             )
         else:
             try:
-                TaskManager().mark_notified([task["id"]])
+                TaskManager(history_limit=_task_history_limit()).mark_notified(
+                    [task["id"]]
+                )
             except Exception:
                 pass
 

@@ -49,3 +49,8 @@ cffi==2.1.1
 # FFI de cffi (cryptography viaja en wheel precompilado), impacto nulo
 # en runtime. El venv de desarrollo (3.12) lleva 3.12.
 pycparser==3.11
+# mutagen (pura Python, Expat/MIT): lectura de tags ID3/Vorbis/MP4/ASF y
+# portada embebida de la biblioteca musical (core/music_tags.py). En
+# runtime es OPCIONAL (sin ella el escáner degrada a nombre+carpeta),
+# pero se fija aquí para que las distribuciones la incluyan.
+mutagen==1.47.0

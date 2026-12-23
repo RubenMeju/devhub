@@ -104,6 +104,22 @@ class OcioHistoryMixin:
         path = str(item.get("path") or "")
         if not path:
             return None
+        # Música: por defecto siempre desde 0:00 (media.music_resume).
+        # El progreso se sigue guardando (sesiones/estadísticas), pero
+        # no se reanuda a mitad de canción como en una película.
+        try:
+            if str(item.get("kind") or "") == "music":
+                from core.config import sanitize_music_resume
+
+                media_cfg = self.config.get("media") if isinstance(
+                    getattr(self, "config", None), dict) else None
+                raw_resume = media_cfg.get("music_resume") if isinstance(
+                    media_cfg, dict) else None
+                if not sanitize_music_resume(raw_resume):
+                    return None
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_history.py:_resume_position_ms fallo ignorado: %r", exc)
+            return None
         # H6: tras Detener expreso, la siguiente vez empieza desde cero.
         try:
             if path in getattr(self, "_restart_paths", ()):
@@ -157,12 +173,19 @@ class OcioHistoryMixin:
         """Siguiente episodio / canción para el reproductor."""
         if item.get("kind") == "music":
             try:
-                queue = getattr(self, "_music_queue", None) or []
-                pos = int(getattr(self, "_music_queue_pos", -1) or -1)
                 if not getattr(self, "_music_queue_active", False):
                     return None
+                queue = getattr(self, "_music_queue", None) or []
+                if not queue:
+                    return None
                 # Sincronizar posición con el item actual (por si se abrió
-                # directo sin pasar por _play_music_track).
+                # directo sin pasar por _play_music_track). Solo None cae
+                # al centinela: `pos or -1` convertiría el 0 legítimo.
+                try:
+                    _raw = getattr(self, "_music_queue_pos", -1)
+                    pos = int(_raw) if _raw is not None else -1
+                except (TypeError, ValueError):
+                    pos = -1
                 try:
                     cur = str(item.get("path") or "")
                     for i, t in enumerate(queue):
@@ -172,12 +195,40 @@ class OcioHistoryMixin:
                             break
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                     logger.debug("ui/ocio_history.py:_next_for_player fallo ignorado: %r", exc)
-                nxt = pos + 1
-                if 0 <= nxt < len(queue) and isinstance(queue[nxt], dict):
-                    out = dict(queue[nxt])
+
+                def _with_poster(track: Any) -> dict[str, Any] | None:
+                    if not isinstance(track, dict):
+                        return None
+                    out = dict(track)
                     if not out.get("poster") and out.get("cover"):
                         out["poster"] = out["cover"]
                     return out
+
+                # Repeat-one: el "siguiente" es la misma canción (el
+                # avance natural lo resuelve _on_music_track_finished).
+                try:
+                    repeat = self._music_repeat_mode()  # type: ignore[attr-defined]
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/ocio_history.py:_next_for_player fallo ignorado: %r", exc)
+                    repeat = "off"
+                if repeat == "one":
+                    return _with_poster(item)
+                # Orden efectivo (shuffle/repeat-all) si el mixin está;
+                # respaldo secuencial histórico si falta.
+                nxt_idx: int | None = None
+                next_fn = getattr(self, "_music_next_index", None)
+                if callable(next_fn):
+                    try:
+                        nxt_idx = next_fn(pos)
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("ui/ocio_history.py:_next_for_player fallo ignorado: %r", exc)
+                        nxt_idx = None
+                if nxt_idx is None:
+                    nxt_idx = pos + 1
+                    if not (0 <= nxt_idx < len(queue)):
+                        nxt_idx = None
+                if nxt_idx is not None and 0 <= nxt_idx < len(queue):
+                    return _with_poster(queue[nxt_idx])
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/ocio_history.py:_next_for_player fallo ignorado: %r", exc)
             return None
@@ -617,9 +668,8 @@ class OcioHistoryMixin:
 
     def _load_history(self) -> None:
         # Rediseño: se cargan las entradas conservadas (tope de disco
-        # 5000) y la vista pagina 50 a la vez; ya no se recorta en
-        # silencio a ``history_limit`` (ese ajuste queda como
-        # compatibilidad de Ajustes). Una sola renderización: la
+        # 5000, HISTORY_MAX_ENTRIES) y la vista pagina 50 a la vez; no
+        # hay recorte configurable en Ajustes. Una sola renderización: la
         # página visible del stack; la lista legacy oculta solo se
         # alimenta si el stack no está listo (fallback pre-Fase 1).
         # S2: aplicar guardados encolados antes de leer (no-op si la

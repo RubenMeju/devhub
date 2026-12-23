@@ -150,6 +150,17 @@ en la documentación del binario (este fichero cumple ese requisito).
   https://github.com/pyca/cryptography/blob/main/LICENSE
   (LICENSE, LICENSE.APACHE, LICENSE.BSD).
 
+## 4.1. mutagen (Expat/MIT, redistribuida)
+
+- mutagen 1.47.0 — lectura/escritura de metadatos de audio (ID3, Vorbis,
+  MP4, ASF) para la biblioteca musical (artista/álbum/año/duración y
+  portada embebida). Pura Python, sin dependencias.
+  Autor: The Mutagen contributors.
+  Licencia: Expat/MIT (ver `LICENSE` del paquete instalado).
+  Origen binario: `pip install mutagen==1.47.0`.
+  Origen fuente: https://github.com/quodlibet/mutagen
+  PyPI: https://pypi.org/project/mutagen/
+
 ## 5. Dependencias transitivas incluidas en los paquetes
 
 Proceden de los wheels de `cryptography` / `cffi` y se distribuyen

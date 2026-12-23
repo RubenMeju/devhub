@@ -405,6 +405,52 @@ class SettingsTests(unittest.TestCase):
         finally:
             dlg2.deleteLater()
 
+    def test_mouse_led_off_toggle_persists(self) -> None:
+        from core import config as cfg
+
+        self.assertTrue(cfg.sanitize_mouse_led_off_in_fullscreen(None))
+        self.assertTrue(cfg.sanitize_mouse_led_off_in_fullscreen("x"))
+        self.assertTrue(cfg.sanitize_mouse_led_off_in_fullscreen(1))
+        self.assertFalse(cfg.sanitize_mouse_led_off_in_fullscreen(False))
+        self.assertTrue(cfg.sanitize_mouse_led_off_in_fullscreen(True))
+
+        captured: dict = {}
+
+        def _fake_update_config(mut):
+            dummy: dict = {"media": {}}
+            mut(dummy)
+            captured.update(dummy)
+            return dummy, mock.Mock()
+
+        with mock.patch.object(
+            cfg, "update_config", side_effect=_fake_update_config
+        ):
+            fresh, _res = cfg.update_media_preferences(
+                mouse_led_off_in_fullscreen=False
+            )
+            self.assertFalse(fresh["media"]["mouse_led_off_in_fullscreen"])
+            self.assertEqual(
+                captured["media"]["mouse_led_off_in_fullscreen"], False
+            )
+            with self.assertRaises(Exception):
+                cfg.update_media_preferences(mouse_led_off_in_fullscreen="si")
+
+    def test_dialog_mouse_led_checkbox_reflects_config(self) -> None:
+        from ui.settings_dialog import SettingsDialog
+
+        dlg = SettingsDialog(
+            config={"media": {"mouse_led_off_in_fullscreen": False}}
+        )
+        try:
+            self.assertFalse(dlg.chk_mouse_led_off.isChecked())
+        finally:
+            dlg.deleteLater()
+        dlg2 = SettingsDialog(config={"media": {}})
+        try:
+            self.assertTrue(dlg2.chk_mouse_led_off.isChecked())
+        finally:
+            dlg2.deleteLater()
+
 
 class CardHeightTests(unittest.TestCase):
     """La tarjeta horizontal no supera ~130 px en ningún estado."""
