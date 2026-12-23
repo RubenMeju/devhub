@@ -14,7 +14,7 @@ ruff==0.17.8
 mypy==2.5.0
 # 6.131.0: última con wheel py3-none-any (las 6.148+ ya no publican
 # rueda universal para el rango soportado). Verificado por descarga.
-hypothesis==6.131.0
+hypothesis==6.177.1
 # Piloto mutation (ver [tool.mutmut] en pyproject): py3-none-any.
 # No entra en el gate rápido.
 mutmut==3.10.0
