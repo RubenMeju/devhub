@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -304,7 +305,13 @@ class QueuePanelOpsTests(_TabFixture):
             tab.music_queue_changed.connect(
                 lambda tracks, pos: seen.append((len(tracks), pos)))
             tab.enqueue_media_paths([str(album), single, single])
-            # Carpeta (2) + suelta (1); la repetida se deduplica.
+            # La expansión corre en un worker: bombear eventos hasta
+            # que encole (carpeta (2) + suelta (1); duplicada fuera).
+            for _ in range(500):
+                if len(getattr(tab, "_music_queue", [])) >= 3:
+                    break
+                self._app.processEvents()
+                time.sleep(0.01)
             self.assertEqual(len(tab._music_queue), 3)
             self.assertTrue(seen)
             self.assertEqual(seen[-1][0], 3)

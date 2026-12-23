@@ -19,6 +19,7 @@ from core.config import (
     update_media_preferences,
 )
 
+from PySide6.QtCore import QThread, Signal
 from PySide6.QtWidgets import (
     QMessageBox,
     QWidget,
@@ -32,6 +33,91 @@ from ui.ocio_workers import (
 import logging
 
 logger = logging.getLogger("ui.ocio_tab")
+
+# Tope de items aceptados en una sola operación de arrastre/soltado.
+_MAX_DROP_ITEMS = 5000
+
+
+class _DropExpandThread(QThread):
+    """Expande rutas soltadas (ficheros y carpetas) fuera del hilo GUI.
+
+    Soltar una carpeta grande recorría el disco con ``os.walk`` en el
+    hilo de UI (congelaba la ventana hasta terminar). El worker solo
+    enumera y construye los dicts de item; encolarlos (estado de la
+    cola) sigue ocurriendo en el hilo GUI vía la señal ``expanded``.
+    """
+
+    expanded = Signal(list)
+
+    def __init__(self, paths: list[Any], parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._paths = list(paths or [])
+
+    def run(self) -> None:  # noqa: D102 - Qt API
+        items: list[dict[str, Any]] = []
+        try:
+            from core.music_manager import AUDIO_EXTENSIONS, PARTIAL_SUFFIXES
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: sin items
+            logger.debug("ui/ocio_music.py:_DropExpandThread fallo ignorado: %r", exc)
+            self.expanded.emit(items)
+            return
+        try:
+            from ui.player_helpers import build_dropped_item, is_supported_audio_path
+        except Exception as exc:  # noqa: BLE001 - fallback a dict mínimo
+            logger.debug("ui/ocio_music.py:_DropExpandThread fallo ignorado: %r", exc)
+            build_dropped_item = None  # type: ignore[assignment]
+            is_supported_audio_path = None  # type: ignore[assignment]
+
+        def _item_for(file_path: Path) -> dict[str, Any] | None:
+            try:
+                if callable(build_dropped_item):
+                    built = build_dropped_item(str(file_path))
+                    if isinstance(built, dict) and built.get("path"):
+                        return built
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: dict mínimo
+                logger.debug("ui/ocio_music.py:_DropExpandThread fallo ignorado: %r", exc)
+            return {
+                "path": str(file_path),
+                "title": file_path.stem,
+                "kind": "music",
+                "artist": "",
+                "subtitle": "",
+            }
+
+        try:
+            for raw in self._paths:
+                if len(items) >= _MAX_DROP_ITEMS or self.isInterruptionRequested():
+                    break
+                try:
+                    candidate = Path(str(raw)).expanduser()
+                    if candidate.is_dir():
+                        for dirpath, _dirs, files in os.walk(candidate):
+                            if len(items) >= _MAX_DROP_ITEMS:
+                                break
+                            for name in sorted(files):
+                                if name.lower().endswith(PARTIAL_SUFFIXES):
+                                    continue
+                                fpath = Path(dirpath) / name
+                                if fpath.suffix.lower() not in AUDIO_EXTENSIONS:
+                                    continue
+                                item = _item_for(fpath)
+                                if item is not None:
+                                    items.append(item)
+                    elif candidate.is_file():
+                        if callable(is_supported_audio_path) and (
+                            not is_supported_audio_path(str(candidate))
+                        ):
+                            continue
+                        item = _item_for(candidate)
+                        if item is not None:
+                            items.append(item)
+                except Exception as exc:  # noqa: BLE001 - por ruta, nunca aborta el lote
+                    logger.debug("ui/ocio_music.py:_DropExpandThread fallo ignorado: %r", exc)
+                    continue
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: emite lo acumulado
+            logger.debug("ui/ocio_music.py:_DropExpandThread fallo ignorado: %r", exc)
+        self.expanded.emit(items)
+
 
 class OcioMusicMixin:
     def _music_page(self) -> Any:
@@ -818,80 +904,46 @@ class OcioMusicMixin:
     def enqueue_media_paths(self, paths: Any) -> None:
         """Añade ficheros de audio (y carpetas recursivas) a la cola.
 
-        Lo usa el arrastre sobre la ventana compacta (estilo Winamp);
-        reutiliza `build_dropped_item` y `_enqueue_track` (validación
+        Lo usa el arrastre sobre la ventana compacta (estilo Winamp).
+        La expansión de carpetas corre en ``_DropExpandThread`` (el
+        ``os.walk`` ya no congela la UI); al terminar, ``_on_drop_expanded``
+        encola en el hilo GUI reutilizando ``_enqueue_track`` (validación
         de existencia + dedupe + avisos). Nunca lanza.
         """
         try:
             if not paths:
                 return
-            try:
-                from core.music_manager import AUDIO_EXTENSIONS, PARTIAL_SUFFIXES
-            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                logger.debug("ui/ocio_music.py:enqueue_media_paths fallo ignorado: %r", exc)
+            raw_paths = list(paths)
+            if not raw_paths:
                 return
-            try:
-                from ui.player_helpers import (
-                    build_dropped_item,
-                    is_supported_audio_path,
-                )
-            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                logger.debug("ui/ocio_music.py:enqueue_media_paths fallo ignorado: %r", exc)
-                build_dropped_item = None  # type: ignore[assignment]
-                is_supported_audio_path = None  # type: ignore[assignment]
-
-            def _item_for(file_path: Path) -> dict[str, Any] | None:
+            previous = getattr(self, "_drop_expand_worker", None)
+            if previous is not None:
                 try:
-                    if callable(build_dropped_item):
-                        built = build_dropped_item(str(file_path))
-                        if isinstance(built, dict) and built.get("path"):
-                            return built
-                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                    logger.debug("ui/ocio_music.py:enqueue_media_paths fallo ignorado: %r", exc)
-                return {
-                    "path": str(file_path),
-                    "title": file_path.stem,
-                    "kind": "music",
-                    "artist": "",
-                    "subtitle": "",
-                }
-
-            added = 0
-            for raw in list(paths):
-                try:
-                    candidate = Path(str(raw)).expanduser()
-                    if candidate.is_dir():
-                        for dirpath, _dirs, files in os.walk(candidate):
-                            for name in sorted(files):
-                                if name.lower().endswith(PARTIAL_SUFFIXES):
-                                    continue
-                                fpath = Path(dirpath) / name
-                                if fpath.suffix.lower() not in AUDIO_EXTENSIONS:
-                                    continue
-                                item = _item_for(fpath)
-                                if item is not None and self._enqueue_track(
-                                        item, notify=False):
-                                    added += 1
-                    elif candidate.is_file():
-                        if callable(is_supported_audio_path) and (
-                                not is_supported_audio_path(str(candidate))):
-                            continue
-                        item = _item_for(candidate)
-                        if item is not None and self._enqueue_track(
-                                item, notify=False):
-                            added += 1
-                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                    logger.debug("ui/ocio_music.py:enqueue_media_paths fallo ignorado: %r", exc)
-                    continue
-            if added:
-                self._notify_music_queue(
-                    f"Añadidas {added} canciones a la cola.")
-            else:
-                self._notify_music_queue(
-                    "No se encontraron canciones para añadir.")
-            self._refresh_music_queue_panel()
+                    previous.requestInterruption()
+                except Exception:  # noqa: BLE001 - dibujo defensivo
+                    pass
+            worker = _DropExpandThread(raw_paths, self)  # type: ignore[arg-type]
+            self._drop_expand_worker = worker
+            worker.expanded.connect(self._on_drop_expanded)
+            worker.finished.connect(worker.deleteLater)
+            worker.start()
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/ocio_music.py:enqueue_media_paths fallo ignorado: %r", exc)
+
+    def _on_drop_expanded(self, items: Any) -> None:
+        """Encola en el hilo GUI los items expandidos por el worker."""
+        try:
+            added = 0
+            for item in items or []:
+                if isinstance(item, dict) and self._enqueue_track(item, notify=False):
+                    added += 1
+            if added:
+                self._notify_music_queue(f"Añadidas {added} canciones a la cola.")
+            else:
+                self._notify_music_queue("No se encontraron canciones para añadir.")
+            self._refresh_music_queue_panel()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_music.py:_on_drop_expanded fallo ignorado: %r", exc)
 
     def _music_queue_jump(self, index: int) -> None:
         """Salta a la pista `index` de la cola y la reproduce."""

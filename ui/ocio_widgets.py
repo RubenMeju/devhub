@@ -32,9 +32,17 @@ class LibraryGridWidget(QWidget):
     clicked = Signal(dict)  # emits the item dict on single click
     card_double_clicked = Signal(dict)  # emits the item dict on double click
 
-    def __init__(self, kind_filter: str | None = None, parent: QWidget | None = None):
+    def __init__(
+        self,
+        kind_filter: str | None = None,
+        parent: QWidget | None = None,
+        image_service: Any | None = None,
+    ):
         super().__init__(parent)
         self._kind_filter = kind_filter  # "movie", "series", or None
+        # Pipeline de imágenes compartido (OcioTab): sin él cada tarjeta
+        # decodificaba su póster síncrona en el hilo GUI.
+        self._image_service = image_service
         self._all_items: list[dict[str, Any]] = []
         self._cards: list[MediaCard] = []
         self._last_columns = 1
@@ -111,6 +119,7 @@ class LibraryGridWidget(QWidget):
                 poster_path=item.get("cover") or item.get("poster"),
                 subtitle=item.get("subtitle"),
                 square=str(item.get("kind") or "").startswith("music"),
+                image_service=self._image_service,
             )
             card.clicked.connect(lambda iid, it=item: self.clicked.emit(it))
             card.double_clicked.connect(lambda iid, it=item: self.card_double_clicked.emit(it))

@@ -129,7 +129,13 @@ class MediaCard(QFrame):
         )
 
         self._build_ui()
-        self._load_poster()
+        if self._image_service is not None and self._poster_path:
+            # Con pipeline disponible la decodificación va al pool en
+            # vez de síncrona en el hilo GUI (antes _load_poster siempre
+            # decodificaba inline aunque hubiera servicio).
+            self.bind(self._item_id, self._poster_path)
+        else:
+            self._load_poster()
 
     def _build_ui(self) -> None:
         layout = QVBoxLayout(self)

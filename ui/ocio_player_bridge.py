@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 import time
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
@@ -22,7 +22,10 @@ from PySide6.QtWidgets import (
 
 from core.config import update_media_preferences
 from ui.player_helpers import has_multimedia
-from ui.player_widget import PlayerWidget
+
+if TYPE_CHECKING:
+    from ui.player_widget import PlayerWidget
+
 from ui.ocio_workers import (
     _DETACHED_WORKERS,  # noqa: F401 - re-export (tests: mod._DETACHED_WORKERS)
     )
@@ -458,6 +461,11 @@ class OcioPlayerBridgeMixin:
         if player is not None:
             return player
         try:
+            # Import perezoso: ui.player_widget arrastra QtMultimedia y
+            # decenas de widgets; importarlo al abrir Ocio penalizaba
+            # cada arranque aunque nunca se reproduzca nada.
+            from ui.player_widget import PlayerWidget
+
             page = getattr(self, "player_page", None)
             widget = PlayerWidget(parent=page)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log

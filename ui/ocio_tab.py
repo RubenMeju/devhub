@@ -16,7 +16,7 @@ import logging
 
 import time
 from pathlib import Path
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtWidgets import (
@@ -46,7 +46,12 @@ from core.media_manager import (
 )
 from core.poster_downloader import PosterDownloaderThread
 from ui.history_card import HistoryListWidget
-from ui.player_widget import PlayerWidget
+# PlayerWidget se importa perezoso en _ensure_player_widget
+# (ui/ocio_player_bridge.py): importarlo aquí arrastraba QtMultimedia
+# en cada arranque.
+if TYPE_CHECKING:
+    from ui.player_widget import PlayerWidget
+
 from ui.ocio_workers import (
     _DETACHED_WORKERS,  # noqa: F401 - re-export (tests: mod._DETACHED_WORKERS)
     _detach_running_worker,
@@ -630,17 +635,23 @@ class OcioTab(
         self.library_tabs.setDocumentMode(True)
         library_layout.addWidget(self.library_tabs, 1)
 
-        self.movies_grid = LibraryGridWidget(kind_filter="movie")
+        self.movies_grid = LibraryGridWidget(
+            kind_filter="movie", image_service=getattr(self, "_image_service", None)
+        )
         self.movies_grid.card_double_clicked.connect(self._on_card_double_clicked)
         self.movies_grid.clicked.connect(self._on_card_clicked)
         self.library_tabs.addTab(self.movies_grid, "Películas")
 
-        self.series_grid = LibraryGridWidget(kind_filter="series")
+        self.series_grid = LibraryGridWidget(
+            kind_filter="series", image_service=getattr(self, "_image_service", None)
+        )
         self.series_grid.card_double_clicked.connect(self._on_card_double_clicked)
         self.series_grid.clicked.connect(self._on_card_clicked)
         self.library_tabs.addTab(self.series_grid, "Series")
 
-        self.music_grid = LibraryGridWidget(kind_filter=None)
+        self.music_grid = LibraryGridWidget(
+            kind_filter=None, image_service=getattr(self, "_image_service", None)
+        )
         self.music_grid.card_double_clicked.connect(self._on_card_double_clicked)
         self.music_grid.clicked.connect(self._on_card_clicked)
         self.library_tabs.addTab(self.music_grid, "Música")

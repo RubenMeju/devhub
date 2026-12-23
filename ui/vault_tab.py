@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import logging
 
-from PySide6.QtCore import Qt, QTimer, QUrl, Signal
+from typing import Any
+
+from PySide6.QtCore import QEventLoop, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QFontDatabase
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -48,6 +50,42 @@ except ImportError:  # pragma: no cover - PySide siempre incluye shiboken
 
 
 logger = logging.getLogger(__name__)
+
+
+class _VaultKdfThread(QThread):
+    """Ejecuta unlock/create de la bóveda fuera del hilo GUI.
+
+    PBKDF2-HMAC-SHA256 con 600k iteraciones tarda una fracción de
+    segundo apreciable: en el hilo UI congelaba la ventana tras
+    aceptar el diálogo (sin cursor ocupado ni repintado posible).
+    El worker solo ejecuta la operación criptográfica/persistente
+    de ``VaultManager`` (con su propio lock de persistencia) y el
+    resultado vuelve por señal; el llamante espera con un
+    ``QEventLoop`` acotado a este hilo, mismo patrón de diálogo
+    modal que ya usaba ``dialog.exec()``.
+    """
+
+    finished_ok = Signal()
+    finished_error = Signal(object)
+
+    def __init__(self, operation: str, password: str, vault: Any, parent=None) -> None:
+        super().__init__(parent)
+        self._operation = operation
+        self._password = password
+        self._vault = vault
+
+    def run(self) -> None:  # noqa: D102 - Qt API
+        try:
+            if self._operation == "create":
+                self._vault.create(self._password)
+            else:
+                self._vault.unlock(self._password)
+        except Exception as exc:  # noqa: BLE001 - se entrega tal cual al hilo GUI
+            self.finished_error.emit(exc)
+            return
+        self.finished_ok.emit()
+
+
 def _receiver_alive(widget: object) -> bool:
     """True si el objeto C++ Qt del receptor sigue vivo.
 
@@ -478,6 +516,7 @@ class VaultTab(QWidget):
         # antes del disparo, el callback pendiente se ejecutaba sobre el
         # C++ ya eliminado (RuntimeError en setCurrentIndex). Con padre
         # ``self``, Qt cancela el timeout al destruir la pestaña.
+        self._kdf_busy = False
         self._startup_timer = QTimer(self)
         self._startup_timer.setSingleShot(True)
         self._startup_timer.timeout.connect(self._startup)
@@ -880,6 +919,15 @@ class VaultTab(QWidget):
         # _receiver_alive para la justificación.
         if not _receiver_alive(self):
             return
+        if getattr(self, "_kdf_busy", False):
+            # El loop anidado de _run_vault_kdf disparó este timer a
+            # mitad de un unlock/create ya en curso: reprogramar en
+            # vez de reentrar (doble diálogo/worker anidado).
+            try:
+                self._startup_timer.start(50)
+            except (AttributeError, RuntimeError):
+                pass
+            return
         if self._startup_done:
             # Callback programado duplicado: no re-preguntar. Solo
             # sincronizar la vista si la bóveda ya está desbloqueada.
@@ -911,6 +959,40 @@ class VaultTab(QWidget):
         if unlocked:
             self._show_unlocked()
 
+    def _run_vault_kdf(self, operation: str, password: str) -> None:
+        """``vault.unlock/create`` en worker; relanza el error en GUI.
+
+        Mantiene intacta la semántica de ``_unlock_loop/_create_loop``
+        (mismos tipos de excepción en los mismos sitios) pero la
+        derivación PBKDF2 no bloquea el hilo GUI: cursor de espera y
+        loop de eventos anidado mientras el worker trabaja.
+        """
+        worker = _VaultKdfThread(operation, password, self.vault, self)
+        captured: dict[str, object] = {}
+        loop = QEventLoop(self)
+
+        def _on_error(exc: object) -> None:
+            captured["error"] = exc
+            loop.quit()
+
+        worker.finished_ok.connect(loop.quit)
+        worker.finished_error.connect(_on_error)
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        self._kdf_busy = True
+        try:
+            worker.start()
+            # exec() procesa la señal encolada aunque el worker haya
+            # terminado antes de entrar: loop.quit() se invoca durante
+            # el procesado y sale limpiamente.
+            loop.exec()
+        finally:
+            self._kdf_busy = False
+            QApplication.restoreOverrideCursor()
+            worker.deleteLater()
+        error = captured.get("error")
+        if error is not None:
+            raise error  # type: ignore[misc]
+
     def _unlock_loop(self) -> bool:
         # PBKDF2 (600k) ya frena la fuerza bruta; este tope evita un
         # bucle infinito de diálogo ante errores repetidos/confusión
@@ -921,7 +1003,7 @@ class VaultTab(QWidget):
             if dialog.exec() != QDialog.DialogCode.Accepted:
                 return False
             try:
-                self.vault.unlock(dialog.password())
+                self._run_vault_kdf("unlock", dialog.password())
                 return True
             except WrongMasterPasswordError:
                 attempts += 1
@@ -954,7 +1036,7 @@ class VaultTab(QWidget):
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return False
         try:
-            self.vault.create(dialog.password())
+            self._run_vault_kdf("create", dialog.password())
             return True
         except VaultError as exc:
             QMessageBox.critical(self, "No se pudo crear la bóveda", str(exc))

@@ -193,10 +193,12 @@ class MusicMiniPlayer(QWidget):
         # las capas high-contrast/compacta también alcancen el mini.
         self._build_ui()
         # Micro-ecualizador discreto: solo se anima en reproducción.
+        # El timer NO arranca aquí: _sync_eq_timer lo enciende solo con
+        # reproducción y widget visible (antes despertaba la UI cada
+        # 500 ms para siempre, incluso sin música).
         self._eq_timer = QTimer(self)
         self._eq_timer.setInterval(500)
         self._eq_timer.timeout.connect(self._tick_eq)
-        self._eq_timer.start()
         if self._variant == "compact":
             # Soltar ficheros/carpetas añade a la cola (estilo Winamp).
             try:
@@ -604,6 +606,33 @@ class MusicMiniPlayer(QWidget):
 
     _EQ_FRAMES = ("▂▄▆", "▄▆▂", "▆▄▂", "▄▂▆")
 
+    def _sync_eq_timer(self) -> None:
+        """Enciende el micro-EQ solo si suena y el widget se ve."""
+        try:
+            timer = getattr(self, "_eq_timer", None)
+            if timer is None:
+                return
+            playing = bool((self._state or {}).get("playing"))
+            if playing and self.isVisible():
+                if not timer.isActive():
+                    timer.start()
+            else:
+                if timer.isActive():
+                    timer.stop()
+                lbl = getattr(self, "eq_label", None)
+                if lbl is not None:
+                    lbl.setText("")
+        except Exception as exc:  # noqa: BLE001 - sin animación si falla
+            logger.debug("ui/music_mini_player.py:_sync_eq_timer fallo ignorado: %r", exc)
+
+    def showEvent(self, event: Any) -> None:  # noqa: N802 - Qt API
+        super().showEvent(event)
+        self._sync_eq_timer()
+
+    def hideEvent(self, event: Any) -> None:  # noqa: N802 - Qt API
+        super().hideEvent(event)
+        self._sync_eq_timer()
+
     def _tick_eq(self) -> None:
         try:
             lbl = getattr(self, "eq_label", None)
@@ -792,6 +821,7 @@ class MusicMiniPlayer(QWidget):
             self._set_cover(str(data.get("cover") or ""))
             self._apply_ambient_tint()
             self._set_play_icon(bool(data.get("playing")))
+            self._sync_eq_timer()
             self._set_mute_icon(bool(data.get("muted")))
 
             # Seek/tiempos (sin realimentar señales al arrastrar).
