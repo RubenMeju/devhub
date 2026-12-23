@@ -19,6 +19,10 @@ dependencies = [
     "PySide6_Addons>=6.5,<6.13",
     "psutil>=5.9",
     "cryptography>=51.0.1",
+    # Opcional en runtime (sin ella el escáner musical degrada), pero
+    # declarada para que las instalaciones desde fuente la incluyan;
+    # la distribución la fija exacta en requirements.txt.
+    "mutagen>=1.47.0",
 ]
 
 # Sin [project.scripts]: los CLI viven en bin/ (scripts standalone sin

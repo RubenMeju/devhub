@@ -309,12 +309,12 @@ AppDir:
     - cp LICENSE AppDir/usr/src/devhub/LICENSE
     - cp THIRD-PARTY-NOTICES.md AppDir/usr/src/devhub/THIRD-PARTY-NOTICES.md
     - cp docs/BUILDING.md AppDir/usr/src/devhub/docs/BUILDING.md
-    - cp licenses/LGPL-3.0-only.txt licenses/GPL-3.0-only.txt AppDir/usr/src/devhub/licenses/
+    - cp licenses/*.txt AppDir/usr/src/devhub/licenses/
     - mkdir -p AppDir/usr/share/doc/devhub
     - cp LICENSE AppDir/usr/share/doc/devhub/LICENSE
     - cp THIRD-PARTY-NOTICES.md AppDir/usr/share/doc/devhub/THIRD-PARTY-NOTICES.md
     - cp docs/BUILDING.md AppDir/usr/share/doc/devhub/BUILDING.md
-    - cp licenses/LGPL-3.0-only.txt licenses/GPL-3.0-only.txt AppDir/usr/share/doc/devhub/
+    - cp licenses/*.txt AppDir/usr/share/doc/devhub/
 
   after_runtime:
     # El primer de iconos (AppImagePrimer) puede sustituir AppDir/devhub.svg

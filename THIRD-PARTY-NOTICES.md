@@ -24,7 +24,8 @@ conservan sus propias licencias.
   `install_only_stripped`; SHA256 verificado en la receta). En Windows
   el intérprete lo aporta PyInstaller desde el Python del CI.
   Licencia: PSF License Agreement (Python Software Foundation),
-  texto en https://docs.python.org/3.12/license.html. El código fuente
+  texto incluido en `licenses/PSF-2.0-CPython.txt` (también en
+  https://docs.python.org/3.12/license.html). El código fuente
   está en https://github.com/python/cpython (etiqueta v3.12.16).
 
 ## 2. Qt y PySide6 (LGPL-3.0-only, a elección GPL)
@@ -130,7 +131,7 @@ y `licenses/GPL-3.0-only.txt`):
 - psutil 7.2.2 — monitorización de sistema y procesos.
   Autor: Giampaolo Rodola y colaboradores.
   Copyright (c) 2009, Jay Loden, Dave Daeschler, Giampaolo Rodola.
-  Licencia: BSD-3-Clause.
+  Licencia: BSD-3-Clause (texto en `licenses/BSD-3-Clause-psutil.txt`).
   Origen binario: `pip install psutil==7.2.2`.
   Origen fuente: https://github.com/giampaolo/psutil
   PyPI: https://pypi.org/project/psutil/
@@ -146,19 +147,22 @@ en la documentación del binario (este fichero cumple ese requisito).
   Origen binario: `pip install cryptography==51.0.1`.
   Origen fuente: https://github.com/pyca/cryptography
   PyPI: https://pypi.org/project/cryptography/
-  Textos: ver `licenses/` del paquete `cryptography` instalado o
-  https://github.com/pyca/cryptography/blob/main/LICENSE
-  (LICENSE, LICENSE.APACHE, LICENSE.BSD).
+  Textos: incluidos en este repositorio/paquete como
+  `licenses/Apache-2.0-cryptography.txt` y
+  `licenses/BSD-3-Clause-cryptography.txt` (copias de los `LICENSE.*`
+  del wheel; orígenes en https://github.com/pyca/cryptography).
 
-## 4.1. mutagen (Expat/MIT, redistribuida)
+## 4.1. mutagen (GPL-2.0-or-later, redistribuida)
 
 - mutagen 1.47.0 — lectura/escritura de metadatos de audio (ID3, Vorbis,
   MP4, ASF) para la biblioteca musical (artista/álbum/año/duración y
   portada embebida). Pura Python, sin dependencias.
   Autor: The Mutagen contributors.
-  Licencia: Expat/MIT (ver `LICENSE` del paquete instalado).
+  Licencia: GPL-2.0-or-later según el `License` de su METADATA de
+  PyPI (corrección 2026-12-23: antes constaba como Expat/MIT por
+  error). Texto completo en `licenses/GPL-2.0-or-later-mutagen.txt`;
+  código fuente: https://github.com/quodlibet/mutagen
   Origen binario: `pip install mutagen==1.47.0`.
-  Origen fuente: https://github.com/quodlibet/mutagen
   PyPI: https://pypi.org/project/mutagen/
 
 ## 5. Dependencias transitivas incluidas en los paquetes
@@ -166,10 +170,11 @@ en la documentación del binario (este fichero cumple ese requisito).
 Proceden de los wheels de `cryptography` / `cffi` y se distribuyen
 porque `pip install -r requirements.txt` (fijado) las incluye:
 
-- cffi 2.1.1 — interfaz C para Python. Licencia: MIT-0 (ver LICENSE
-  del paquete). Origen: https://github.com/python-cffi/cffi
+- cffi 2.1.1 — interfaz C para Python. Licencia: MIT-0 (texto en
+  `licenses/MIT-0-cffi.txt`). Origen: https://github.com/python-cffi/cffi
 - pycparser 3.11 — analizador C usado por cffi.
-  Licencia: BSD-3-Clause. Origen: https://github.com/eliben/pycparser
+  Licencia: BSD-3-Clause (texto en `licenses/BSD-3-Clause-pycparser.txt`).
+  Origen: https://github.com/eliben/pycparser
   (pin histórico del bundle Python 3.10; mantenido tras el corte a
   CPython 3.12 por inercia verificada —pura Python—; el venv de
   desarrollo lleva 3.12).

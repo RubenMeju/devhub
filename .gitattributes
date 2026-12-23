@@ -25,6 +25,7 @@
 *.iss text eol=crlf
 
 # Binarios: sin conversión ni diff de texto.
+*.gif binary
 *.png binary
 *.jpg binary
 *.jpeg binary

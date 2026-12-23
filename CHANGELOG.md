@@ -5,6 +5,40 @@ La versión actual vive en `core/version.py`.
 
 ## [No publicado]
 
+- **Auditoría completa 2026-12-23 (fases 0–5).**
+  - *Seguridad:* las carátulas de música se descargan con allowlist
+    HTTPS (*.mzstatic.com/*.dzcdn.net) y deadline total vía
+    `core/http_body.py` (antes: `urlopen` crudo con URLs de terceros);
+    títulos/sinopsis/tareas de TMDB y OpenCode se renderizan como
+    texto plano (sin rich-text Qt) con tooltips escapados;
+    `requirements.txt` lleva los hashes SHA256 de PyPI y los bundles
+    instalan con `--require-hashes`; los repos APT del AppImage pasan
+    a HTTPS; `pip-audit` es bloqueante en CI; el IPC de instancia
+    única acota buffer/línea; `APPIMAGE` se valida (fichero `.AppImage`
+    existente) y el `Exec=` de autostart usa quoting Desktop-Entry;
+    escritores de música sobre la escritura atómica canónica con
+    topes de lectura (caché, tags, playlists, tasks, caché OpenCode,
+    decodificación de imágenes); la bóveda limita intentos de
+    desbloqueo (5 por apertura) y diferimientos del autolock en cine.
+  - *Rendimiento:* desbloqueo/creación de la bóveda en un hilo worker
+    (PBKDF2 fuera de la UI), las tarjetas de las rejillas legacy usan
+    el pipeline de imágenes, soltar carpetas se expande en un worker,
+    el micro-EQ del mini-player solo corre en reproducción, y
+    `PlayerWidget` se importa perezoso en el primer uso.
+  - *Calidad:* `mypy core` pasa a 0 errores (bloqueante en CI; `ui/`
+    sigue informativo), Ruff-S bloqueante para los módulos `core/`
+    limpios, ratchet de cobertura 56→60 con mínimos por fichero para
+    los módulos musicales, y `make check` incluye lint-s-clean y
+    typecheck.
+  - *Accesibilidad:* foco visible en botones (QSS base y alto
+    contraste), nombres accesibles en titlebar/OSD/estadísticas, la
+    ayuda F1 lista también los atajos de Ocio y del reproductor, y
+    test de contraste WCAG AA para los tokens de texto.
+  - *Empaquetado/docs:* los bundles incluyen todas las licencias de
+    terceros (`licenses/*.txt`); corrección importante — **mutagen es
+    GPL-2.0-or-later, no MIT** como constaba — en avisos, manifiesto,
+    BUILDING y README; `*.gif` como binario en `.gitattributes`;
+    nuevos `CONTRIBUTING.md` y plantilla de PR.
 - **Música (Ocio): tags reales, organización nueva y página dedicada.**
   El escáner lee por fin las etiquetas de los ficheros
   (`core/music_tags.py` con mutagen opcional, degradación total sin él:

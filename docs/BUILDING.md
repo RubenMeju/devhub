@@ -24,7 +24,7 @@ Manifiesto con procedencias y hashes: `docs/DEPENDENCY-MANIFEST.md`.
 | cryptography | 51.0.1 | Apache-2.0 OR BSD-3-Clause | `pip install cryptography==51.0.1` |
 | cffi (transitiva de cryptography) | 2.1.1 | MIT-0 | `pip install cffi==2.1.1` |
 | pycparser (transitiva de cffi, distribución) | 3.11 | BSD-3-Clause | `pip install pycparser==3.11` |
-| mutagen | 1.47.0 | Expat/MIT | `pip install mutagen==1.47.0` (tags musicales; opcional en runtime) |
+| mutagen | 1.47.0 | GPL-2.0-or-later | `pip install mutagen==1.47.0` (tags musicales; opcional en runtime) |
 
 `pyproject.toml` declara solo pisos mínimos (`>=`); la distribución
 usa siempre `requirements.txt`. Herramientas SOLO de desarrollo (no

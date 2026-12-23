@@ -95,8 +95,12 @@ main_analysis = Analysis(
         (str(PROJECT_ROOT / "LICENSE"), "."),
         (str(PROJECT_ROOT / "THIRD-PARTY-NOTICES.md"), "."),
         (str(PROJECT_ROOT / "docs" / "BUILDING.md"), "docs"),
-        (str(PROJECT_ROOT / "licenses" / "LGPL-3.0-only.txt"), "licenses"),
-        (str(PROJECT_ROOT / "licenses" / "GPL-3.0-only.txt"), "licenses"),
+    ] + [
+        # Todas las licencias de terceros versionadas en licenses/*.txt
+        # (LGPL/GPL de Qt, BSD/Apache psutil+cryptography, MIT-0 cffi,
+        # GPL mutagen, PSF CPython, LGPL-2.1 FFmpeg).
+        (str(p), "licenses")
+        for p in sorted((PROJECT_ROOT / "licenses").glob("*.txt"))
     ],
     hiddenimports=common_hidden,
     hookspath=[],

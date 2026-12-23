@@ -272,6 +272,7 @@ Ver también el [registro de cambios](CHANGELOG.md) y la [política de seguridad
 - **cryptography:** Apache-2.0 o BSD-3-Clause
 - **cffi (transitiva):** MIT-0
 - **pycparser (transitiva):** BSD-3-Clause
+- **mutagen:** GPL-2.0-or-later (lectura de tags musicales; opcional en runtime)
 - Los iconos de `assets/` son propios del proyecto.
 - Los pósters y metadatos de TMDB pertenecen a sus propietarios (ver sección TMDB).
 - Textos completos en `licenses/` y `THIRD-PARTY-NOTICES.md`.

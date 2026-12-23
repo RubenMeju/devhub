@@ -229,6 +229,9 @@ jobs:
           test -e squashfs-root/usr/share/icons/hicolor/256x256/apps/devhub.png
           test -e squashfs-root/usr/src/devhub/LICENSE
           test -e squashfs-root/usr/src/devhub/THIRD-PARTY-NOTICES.md
+          test -e squashfs-root/usr/src/devhub/licenses/BSD-3-Clause-psutil.txt
+          test -e squashfs-root/usr/src/devhub/licenses/GPL-2.0-or-later-mutagen.txt
+          test -e squashfs-root/usr/src/devhub/licenses/PSF-2.0-CPython.txt
           if command -v desktop-file-validate >/dev/null 2>&1; then
             desktop-file-validate squashfs-root/usr/share/applications/devhub.desktop
           else
@@ -398,6 +401,12 @@ jobs:
             "THIRD-PARTY-NOTICES.md",
             "licenses\LGPL-3.0-only.txt",
             "licenses\GPL-3.0-only.txt",
+            "licenses\BSD-3-Clause-psutil.txt",
+            "licenses\Apache-2.0-cryptography.txt",
+            "licenses\MIT-0-cffi.txt",
+            "licenses\GPL-2.0-or-later-mutagen.txt",
+            "licenses\PSF-2.0-CPython.txt",
+            "licenses\LGPL-2.1-only.txt",
             "docs\BUILDING.md",
             "assets\devhub.svg",
             "assets\devhub-256.png",
