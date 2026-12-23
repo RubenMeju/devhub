@@ -14,10 +14,11 @@ con DevHub» desde el gestor de archivos cuando la app ya corre.
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable
 from typing import Any
 
-from PySide6.QtCore import QObject, Qt
+from PySide6.QtCore import QCoreApplication, QObject, Qt
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 _logger = logging.getLogger(__name__)
@@ -77,14 +78,22 @@ class SingleInstance(QObject):
                 # ACK del servidor (protocolo): en Windows, si el
                 # cliente cierra el named pipe antes de que el servidor
                 # acepte la conexión, los datos en vuelo se pierden.
-                # Esperar el "ok" del servidor garantiza que leyó y
-                # despachó las líneas antes de cortar. Un servidor sin
-                # ACK agota el timeout y se corta igual (best-effort).
-                if probe.waitForReadyRead(2000):
-                    try:
-                        probe.readAll()
-                    except (RuntimeError, AttributeError):
-                        pass
+                # Esperar el "ok" garantiza que leyó y despachó las
+                # líneas antes de cortar; un servidor sin ACK agota el
+                # plazo y se corta igual (best-effort). La espera
+                # bombea processEvents en trozos: un waitForReadyRead
+                # único bloquea sin entregar la señal newConnection
+                # del servidor cuando ambos viven en el mismo hilo
+                # (tests; en la app real son procesos distintos).
+                ack_deadline = time.monotonic() + 2.0
+                while time.monotonic() < ack_deadline:
+                    if probe.waitForReadyRead(50):
+                        try:
+                            probe.readAll()
+                        except (RuntimeError, AttributeError):
+                            pass
+                        break
+                    QCoreApplication.processEvents()
             finally:
                 probe.disconnectFromServer()
             raise SingleInstanceBusy()
