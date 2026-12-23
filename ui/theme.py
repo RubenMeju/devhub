@@ -140,6 +140,11 @@ QPushButton:hover {{
 QPushButton:pressed {{
     background-color: {SURFACE};
 }}
+QPushButton:focus {{
+    border-color: {ACCENT};
+    outline: 2px solid {ACCENT};
+    outline-offset: 1px;
+}}
 QPushButton:disabled {{
     background-color: {SURFACE};
     color: {TEXT_FAINT};
@@ -1673,6 +1678,11 @@ QPushButton {
     background-color: #1c1c22;
     color: #ffffff;
     border: 1px solid #8e8e99;
+}
+QPushButton:focus {
+    border: 2px solid #66b3ff;
+    outline: 2px solid #66b3ff;
+    outline-offset: 1px;
 }
 QPushButton:disabled {
     background-color: #141416;

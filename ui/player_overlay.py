@@ -358,6 +358,9 @@ def _mk_button(text: str, tooltip: str = "") -> QPushButton:
     btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
     if tooltip:
         btn.setToolTip(tooltip)
+        btn.setAccessibleName(tooltip)
+    elif text:
+        btn.setAccessibleName(text)
     return btn
 
 
@@ -483,6 +486,8 @@ class ControlOverlay(QWidget):
         from ui.icons import set_button_icon
 
         btn = _mk_button("", tooltip)
+        if not btn.accessibleName() and fallback_text:
+            btn.setAccessibleName(fallback_text)
         btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         if accent:
             btn.setStyleSheet(_play_circle_style(False, size_px))

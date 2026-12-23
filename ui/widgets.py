@@ -366,6 +366,9 @@ class TitleBar(QWidget):
         self.btn_min.setToolTip("Minimizar")
         self.btn_max.setToolTip("Maximizar / restaurar")
         self.btn_close.setToolTip("Cerrar")
+        self.btn_min.setAccessibleName("Minimizar ventana")
+        self.btn_max.setAccessibleName("Maximizar o restaurar ventana")
+        self.btn_close.setAccessibleName("Cerrar ventana")
 
         self.btn_min.clicked.connect(self._window.showMinimized)
         self.btn_max.clicked.connect(self._toggle_maximize)

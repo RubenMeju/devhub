@@ -6,6 +6,11 @@ Single source of truth for every application-wide shortcut:
   ``Ctrl+R`` (contextual refresh), ``Ctrl+L`` (lock vault),
   ``F1`` (this help), ``Esc`` (contextual: close dialog / exit
   fullscreen — pre-existing behaviour, only documented here).
+- Contextual entries (``context != "global"``): Ocio section/search/
+  music-transport shortcuts and the embedded player's key map. They
+  are documented here so the F1 help lists *every* implemented
+  shortcut; the bindings themselves live where they always did
+  (``OcioTab._install_ocio_shortcuts``, ``player_helpers``).
 - Explicitly excluded: ``Ctrl+K`` and any global search (out of scope
   by requirement), ``Ctrl+B`` / ``Ctrl+F`` (not added).
 - :func:`is_text_edit_focused` is the guard used by letter-based
@@ -86,6 +91,74 @@ SHORTCUTS: tuple[dict[str, str], ...] = (
             "(comportamiento contextual existente)"
         ),
         "context": "diálogo / reproductor",
+    },
+    # --- Contextuales de Ocio (WidgetWithChildrenShortcut) ---
+    {
+        "id": "ocio_sections",
+        "sequence": "Alt+1…Alt+6",
+        "description": (
+            "Secciones de Ocio: Inicio, Películas, Series, Música, "
+            "Historial y Estadísticas"
+        ),
+        "context": "Ocio",
+    },
+    {
+        "id": "ocio_search",
+        "sequence": "/",
+        "description": "Buscar en Ocio",
+        "context": "Ocio",
+    },
+    {
+        "id": "ocio_music_toggle",
+        "sequence": "Ctrl+Alt+Espacio",
+        "description": "Reproducir/pausar la música (solo actúa si hay música)",
+        "context": "Ocio",
+    },
+    {
+        "id": "ocio_music_prev_next",
+        "sequence": "Ctrl+Alt+←/→",
+        "description": "Canción anterior / siguiente (solo con música)",
+        "context": "Ocio",
+    },
+    # --- Reproductor integrado (mapa en ui/player_helpers.py) ---
+    {
+        "id": "player_play_pause",
+        "sequence": "Espacio",
+        "description": "Reproducir/pausar el vídeo",
+        "context": "reproductor",
+    },
+    {
+        "id": "player_seek",
+        "sequence": "← / →",
+        "description": "Retroceder / avanzar 20 segundos",
+        "context": "reproductor",
+    },
+    {
+        "id": "player_volume",
+        "sequence": "↑ / ↓",
+        "description": "Subir / bajar el volumen",
+        "context": "reproductor",
+    },
+    {
+        "id": "player_mute",
+        "sequence": "M",
+        "description": "Silenciar / restaurar el sonido",
+        "context": "reproductor",
+    },
+    {
+        "id": "player_fullscreen",
+        "sequence": "F",
+        "description": "Pantalla completa (salir con Esc o F)",
+        "context": "reproductor",
+    },
+    {
+        "id": "player_media_keys",
+        "sequence": "Teclas multimedia",
+        "description": (
+            "Reproducir/pausar, siguiente y anterior (con música en "
+            "segundo plano)"
+        ),
+        "context": "reproductor / música",
     },
 )
 

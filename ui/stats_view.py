@@ -122,6 +122,11 @@ class PeriodChart(QWidget):
         self._buckets: list[dict[str, Any]] = []
         self._period = "7d"
         self._hover = -1
+        self.setAccessibleName("Gráfico de barras por periodo")
+        self.setAccessibleDescription(
+            "Barras de actividad del periodo seleccionado; los valores "
+            "numéricos están en las tarjetas junto al gráfico"
+        )
         self.setMinimumHeight(190)
         self.setMouseTracking(True)
         self.setSizePolicy(
@@ -304,6 +309,8 @@ class StackedSplitBar(QWidget):
         super().__init__(parent)
         self._movie_pct = 0.0
         self._has_data = False
+        self.setAccessibleName("Reparto entre películas y series")
+        self.setAccessibleDescription("Sin datos")
         self.setMinimumHeight(18)
         self.setMaximumHeight(18)
 
@@ -313,6 +320,12 @@ class StackedSplitBar(QWidget):
         except (TypeError, ValueError):
             self._movie_pct = 0.0
         self._has_data = bool(has_data)
+        pct = self._movie_pct
+        self.setAccessibleDescription(
+            f"Películas {pct:.0f} %, series {100.0 - pct:.0f} %"
+            if self._has_data
+            else "Sin datos"
+        )
         self.update()
 
     def paintEvent(self, event) -> None:  # noqa: N802 - Qt API
@@ -352,6 +365,7 @@ class _MiniBar(QWidget):
         super().__init__(parent)
         self._fraction = 0.0
         self._color = ACCENT
+        self.setAccessibleName("Barra de progreso")
         self.setFixedHeight(6)
 
     def set_value(self, fraction: float, color: str) -> None:
@@ -360,6 +374,7 @@ class _MiniBar(QWidget):
         except (TypeError, ValueError):
             self._fraction = 0.0
         self._color = color or ACCENT
+        self.setAccessibleDescription(f"{self._fraction * 100:.0f} %")
         self.update()
 
     def paintEvent(self, event) -> None:  # noqa: N802 - Qt API

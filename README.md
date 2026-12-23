@@ -211,6 +211,7 @@ Los pósters se descargan de [TMDB](https://www.themoviedb.org/) **solo si tú l
 - **Python 3.12+** solo para ejecutar desde código (el AppImage trae su propio CPython 3.12 standalone).
 - **Linux:** bibliotecas Qt6 del sistema, normalmente ya presentes en Mint/Ubuntu: `libgl1`, `libegl1`, `libxkbcommon0`, `libdbus-1-3`, `libfontconfig1`. **Opcional:** `docker` (pestaña Docker) y `notify-send` (notificaciones).
 - Las versiones exactas de distribución viven en `requirements.txt`; el detalle (y los pisos mínimos de `pyproject.toml`) están en [`docs/DEPENDENCY-MANIFEST.md`](docs/DEPENDENCY-MANIFEST.md) y [`docs/BUILDING.md`](docs/BUILDING.md) §1.
+- **Idioma:** la interfaz es en español por decisión consciente (sin infraestructura i18n: no hay `QTranslator` ni literales con `tr()`). Si se añade otro idioma, el primer paso es extraer las cadenas de `ui/` con `tr()` y generar los `.ts/.qm`; hasta entonces, los textos nuevos deben ir en español, como el resto.
 
 <details>
 <summary><b>Ver estructura del proyecto</b></summary>
@@ -235,7 +236,7 @@ devhub/
 
 ```bash
 source venv/bin/activate
-pip install -r requirements.txt -r requirements-dev.txt  # dev, no entra en el paquete
+pip install --require-hashes -r requirements.txt && pip install -r requirements-dev.txt  # dev, no entra en el paquete
 make test-fast                              # suite rápida (gate de CI)
 python -m unittest discover -s tests -v     # alternativa con unittest
 ```
