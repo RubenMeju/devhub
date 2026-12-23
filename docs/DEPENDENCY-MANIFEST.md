@@ -28,14 +28,13 @@ hashes oficiales de PyPI (solo metadatos JSON, sin descargar ruedas).
 | cryptography | 51.0.1 | `Apache-2.0 OR BSD-3-Clause` (License-Expression local) | https://pypi.org/project/cryptography/51.0.1/ | directa | >=3.9 (!=3.9.0/3.9.1) | `cryptography-51.0.1-cp39-abi3-manylinux_2_34_x86_64.whl` (abi3: la misma rueda sirve en cp312) | hash oficial `0555f595f0c11827b2560d7f426cb8e7f149647fea4c51c459145864aca46d4c`; **copia local exacta no disponible** (caché con variantes oficiales distintas: `cp311-abi3-manylinux_2_34` y `cp39-abi3-manylinux_2_28`) |
 | cffi | 2.1.1 | `MIT-0` (License-Expression local) | https://pypi.org/project/cffi/2.1.1/ (transitiva de cryptography) | transitiva | >=3.10 | `cffi-2.1.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl` (bundle cp312 desde F4; antes cp310) | descarga PyPI ✓ `c1453022f490d2459a11819d83ad1d586e9ff65a12ac3e705ffebd46d3685dcf` |
 | CPython (intérprete del bundle, solo AppImage) | 3.12.16 | `PSF-2.0` | https://github.com/astral-sh/python-build-standalone/releases/tag/20261215 | directa (standalone) | — | `cpython-3.12.16+20261215-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz` | descarga GitHub ✓ `482ab7e324d42b0701f9ae88a8a86e9591b84a9a89d69e91d760796474609aad` |
-| pycparser | 3.11 | `BSD-3-Clause` (License-Expression de la rueda) | https://pypi.org/project/pycparser/3.11/ (transitiva de cffi) | transitiva | >=3.10 | `pycparser-3.11-py3-none-any.whl` (pura Python, sin plataforma) | copia local ✓ `51d5a8ba2be0bbe440b99d2112604c95bbbc3c2748a64260186c541e1729cd80` |
+| pycparser | 3.12 | `BSD-3-Clause` (License-Expression de la rueda) | https://pypi.org/project/pycparser/3.12/ (transitiva de cffi; subida dic-2026) | transitiva | >=3.10 | `pycparser-3.12-py3-none-any.whl` (pura Python, sin plataforma) | hash oficial PyPI `a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e` |
 | mutagen | 1.47.0 | `GPL-2.0-or-later` (License de METADATA; añadido 2026-12-23) | https://pypi.org/project/mutagen/1.47.0/ (tags musicales; opcional en runtime) | directa | >=3.8 | `mutagen-1.47.0-py3-none-any.whl` | descarga PyPI ✓ `edd96f50c5907a9539d8e5bba7243d13392a79a4f70aca719` |
 
 Notas:
-- La distribución fija `pycparser==3.11` (no 3.12) por inercia verificada:
-  el pin venía impuesto por el antiguo bundle Python 3.10 y se mantiene
-  tras el corte cp312 (pura Python, validada en el spike F4 bajo 3.12).
-  El venv de desarrollo (Python 3.12) lleva 3.12.
+- La distribución fijaba `pycparser==3.11` por el antiguo bundle
+  Python 3.10; tras el corte cp312 se subió a 3.12 (dic-2026,
+  Dependabot), alineando distribución y desarrollo (pura Python).
 - Las ruedas Qt 6.12.1 son `manylinux_2_34` abi3 (la receta incluye esa
   plataforma; Jammy = glibc 2.35, compatible; el mismo fichero abi3
   sirve en cp312). Hashes SHA256 verificados el 2026-11-21 por descarga

@@ -172,12 +172,11 @@ porque `pip install -r requirements.txt` (fijado) las incluye:
 
 - cffi 2.1.1 — interfaz C para Python. Licencia: MIT-0 (texto en
   `licenses/MIT-0-cffi.txt`). Origen: https://github.com/python-cffi/cffi
-- pycparser 3.11 — analizador C usado por cffi.
+- pycparser 3.12 — analizador C usado por cffi.
   Licencia: BSD-3-Clause (texto en `licenses/BSD-3-Clause-pycparser.txt`).
   Origen: https://github.com/eliben/pycparser
-  (pin histórico del bundle Python 3.10; mantenido tras el corte a
-  CPython 3.12 por inercia verificada —pura Python—; el venv de
-  desarrollo lleva 3.12).
+  (hasta dic-2026 fijado en 3.11 por el antiguo bundle Python 3.10;
+  alineado con desarrollo tras el corte a CPython 3.12).
 
 ## 6. Dependencias SOLO de desarrollo (NO redistribuidas)
 

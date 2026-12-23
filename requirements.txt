@@ -243,12 +243,13 @@ cffi==2.1.1 \
     --hash=sha256:f8ec5e643a9a937f64e1999eb9f75d072263751912dc5cd06d3c85f8f44be7c3 \
     --hash=sha256:fb92203a88b3d3053034db775110081c49d28be6551923805e039924093761e4 \
     --hash=sha256:fcd22650c908d7b7da162bbfaab594a1227a15d1643a98c68b122ac642fa2264
-# pycparser 3.11 (NO 3.12): el pin venía impuesto por el antiguo bundle
-# Python 3.10 (pycparser>=3.12 exige >=3.11); se mantiene tras el corte
-# a CPython 3.12 standalone (pura Python, verificada en el spike F4).
-# BSD-3-Clause en ambas; pycparser solo actúa en tiempo de construcción
-# FFI de cffi (cryptography viaja en wheel precompilado), impacto nulo
-# en runtime. El venv de desarrollo (3.12) lleva 3.12.
+# pycparser: hasta dic-2026 fijado en 3.11 por el antiguo bundle
+# Python 3.10 (pycparser>=3.12 exigía Python>=3.11); tras el corte a
+# CPython 3.12 standalone se sube a 3.12 (Dependabot, dic-2026) —
+# pura Python, sin impacto en runtime. El venv de desarrollo (3.12)
+# ya llevaba 3.12; distribución y desarrollo quedan alineados.
+# BSD-3-Clause; pycparser solo actúa en tiempo de construcción FFI
+# de cffi (cryptography viaja en wheel precompilado).
 pycparser==3.12 \
     --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e \
     --hash=sha256:f03387877eab82ce01bbdfd0ba7252ee55a90b1c708d5129e2ce915475cf1db6
