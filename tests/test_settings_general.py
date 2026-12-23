@@ -220,8 +220,15 @@ class SettingsGeneralTests(_DialogFixture):
         with tempfile.TemporaryDirectory() as tmp:
             dlg = self._make_dialog(tmp)
             # El refresh directo emite toggled/valueChanged: fake
-            # update_config para no escribir en la config REAL.
+            # update_config para no escribir en la config REAL, y
+            # set_enabled/QMessageBox mockeados: sin ellos, en Windows
+            # el setChecked dispara el toggle real, set_enabled puede
+            # devolver False y el QMessageBox.warning real (modal, sin
+            # usuario en offscreen) bloquea el test para siempre
+            # (cuelgue del job test-fast-windows, dic-2026).
             with mock.patch("core.autostart.is_enabled", return_value=True), \
+                 mock.patch("core.autostart.set_enabled", return_value=True), \
+                 mock.patch("ui.settings_tabs_general.QMessageBox"), \
                  mock.patch("core.config.update_config",
                             side_effect=_fake_update_factory({})):
                 dlg._refresh_general_from_config({

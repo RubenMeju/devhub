@@ -985,10 +985,19 @@ class VaultTab(QWidget):
             # terminado antes de entrar: loop.quit() se invoca durante
             # el procesado y sale limpiamente.
             loop.exec()
+            # El worker emite la señal al final de run(), pero su hilo
+            # puede seguir vivo unos instantes: NO soltar el QThread
+            # hasta wait() — un deleteLater procesado por otro loop
+            # anidado (p. ej. el reintento tras contraseña incorrecta)
+            # destruía el objeto con el hilo vivo y tumbaba el proceso
+            # (crash del worker gw3 en CI Linux, dic-2026).
+            if worker.wait(10000):
+                worker.deleteLater()
+            # Si el wait expirara (derivación colgada), el hilo queda
+            # hijo de la pestaña sin soltar: fuga menor antes que crash.
         finally:
             self._kdf_busy = False
             QApplication.restoreOverrideCursor()
-            worker.deleteLater()
         error = captured.get("error")
         if error is not None:
             raise error  # type: ignore[misc]

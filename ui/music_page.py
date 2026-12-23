@@ -314,8 +314,23 @@ class MusicPage(QWidget):
             if width <= 0 or not full:
                 return full
             avail = max(40, width - 56)
-            return widget.fontMetrics().elidedText(
-                full, Qt.TextElideMode.ElideRight, avail)
+            metrics = widget.fontMetrics()
+            if metrics.horizontalAdvance(full) <= avail:
+                return full
+            # Elidir por la derecha cortaba el último segmento (la
+            # duración " · 3:00" quedaba "3:…" con métricas anchas,
+            # p. ej. Windows): se elide la cabecera y se conserva el
+            # sufijo tras el último " · " (duración ± ✓) siempre que
+            # quepa.
+            head, sep, tail = str(full).rpartition(" · ")
+            if sep and tail:
+                suffix = sep + tail
+                suffix_w = metrics.horizontalAdvance(suffix)
+                if suffix_w < avail:
+                    return metrics.elidedText(
+                        head, Qt.TextElideMode.ElideRight, avail - suffix_w
+                    ) + suffix
+            return metrics.elidedText(full, Qt.TextElideMode.ElideRight, avail)
         except Exception:  # noqa: BLE001 - texto completo si falla
             return full
 

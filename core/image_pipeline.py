@@ -45,14 +45,14 @@ from PySide6.QtGui import QImage
 logger = logging.getLogger(__name__)
 DEFAULT_CACHE_BUDGET_BYTES = 120 * 1024 * 1024
 
-# Tope global de decodificación de imágenes (MB por imagen, Qt): sin él,
-# un fichero "imagen" con dimensiones descomunales (bomba de
-# descompresión) se decodifica entero en RAM antes de escalar. 256 MB
-# sobra para cualquier póster/portada legítimo.
-try:
-    QImage.setAllocationLimit(256)
-except (RuntimeError, AttributeError, TypeError, ValueError):
-    pass
+# Tope de decodificación por imagen (MB) vía QImageReader (ver
+# _LoadTask.run): sin él, un fichero "imagen" con dimensiones
+# descomunales (bomba de descompresión) se decodifica entero en RAM
+# antes de escalar. 256 MB sobra para cualquier póster legítimo.
+# Ojo: setAllocationLimit es método de QImageReader, no de QImage
+# (un intento anterior sobre QImage era un no-op silencioso y además
+# rompía el gate mypy en CI).
+MAX_IMAGE_ALLOCATION_MB = 256
 
 
 def normalize_path(path: str) -> str:
@@ -110,6 +110,13 @@ class _LoadTask(QRunnable):
             from PySide6.QtGui import QImageReader
 
             reader = QImageReader(self._path)
+            # Tope anti bomba de descompresión por imagen (MB): si la
+            # decodificación lo supera, read() devuelve QImage nula y
+            # la tarjeta se queda en placeholder, sin agotar la RAM.
+            try:
+                reader.setAllocationLimit(MAX_IMAGE_ALLOCATION_MB)
+            except (RuntimeError, AttributeError, TypeError, ValueError):
+                pass
             image = reader.read()
             if image.isNull():
                 return
