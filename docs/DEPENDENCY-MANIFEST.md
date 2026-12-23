@@ -49,8 +49,8 @@ Notas:
 Python 3.12 (`requires-python>=3.12` desde el corte F4), venv
 sincronizado con los pins de distribución (trío PySide6 6.12.1 verificado
 por `scripts/check_env_sync.py`) + psutil 7.2.2/
-cryptography 51.0.1/cffi 2.1.1/**pycparser 3.12** (dev) y pilotos
-hypothesis 6.131.0 / mutmut 3.10.0. Herramientas: pip,
+cryptography 51.0.1/cffi 2.1.1/**pycparser 3.12** y pilotos
+hypothesis 6.177.1 / mutmut 3.10.0. Herramientas: pip,
 PyInstaller, appimage-builder, appimagetool, Inno Setup 6,
 pytest/unittest. Nada de esto entra en los paquetes (salvo el CPython
 standalone del bundle, listado arriba).
