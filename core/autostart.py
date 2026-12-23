@@ -31,9 +31,16 @@ def _linux_autostart_file() -> Path:
 
 def _resolve_executable() -> str:
     """Ejecutable real a registrar (AppImage-aware en Linux)."""
-    appimage = os.environ.get("APPIMAGE")
+    appimage = os.environ.get("APPIMAGE", "").strip()
     if appimage:
-        return appimage
+        # APPIMAGE es entorno del proceso: solo se confía si es un
+        # fichero .AppImage existente (mismo criterio que el updater).
+        candidate = Path(appimage)
+        try:
+            if candidate.is_file() and candidate.name.lower().endswith(".appimage"):
+                return appimage
+        except OSError:
+            pass
     argv0 = sys.argv[0] if sys.argv else ""
     # Congelado (PyInstaller/AppImage empaquetado): argv[0] es el binario.
     if getattr(sys, "frozen", False) and argv0:
@@ -153,8 +160,30 @@ def _quote_executable(executable: str) -> str:
     return executable
 
 
+def _quote_desktop_exec(value: str) -> str:
+    """Quoting para ``Exec=`` según la Desktop Entry Specification.
+
+    ``%`` siempre se duplica (``%%``) para no formar códigos de campo;
+    si el valor va entrecomillado, ``"``, ````` `` ```` ``\\`` y ``$`` se
+    escapan con backslash en el interior de las comillas.
+    """
+    text = str(value or "").strip().replace("%", "%%")
+    needs_quotes = any(ch.isspace() for ch in text) or any(
+        ch in text for ch in "\"'`$\\;&|*?~#()[]^!{}<>"
+    )
+    if not needs_quotes:
+        return text
+    escaped = (
+        text.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("`", "\\`")
+        .replace("$", "\\$")
+    )
+    return f'"{escaped}"'
+
+
 def _desktop_entry(target: str) -> str:
-    quoted = _quote_executable(target)
+    quoted = _quote_desktop_exec(target)
     return (
         "[Desktop Entry]\n"
         "Type=Application\n"

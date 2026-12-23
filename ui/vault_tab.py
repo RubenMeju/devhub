@@ -467,6 +467,9 @@ class VaultTab(QWidget):
         self._autolock_enabled = False
         self._autolock_minutes = 10
         self._autolock_notice = False
+        # Diferimientos seguidos por vídeo en pantalla completa: con
+        # tope, una sesión de cine no pospone el bloqueo para siempre.
+        self._autolock_fs_deferrals = 0
 
         self._build_ui()
         # Estabilidad Qt (Etapa 1): arranque diferido con temporizador
@@ -909,6 +912,10 @@ class VaultTab(QWidget):
             self._show_unlocked()
 
     def _unlock_loop(self) -> bool:
+        # PBKDF2 (600k) ya frena la fuerza bruta; este tope evita un
+        # bucle infinito de diálogo ante errores repetidos/confusión
+        # de teclado. Reabrir el diálogo reinicia el contador.
+        attempts = 0
         while True:
             dialog = MasterPasswordDialog(MasterPasswordDialog.MODE_UNLOCK, self)
             if dialog.exec() != QDialog.DialogCode.Accepted:
@@ -917,6 +924,15 @@ class VaultTab(QWidget):
                 self.vault.unlock(dialog.password())
                 return True
             except WrongMasterPasswordError:
+                attempts += 1
+                if attempts >= 5:
+                    QMessageBox.critical(
+                        self,
+                        "Demasiados intentos",
+                        "Se han agotado los intentos de desbloqueo. "
+                        "Vuelve a intentarlo cuando quieras.",
+                    )
+                    return False
                 # Aviso explícito de reintento: tras aceptar se reabre el
                 # diálogo con el campo vacío y enfocado. Sin la contraseña
                 # en el texto, sin cambiar el resto de errores del flujo.
@@ -1122,6 +1138,9 @@ class VaultTab(QWidget):
         Solo cuenta con la bóveda desbloqueada y la opción activada.
         Nunca crea temporizadores nuevos: reutiliza el único existente.
         """
+        # Actividad real del usuario: el contador de diferimientos por
+        # pantalla completa vuelve a cero.
+        self._autolock_fs_deferrals = 0
         try:
             timer = self._autolock_timer
         except (AttributeError, RuntimeError):
@@ -1172,11 +1191,15 @@ class VaultTab(QWidget):
         # No bloquear mientras hay vídeo en pantalla completa: aunque el
         # usuario lleve inactivo más que el intervalo, está viendo algo y
         # no quiere que la bóveda le pida contraseña al salir del cine.
-        # Se pospone 60 s (como con modales) y se reevalúa al salir de FS.
+        # Se pospone 60 s (como con modales) y se reevalúa al salir de FS,
+        # pero con tope (10 min): tras eso se bloquea igualmente, para
+        # que una sesión eterna no deje la bóveda abierta indefinidamente.
         try:
             if self._is_fullscreen_video_active():
-                self._autolock_timer.start(60 * 1000)
-                return
+                if self._autolock_fs_deferrals < 10:
+                    self._autolock_fs_deferrals += 1
+                    self._autolock_timer.start(60 * 1000)
+                    return
         except RuntimeError:
             return
         self._autolock_notice = True

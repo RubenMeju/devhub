@@ -58,7 +58,7 @@ def test_search_itunes_cover_with_fake_http(monkeypatch):
 
     seen_urls: list[str] = []
 
-    def fake_get(url: str, timeout: float) -> bytes:
+    def fake_get(url: str, timeout: float, deadline: float | None = None) -> bytes:
         seen_urls.append(url)
         if "itunes.apple.com/search" in url:
             payload = {"results": [{
@@ -176,7 +176,7 @@ def test_itunes_retry_after_403(monkeypatch):
 
     calls = {"n": 0}
 
-    def flaky(url: str, timeout: float) -> bytes:
+    def flaky(url: str, timeout: float, deadline: float | None = None) -> bytes:
         if "itunes.apple.com/search" in url:
             calls["n"] += 1
             if calls["n"] == 1:

@@ -38,10 +38,10 @@ AppDir:
     arch: amd64
     allow_unauthenticated: false
     sources:
-      - sourceline: 'deb http://archive.ubuntu.com/ubuntu/ jammy main restricted universe multiverse'
-        key_url: 'http://keyserver.ubuntu.com/pks/lookup?op=get&search=0x871920D1991BC93C'
-      - sourceline: 'deb http://archive.ubuntu.com/ubuntu/ jammy-updates main restricted universe multiverse'
-        key_url: 'http://keyserver.ubuntu.com/pks/lookup?op=get&search=0x871920D1991BC93C'
+      - sourceline: 'deb https://archive.ubuntu.com/ubuntu/ jammy main restricted universe multiverse'
+        key_url: 'https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x871920D1991BC93C'
+      - sourceline: 'deb https://archive.ubuntu.com/ubuntu/ jammy-updates main restricted universe multiverse'
+        key_url: 'https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x871920D1991BC93C'
     include:
       - libgl1
       - libegl1
@@ -111,7 +111,7 @@ AppDir:
     # requirements.txt fija versiones exactas con PySide6_Essentials +
     # PySide6_Addons (este último solo por QtMultimedia, con poda abajo;
     # sin WebEngine/Pdf): no usar rangos ni el metapaquete PySide6.
-    - "AppDir/usr/bin/python3.12 -m pip install --target AppDir/usr/lib/python3.12/site-packages --python-version 3.12 --implementation cp --abi cp312 --platform manylinux_2_34_x86_64 --platform manylinux_2_28_x86_64 --platform manylinux2014_x86_64 --platform linux_x86_64 --platform any --platform none --only-binary=:all: -r requirements.txt"
+    - "AppDir/usr/bin/python3.12 -m pip install --target AppDir/usr/lib/python3.12/site-packages --python-version 3.12 --implementation cp --abi cp312 --platform manylinux_2_34_x86_64 --platform manylinux_2_28_x86_64 --platform manylinux2014_x86_64 --platform linux_x86_64 --platform any --platform none --only-binary=:all: --require-hashes -r requirements.txt"
     # Copia el código y assets (sin venv, sin .git, sin datos personales).
     # NOTE: assets/ es necesario en el bundle: ui/tray.py resuelve el icono
     # como <src>/assets/devhub.svg (con fallback al tema si falta).

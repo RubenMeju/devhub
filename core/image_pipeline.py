@@ -45,6 +45,15 @@ from PySide6.QtGui import QImage
 logger = logging.getLogger(__name__)
 DEFAULT_CACHE_BUDGET_BYTES = 120 * 1024 * 1024
 
+# Tope global de decodificación de imágenes (MB por imagen, Qt): sin él,
+# un fichero "imagen" con dimensiones descomunales (bomba de
+# descompresión) se decodifica entero en RAM antes de escalar. 256 MB
+# sobra para cualquier póster/portada legítimo.
+try:
+    QImage.setAllocationLimit(256)
+except (RuntimeError, AttributeError, TypeError, ValueError):
+    pass
+
 
 def normalize_path(path: str) -> str:
     """Ruta normalizada para comparación exacta (sin prefijos ambiguos)."""

@@ -60,10 +60,21 @@ _ALLOWED_HOST_SUFFIXES = (".githubusercontent.com",)
 
 
 def get_appimage_path() -> Path | None:
-    """Ruta del AppImage en ejecución o None (dev / no-AppImage)."""
+    """Ruta del AppImage en ejecución o None (dev / no-AppImage).
+
+    ``APPIMAGE`` lo fija el runtime de AppImage, pero es una variable de
+    entorno: solo se acepta si apunta a un fichero existente con sufijo
+    ``.AppImage``. Así un entorno manipulado no puede designar otro
+    fichero como destino de la auto-sustitución.
+    """
     env = os.environ.get("APPIMAGE", "").strip()
     if env:
-        return Path(env)
+        candidate = Path(env)
+        try:
+            if candidate.is_file() and candidate.name.lower().endswith(".appimage"):
+                return candidate
+        except OSError:
+            pass
     try:
         argv0 = sys.argv[0]
     except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log

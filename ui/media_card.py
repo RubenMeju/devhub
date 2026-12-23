@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import logging
 
 from typing import Any
@@ -108,7 +109,7 @@ class MediaCard(QFrame):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         try:
             self.setAccessibleName(f"{title}")
-            self.setToolTip(title)
+            self.setToolTip(html.escape(str(title)))
         except (RuntimeError, AttributeError):
             pass
 
@@ -149,6 +150,9 @@ class MediaCard(QFrame):
         footer_layout.setSpacing(2)
 
         self.title_label = QLabel(self._title)
+        # El título viene de TMDB/carpeta: texto plano siempre, sin
+        # interpretar markup como rich-text de Qt.
+        self.title_label.setTextFormat(Qt.TextFormat.PlainText)
         self.title_label.setWordWrap(True)
         self.title_label.setStyleSheet(
             f"color: {TEXT}; font-size: 12px; font-weight: 600; background: transparent;"
@@ -159,7 +163,8 @@ class MediaCard(QFrame):
             self.title_label.setMaximumHeight(
                 int(self.title_label.fontMetrics().lineSpacing() * 2.4)
             )
-            self.title_label.setToolTip(self._title)
+            # Tooltip = rich-text en Qt: escapar el título no confiable.
+            self.title_label.setToolTip(html.escape(self._title))
         except (RuntimeError, AttributeError):
             pass
         footer_layout.addWidget(self.title_label)
@@ -466,8 +471,9 @@ class MediaCard(QFrame):
             self._subtitle = subtitle
             self.title_label.setText(self._title)
             try:
-                self.title_label.setToolTip(self._title)
-                self.setToolTip(self._title)
+                # Tooltip = rich-text en Qt: escapar el título no confiable.
+                self.title_label.setToolTip(html.escape(self._title))
+                self.setToolTip(html.escape(self._title))
                 self.setAccessibleName(
                     f"{self._title}, {subtitle or _kind_fallback_text(kind)}"
                 )

@@ -16,14 +16,17 @@ from __future__ import annotations
 
 import json
 import logging
-import os
-import threading
 from pathlib import Path
 from typing import Any
+
+from core.atomic_write import atomic_write_bytes
 
 logger = logging.getLogger(__name__)
 
 MUSIC_CACHE_VERSION = 1
+# Tope de lectura de la caché: una biblioteca musical real ocupa unos
+# pocos MB de JSON; por encima es corrupción o un fichero ajeno.
+_MAX_CACHE_BYTES = 128 * 1024 * 1024
 
 
 def cache_path(base: Any = None) -> Path:
@@ -60,12 +63,8 @@ def save_music_library(tracks: Any, folder: Any, base: Any = None) -> bool:
             "tracks": rows,
         }
         path = cache_path(base)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp_name = f"{path.name}.tmp-{os.getpid()}-{threading.get_ident()}"
-        tmp_path = path.with_name(tmp_name)
         text = json.dumps(payload, ensure_ascii=False, default=str)
-        tmp_path.write_text(text, encoding="utf-8")
-        os.replace(str(tmp_path), str(path))
+        atomic_write_bytes(path, text.encode("utf-8"))
         return True
     except Exception as exc:  # noqa: BLE001 - nunca lanza: sin caché si falla
         logger.debug("core/music_cache.py:save_music_library fallo ignorado: %r", exc)
@@ -86,7 +85,11 @@ def load_music_library(expected_folder: Any, base: Any = None) -> list[dict[str,
         path = cache_path(base)
         if not path.is_file():
             return None
-        data = json.loads(path.read_text(encoding="utf-8"))
+        with path.open("rb") as handle:
+            raw = handle.read(_MAX_CACHE_BYTES + 1)
+        if len(raw) > _MAX_CACHE_BYTES:
+            return None
+        data = json.loads(raw.decode("utf-8"))
         if not isinstance(data, dict):
             return None
         if data.get("version") != MUSIC_CACHE_VERSION:

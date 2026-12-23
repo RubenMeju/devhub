@@ -41,6 +41,10 @@ ALL_STATUSES = frozenset({
 })
 COMPLETED_STATUSES = ALL_STATUSES - {STATUS_RUNNING}
 TASK_VERSION = 1
+# Tope de lectura de tasks.json (mismo criterio que config.json): un
+# registro de tareas legítimo ocupa KB; por encima se trata como
+# corrupt/inválido en vez de cargarse entero en memoria.
+MAX_TASKS_BYTES = 10 * 1024 * 1024
 
 
 class TaskError(Exception):
@@ -193,9 +197,23 @@ class TaskManager:
             return self._empty_document()
 
         try:
-            raw = self.path.read_text(encoding="utf-8")
+            with self.path.open("rb") as handle:
+                raw_bytes = handle.read(MAX_TASKS_BYTES + 1)
         except OSError as exc:
             raise TaskFileError(f"No se pudo leer tasks.json: {exc}") from exc
+
+        if len(raw_bytes) > MAX_TASKS_BYTES:
+            if repair:
+                self._backup_corrupt_unlocked()
+                return self._empty_document()
+            raise TaskFileError("tasks.json supera el tamaño máximo esperado.")
+        try:
+            raw = raw_bytes.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            if repair:
+                self._backup_corrupt_unlocked()
+                return self._empty_document()
+            raise TaskFileError(f"tasks.json no es UTF-8 válido: {exc}") from exc
 
         if not raw.strip():
             return self._empty_document()

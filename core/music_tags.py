@@ -21,7 +21,14 @@ import re
 from pathlib import Path
 from typing import Any
 
+from core.atomic_write import atomic_write_bytes
+from core.http_body import image_signature_ok
+
 logger = logging.getLogger(__name__)
+
+# Una portada embebida legítima rara vez pasa de unos pocos MB; por
+# encima se trata como basura/corrupción y no se cachea.
+_MAX_EMBEDDED_COVER_BYTES = 16 * 1024 * 1024
 
 try:  # dependencia opcional en runtime: el escaneo no debe romperse sin ella
     from mutagen import File as _MutagenFile
@@ -199,12 +206,15 @@ def _cover_bytes(audio: Any) -> tuple[bytes, str] | None:
 
 def _store_cover(data: bytes, mime: str, cache_dir: Path) -> str | None:
     try:
+        if len(data) > _MAX_EMBEDDED_COVER_BYTES or not image_signature_ok(data):
+            return None
         ext = ".png" if "png" in mime.lower() else ".jpg"
         name = hashlib.sha1(data).hexdigest()[:20] + ext
-        cache_dir.mkdir(parents=True, exist_ok=True)
         dest = cache_dir / name
+        # Escritura atómica canónica: un corte a mitad nunca deja un
+        # destino truncado que luego se daría por bueno (existencia).
         if not dest.exists():
-            dest.write_bytes(data)
+            atomic_write_bytes(dest, bytes(data))
         return str(dest)
     except Exception as exc:  # noqa: BLE001 - nunca lanza
         logger.debug("core/music_tags.py:_store_cover fallo ignorado: %r", exc)

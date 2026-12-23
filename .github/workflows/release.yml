@@ -80,7 +80,8 @@ jobs:
       - name: Dependencias + pytest
         run: |
           python -m pip install "pip==26.3.1"
-          python -m pip install -r requirements.txt -r requirements-dev.txt
+          python -m pip install --require-hashes -r requirements.txt
+          python -m pip install -r requirements-dev.txt
 
       - name: Ruff (gate bloqueante)
         run: python -m ruff check core ui main.py tests
@@ -89,11 +90,11 @@ jobs:
         continue-on-error: true
         run: python -m ruff check --select S core ui main.py
 
-      - name: pip-audit (informativo)
-        continue-on-error: true
+      - name: pip-audit (gate bloqueante, pins directos)
         run: |
           python -m pip install "pip-audit==2.7.3"
-          python -m pip_audit -r requirements.txt
+          python -m pip_audit -r requirements.txt --no-deps --disable-pip
+          python -m pip_audit -r requirements-dev.txt --no-deps --disable-pip
 
       - name: MyPy (informativo, baseline en pyproject)
         continue-on-error: true
@@ -139,7 +140,8 @@ jobs:
       - name: Dependencias + pytest
         run: |
           python -m pip install "pip==26.3.1"
-          python -m pip install -r requirements.txt -r requirements-dev.txt
+          python -m pip install --require-hashes -r requirements.txt
+          python -m pip install -r requirements-dev.txt
 
       - name: Suite lenta (serie)
         run: python -m pytest tests/ -m "slow" -q --durations=15 -p no:cacheprovider
@@ -172,7 +174,7 @@ jobs:
         run: |
           python -m pip install "pip==26.3.1"
           python -m pip install "packaging==21.3" appimage-builder==1.1.0
-          python -m pip install -r requirements.txt
+          python -m pip install --require-hashes -r requirements.txt
 
       - name: Comprobar versión (tag == core/version.py)
         if: startsWith(github.ref, 'refs/tags/v')
@@ -252,7 +254,8 @@ jobs:
       - name: Dependencias + pytest
         run: |
           python -m pip install "pip==26.3.1"
-          python -m pip install -r requirements.txt -r requirements-dev.txt
+          python -m pip install --require-hashes -r requirements.txt
+          python -m pip install -r requirements-dev.txt
 
       # Best-effort: excluir el árbol del trabajo y TEMP del antivirus
       # acelera mucho la suite (miles de ficheros temporales). Si falla,
@@ -298,7 +301,8 @@ jobs:
       - name: Dependencias + pytest
         run: |
           python -m pip install "pip==26.3.1"
-          python -m pip install -r requirements.txt -r requirements-dev.txt
+          python -m pip install --require-hashes -r requirements.txt
+          python -m pip install -r requirements-dev.txt
 
       - name: Exclusión antivirus (best-effort)
         shell: pwsh
@@ -313,6 +317,7 @@ jobs:
         run: python -m pytest tests/ -m "slow" -q --durations=15 -p no:cacheprovider
 
   build-windows:
+    needs: [test-fast-windows]
     runs-on: windows-2025
     timeout-minutes: 60
     env:
@@ -334,7 +339,8 @@ jobs:
       - name: Dependencias Python fijadas + PyInstaller
         run: |
           python -m pip install "pip==26.3.1"
-          python -m pip install -r requirements.txt pyinstaller==6.22.3
+          python -m pip install --require-hashes -r requirements.txt
+          python -m pip install "pyinstaller==6.22.3"
 
       - name: Comprobar versión (tag == core/version.py)
         if: startsWith(github.ref, 'refs/tags/v')
@@ -525,7 +531,7 @@ jobs:
       - name: Dependencias Python fijadas (firma)
         run: |
           python -m pip install "pip==26.3.1"
-          python -m pip install -r requirements.txt
+          python -m pip install --require-hashes -r requirements.txt
       - name: Descargar AppImage
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

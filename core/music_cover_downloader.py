@@ -26,12 +26,30 @@ from typing import Any
 
 from PySide6.QtCore import QThread, Signal
 
+from core.atomic_write import atomic_write_bytes
+from core.http_body import (
+    deadline_after,
+    host_is_allowed,
+    open_allowed_url,
+    read_body_bounded,
+)
+
 logger = logging.getLogger(__name__)
 
 ITUNES_SEARCH_URL = "https://itunes.apple.com/search"
 DEEZER_SEARCH_URL = "https://api.deezer.com/search/album"
 _USER_AGENT = "DevHub/1.0 (music covers)"
 _MAX_BYTES = 8 * 1024 * 1024
+# Hosts desde los que se aceptan búsquedas y carátulas. Las URLs de
+# imagen vienen en el JSON de terceros (iTunes/Deezer): sin allowlist,
+# una respuesta comprometida podría dirigir peticiones a la LAN o a
+# metadatos cloud (SSRF). Los CDN usan subdominios variables: sufijo.
+_ALLOWED_COVER_HOSTS = (
+    "itunes.apple.com",
+    "api.deezer.com",
+    "*.mzstatic.com",
+    "*.dzcdn.net",
+)
 
 
 def music_cover_filename(album_id: str) -> str:
@@ -54,17 +72,18 @@ def downloaded_music_cover(album_id: str, base: str | Path | None = None) -> str
 
 
 def save_music_cover(album_id: str, data: bytes, base: str | Path) -> str | None:
-    """Guarda los bytes de la portada (atómico vía .tmp + replace)."""
+    """Guarda los bytes de la portada con la escritura atómica canónica.
+
+    ``atomic_write_bytes`` usa ``mkstemp`` (O_EXCL, nombre impredecible),
+    ``fsync`` y reemplazo atómico: una interrupción no deja un destino
+    truncado ni sigue symlinks en el destino.
+    """
     try:
         if not data:
             return None
         root = Path(base)
-        root.mkdir(parents=True, exist_ok=True)
         dest = root / music_cover_filename(album_id)
-        tmp = root / (dest.name + ".tmp")
-        tmp.write_bytes(data)
-        tmp.replace(dest)
-        return str(dest)
+        return str(atomic_write_bytes(dest, bytes(data)))
     except Exception as exc:  # noqa: BLE001 - nunca lanza
         logger.debug("core/music_cover_downloader.py:save_music_cover fallo ignorado: %r", exc)
         return None
@@ -126,10 +145,35 @@ def upgrade_artwork_url(url: str) -> str:
         return str(url or "")
 
 
-def _http_get_bytes(url: str, timeout: float) -> bytes:
-    request = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})
-    with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - URL propia iTunes
-        data = response.read(_MAX_BYTES + 1)
+def _check_cover_url(url: str) -> str:
+    """Valida esquema/host de una URL de búsqueda o carátula (SSRF).
+
+    Exige HTTPS y host en ``_ALLOWED_COVER_HOSTS`` ANTES de abrir: el
+    handler de ``http_body`` solo revalida los redirects, no la URL
+    inicial, que aquí procede de JSON de terceros.
+    """
+    parsed = urllib.parse.urlparse(str(url or ""))
+    if parsed.scheme.lower() != "https":
+        raise ValueError("url de carátula no https")
+    if not host_is_allowed(parsed.hostname or "", _ALLOWED_COVER_HOSTS):
+        raise ValueError("host de carátula no permitido")
+    return str(url)
+
+
+def _http_get_bytes(url: str, timeout: float, deadline: float | None = None) -> bytes:
+    """GET endurecido: allowlist + redirects revalidados + deadline total.
+
+    ``timeout`` acota cada operación de socket (urllib); ``deadline``
+    (monotónico) acota la descarga completa, así un servidor que
+    gotee bytes no retiene el hilo indefinidamente.
+    """
+    checked = _check_cover_url(url)
+    if deadline is not None and time.monotonic() >= deadline:
+        raise TimeoutError("descarga de carátula fuera de plazo")
+    effective_deadline = deadline if deadline is not None else deadline_after(timeout * 2)
+    request = urllib.request.Request(checked, headers={"User-Agent": _USER_AGENT})
+    with open_allowed_url(request, timeout=timeout, allowed_hosts=_ALLOWED_COVER_HOSTS) as response:
+        data = read_body_bounded(response, _MAX_BYTES, deadline=effective_deadline)
     if len(data) > _MAX_BYTES:
         raise ValueError("respuesta demasiado grande")
     return data
@@ -140,15 +184,18 @@ def _http_get_bytes_retry(url: str, timeout: float, attempts: int = 3) -> bytes:
 
     Los 403 en lote son frecuentes tras muchas consultas seguidas;
     esperar unos segundos y reintentar recupera la mayoría sin
-    martillear el servicio.
+    martillear el servicio. El deadline total cubre todos los
+    intentos + esperas: sin él, 3×15 s×(goteo) retenía el hilo.
     """
+    n_attempts = max(1, int(attempts))
+    overall_deadline = deadline_after(timeout * 2 * n_attempts + 3 * n_attempts)
     last: Exception | None = None
-    for attempt in range(max(1, attempts)):
+    for attempt in range(n_attempts):
         try:
-            return _http_get_bytes(url, timeout)
+            return _http_get_bytes(url, timeout, deadline=overall_deadline)
         except urllib.error.HTTPError as exc:
             last = exc
-            if exc.code in (403, 429) and attempt < attempts - 1:
+            if exc.code in (403, 429) and attempt < n_attempts - 1:
                 time.sleep(3 * (attempt + 1))
                 continue
             raise
@@ -325,10 +372,13 @@ def _deezer_artist_albums(artist: str, timeout: float) -> list[dict[str, Any]]:
             if isinstance(cand, dict) and _fold(str(cand.get("name") or "")) == want:
                 artist_id = cand.get("id")
                 break
-        if not artist_id:
+        # artist_id viene del JSON de terceros y va en la ruta: solo
+        # dígitos (ids Deezer numéricos), nunca texto libre del servidor.
+        if artist_id is None or not str(artist_id).isdigit():
             return []
+        artist_segment = urllib.parse.quote(str(artist_id), safe="")
         raw = _http_get_bytes_retry(
-            f"https://api.deezer.com/artist/{artist_id}/albums?limit=100", timeout
+            f"https://api.deezer.com/artist/{artist_segment}/albums?limit=100", timeout
         )
         payload = json.loads(raw.decode("utf-8", "ignore"))
         data = payload.get("data") if isinstance(payload, dict) else None

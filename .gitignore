@@ -71,10 +71,16 @@ watch_sessions.jsonl
 watch_sessions.*.jsonl
 weather_cache.json
 opencode_sessions.json
+music_library.json
+music_covers/
+# Parciales de descarga del auto-updater (nunca commitear un .AppImage a medias)
+*.AppImage.part
+*.part
 
 # Secretos y configuración local
 .env
 .env.*
+!.env.example
 *.pem
 *.key
 *.p12
@@ -102,3 +108,10 @@ coverage.xml
 id_ed25519*
 *.key.b64
 signing_key*
+# Resto de formatos habituales de credenciales locales
+id_rsa*
+id_ecdsa*
+id_dsa*
+*.ppk
+*.kdbx
+.netrc

@@ -342,11 +342,15 @@ class MediaDetailDialog(QDialog):
 
         self.title_label = QLabel(self._title)
         self.title_label.setObjectName("title")
+        # Datos de TMDB son texto no confiable: nunca rich-text (AutoText
+        # interpretaría markup del título/sinopsis como HTML de Qt).
+        self.title_label.setTextFormat(Qt.TextFormat.PlainText)
         self.title_label.setWordWrap(True)
         right_layout.addWidget(self.title_label)
 
         self.meta_label = QLabel("")
         self.meta_label.setObjectName("meta")
+        self.meta_label.setTextFormat(Qt.TextFormat.PlainText)
         right_layout.addWidget(self.meta_label)
 
         # Géneros
@@ -369,6 +373,7 @@ class MediaDetailDialog(QDialog):
         scroll.setStyleSheet("QScrollArea { border: none; background: transparent; }")
         self.overview_label = QLabel("")
         self.overview_label.setObjectName("overview")
+        self.overview_label.setTextFormat(Qt.TextFormat.PlainText)
         self.overview_label.setWordWrap(True)
         self.overview_label.setAlignment(Qt.AlignmentFlag.AlignTop)
         scroll.setWidget(self.overview_label)
@@ -658,6 +663,7 @@ class MediaDetailDialog(QDialog):
                 w.deleteLater()
         for g in details.get("genres", [])[:6]:
             chip = QLabel(g)
+            chip.setTextFormat(Qt.TextFormat.PlainText)
             chip.setObjectName("genre")
             chip.setStyleSheet(f"color: {TEXT}; font-size: 12px; padding: 3px 8px; background-color: {SURFACE_ALT}; border-radius: 10px;")
             self.genres_layout.addWidget(chip)

@@ -23,6 +23,7 @@ contents or other sessions' data are read or shown.
 
 from __future__ import annotations
 
+import html
 import logging
 
 from datetime import datetime, timezone
@@ -1563,10 +1564,12 @@ class OpencodeTab(QWidget):
                 label = QLabel(content)
                 label.setObjectName("todoItem")
                 label.setProperty("group", group_key)
+                # Contenido de tareas: texto no confiable, nunca rich-text.
+                label.setTextFormat(Qt.TextFormat.PlainText)
                 label.setWordWrap(True)
                 label.setTextInteractionFlags(
                     Qt.TextInteractionFlag.TextSelectableByMouse)
-                label.setToolTip(self._todo_tooltip(todo))
+                label.setToolTip(html.escape(self._todo_tooltip(todo)))
                 self.detail_layout.addWidget(label)
                 texts.append(content)
             self._rendered_groups.append((caption, texts))

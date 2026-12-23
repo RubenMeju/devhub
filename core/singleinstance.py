@@ -24,6 +24,12 @@ _logger = logging.getLogger(__name__)
 
 SERVER_NAME = "devhub-single-instance"
 
+# Topes del protocolo por línea: una ruta legítima cabe en _MAX_LINE
+# (PATH_MAX habitual es 4096 bytes); _MAX_BUFFER acota lo que un
+# proceso local puede acumular sin mandar nunca un salto de línea.
+_MAX_LINE_CHARS = 16384
+_MAX_BUFFER_CHARS = 1024 * 1024
+
 
 class SingleInstanceBusy(Exception):
     """Hay otra instancia en ejecución (ya se le pidió mostrarse)."""
@@ -123,6 +129,16 @@ class SingleInstance(QObject):
             self._buffers.pop(key, None)
             return
         text = self._buffers.get(key, "") + data
+        if len(text) > _MAX_BUFFER_CHARS:
+            # Emisor local abusivo/roto: cortar la conexión y olvidar
+            # su buffer en vez de acumular sin límite.
+            _logger.debug("instancia única: buffer excedido, conexión cortada")
+            self._buffers.pop(key, None)
+            try:
+                socket.disconnectFromServer()
+            except (RuntimeError, AttributeError):
+                pass
+            return
         lines = text.split("\n")
         if final:
             self._buffers.pop(key, None)
@@ -143,6 +159,9 @@ class SingleInstance(QObject):
             pass
 
     def _dispatch_line(self, line: str) -> None:
+        if len(line) > _MAX_LINE_CHARS:
+            _logger.debug("instancia única: línea excedida, descartada")
+            return
         try:
             if line == "show":
                 if self._on_show is not None:

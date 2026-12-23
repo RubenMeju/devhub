@@ -41,6 +41,28 @@ from collections.abc import Collection
 _CHUNK_BYTES = 65536
 
 
+def host_is_allowed(host: str, allowed_hosts: Collection[str]) -> bool:
+    """True si ``host`` casa con la allowlist (entradas exactas o ``*.dominio``).
+
+    Las entradas ``*.mzstatic.com`` / ``*.dzcdn.net`` cubren los CDN de
+    imágenes de Apple/Deezer, cuyos subdominios varían por petición;
+    un sufijo sin el punto inicial o el dominio pelado no casan.
+    """
+    candidate = str(host or "").lower()
+    if not candidate:
+        return False
+    for entry in allowed_hosts:
+        rule = str(entry or "").lower().strip()
+        if not rule:
+            continue
+        if rule.startswith("*."):
+            if candidate.endswith(rule[1:]):  # ".mzstatic.com"
+                return True
+        elif candidate == rule:
+            return True
+    return False
+
+
 class AllowlistRedirectHandler(urllib.request.HTTPRedirectHandler):
     """Revalida scheme/host en cada redirect antes de seguirlo.
 
@@ -56,7 +78,9 @@ class AllowlistRedirectHandler(urllib.request.HTTPRedirectHandler):
         max_redirects: int = 3,
     ) -> None:
         super().__init__()
-        self._allowed = {str(h).lower() for h in allowed_hosts if h}
+        self._allowed = tuple(
+            str(h).lower() for h in allowed_hosts if str(h or "").strip()
+        )
         self._max_redirects = max(0, int(max_redirects))
         self._count = 0
 
@@ -68,7 +92,7 @@ class AllowlistRedirectHandler(urllib.request.HTTPRedirectHandler):
         if parsed.scheme.lower() != "https":
             return None
         new_host = (parsed.hostname or "").lower()
-        if not new_host or new_host not in self._allowed:
+        if not host_is_allowed(new_host, self._allowed):
             return None
         try:
             orig_host = (

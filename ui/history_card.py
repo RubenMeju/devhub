@@ -21,6 +21,7 @@ Los placeholders usan un solo ``fillRect`` con degradado cacheado
 
 from __future__ import annotations
 
+import html
 import logging
 
 from collections import OrderedDict
@@ -428,7 +429,7 @@ class HistoryCard(QFrame):
             self.setAccessibleName(
                 f"{title}, {entry.get('state_label') or kind}"
             )
-            self.setToolTip(f"{title}\nDoble clic para reproducir")
+            self.setToolTip(f"{html.escape(str(title))}\nDoble clic para reproducir")
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/history_card.py:_build_ui fallo ignorado: %r", exc)
 
@@ -463,6 +464,8 @@ class HistoryCard(QFrame):
         center.setSpacing(4)
 
         title_label = QLabel(title)
+        # Título de medio (TMDB/historial): texto plano, nunca rich-text.
+        title_label.setTextFormat(Qt.TextFormat.PlainText)
         title_label.setWordWrap(True)
         title_label.setMaximumHeight(
             int(title_label.fontMetrics().lineSpacing() * 2.3)
@@ -470,7 +473,7 @@ class HistoryCard(QFrame):
         title_label.setStyleSheet(
             f"color: {TEXT}; font-size: 14px; font-weight: 700;"
         )
-        title_label.setToolTip(title)
+        title_label.setToolTip(html.escape(str(title)))
         title_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         center.addWidget(title_label)
 
@@ -594,7 +597,7 @@ class HistoryCard(QFrame):
         self._btn_primary.setCursor(Qt.CursorShape.PointingHandCursor)
         self._btn_primary.setStyleSheet(_primary_button_qss())
         self._btn_primary.setEnabled(entry.get("file_exists") is not False)
-        self._btn_primary.setToolTip(title)
+        self._btn_primary.setToolTip(html.escape(str(title)))
         self._btn_primary.clicked.connect(lambda _c=False: self._activate_primary())
         right.addWidget(self._btn_primary)
 

@@ -28,6 +28,9 @@ from typing import Any, Callable
 from PySide6.QtCore import QThread, Signal
 
 logger = logging.getLogger(__name__)
+# Tope por playlist .m3u/.m3u8 al escanear: una lista legítima ocupa
+# KB; por encima se ignora en vez de cargarse entera en memoria.
+_MAX_PLAYLIST_BYTES = 16 * 1024 * 1024
 AUDIO_EXTENSIONS = {
     ".mp3", ".flac", ".ogg", ".oga", ".m4a",
     ".aac", ".wav", ".opus", ".wma",
@@ -1360,7 +1363,11 @@ def load_music_playlists(
                 if str(playlist_path) in seen_files:
                     continue
                 seen_files.add(str(playlist_path))
-                text = playlist_path.read_text(encoding="utf-8", errors="ignore")
+                with playlist_path.open("rb") as handle:
+                    raw_playlist = handle.read(_MAX_PLAYLIST_BYTES + 1)
+                if len(raw_playlist) > _MAX_PLAYLIST_BYTES:
+                    continue
+                text = raw_playlist.decode("utf-8", errors="ignore")
             except OSError:
                 continue
             matched: list[dict[str, Any]] = []

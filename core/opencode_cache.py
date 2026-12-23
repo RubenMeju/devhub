@@ -28,6 +28,8 @@ from core.platform_utils import is_windows
 
 CACHE_VERSION = 1
 CACHE_FILENAME = "opencode_sessions.json"
+# Tope de lectura de la caché (sesiones agregadas: generoso pero finito).
+MAX_CACHE_BYTES = 64 * 1024 * 1024
 
 _LOCAL_LOCKS: dict[str, threading.Lock] = {}
 _LOCAL_LOCKS_GUARD = threading.Lock()
@@ -99,10 +101,24 @@ class OpencodeCache:
         if not self.path.exists():
             return self._empty_document()
         try:
-            raw = self.path.read_text(encoding="utf-8")
+            with self.path.open("rb") as handle:
+                raw_bytes = handle.read(MAX_CACHE_BYTES + 1)
         except OSError as exc:
             raise OpencodeCacheError(
                 f"No se pudo leer la caché: {exc}") from exc
+        if len(raw_bytes) > MAX_CACHE_BYTES:
+            if repair:
+                self._backup_corrupt_unlocked()
+                return self._empty_document()
+            raise OpencodeCacheError("La caché supera el tamaño máximo esperado.")
+        try:
+            raw = raw_bytes.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            if repair:
+                self._backup_corrupt_unlocked()
+                return self._empty_document()
+            raise OpencodeCacheError(
+                f"Caché no es UTF-8 válido: {exc}") from exc
         if not raw.strip():
             return self._empty_document()
         try:

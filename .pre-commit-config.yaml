@@ -3,7 +3,8 @@
 # y en el Makefile. Aquí solo lo rápido y determinista: ruff.
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.8
+    # v0.17.8 pineado por SHA de commit (inmutable; el tag puede moverse).
+    rev: 580f4ecf88124e8226fb96231fe92f115d14b339
     hooks:
       - id: ruff-check
         args: [--force-exclude]

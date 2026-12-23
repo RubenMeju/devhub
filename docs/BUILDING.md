@@ -195,7 +195,7 @@ que son el código fuente correspondiente al no haber modificaciones.
 git clone https://github.com/RubenMeju/devhub.git
 cd devhub
 python3 -m venv venv
-venv/bin/pip install -r requirements.txt
+venv/bin/pip install --require-hashes -r requirements.txt
 venv/bin/python main.py                 # ejecutar
 venv/bin/python -m unittest discover -s tests -v
 ```
@@ -267,7 +267,7 @@ En Windows 10/11 con Python 3.12 y PyInstaller 6+ (el CI usa
 `windows-2025`):
 
 ```bat
-pip install -r requirements.txt
+pip install --require-hashes -r requirements.txt
 pip install pyinstaller
 python -m PyInstaller --noconfirm --clean packaging\windows\devhub.spec
 ```

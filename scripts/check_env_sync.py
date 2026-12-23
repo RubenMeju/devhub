@@ -67,7 +67,8 @@ def main() -> int:
     if problems:
         print(
             f"\ncheck_env_sync: {problems} diferencia(s). Sincroniza con:\n"
-            "  python -m pip install -r requirements.txt -r requirements-dev.txt"
+            "  python -m pip install --require-hashes -r requirements.txt"
+            "  python -m pip install -r requirements-dev.txt"
         )
         return 1
     print("\ncheck_env_sync: entorno sincronizado con los pins.")

@@ -16,6 +16,7 @@ esta fase debe leerse como un techo global de 48 widgets.
 
 from __future__ import annotations
 
+import html
 import logging
 
 from typing import Any
@@ -262,8 +263,9 @@ class RailWidget(QFrame):
         head.setSpacing(8)
         self.title_label = QLabel(title)
         self.title_label.setObjectName("railTitle")
+        self.title_label.setTextFormat(Qt.TextFormat.PlainText)
         try:
-            self.title_label.setToolTip(title)
+            self.title_label.setToolTip(html.escape(str(title)))
         except (RuntimeError, AttributeError):
             pass
         head.addWidget(self.title_label)
@@ -388,7 +390,7 @@ class RailWidget(QFrame):
     def set_title(self, title: str) -> None:
         self.title_label.setText(title)
         try:
-            self.title_label.setToolTip(title)
+            self.title_label.setToolTip(html.escape(str(title)))
         except (RuntimeError, AttributeError):
             pass
 
