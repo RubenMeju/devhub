@@ -74,6 +74,17 @@ class SingleInstance(QObject):
                     # Segundo intento antes de cortar: desconectar con
                     # datos en vuelo los perdería en silencio.
                     probe.waitForBytesWritten(2000)
+                # ACK del servidor (protocolo): en Windows, si el
+                # cliente cierra el named pipe antes de que el servidor
+                # acepte la conexión, los datos en vuelo se pierden.
+                # Esperar el "ok" del servidor garantiza que leyó y
+                # despachó las líneas antes de cortar. Un servidor sin
+                # ACK agota el timeout y se corta igual (best-effort).
+                if probe.waitForReadyRead(2000):
+                    try:
+                        probe.readAll()
+                    except (RuntimeError, AttributeError):
+                        pass
             finally:
                 probe.disconnectFromServer()
             raise SingleInstanceBusy()
@@ -153,10 +164,23 @@ class SingleInstance(QObject):
         else:
             # Último fragmento sin terminar: esperar al resto.
             self._buffers[key] = lines.pop() if lines else ""
+        dispatched = 0
         for raw in lines:
             line = raw.strip()
             if line:
                 self._dispatch_line(line)
+                dispatched += 1
+        # ACK al emisor cuando se despachó alguna línea completa:
+        # confirma que llegaron antes de que cierre el socket
+        # (crítico en Windows, donde cerrar el named pipe antes de
+        # aceptar puede descartar los datos). Best-effort: si el
+        # emisor ya cortó, la escritura se descarta sin ruido.
+        if dispatched:
+            try:
+                socket.write(b"ok\n")
+                socket.flush()
+            except (RuntimeError, AttributeError, OSError):
+                pass
 
     def _socket_disconnected(self, socket: Any) -> None:
         self._read_socket(socket, final=True)
