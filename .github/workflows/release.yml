@@ -118,7 +118,7 @@ jobs:
         run: python -m mypy ui --ignore-missing-imports
 
       - name: Suite rápida Linux (paralela, cobertura con ratchet)
-        run: python -m pytest tests/ -m "not slow" -n 4 -q --durations=15 -p no:cacheprovider --cov=core --cov=ui --cov-report=term --cov-report=xml
+        run: python -m pytest tests/ -m "not slow" -n 4 -q --durations=15 -p no:cacheprovider --cov=core --cov=ui --cov-report=term --cov-report=xml --faulthandler-timeout=180
 
       - name: Mínimos de cobertura por fichero (Fase 1)
         run: python scripts/check_file_coverage.py coverage.xml
@@ -294,7 +294,11 @@ jobs:
         run: python -m compileall -q core ui main.py
 
       - name: Suite rápida Windows (paralela, verbose para localizar atascos)
-        run: python -m pytest tests/ -m "not slow" -n 4 -v --durations=15 -p no:cacheprovider
+        # --faulthandler-timeout: si un test se cuelga (bug preexistente
+        # visible el 2026-12-22/23: la suite llega al ~97% y el job muere
+        # a los 60 min sin salida), vuelca el stack del worker en vez de
+        # agotar el timeout en silencio.
+        run: python -m pytest tests/ -m "not slow" -n 4 -v --durations=15 -p no:cacheprovider --faulthandler-timeout=180
 
   # Suite lenta Windows (informativa, no bloquea; serie por spawn/Qt).
   test-slow-windows:
