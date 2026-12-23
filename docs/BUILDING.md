@@ -23,7 +23,7 @@ Manifiesto con procedencias y hashes: `docs/DEPENDENCY-MANIFEST.md`.
 | psutil | 7.2.2 | BSD-3-Clause | `pip install psutil==7.2.2` |
 | cryptography | 51.0.1 | Apache-2.0 OR BSD-3-Clause | `pip install cryptography==51.0.1` |
 | cffi (transitiva de cryptography) | 2.1.1 | MIT-0 | `pip install cffi==2.1.1` |
-| pycparser (transitiva de cffi, distribución) | 3.11 | BSD-3-Clause | `pip install pycparser==3.11` |
+| pycparser (transitiva de cffi, distribución) | 3.12 | BSD-3-Clause | `pip install pycparser==3.12` |
 | mutagen | 1.47.0 | GPL-2.0-or-later | `pip install mutagen==1.47.0` (tags musicales; opcional en runtime) |
 
 `pyproject.toml` declara solo pisos mínimos (`>=`); la distribución
@@ -123,8 +123,8 @@ Python de desarrollo: 3.12 (venv con pycparser 3.12).
 Python del bundle AppImage: 3.12.16 standalone (python-build-standalone,
 baseline x86_64; GLIBC máximo 2.17 en el intérprete y 2.34 en las
 wheels, verificado por escaneo en el spike F4). La distribución mantiene
-`pycparser==3.11` (pura Python, verificada bajo cp312 en el spike; el
-pin ya no lo impone el intérprete del bundle) y añade la plataforma
+`pycparser==3.12` (pura Python; hasta dic-2026 estuvo en 3.11 por el
+antiguo bundle Python 3.10) y añade la plataforma
 `manylinux_2_34` (las ruedas Qt 6.12.1 son `...-manylinux_2_34`).
 Ver `packaging/linux/AppImageBuilder.yml`.
 
@@ -149,7 +149,7 @@ El "código fuente correspondiente" es el de los proyectos originales.
 - psutil 7.2.2: https://github.com/giampaolo/psutil (etiqueta release-7.2.2)
 - cryptography 51.0.1: https://github.com/pyca/cryptography
 - cffi 2.1.1: https://github.com/python-cffi/cffi
-- pycparser 3.11 (distribución) / 3.12 (desarrollo):
+- pycparser 3.12:
   https://github.com/eliben/pycparser
 - mutagen 1.47.0: https://github.com/quodlibet/mutagen
 - Textos LGPL/GPL en este repo: `licenses/LGPL-3.0-only.txt`,

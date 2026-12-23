@@ -198,8 +198,14 @@ class ErrorTests(unittest.TestCase):
         self.assertIn("grupo", result.message)
 
     def test_no_such_container(self) -> None:
-        with mock.patch("subprocess.run",
-                        return_value=_fail("Error: No such container: web")):
+        # container_logs usa subprocess.Popen (lectura acotada), NO
+        # subprocess.run: mockear solo run ejecutaba el docker real
+        # (en Linux CI el daemon responde «No such container» y
+        # pasaba por accidente; en Windows sin daemon, fallaba).
+        with mock.patch(
+            "core.docker_actions.subprocess.Popen",
+            side_effect=_fake_popen("", "Error: No such container: web", 1),
+        ):
             result = container_logs("web")
         self.assertFalse(result.ok)
         self.assertIn("ya no existe", result.message)
