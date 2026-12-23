@@ -55,7 +55,12 @@ class SingleInstance(QObject):
         # ¿Hay servidor activo? Intentar conectar.
         probe = QLocalSocket()
         probe.connectToServer(SERVER_NAME)
-        if probe.waitForConnected(500):
+        # 500 ms se quedaba corto en Windows bajo carga (named pipe):
+        # el probe expiraba antes de vaciar el buffer y el
+        # disconnectFromServer descartaba las rutas encoladas. Con
+        # servidor ausente el connect falla al instante, así que el
+        # timeout largo no penaliza el arranque normal.
+        if probe.waitForConnected(2000):
             try:
                 lines = ["show"]
                 for path in open_paths or []:
@@ -65,7 +70,10 @@ class SingleInstance(QObject):
                         lines.append(f"play:{path}")
                 probe.write(("\n".join(lines) + "\n").encode("utf-8", "replace"))
                 probe.flush()
-                probe.waitForBytesWritten(500)
+                if not probe.waitForBytesWritten(2000):
+                    # Segundo intento antes de cortar: desconectar con
+                    # datos en vuelo los perdería en silencio.
+                    probe.waitForBytesWritten(2000)
             finally:
                 probe.disconnectFromServer()
             raise SingleInstanceBusy()

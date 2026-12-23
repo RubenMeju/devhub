@@ -83,6 +83,16 @@ jobs:
           python -m pip install --require-hashes -r requirements.txt
           python -m pip install -r requirements-dev.txt
 
+      - name: Diagnóstico QtMultimedia (informativo)
+        continue-on-error: true
+        run: |
+          python -c "from PySide6.QtMultimediaWidgets import QVideoWidget; print('QtMultimediaWidgets OK')" || true
+          QT_LIB="$(python -c "import PySide6, os; print(os.path.join(os.path.dirname(PySide6.__file__), 'Qt', 'lib'))")"
+          for lib in libQt6MultimediaWidgets.so.6 libQt6Multimedia.so.6; do
+            echo "== $lib"
+            ldd "$QT_LIB/$lib" 2>/dev/null | grep "not found" || echo "  (sin faltantes)"
+          done
+
       - name: Ruff (gate bloqueante)
         run: python -m ruff check core ui main.py tests
 
