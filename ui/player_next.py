@@ -61,6 +61,21 @@ class PlayerNextMixin:
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_next.py:set_autoplay_enabled fallo ignorado: %r", exc)
 
+    def set_autoplay_countdown(self, seconds: int) -> None:
+        """Fija los segundos de cuenta atrás (media.autoplay_countdown_seconds).
+
+        0 = siguiente episodio inmediato al terminar, sin cuenta visible.
+        OcioTab lo sincroniza al abrir; Ajustes lo aplica en caliente.
+        Nunca lanza.
+        """
+        try:
+            from core.config import sanitize_autoplay_countdown
+
+            self._autoplay_countdown_seconds = sanitize_autoplay_countdown(seconds)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug(
+                "ui/player_next.py:set_autoplay_countdown fallo ignorado: %r", exc)
+
     def _next_cards(self) -> list:
         """Tarjetas existentes (embebida + FS). Nunca lanza."""
         try:
@@ -202,9 +217,18 @@ class PlayerNextMixin:
                     return
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/player_next.py:_start_next_countdown fallo ignorado: %r", exc)
-            from ui.next_episode_card import COUNTDOWN_SECONDS
-
-            active.start_countdown(COUNTDOWN_SECONDS)
+            try:
+                seconds = int(getattr(self, "_autoplay_countdown_seconds", 8))
+            except (TypeError, ValueError, OverflowError):
+                seconds = 8
+            seconds = max(0, min(30, seconds))
+            if seconds == 0:
+                # Inmediato: misma señal que al expirar la cuenta (la
+                # tarjeta clampa start_countdown a mínimo 1 s).
+                active.play_requested.emit()
+                self._sync_next_visibility()
+                return
+            active.start_countdown(seconds)
             self._sync_next_visibility()
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_next.py:_start_next_countdown fallo ignorado: %r", exc)

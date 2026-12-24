@@ -12,9 +12,12 @@ from typing import Any
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QGroupBox,
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QSpinBox,
+    QVBoxLayout,
     QWidget,
 )
 
@@ -22,6 +25,17 @@ from PySide6.QtWidgets import (
 import logging
 
 logger = logging.getLogger("ui.settings_dialog")
+
+#: Idiomas ofrecidos para las pistas preferidas (código -> etiqueta).
+_TRACK_LANGUAGE_ITEMS = (
+    ("Español", "es"),
+    ("Inglés", "en"),
+    ("Francés", "fr"),
+    ("Alemán", "de"),
+    ("Italiano", "it"),
+    ("Portugués", "pt"),
+)
+
 
 class PlaybackTabMixin:
     def _build_playback_tab(self) -> None:
@@ -36,47 +50,117 @@ class PlaybackTabMixin:
             )
         )
 
+        # -- Vídeo y episodios -------------------------------------------
+        video_group = QGroupBox("Vídeo y episodios")
+        video_layout = QVBoxLayout(video_group)
+        video_layout.setSpacing(8)
+        layout.addWidget(video_group)
+
         self.chk_autoplay_next = QCheckBox(
             "Reproducir automáticamente el siguiente episodio"
         )
         self.chk_autoplay_next.setToolTip(
-            "Al terminar un capítulo de una serie, cuenta atrás de 8 s "
-            "y reproduce el siguiente. Se puede cancelar."
+            "Al terminar un capítulo de una serie, cuenta atrás y "
+            "reproduce el siguiente. Se puede cancelar."
         )
         self.chk_autoplay_next.toggled.connect(self._on_autoplay_next_toggled)
-        layout.addWidget(self.chk_autoplay_next)
+        video_layout.addWidget(self.chk_autoplay_next)
 
-        self.chk_mouse_led_off = QCheckBox(
-            "Apagar el LED del ratón en pantalla completa"
+        countdown_row = QHBoxLayout()
+        countdown_row.setSpacing(8)
+        countdown_row.addWidget(
+            QLabel("Cuenta atrás antes del siguiente episodio:"))
+        self.spin_autoplay_countdown = QSpinBox()
+        self.spin_autoplay_countdown.setMinimum(0)
+        self.spin_autoplay_countdown.setMaximum(30)
+        self.spin_autoplay_countdown.setSuffix(" s")
+        self.spin_autoplay_countdown.setAccessibleName(
+            "Cuenta atrás del siguiente episodio en segundos")
+        self.spin_autoplay_countdown.setToolTip(
+            "Segundos de espera antes de reproducir el siguiente "
+            "episodio. 0 = inmediato, sin cuenta atrás."
         )
-        self.chk_mouse_led_off.setToolTip(
-            "Solo Logitech G203 (Prodigy/Lightsync): apaga su LED al "
-            "entrar en pantalla completa reproduciendo o en pausa y lo "
-            "restaura al salir. En Linux, la primera vez puede pedir la "
-            "contraseña del sistema una vez para instalar la regla de "
-            "permiso del dispositivo."
-        )
-        self.chk_mouse_led_off.toggled.connect(self._on_mouse_led_off_toggled)
-        layout.addWidget(self.chk_mouse_led_off)
+        try:
+            self.spin_autoplay_countdown.valueChanged.connect(
+                self._on_autoplay_countdown_changed
+            )
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_playback.py:_build_playback_tab fallo ignorado: %r", exc)
+        countdown_row.addWidget(self.spin_autoplay_countdown, 1)
+        countdown_wrap = QWidget()
+        countdown_wrap.setLayout(countdown_row)
+        video_layout.addWidget(countdown_wrap)
 
-        self.chk_player_pip = QCheckBox(
-            "Mostrar miniatura flotante al minimizar u ocultar la ventana"
+        self.chk_video_resume = QCheckBox(
+            "Reanudar los vídeos donde se dejaron"
         )
-        self.chk_player_pip.setToolTip(
-            "Si hay un vídeo o música en reproducción, al minimizar la "
-            "ventana (o cerrarla a la bandeja) queda una miniatura "
-            "flotante siempre visible con la imagen o el reproductor "
-            "musical. Arrástrala para moverla; pulsa ⤢ para volver."
+        self.chk_video_resume.setToolTip(
+            "Películas y episodios continúan en la posición guardada. "
+            "Si está desactivado, cada vídeo empieza desde el principio."
         )
-        self.chk_player_pip.toggled.connect(self._on_player_pip_toggled)
-        layout.addWidget(self.chk_player_pip)
+        self.chk_video_resume.toggled.connect(self._on_video_resume_toggled)
+        video_layout.addWidget(self.chk_video_resume)
 
-        layout.addWidget(
+        finished_row = QHBoxLayout()
+        finished_row.setSpacing(8)
+        finished_row.addWidget(QLabel("Considerar terminado al llegar al:"))
+        self.combo_finished_threshold = QComboBox()
+        self.combo_finished_threshold.setAccessibleName(
+            "Porcentaje para considerar un vídeo terminado")
+        self.combo_finished_threshold.setToolTip(
+            "Al reabrir algo ya visto en este porcentaje, se reinicia "
+            "desde el principio en vez de reanudar."
+        )
+        self.combo_finished_threshold.addItem("90 %", 90)
+        self.combo_finished_threshold.addItem("95 %", 95)
+        self.combo_finished_threshold.addItem("98 %", 98)
+        self.combo_finished_threshold.addItem("100 % (hasta el final)", 100)
+        try:
+            self.combo_finished_threshold.currentIndexChanged.connect(
+                self._on_finished_threshold_changed
+            )
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_playback.py:_build_playback_tab fallo ignorado: %r", exc)
+        finished_row.addWidget(self.combo_finished_threshold, 1)
+        finished_wrap = QWidget()
+        finished_wrap.setLayout(finished_row)
+        video_layout.addWidget(finished_wrap)
+
+        skip_row = QHBoxLayout()
+        skip_row.setSpacing(8)
+        skip_row.addWidget(QLabel("Salto rápido (botones ± y teclas ←/→):"))
+        self.combo_skip_interval = QComboBox()
+        self.combo_skip_interval.setAccessibleName(
+            "Intervalo del salto rápido en segundos")
+        self.combo_skip_interval.setToolTip(
+            "Segundos que avanzan o retroceden los botones ±20 s del "
+            "reproductor y las teclas ←/→."
+        )
+        for _secs in (5, 10, 20, 30, 60):
+            self.combo_skip_interval.addItem(f"{_secs} segundos", _secs)
+        try:
+            self.combo_skip_interval.currentIndexChanged.connect(
+                self._on_skip_interval_changed
+            )
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_playback.py:_build_playback_tab fallo ignorado: %r", exc)
+        skip_row.addWidget(self.combo_skip_interval, 1)
+        skip_wrap = QWidget()
+        skip_wrap.setLayout(skip_row)
+        video_layout.addWidget(skip_wrap)
+
+        # -- Música --------------------------------------------------------
+        music_group = QGroupBox("Música")
+        music_layout = QVBoxLayout(music_group)
+        music_layout.setSpacing(8)
+        layout.addWidget(music_group)
+
+        music_layout.addWidget(
             self._make_info_label(
-                "Música (Ocio): la mini-barra sigue sonando en todas las "
-                "pestañas; al terminar una canción suena la siguiente de "
-                "la cola. Las canciones empiezan desde el principio "
-                "salvo que actives la reanudación."
+                "La mini-barra sigue sonando en todas las pestañas; al "
+                "terminar una canción suena la siguiente de la cola. "
+                "Las canciones empiezan desde el principio salvo que "
+                "actives la reanudación."
             )
         )
         self.chk_music_mini = QCheckBox(
@@ -87,7 +171,7 @@ class PlaybackTabMixin:
             "suena música, visible también en Dashboard y Bóveda."
         )
         self.chk_music_mini.toggled.connect(self._on_music_mini_toggled)
-        layout.addWidget(self.chk_music_mini)
+        music_layout.addWidget(self.chk_music_mini)
 
         self.chk_music_shuffle = QCheckBox(
             "Reproducir la cola musical en orden aleatorio"
@@ -97,7 +181,7 @@ class PlaybackTabMixin:
             "Se puede cambiar en caliente desde la mini-barra."
         )
         self.chk_music_shuffle.toggled.connect(self._on_music_shuffle_toggled)
-        layout.addWidget(self.chk_music_shuffle)
+        music_layout.addWidget(self.chk_music_shuffle)
 
         repeat_row = QHBoxLayout()
         repeat_row.setSpacing(8)
@@ -120,7 +204,7 @@ class PlaybackTabMixin:
         repeat_row.addWidget(self.combo_music_repeat, 1)
         repeat_wrap = QWidget()
         repeat_wrap.setLayout(repeat_row)
-        layout.addWidget(repeat_wrap)
+        music_layout.addWidget(repeat_wrap)
 
         self.chk_music_resume = QCheckBox(
             "Reanudar las canciones donde se dejaron"
@@ -130,7 +214,7 @@ class PlaybackTabMixin:
             "desde 0:00, como en los reproductores de música habituales."
         )
         self.chk_music_resume.toggled.connect(self._on_music_resume_toggled)
-        layout.addWidget(self.chk_music_resume)
+        music_layout.addWidget(self.chk_music_resume)
 
         self.chk_music_ambient = QCheckBox(
             "Tinte ambiental según la carátula (reproductor y mini-barra)"
@@ -140,7 +224,72 @@ class PlaybackTabMixin:
             "mini-barra con el color dominante de la carátula actual."
         )
         self.chk_music_ambient.toggled.connect(self._on_music_ambient_toggled)
-        layout.addWidget(self.chk_music_ambient)
+        music_layout.addWidget(self.chk_music_ambient)
+
+        # -- Pantalla y sistema --------------------------------------------
+        screen_group = QGroupBox("Pantalla y sistema")
+        screen_layout = QVBoxLayout(screen_group)
+        screen_layout.setSpacing(8)
+        layout.addWidget(screen_group)
+
+        self.chk_player_pip = QCheckBox(
+            "Mostrar miniatura flotante al minimizar, ocultar o salir de Ocio"
+        )
+        self.chk_player_pip.setToolTip(
+            "Si hay un vídeo o música en reproducción, al minimizar la "
+            "ventana (o cerrarla a la bandeja) queda una miniatura "
+            "flotante siempre visible con la imagen o el reproductor "
+            "musical. Con un vídeo sonando también aparece al cambiar "
+            "a Dashboard, Actividad o Bóveda, y se retira al volver a "
+            "Ocio. Arrástrala para moverla; pulsa ⤢ para volver."
+        )
+        self.chk_player_pip.toggled.connect(self._on_player_pip_toggled)
+        screen_layout.addWidget(self.chk_player_pip)
+
+        self.chk_mouse_led_off = QCheckBox(
+            "Apagar el LED del ratón en pantalla completa"
+        )
+        self.chk_mouse_led_off.setToolTip(
+            "Solo Logitech G203 (Prodigy/Lightsync): apaga su LED al "
+            "entrar en pantalla completa reproduciendo o en pausa y lo "
+            "restaura al salir. En Linux, la primera vez puede pedir la "
+            "contraseña del sistema una vez para instalar la regla de "
+            "permiso del dispositivo."
+        )
+        self.chk_mouse_led_off.toggled.connect(self._on_mouse_led_off_toggled)
+        screen_layout.addWidget(self.chk_mouse_led_off)
+
+        idle_row = QHBoxLayout()
+        idle_row.setSpacing(8)
+        idle_row.addWidget(QLabel("Impedir bloqueo/suspensión del equipo:"))
+        self.combo_idle_inhibit = QComboBox()
+        self.combo_idle_inhibit.setAccessibleName(
+            "Modo de inhibición de bloqueo/suspensión")
+        self.combo_idle_inhibit.setToolTip(
+            "Solo en pantalla completa: comportamiento habitual. "
+            "También al reproducir: inhibe igualmente en modo embebido. "
+            "Nunca: el salvapantallas puede bloquear durante la "
+            "reproducción."
+        )
+        self.combo_idle_inhibit.addItem("Solo en pantalla completa", "fullscreen")
+        self.combo_idle_inhibit.addItem("También al reproducir", "playing")
+        self.combo_idle_inhibit.addItem("Nunca", "never")
+        try:
+            self.combo_idle_inhibit.currentIndexChanged.connect(
+                self._on_idle_inhibit_changed
+            )
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_playback.py:_build_playback_tab fallo ignorado: %r", exc)
+        idle_row.addWidget(self.combo_idle_inhibit, 1)
+        idle_wrap = QWidget()
+        idle_wrap.setLayout(idle_row)
+        screen_layout.addWidget(idle_wrap)
+
+        # -- Audio ---------------------------------------------------------
+        audio_group = QGroupBox("Audio")
+        audio_layout = QVBoxLayout(audio_group)
+        audio_layout.setSpacing(8)
+        layout.addWidget(audio_group)
 
         audio_row = QHBoxLayout()
         audio_row.setSpacing(8)
@@ -165,9 +314,85 @@ class PlaybackTabMixin:
         audio_row.addWidget(self.btn_audio_refresh)
         audio_wrap = QWidget()
         audio_wrap.setLayout(audio_row)
-        layout.addWidget(audio_wrap)
+        audio_layout.addWidget(audio_wrap)
 
-        layout.addWidget(
+        volume_row = QHBoxLayout()
+        volume_row.setSpacing(8)
+        volume_row.addWidget(QLabel("Volumen al abrir el reproductor:"))
+        self.spin_volume_initial = QSpinBox()
+        self.spin_volume_initial.setMinimum(0)
+        self.spin_volume_initial.setMaximum(100)
+        self.spin_volume_initial.setSuffix(" %")
+        self.spin_volume_initial.setAccessibleName(
+            "Volumen inicial del reproductor")
+        self.spin_volume_initial.setToolTip(
+            "Volumen con el que arranca cada reproducción. El slider "
+            "del reproductor guarda el último nivel usado."
+        )
+        try:
+            self.spin_volume_initial.valueChanged.connect(
+                self._on_volume_initial_changed
+            )
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_playback.py:_build_playback_tab fallo ignorado: %r", exc)
+        volume_row.addWidget(self.spin_volume_initial, 1)
+        volume_wrap = QWidget()
+        volume_wrap.setLayout(volume_row)
+        audio_layout.addWidget(volume_wrap)
+
+        audio_lang_row = QHBoxLayout()
+        audio_lang_row.setSpacing(8)
+        audio_lang_row.addWidget(QLabel("Idioma preferido del audio:"))
+        self.combo_audio_language = QComboBox()
+        self.combo_audio_language.setAccessibleName(
+            "Idioma preferido de la pista de audio")
+        self.combo_audio_language.setToolTip(
+            "Al cargar un vídeo se activa la primera pista de audio en "
+            "este idioma si existe. Automático respeta el orden del "
+            "archivo."
+        )
+        self.combo_audio_language.addItem("Automático (según el archivo)", "")
+        for _label, _code in _TRACK_LANGUAGE_ITEMS:
+            self.combo_audio_language.addItem(_label, _code)
+        try:
+            self.combo_audio_language.currentIndexChanged.connect(
+                self._on_audio_language_changed
+            )
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_playback.py:_build_playback_tab fallo ignorado: %r", exc)
+        audio_lang_row.addWidget(self.combo_audio_language, 1)
+        audio_lang_wrap = QWidget()
+        audio_lang_wrap.setLayout(audio_lang_row)
+        audio_layout.addWidget(audio_lang_wrap)
+
+        subs_row = QHBoxLayout()
+        subs_row.setSpacing(8)
+        subs_row.addWidget(QLabel("Subtítulos:"))
+        self.combo_subtitle_preference = QComboBox()
+        self.combo_subtitle_preference.setAccessibleName(
+            "Preferencia de subtítulos")
+        self.combo_subtitle_preference.setToolTip(
+            "Al cargar un vídeo: Automático respeta el archivo; Nunca "
+            "los desactiva siempre; un idioma activa la primera pista "
+            "de subtítulos en ese idioma si existe."
+        )
+        self.combo_subtitle_preference.addItem(
+            "Automático (según el archivo)", "auto")
+        self.combo_subtitle_preference.addItem("Nunca mostrar subtítulos", "off")
+        for _label, _code in _TRACK_LANGUAGE_ITEMS:
+            self.combo_subtitle_preference.addItem(_label, _code)
+        try:
+            self.combo_subtitle_preference.currentIndexChanged.connect(
+                self._on_subtitle_preference_changed
+            )
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_playback.py:_build_playback_tab fallo ignorado: %r", exc)
+        subs_row.addWidget(self.combo_subtitle_preference, 1)
+        subs_wrap = QWidget()
+        subs_wrap.setLayout(subs_row)
+        audio_layout.addWidget(subs_wrap)
+
+        audio_layout.addWidget(
             self._make_info_label(
                 "La salida de audio también puede cambiarse desde el menú "
                 "de controles del reproductor. «Sistema» sigue la salida "
@@ -178,6 +403,20 @@ class PlaybackTabMixin:
         self.playback_status = self._make_status_label()
         layout.addWidget(self.playback_status)
         layout.addStretch(1)
+
+    @staticmethod
+    def _combo_int_value(combo: Any, fallback: int) -> int:
+        """Lee el dato entero de un combo (``currentData``); fallback si no."""
+        try:
+            if combo is not None:
+                data = combo.currentData()
+                if isinstance(data, bool):
+                    return fallback
+                return int(data)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback + log
+            logger.debug(
+                "ui/settings_tabs_playback.py:_combo_int_value ignorado: %r", exc)
+        return fallback
 
     def _populate_audio_outputs(self, preferred: str | None = None) -> None:
         """Rellena el combo con «Sistema» + dispositivos disponibles."""
@@ -258,7 +497,57 @@ class PlaybackTabMixin:
             logger.debug("ui/settings_tabs_playback.py:_on_audio_output_changed fallo ignorado: %r", exc)
 
     def _on_autoplay_next_toggled(self, checked: bool) -> None:
+        try:
+            spin = getattr(self, "spin_autoplay_countdown", None)
+            if spin is not None:
+                spin.setEnabled(bool(checked))
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback + log
+            logger.debug(
+                "ui/settings_tabs_playback.py:_on_autoplay_next_toggled spin "
+                "ignorado: %r", exc)
         if not self._save_media(autoplay_next=bool(checked)):
+            self.refresh()
+
+    def _on_autoplay_countdown_changed(self, value: int) -> None:
+        if not self._save_media(autoplay_countdown_seconds=int(value)):
+            self.refresh()
+
+    def _on_video_resume_toggled(self, checked: bool) -> None:
+        if not self._save_media(video_resume=bool(checked)):
+            self.refresh()
+
+    def _on_finished_threshold_changed(self, *_args: object) -> None:
+        value = self._combo_int_value(
+            getattr(self, "combo_finished_threshold", None), 95)
+        if not self._save_media(finished_threshold_percent=int(value)):
+            self.refresh()
+
+    def _on_skip_interval_changed(self, *_args: object) -> None:
+        value = self._combo_int_value(
+            getattr(self, "combo_skip_interval", None), 20)
+        if not self._save_media(skip_interval_seconds=int(value)):
+            self.refresh()
+
+    def _on_idle_inhibit_changed(self, *_args: object) -> None:
+        value = self._combo_value(
+            getattr(self, "combo_idle_inhibit", None), "fullscreen")
+        if not self._save_media(idle_inhibit_mode=str(value)):
+            self.refresh()
+
+    def _on_volume_initial_changed(self, value: int) -> None:
+        if not self._save_media(volume=int(value)):
+            self.refresh()
+
+    def _on_audio_language_changed(self, *_args: object) -> None:
+        value = self._combo_value(
+            getattr(self, "combo_audio_language", None), "")
+        if not self._save_media(audio_language=str(value)):
+            self.refresh()
+
+    def _on_subtitle_preference_changed(self, *_args: object) -> None:
+        value = self._combo_value(
+            getattr(self, "combo_subtitle_preference", None), "auto")
+        if not self._save_media(subtitle_preference=str(value)):
             self.refresh()
 
     def _on_mouse_led_off_toggled(self, checked: bool) -> None:
@@ -305,6 +594,10 @@ class PlaybackTabMixin:
             "chk_music_mini",
             "chk_music_shuffle", "combo_music_repeat", "chk_music_resume",
             "chk_music_ambient",
+            "chk_video_resume", "spin_autoplay_countdown",
+            "combo_finished_threshold", "combo_skip_interval",
+            "combo_idle_inhibit", "spin_volume_initial",
+            "combo_audio_language", "combo_subtitle_preference",
         ):
             _control = getattr(self, _name, None)
             if _control is not None:
@@ -329,6 +622,79 @@ class PlaybackTabMixin:
             logger.debug("ui/settings_tabs_playback.py:_refresh_playback_from_config fallo ignorado: %r", exc)
             autoplay = True
         self.chk_autoplay_next.setChecked(bool(autoplay))
+        # Nuevas preferencias de vídeo/audio (A–G): defaults = histórico.
+        try:
+            from core.config import (
+                sanitize_autoplay_countdown,
+                sanitize_finished_threshold,
+                sanitize_idle_inhibit_mode,
+                sanitize_player_volume,
+                sanitize_skip_interval,
+                sanitize_subtitle_preference,
+                sanitize_track_language,
+                sanitize_video_resume,
+            )
+
+            _video_resume = sanitize_video_resume(media.get("video_resume"))
+            _countdown = sanitize_autoplay_countdown(
+                media.get("autoplay_countdown_seconds"))
+            _skip = sanitize_skip_interval(media.get("skip_interval_seconds"))
+            _finished = sanitize_finished_threshold(
+                media.get("finished_threshold_percent"))
+            _idle_mode = sanitize_idle_inhibit_mode(
+                media.get("idle_inhibit_mode"))
+            _audio_lang = sanitize_track_language(media.get("audio_language"))
+            _subs_pref = sanitize_subtitle_preference(
+                media.get("subtitle_preference"))
+            _volume = sanitize_player_volume(media.get("volume"))
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback + log
+            logger.debug(
+                "ui/settings_tabs_playback.py:_refresh_playback_from_config "
+                "preferencias ignoradas: %r", exc)
+            _video_resume, _countdown, _skip, _finished = True, 8, 20, 95
+            _idle_mode, _audio_lang, _subs_pref, _volume = (
+                "fullscreen", "", "auto", 70)
+        for _control, _value in (
+            (getattr(self, "chk_video_resume", None), bool(_video_resume)),
+        ):
+            try:
+                if _control is not None:
+                    _control.setChecked(_value)
+            except Exception as exc:  # noqa: BLE001 - nunca lanza
+                logger.debug(
+                    "ui/settings_tabs_playback.py:_refresh_playback_from_config "
+                    "ignorado: %r", exc)
+        try:
+            spin = getattr(self, "spin_autoplay_countdown", None)
+            if spin is not None:
+                spin.setValue(int(_countdown))
+                spin.setEnabled(bool(autoplay))
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback + log
+            logger.debug(
+                "ui/settings_tabs_playback.py:_refresh_playback_from_config "
+                "cuenta atrás ignorada: %r", exc)
+        for _combo, _data in (
+            (getattr(self, "combo_finished_threshold", None), int(_finished)),
+            (getattr(self, "combo_skip_interval", None), int(_skip)),
+            (getattr(self, "combo_idle_inhibit", None), str(_idle_mode)),
+            (getattr(self, "combo_audio_language", None), str(_audio_lang)),
+            (getattr(self, "combo_subtitle_preference", None), str(_subs_pref)),
+        ):
+            try:
+                if _combo is not None:
+                    self._select_combo_value(_combo, _data)
+            except Exception as exc:  # noqa: BLE001 - nunca lanza
+                logger.debug(
+                    "ui/settings_tabs_playback.py:_refresh_playback_from_config "
+                    "combo ignorado: %r", exc)
+        try:
+            spin_vol = getattr(self, "spin_volume_initial", None)
+            if spin_vol is not None:
+                spin_vol.setValue(int(_volume))
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback + log
+            logger.debug(
+                "ui/settings_tabs_playback.py:_refresh_playback_from_config "
+                "volumen ignorado: %r", exc)
         try:
             from core.config import sanitize_mouse_led_off_in_fullscreen
 

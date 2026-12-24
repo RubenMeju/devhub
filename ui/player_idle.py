@@ -85,8 +85,31 @@ class PlayerIdleMixin:
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_idle.py:_release_idle_inhibit_now fallo ignorado: %r", exc)
 
+    def set_idle_inhibit_mode(self, mode: str) -> None:
+        """Fija el modo de inhibición (media.idle_inhibit_mode). Nunca lanza.
+
+        ``"fullscreen"`` (histórico), ``"playing"`` (también embebido) o
+        ``"never"`` (nunca inhibir). Re-sincroniza al momento: pasar a
+        ``"never"`` libera sin gracia; pasar a ``"playing"`` con algo en
+        reproducción adquiere enseguida. OcioTab lo sincroniza al abrir;
+        Ajustes lo aplica en caliente.
+        """
+        try:
+            from core.config import sanitize_idle_inhibit_mode
+
+            self._idle_inhibit_mode = sanitize_idle_inhibit_mode(mode)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback + log
+            logger.debug(
+                "ui/player_idle.py:set_idle_inhibit_mode fallo ignorado: %r", exc)
+            return
+        try:
+            self._sync_idle_inhibit(immediate=True)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback + log
+            logger.debug(
+                "ui/player_idle.py:set_idle_inhibit_mode sync ignorado: %r", exc)
+
     def _sync_idle_inhibit(self, immediate: bool = False) -> None:
-        """Mantiene la inhibición en FS + Playing/Paused; si no, gracia.
+        """Inhibición según el modo vigente; sin hold, gracia de liberación.
 
         Sin condición de hold no se libera al instante (salvo
         ``immediate=True`` en apagado): se inicia/rearma la gracia de
@@ -108,9 +131,19 @@ class PlayerIdleMixin:
                 logger.debug("ui/player_idle.py:_sync_idle_inhibit fallo ignorado: %r", exc)
                 state_playing = False
                 state_paused = False
-            hold = bool(getattr(self, "_is_fullscreen", False)) and (
-                state_playing or state_paused
-            )
+            # Modo (media.idle_inhibit_mode): "never" nunca retiene;
+            # "playing" retiene en Playing/Paused también embebido;
+            # "fullscreen" (histórico) exige además pantalla completa.
+            _mode = str(
+                getattr(self, "_idle_inhibit_mode", "fullscreen") or "fullscreen"
+            ).lower()
+            _active_state = bool(state_playing or state_paused)
+            if _mode == "never":
+                hold = False
+            elif _mode == "playing":
+                hold = _active_state
+            else:
+                hold = bool(getattr(self, "_is_fullscreen", False)) and _active_state
             if hold:
                 try:
                     timer = getattr(self, "_inhibit_grace_timer", None)

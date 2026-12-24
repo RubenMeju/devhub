@@ -314,6 +314,36 @@ class PlayerWiringTests(unittest.TestCase):
         finally:
             self._teardown(w)
 
+    def test_idle_modes_playing_and_never(self) -> None:
+        w = self._widget()
+        try:
+            inh = mock.Mock()
+            inh.acquire.return_value = True
+            w._idle_inhibitor = inh
+            w._player = mock.Mock()
+            playing, _paused = self._playback_states()
+            if playing is None:
+                self.skipTest("Sin QtMultimedia no se puede simular Playing")
+            # Modo "playing": embebido reproduciendo también adquiere.
+            w._is_fullscreen = False
+            w._player.playbackState.return_value = playing
+            w.set_idle_inhibit_mode("playing")
+            self.assertEqual(w._idle_inhibit_mode, "playing")
+            inh.acquire.assert_called_once_with()
+            inh.release.assert_not_called()
+            inh.reset_mock()
+            # Modo "never": no adquiere y libera al instante (sin gracia).
+            w.set_idle_inhibit_mode("never")
+            self.assertEqual(w._idle_inhibit_mode, "never")
+            inh.acquire.assert_not_called()
+            inh.release.assert_called_once_with()
+            self.assertFalse(w._inhibit_grace_timer.isActive())
+            # Valor inválido: vuelve al histórico "fullscreen".
+            w.set_idle_inhibit_mode("basura")
+            self.assertEqual(w._idle_inhibit_mode, "fullscreen")
+        finally:
+            self._teardown(w)
+
     def test_stopped_in_fs_releases_only_after_grace(self) -> None:
         w = self._widget()
         try:

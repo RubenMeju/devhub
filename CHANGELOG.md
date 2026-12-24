@@ -5,6 +5,30 @@ La versión actual vive en `core/version.py`.
 
 ## [No publicado]
 
+- **Ajustes → Reproducción reorganizada y ampliada (A–G).** El tab se
+  agrupa en «Vídeo y episodios», «Música», «Pantalla y sistema» y
+  «Audio», y suma siete preferencias nuevas, todas con los valores
+  históricos por defecto: reanudar vídeos donde se dejaron
+  (`media.video_resume`), segundos de cuenta atrás del siguiente
+  episodio —0 = inmediato— (`media.autoplay_countdown_seconds`),
+  salto rápido ± configurable 5–60 s (`media.skip_interval_seconds`),
+  volumen al abrir el reproductor (`media.volume`, ahora también
+  desde Ajustes), inhibición de bloqueo/suspensión en modo
+  pantalla-completa/reproduciendo/nunca (`media.idle_inhibit_mode`),
+  idioma preferido de audio y subtítulos al cargar
+  (`media.audio_language` / `media.subtitle_preference`) y porcentaje
+  para considerar algo terminado al reabrirlo
+  (`media.finished_threshold_percent`). Cambios aplicados en caliente
+  cuando el reproductor está abierto.
+- **Ocio: PiP automática al salir de la pestaña.** Con un vídeo en
+  reproducción, cambiar a Dashboard, Actividad o Bóveda muestra la
+  misma miniatura flotante que al minimizar la ventana (arrastrable,
+  rueda para cambiar el tamaño, ⤢ para volver a Ocio, ✕ para pausar y
+  cerrar); al regresar a Ocio el vídeo vuelve embebido sin pausa.
+  Restaurar la ventana fuera de Ocio ya no retira la miniatura. La
+  música no cambia (sigue con la mini-barra global en todas las
+  pestañas) y pausado/parado no abre miniatura. Controlada por la
+  preferencia existente `media.player_pip` (Ajustes → Reproducción).
 - **Auditoría completa 2026-12-23 (fases 0–5).**
   - *Seguridad:* las carátulas de música se descargan con allowlist
     HTTPS (*.mzstatic.com/*.dzcdn.net) y deadline total vía

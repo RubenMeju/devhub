@@ -260,7 +260,7 @@ class SettingsDialog(
 
 
     # ------------------------------------------------------------------
-    # Tab Reproducción (autoplay, historial y salida de audio)
+    # Tab Reproducción (autoplay, reanudación, música, PiP y audio)
     # ------------------------------------------------------------------
 
 
@@ -354,6 +354,14 @@ class SettingsDialog(
             getattr(self, "chk_autoplay_next", None),
             getattr(self, "chk_mouse_led_off", None),
             getattr(self, "combo_audio_output", None),
+            getattr(self, "chk_video_resume", None),
+            getattr(self, "spin_autoplay_countdown", None),
+            getattr(self, "combo_finished_threshold", None),
+            getattr(self, "combo_skip_interval", None),
+            getattr(self, "combo_idle_inhibit", None),
+            getattr(self, "spin_volume_initial", None),
+            getattr(self, "combo_audio_language", None),
+            getattr(self, "combo_subtitle_preference", None),
             getattr(self, "chk_close_to_tray", None),
             getattr(self, "chk_autostart", None),
             getattr(self, "chk_notifications", None),

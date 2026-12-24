@@ -10,6 +10,7 @@ settings_dialog) importan ya desde aquí.
 from __future__ import annotations
 
 import logging
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -371,3 +372,64 @@ def audio_device_label(device) -> str:
     except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
         logger.debug("ui/player_helpers.py:audio_device_label fallo ignorado: %r", exc)
         return ""
+
+
+#: Alias por código de idioma para casar pistas del backend (FFmpeg/Qt
+#: exponen formatos dispares: «es», «spa», «Spanish», «Español»…). Se
+#: comparan ya normalizados (minúsculas, sin diacríticos ni puntuación).
+_TRACK_LANGUAGE_ALIASES: dict[str, tuple[str, ...]] = {
+    "es": ("es", "spa", "spanish", "espanol", "castellano"),
+    "en": ("en", "eng", "english", "ingles"),
+    "fr": ("fr", "fra", "fre", "french", "frances"),
+    "de": ("de", "deu", "ger", "german", "aleman", "deutsch"),
+    "it": ("it", "ita", "italian", "italiano"),
+    "pt": ("pt", "por", "portuguese", "portugues"),
+}
+
+
+def normalize_track_language_text(text) -> str:
+    """Normaliza un texto de idioma: minúsculas, sin diacríticos/puntuación."""
+    try:
+        raw = str(text or "")
+        decomposed = unicodedata.normalize("NFD", raw)
+        plain = "".join(c for c in decomposed if not unicodedata.combining(c))
+        cleaned = "".join(
+            c if (c.isalnum() or c.isspace()) else " " for c in plain.lower()
+        )
+        return " ".join(cleaned.split())
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback + log
+        logger.debug(
+            "ui/player_helpers.py:normalize_track_language_text ignorado: %r", exc)
+        return ""
+
+
+def track_language_matches(text, code) -> bool:
+    """True si ``text`` nombra el idioma ``code`` (o un alias suyo)."""
+    try:
+        wanted = str(code or "").strip().lower()
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback + log
+        logger.debug(
+            "ui/player_helpers.py:track_language_matches ignorado: %r", exc)
+        return False
+    aliases = _TRACK_LANGUAGE_ALIASES.get(wanted)
+    if not aliases:
+        return False
+    normalized = normalize_track_language_text(text)
+    if not normalized:
+        return False
+    if normalized in aliases:
+        return True
+    return any(token in aliases for token in normalized.split())
+
+
+def pick_track_by_language(texts, code) -> int | None:
+    """Índice de la primera pista cuyo idioma casa con ``code``; None si no hay."""
+    try:
+        entries = list(texts or [])
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback + log
+        logger.debug("ui/player_helpers.py:pick_track_by_language ignorado: %r", exc)
+        return None
+    for index, text in enumerate(entries):
+        if track_language_matches(text, code):
+            return index
+    return None

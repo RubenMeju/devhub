@@ -335,6 +335,7 @@ class GeneralTabMixin:
                 "· Comprobación de actualizaciones\n"
                 "· Meteorología, red y monitor\n"
                 "· Autobloqueo y copias de la bóveda\n"
+                "· Reproducción de Ocio (vídeo, música, audio y PiP)\n"
                 "· Opciones avanzadas de Actividad\n\n"
                 "No se borra el contenido de la bóveda, el historial "
                 "ni ningún archivo. La clave TMDB guardada en la "

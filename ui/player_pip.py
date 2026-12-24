@@ -4,8 +4,9 @@ Hermano del fullscreen (`ui/player_fullscreen.py`): conmuta el
 ``VideoOutput`` del único ``QMediaPlayer`` a una ventana flotante
 (`ui/pip_window.PipVideoWindow`) SIN detener ni recrear la reproducción.
 La entrada/salida la gobierna OcioTab (al minimizar/ocultar la ventana
-principal o al volver a mostrarla); este mixin solo sabe adjuntar y
-desadjuntar la ventana de vídeo. Nunca lanza.
+principal, al salir de la pestaña Ocio con un vídeo sonando o al
+volver a ella); este mixin solo sabe adjuntar y desadjuntar la
+ventana de vídeo. Nunca lanza.
 """
 
 from __future__ import annotations

@@ -1005,7 +1005,7 @@ class MainWindow(QMainWindow):
                 pip_sig = getattr(self.ocio_tab, "pip_restore_requested", None)
                 if pip_sig is not None:
                     pip_sig.connect(
-                        self.show_from_external,
+                        self._on_pip_restore_requested,
                         Qt.ConnectionType.UniqueConnection,
                     )
             except (TypeError, RuntimeError, AttributeError):
@@ -1040,8 +1040,12 @@ class MainWindow(QMainWindow):
                 "ui/main_window.py:_pip_enabled fallo ignorado: %r", exc)
             return True
 
-    def _enter_pip(self) -> None:
-        """Minimizar/ocultar con algo sonando: mostrar la miniatura."""
+    def _enter_pip(self, *, video_only: bool = False) -> None:
+        """Minimizar/ocultar (o salir de Ocio) sonando: miniatura.
+
+        ``video_only=True`` es la entrada por cambio de pestaña: la
+        música ya sigue con la mini-barra global, sin flotante.
+        """
         try:
             if getattr(self, "_shutting_down", False) or getattr(
                 self, "_deferred_quit", False
@@ -1050,21 +1054,77 @@ class MainWindow(QMainWindow):
             if not self._pip_enabled():
                 return
             enter = getattr(getattr(self, "ocio_tab", None), "enter_pip", None)
-            if callable(enter):
-                enter()
+            if not callable(enter):
+                return
+            if video_only:
+                try:
+                    enter(video_only=True)
+                    return
+                except TypeError:
+                    # Dobles antiguos sin el kwarg: entrada clásica.
+                    pass
+            enter()
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logging.getLogger(__name__).debug(
                 "ui/main_window.py:_enter_pip fallo ignorado: %r", exc)
 
-    def _exit_pip(self) -> None:
-        """La ventana principal vuelve: retirar la miniatura."""
+    def _exit_pip(self, *, force: bool = False) -> None:
+        """Retirar la miniatura cuando el vídeo vuelve a verse embebido.
+
+        Sin ``force``, fuera de la pestaña Ocio la miniatura se queda:
+        puede ser la de «salí de Ocio viendo un vídeo» y mostrar la
+        ventana en Dashboard no debe devolver la imagen a un widget
+        oculto. La salida real llega al entrar en Ocio. Cerrar el
+        reproductor y apagar Ajustes→off fuerzan vía
+        ``ocio_tab.exit_pip()`` directo, no por aquí.
+        """
         try:
+            if not force and not getattr(self, "_shutting_down", False) \
+                    and not getattr(self, "_deferred_quit", False):
+                tabs = getattr(self, "tabs", None)
+                ocio = getattr(self, "ocio_tab", None)
+                if tabs is not None and ocio is not None:
+                    try:
+                        if tabs.currentWidget() is not ocio:
+                            return
+                    except Exception as exc:  # noqa: BLE001 - sin guarda si falla
+                        logger.debug(
+                            "ui/main_window.py:_exit_pip guarda fallo ignorado: %r", exc)
             exit_pip = getattr(getattr(self, "ocio_tab", None), "exit_pip", None)
             if callable(exit_pip):
                 exit_pip()
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logging.getLogger(__name__).debug(
                 "ui/main_window.py:_exit_pip fallo ignorado: %r", exc)
+
+    def _on_pip_restore_requested(self) -> None:
+        """⤢ de cualquier PiP: ventana al frente y aterrizaje en Ocio.
+
+        Antes esto era ``show_from_external``: con la ventana ya
+        visible en Dashboard, ⤢ retiraba la miniatura (guarda de
+        ``_exit_pip``) y el vídeo quedaba embebido en la pestaña
+        oculta. Ahora se
+        muestra la ventana si faltaba (la guarda de pestaña mantiene
+        la PiP hasta aterrizar) y se salta a Ocio, cuya entrada
+        dispara la salida de la PiP. El escaneo de reapertura solo
+        corre si la ventana estaba oculta/minimizada.
+        """
+        try:
+            if not self._window_can_show():
+                return
+            try:
+                was_hidden = not self.isVisible() or self.isMinimized()
+            except Exception as exc:  # noqa: BLE001 - cosmético: se asume visible
+                logger.debug(
+                    "ui/main_window.py:_on_pip_restore_requested estado fallo ignorado: %r", exc)
+                was_hidden = False
+            self._show_window_front()
+            self._goto_tab("ocio")
+            if was_hidden:
+                self.start_ocio_scan()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logging.getLogger(__name__).debug(
+                "ui/main_window.py:_on_pip_restore_requested fallo ignorado: %r", exc)
 
     def _music_mini_enabled(self) -> bool:
         try:
@@ -1228,14 +1288,26 @@ class MainWindow(QMainWindow):
 
     def _on_tab_changed(self, index: int) -> None:
         # Fase 3: al abandonar Ocio con reproducción activa, guardado
-        # pasivo: persiste la posición sin detener, sin destruir la
-        # sesión y sin conmutar el VideoOutput.
+        # pasivo: persiste la posición sin detener ni destruir la
+        # sesión. Además, con un VÍDEO sonando, la reproducción sigue
+        # visible en la miniatura flotante PiP (misma que al minimizar
+        # la ventana); la música no abre flotante (mini-barra manda).
         try:
             previous = getattr(self, "_previous_tab_index", None)
             ocio_index = self.tabs.indexOf(self.ocio_tab)
             if previous == ocio_index and index != ocio_index:
                 try:
                     self.ocio_tab.save_player_progress()
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/main_window.py:_on_tab_changed fallo ignorado: %r", exc)
+                self._enter_pip(video_only=True)
+            elif index == ocio_index and previous != ocio_index:
+                # De vuelta en Ocio con la ventana a la vista: el vídeo
+                # vuelve embebido. Minimizada/oculta la PiP se queda
+                # (salir aquí la dejaría sin salida visible).
+                try:
+                    if self.isVisible() and not self.isMinimized():
+                        self._exit_pip()
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                     logger.debug("ui/main_window.py:_on_tab_changed fallo ignorado: %r", exc)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
@@ -1319,7 +1391,9 @@ class MainWindow(QMainWindow):
 
     def _show_window_front(self) -> None:
         # Antes de enseñar la ventana: retirar la miniatura PiP (el
-        # VideoOutput vuelve al vídeo embebido sin parpadeo).
+        # VideoOutput vuelve al vídeo embebido sin parpadeo). Con la
+        # pestaña fuera de Ocio, _exit_pip conserva la miniatura: el
+        # vídeo aún no se ve embebido en ningún sitio.
         self._exit_pip()
         self.show()
         self.raise_()

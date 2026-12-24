@@ -221,6 +221,9 @@ class PlayerWidget(
         # Autoplay del siguiente episodio (Fase 4): ON por defecto;
         # OcioTab lo sincroniza desde media.autoplay_next al abrir.
         self._autoplay_enabled = True
+        # Segundos de cuenta atrás (media.autoplay_countdown_seconds):
+        # 8 histórico; 0 = siguiente episodio inmediato sin cuenta.
+        self._autoplay_countdown_seconds = 8
         # Tarjeta del siguiente (Fase 4): la cuenta vive en la tarjeta
         # activa; al cambiar de modo se traslada el restante (no reinicia).
         # ``_next_dismissed``: descartada en este episodio (no reaparece).
@@ -238,6 +241,10 @@ class PlayerWidget(
         # Volumen recordado (media.volume, 0-100): OcioTab lo sincroniza
         # al abrir; 70 es el valor histórico del slider.
         self._volume_percent = 70
+        # Salto rápido ± (media.skip_interval_seconds): 20 s histórico.
+        # OcioTab lo sincroniza al abrir; Ajustes lo aplica en caliente
+        # (botones del overlay, teclado embebido y teclado FS).
+        self._skip_ms = SKIP_MS
         # QMediaDevices vivo (para audioOutputsChanged): se crea en
         # _build_player; None sin Multimedia.
         self._media_devices = None
@@ -248,6 +255,13 @@ class PlayerWidget(
         self._cached_subs_entries: list[tuple[int, str]] = []
         self._cached_active_audio: int | None = None
         self._cached_active_subs: int | None = None
+        # Pistas preferidas (media.audio_language / subtitle_preference):
+        # "" / "auto" = backend; código = forzar ese idioma al cargar;
+        # subs "off" = desactivados al cargar. Se aplica una vez por
+        # fuente (ver PlayerTracksMixin._apply_preferred_tracks).
+        self._preferred_audio_language = ""
+        self._preferred_subtitle_preference = "auto"
+        self._track_prefs_applied_source: str | None = None
         # Ventana dedicada de pantalla completa (opción A): se crea de
         # forma perezosa al primer uso y se reutiliza. El QMediaPlayer
         # sigue siendo único; solo conmuta su VideoOutput.
@@ -266,6 +280,9 @@ class PlayerWidget(
         # Se crea de forma perezosa para no tocar el arranque si el
         # módulo fallara; todos los usos van con try/except.
         self._idle_inhibitor = None
+        # Modo de inhibición (media.idle_inhibit_mode): "fullscreen"
+        # (histórico), "playing" (también embebido) o "never".
+        self._idle_inhibit_mode = "fullscreen"
         # LED del ratón G203 (FS + Playing/Paused): mismo ciclo de
         # vida que la inhibición (ver core/mouse_led.py). Perezoso,
         # idempotente y silencioso; sin hardware soportado es no-op.
@@ -706,9 +723,9 @@ class PlayerWidget(
             if action == "play_toggle":
                 self.toggle_play()
             elif action == "seek_back":
-                self.seek_by(-SKIP_MS)
+                self.seek_by(-int(getattr(self, "_skip_ms", SKIP_MS)))
             elif action == "seek_fwd":
-                self.seek_by(SKIP_MS)
+                self.seek_by(int(getattr(self, "_skip_ms", SKIP_MS)))
             elif action == "vol_up":
                 self.volume_slider.setValue(
                     max(0, min(100, int(self.volume_slider.value()) + 5))
@@ -2154,8 +2171,39 @@ class PlayerWidget(
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_widget.py:stop fallo ignorado: %r", exc)
 
+    def set_skip_interval_seconds(self, seconds: int) -> None:
+        """Fija el salto rápido ± (media.skip_interval_seconds).
+
+        Propaga a la barra embebida, al overlay FS y a la ventana FS
+        (teclas ←/→). OcioTab lo sincroniza al abrir; Ajustes lo aplica
+        en caliente. Nunca lanza.
+        """
+        try:
+            from core.config import sanitize_skip_interval
+
+            secs = sanitize_skip_interval(seconds)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback + log
+            logger.debug(
+                "ui/player_widget.py:set_skip_interval_seconds fallo "
+                "ignorado: %r", exc)
+            secs = 20
+        self._skip_ms = secs * 1000
+        for target in (
+            getattr(self, "_emb_bar", None),
+            getattr(self, "_fs_overlay", None),
+            getattr(self, "_fs_window", None),
+        ):
+            setter = getattr(target, "set_skip_interval_ms", None)
+            if callable(setter):
+                try:
+                    setter(self._skip_ms)
+                except Exception as exc:  # noqa: BLE001 - nunca lanza
+                    logger.debug(
+                        "ui/player_widget.py:set_skip_interval_seconds "
+                        "propagación ignorada: %r", exc)
+
     def seek_by(self, delta_ms: int) -> None:
-        """Desplaza la posición en ``delta_ms`` (p. ej. ±``SKIP_MS``).
+        """Desplaza la posición en ``delta_ms`` (p. ej. ±salto rápido).
 
         Reutiliza la vía de búsqueda existente (``_on_slider_moved``):
         un solo ``setPosition()``, sincronización normal/fullscreen y

@@ -130,7 +130,7 @@ SHORTCUTS: tuple[dict[str, str], ...] = (
     {
         "id": "player_seek",
         "sequence": "← / →",
-        "description": "Retroceder / avanzar 20 segundos",
+        "description": "Retroceder / avanzar (salto configurable en Ajustes)",
         "context": "reproductor",
     },
     {

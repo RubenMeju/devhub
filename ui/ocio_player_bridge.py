@@ -628,6 +628,57 @@ class OcioPlayerBridgeMixin:
                 setter(sanitize_player_volume(raw_vol))
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/ocio_player_bridge.py:_open_in_player fallo ignorado: %r", exc)
+        # Cuenta atrás del siguiente episodio (media.autoplay_countdown_seconds).
+        try:
+            from core.config import sanitize_autoplay_countdown
+
+            media = self.config.get("media")
+            raw_cd = media.get("autoplay_countdown_seconds") if isinstance(media, dict) else None
+            setter = getattr(player, "set_autoplay_countdown", None)
+            if callable(setter):
+                setter(sanitize_autoplay_countdown(raw_cd))
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_open_in_player fallo ignorado: %r", exc)
+        # Salto rápido (media.skip_interval_seconds).
+        try:
+            from core.config import sanitize_skip_interval
+
+            media = self.config.get("media")
+            raw_skip = media.get("skip_interval_seconds") if isinstance(media, dict) else None
+            setter = getattr(player, "set_skip_interval_seconds", None)
+            if callable(setter):
+                setter(sanitize_skip_interval(raw_skip))
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_open_in_player fallo ignorado: %r", exc)
+        # Inhibición de bloqueo/suspensión (media.idle_inhibit_mode).
+        try:
+            from core.config import sanitize_idle_inhibit_mode
+
+            media = self.config.get("media")
+            raw_idle = media.get("idle_inhibit_mode") if isinstance(media, dict) else None
+            setter = getattr(player, "set_idle_inhibit_mode", None)
+            if callable(setter):
+                setter(sanitize_idle_inhibit_mode(raw_idle))
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_open_in_player fallo ignorado: %r", exc)
+        # Idiomas preferidos de pistas (media.audio_language / subtitle_preference).
+        try:
+            from core.config import (
+                sanitize_subtitle_preference,
+                sanitize_track_language,
+            )
+
+            media = self.config.get("media")
+            setter = getattr(player, "set_preferred_track_languages", None)
+            if callable(setter):
+                setter(
+                    sanitize_track_language(
+                        media.get("audio_language") if isinstance(media, dict) else None),
+                    sanitize_subtitle_preference(
+                        media.get("subtitle_preference") if isinstance(media, dict) else None),
+                )
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_open_in_player fallo ignorado: %r", exc)
         try:
             opened = bool(
                 player.open_item(

@@ -457,6 +457,9 @@ class ControlOverlay(QWidget):
         else:
             super().__init__(parent)
         self._interacting = False
+        # Salto rápido ± (media.skip_interval_seconds): 20 s histórico.
+        # PlayerWidget lo sincroniza al abrir y al cambiar en Ajustes.
+        self._skip_ms = 20000
         self._build_ui()
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
 
@@ -464,6 +467,32 @@ class ControlOverlay(QWidget):
     def is_embedded(self) -> bool:
         """True si la barra vive en la ventana normal (no en fullscreen)."""
         return bool(getattr(self, "_embedded", False))
+
+    def set_skip_interval_ms(self, ms: int) -> None:
+        """Fija el salto ± de los botones (y sus tooltips). Nunca lanza."""
+        try:
+            value = int(ms)
+        except (TypeError, ValueError, OverflowError):
+            return
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback + log
+            logger.debug(
+                "ui/player_overlay.py:set_skip_interval_ms fallo ignorado: %r", exc)
+            return
+        if value <= 0:
+            return
+        self._skip_ms = value
+        secs = value // 1000
+        for btn, text in (
+            (getattr(self, "btn_back20", None), f"Retroceder {secs} segundos (←)"),
+            (getattr(self, "btn_fwd20", None), f"Adelantar {secs} segundos (→)"),
+        ):
+            if btn is not None:
+                try:
+                    btn.setToolTip(text)
+                except Exception as exc:  # noqa: BLE001 - nunca lanza
+                    logger.debug(
+                        "ui/player_overlay.py:set_skip_interval_ms fallo "
+                        "ignorado: %r", exc)
 
     def _icon_btn(
         self,
@@ -593,13 +622,15 @@ class ControlOverlay(QWidget):
         self.btn_back20 = self._icon_btn(
             "skip_back_20", "Retroceder 20 segundos (←)", fallback_text="-20 s"
         )
-        self.btn_back20.clicked.connect(lambda: self.skip_requested.emit(-20000))
+        self.btn_back20.clicked.connect(
+            lambda: self.skip_requested.emit(-int(getattr(self, "_skip_ms", 20000))))
         btn_row.addWidget(self.btn_back20)
 
         self.btn_fwd20 = self._icon_btn(
             "skip_fwd_20", "Adelantar 20 segundos (→)", fallback_text="+20 s"
         )
-        self.btn_fwd20.clicked.connect(lambda: self.skip_requested.emit(20000))
+        self.btn_fwd20.clicked.connect(
+            lambda: self.skip_requested.emit(int(getattr(self, "_skip_ms", 20000))))
         btn_row.addWidget(self.btn_fwd20)
 
         self.btn_next = self._icon_btn(
@@ -1352,6 +1383,8 @@ class FullscreenWindow(QWidget):
         # como hijos, la ventana nativa del vídeo siempre los tapa en el
         # servidor X por mucho raise_() que se haga (comprobado en real).
         self.overlay: ControlOverlay | None = None
+        # Salto rápido ± con ←/→ (media.skip_interval_seconds): 20 s histórico.
+        self._skip_ms = 20000
         self.title_overlay: TitleOverlay | None = None
         self.flash_overlay: CenterFlashOverlay | None = None
         self.card_overlay: QWidget | None = None
@@ -1361,8 +1394,22 @@ class FullscreenWindow(QWidget):
         layout.setSpacing(0)
         assert self.video_widget is not None
         layout.addWidget(self.video_widget, 1)
+    def set_skip_interval_ms(self, ms: int) -> None:
+        """Fija el salto ± de ←/→ en fullscreen. Nunca lanza."""
+        try:
+            value = int(ms)
+        except (TypeError, ValueError, OverflowError):
+            return
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback + log
+            logger.debug(
+                "ui/player_overlay.py:FullscreenWindow.set_skip_interval_ms "
+                "fallo ignorado: %r", exc)
+            return
+        if value > 0:
+            self._skip_ms = value
 
     # -- geometría adaptativa (la aplica PlayerWidget a la OSD) --------
+
     def place_overlay(self, overlay: ControlOverlay) -> None:
         """Barra inferior a ancho completo (degradado Netflix)."""
         try:
@@ -1537,12 +1584,12 @@ class FullscreenWindow(QWidget):
                 event.accept()
                 return
             if key == Qt.Key.Key_Left:
-                self.key_value.emit(-20000)
+                self.key_value.emit(-int(getattr(self, "_skip_ms", 20000)))
                 self.key_action.emit("seek_delta")
                 event.accept()
                 return
             if key == Qt.Key.Key_Right:
-                self.key_value.emit(20000)
+                self.key_value.emit(int(getattr(self, "_skip_ms", 20000)))
                 self.key_action.emit("seek_delta")
                 event.accept()
                 return

@@ -41,6 +41,7 @@ from ui.player_helpers import (  # noqa: F401
     is_supported_audio_path,  # noqa: F401 - re-export
     is_supported_media_path,  # noqa: F401 - re-export
     is_supported_video_path,  # noqa: F401 - re-export
+    pick_track_by_language,
     player_button_qss,  # noqa: F401 - re-export
     should_throttled_save,
 )
@@ -264,6 +265,8 @@ class PlayerTracksMixin:
             self._cached_subs_entries = []
             self._cached_active_audio = None
             self._cached_active_subs = None
+            # Nueva fuente: las pistas preferidas se reaplican al cargar.
+            self._track_prefs_applied_source = None
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_tracks.py:_reset_track_combos fallo ignorado: %r", exc)
 
@@ -289,8 +292,153 @@ class PlayerTracksMixin:
     def _on_tracks_changed(self) -> None:
         try:
             self._refresh_track_combos()
+            self._apply_preferred_tracks()
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_tracks.py:_on_tracks_changed fallo ignorado: %r", exc)
+
+    def _track_language_texts(self) -> tuple[list[str], list[str]]:
+        """Textos de idioma de las pistas actuales (audio, subtítulos).
+
+        Lee ``language()`` defensivamente (como ``_track_label``) y cae a
+        la etiqueta visible. Sin backend: listas vacías. Nunca lanza.
+        """
+        if not HAS_MULTIMEDIA or self._player is None:
+            return [], []
+
+        def _texts(tracks, kind: str) -> list[str]:
+            out: list[str] = []
+            for index, track in enumerate(tracks or []):
+                text = ""
+                try:
+                    lang = getattr(track, "language", None)
+                    if callable(lang):
+                        lang = lang()
+                    if lang is not None:
+                        text = str(lang).strip()
+                except Exception as exc:  # noqa: BLE001 - nunca lanza
+                    logger.debug(
+                        "ui/player_tracks.py:_track_language_texts ignorado: %r", exc)
+                    text = ""
+                if not text:
+                    try:
+                        text = str(self._track_label(track, index, kind) or "")
+                    except Exception:  # noqa: BLE001 - nunca lanza
+                        text = ""
+                out.append(text)
+            return out
+
+        try:
+            audio_texts = _texts(self._player.audioTracks(), "audio")
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback + log
+            logger.debug(
+                "ui/player_tracks.py:_track_language_texts audio ignorado: %r", exc)
+            audio_texts = []
+        try:
+            subs_texts = _texts(self._player.subtitleTracks(), "subs")
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback + log
+            logger.debug(
+                "ui/player_tracks.py:_track_language_texts subs ignorado: %r", exc)
+            subs_texts = []
+        return audio_texts, subs_texts
+
+    def _preferred_tracks_source_key(self) -> str:
+        """Clave de la fuente actual para aplicar las preferencias 1 vez."""
+        try:
+            if self._player is not None:
+                url = self._player.source()
+                to_local = getattr(url, "toLocalFile", None)
+                if callable(to_local):
+                    key = str(to_local() or "")
+                    if key:
+                        return key
+                key = str(url or "")
+                if key:
+                    return key
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback + log
+            logger.debug(
+                "ui/player_tracks.py:_preferred_tracks_source_key ignorado: %r", exc)
+        try:
+            item = self._item if isinstance(getattr(self, "_item", None), dict) else {}
+            return str(item.get("path") or "")
+        except Exception:  # noqa: BLE001 - nunca lanza
+            return ""
+
+    def _apply_preferred_tracks(self, *, force: bool = False) -> None:
+        """Aplica idioma de audio/subtítulos preferido una vez por fuente.
+
+        Audio con código: primera pista que casa (sin match, no tocar).
+        Subs ``off``: desactivados; con código: match o desactivados;
+        ``auto``: no tocar. La selección manual posterior manda (guarda
+        por fuente; ``force`` solo desde Ajustes). Nunca lanza.
+        """
+        try:
+            if not HAS_MULTIMEDIA or self._player is None:
+                return
+            source_key = self._preferred_tracks_source_key()
+            if (not force and source_key
+                    and source_key == getattr(
+                        self, "_track_prefs_applied_source", None)):
+                return
+            try:
+                from core.config import (
+                    sanitize_subtitle_preference,
+                    sanitize_track_language,
+                )
+
+                audio_code = sanitize_track_language(
+                    getattr(self, "_preferred_audio_language", ""))
+                subs_pref = sanitize_subtitle_preference(
+                    getattr(self, "_preferred_subtitle_preference", "auto"))
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback + log
+                logger.debug(
+                    "ui/player_tracks.py:_apply_preferred_tracks saneado "
+                    "ignorado: %r", exc)
+                return
+            if audio_code or subs_pref != "auto":
+                audio_texts, subs_texts = self._track_language_texts()
+                if audio_code and audio_texts:
+                    idx = pick_track_by_language(audio_texts, audio_code)
+                    if idx is not None:
+                        self._player.setActiveAudioTrack(idx)
+                if subs_pref == "off":
+                    self._player.setActiveSubtitleTrack(-1)
+                elif subs_pref != "auto":
+                    idx = pick_track_by_language(subs_texts, subs_pref)
+                    self._player.setActiveSubtitleTrack(idx if idx is not None else -1)
+            if source_key:
+                self._track_prefs_applied_source = source_key
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback + log
+            logger.debug(
+                "ui/player_tracks.py:_apply_preferred_tracks fallo ignorado: %r", exc)
+
+    def set_preferred_track_languages(
+        self, audio_language: Any, subtitle_preference: Any
+    ) -> None:
+        """Aplica las preferencias de idioma de pistas. Nunca lanza.
+
+        OcioTab la llama al abrir (media.audio_language /
+        subtitle_preference) y Ajustes en caliente (fuerza reaplicación
+        sobre la reproducción actual).
+        """
+        try:
+            from core.config import (
+                sanitize_subtitle_preference,
+                sanitize_track_language,
+            )
+
+            self._preferred_audio_language = sanitize_track_language(audio_language)
+            self._preferred_subtitle_preference = sanitize_subtitle_preference(
+                subtitle_preference)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback + log
+            logger.debug(
+                "ui/player_tracks.py:set_preferred_track_languages ignorado: %r", exc)
+            return
+        try:
+            self._apply_preferred_tracks(force=True)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback + log
+            logger.debug(
+                "ui/player_tracks.py:set_preferred_track_languages fallo "
+                "ignorado: %r", exc)
 
     def _select_audio_track(self, track_index: int) -> None:
         """Activa una pista de audio real sin reiniciar la reproducción."""

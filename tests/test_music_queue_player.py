@@ -259,6 +259,44 @@ class MusicResumeTests(_TabFixture):
             item = {"path": clip, "kind": "movie", "title": "peli"}
             self.assertEqual(tab._resume_position_ms(item), 120000)
 
+    def test_video_resume_disabled_starts_zero(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tab = self._make_tab(tmp, {"video_resume": False})
+            clip = str(Path(tmp) / "peli.mkv")
+            tab._media_manager.mark_watched(
+                path=clip, title="peli", kind="movie",
+                progress_ms=120000, duration_ms=3600000)
+            flush = getattr(tab, "_flush_pending_saves", None)
+            if callable(flush):
+                flush()
+            item = {"path": clip, "kind": "movie", "title": "peli"}
+            self.assertIsNone(tab._resume_position_ms(item))
+
+    def test_finished_threshold_90_restarts_but_95_resumes(self) -> None:
+        # 92 % visto: con umbral 90 ya es «terminado»; con 95 reanuda.
+        with tempfile.TemporaryDirectory() as tmp:
+            tab = self._make_tab(tmp, {"finished_threshold_percent": 90})
+            clip = str(Path(tmp) / "peli.mkv")
+            tab._media_manager.mark_watched(
+                path=clip, title="peli", kind="movie",
+                progress_ms=3312000, duration_ms=3600000)
+            flush = getattr(tab, "_flush_pending_saves", None)
+            if callable(flush):
+                flush()
+            item = {"path": clip, "kind": "movie", "title": "peli"}
+            self.assertIsNone(tab._resume_position_ms(item))
+        with tempfile.TemporaryDirectory() as tmp:
+            tab = self._make_tab(tmp, {"finished_threshold_percent": 95})
+            clip = str(Path(tmp) / "peli.mkv")
+            tab._media_manager.mark_watched(
+                path=clip, title="peli", kind="movie",
+                progress_ms=3312000, duration_ms=3600000)
+            flush = getattr(tab, "_flush_pending_saves", None)
+            if callable(flush):
+                flush()
+            item = {"path": clip, "kind": "movie", "title": "peli"}
+            self.assertEqual(tab._resume_position_ms(item), 3312000)
+
 
 class QueuePanelOpsTests(_TabFixture):
     def test_remove_adjusts_pos_and_clear_keeps_current(self) -> None:

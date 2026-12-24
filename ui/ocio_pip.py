@@ -6,8 +6,12 @@
   alimenta con la misma foto que al transporte y a la mini-barra global
   (``_music_push_state``); sus señales de intención reutilizan las APIs
   ``music_*`` del puente (`ocio_player_bridge`).
+- Salir de la pestaña Ocio con un vídeo sonando entra con
+  ``video_only=True`` (la música ya sigue con la mini-barra global:
+  no se duplica en flotante).
 - Restaurar (botón ⤢ de cualquier PiP) emite ``pip_restore_requested``;
-  ``MainWindow`` muestra la ventana y al hacerlo llama a ``exit_pip()``.
+  ``MainWindow`` muestra la ventana (si estaba oculta), aterriza en la
+  pestaña Ocio y al hacerlo llama a ``exit_pip()``.
 
 Todo defensivo (nunca lanza) y perezoso: las ventanas se crean al primer
 uso. Sin reproducción activa, entrar/salir no hace nada.
@@ -23,12 +27,14 @@ logger = logging.getLogger("ui.ocio_tab")
 
 class OcioPipMixin:
     # -- API pública para MainWindow --------------------------------------
-    def enter_pip(self) -> bool:
+    def enter_pip(self, *, video_only: bool = False) -> bool:
         """Muestra la miniatura solo si hay algo REPRODUCIÉNDOSE.
 
         Pausado/parado/terminado ⇒ sin PiP (minimización completa
         normal). Respeta la supresión del ✕ de la propia PiP hasta que
-        la ventana principal vuelve a mostrarse.
+        la ventana principal vuelve a mostrarse. Con ``video_only``
+        (cambio de pestaña) la música no abre flotante: ya manda la
+        mini-barra global de ``MainWindow``.
         """
         try:
             if bool(getattr(self, "_pip_suppressed", False)):
@@ -56,6 +62,8 @@ class OcioPipMixin:
                 return False
             kind = str(item.get("kind") or snap.get("kind") or "")
             if kind == "music":
+                if video_only:
+                    return False
                 return self._show_pip_music()
             enter = getattr(player, "enter_pip_video", None)
             if callable(enter):

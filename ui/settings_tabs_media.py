@@ -1092,6 +1092,57 @@ class MediaTabMixin:
                         player.set_audio_output(kwargs["audio_output"])
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                     logger.debug("ui/settings_tabs_media.py:_save_media fallo ignorado: %r", exc)
+            # Cuenta atrás del siguiente episodio: en caliente.
+            if "autoplay_countdown_seconds" in kwargs:
+                try:
+                    player = getattr(self._ocio, "_player_widget", None)
+                    if player is not None:
+                        player.set_autoplay_countdown(
+                            kwargs["autoplay_countdown_seconds"])
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback + log
+                    logger.debug("ui/settings_tabs_media.py:_save_media fallo ignorado: %r", exc)
+            # Salto rápido: en caliente (embebido + FS).
+            if "skip_interval_seconds" in kwargs:
+                try:
+                    player = getattr(self._ocio, "_player_widget", None)
+                    if player is not None:
+                        player.set_skip_interval_seconds(
+                            kwargs["skip_interval_seconds"])
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback + log
+                    logger.debug("ui/settings_tabs_media.py:_save_media fallo ignorado: %r", exc)
+            # Inhibición de bloqueo/suspensión: en caliente.
+            if "idle_inhibit_mode" in kwargs:
+                try:
+                    player = getattr(self._ocio, "_player_widget", None)
+                    if player is not None:
+                        player.set_idle_inhibit_mode(kwargs["idle_inhibit_mode"])
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback + log
+                    logger.debug("ui/settings_tabs_media.py:_save_media fallo ignorado: %r", exc)
+            # Volumen inicial: en caliente sobre el reproductor.
+            if "volume" in kwargs:
+                try:
+                    player = getattr(self._ocio, "_player_widget", None)
+                    if player is not None:
+                        player.set_volume_percent(kwargs["volume"])
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback + log
+                    logger.debug("ui/settings_tabs_media.py:_save_media fallo ignorado: %r", exc)
+            # Idiomas preferidos de pistas: reaplicar sobre lo que suena.
+            if "audio_language" in kwargs or "subtitle_preference" in kwargs:
+                try:
+                    player = getattr(self._ocio, "_player_widget", None)
+                    if player is not None:
+                        _media_cfg = self._config.get("media") if isinstance(
+                            getattr(self, "_config", None), dict) else None
+                        if not isinstance(_media_cfg, dict):
+                            _media_cfg = {}
+                        player.set_preferred_track_languages(
+                            kwargs.get("audio_language", _media_cfg.get("audio_language", "")),
+                            kwargs.get(
+                                "subtitle_preference",
+                                _media_cfg.get("subtitle_preference", "auto")),
+                        )
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback + log
+                    logger.debug("ui/settings_tabs_media.py:_save_media fallo ignorado: %r", exc)
             # Cola musical: aplicar modos en caliente a Ocio.
             if "music_shuffle" in kwargs:
                 try:

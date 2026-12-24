@@ -108,14 +108,23 @@ class OcioHistoryMixin:
         # El progreso se sigue guardando (sesiones/estadísticas), pero
         # no se reanuda a mitad de canción como en una película.
         try:
+            media_cfg = self.config.get("media") if isinstance(
+                getattr(self, "config", None), dict) else None
             if str(item.get("kind") or "") == "music":
                 from core.config import sanitize_music_resume
 
-                media_cfg = self.config.get("media") if isinstance(
-                    getattr(self, "config", None), dict) else None
                 raw_resume = media_cfg.get("music_resume") if isinstance(
                     media_cfg, dict) else None
                 if not sanitize_music_resume(raw_resume):
+                    return None
+            else:
+                # Vídeo (película/serie): reanuda salvo desactivación
+                # expresa (media.video_resume, ON por defecto).
+                from core.config import sanitize_video_resume
+
+                raw_vresume = media_cfg.get("video_resume") if isinstance(
+                    media_cfg, dict) else None
+                if not sanitize_video_resume(raw_vresume):
                     return None
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/ocio_history.py:_resume_position_ms fallo ignorado: %r", exc)
@@ -147,7 +156,24 @@ class OcioHistoryMixin:
             duration_n = int(duration) if duration is not None else None
         except (TypeError, ValueError):
             duration_n = None
-        if duration_n and duration_n > 0 and progress / duration_n >= 0.95:
+        # Umbral de «terminado» configurable (media.finished_threshold_percent,
+        # 95 histórico): a partir de ahí se considera ya vista y se
+        # reinicia desde el principio.
+        threshold_pct = 95
+        try:
+            from core.config import sanitize_finished_threshold
+
+            _media_cfg = self.config.get("media") if isinstance(
+                getattr(self, "config", None), dict) else None
+            threshold_pct = sanitize_finished_threshold(
+                _media_cfg.get("finished_threshold_percent")
+                if isinstance(_media_cfg, dict) else None)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback + log
+            logger.debug(
+                "ui/ocio_history.py:_resume_position_ms umbral ignorado: %r", exc)
+            threshold_pct = 95
+        if (duration_n and duration_n > 0
+                and progress * 100 >= threshold_pct * duration_n):
             return None  # ya vista: reiniciar desde el principio
         return progress
 

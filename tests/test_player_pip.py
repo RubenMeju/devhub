@@ -254,15 +254,16 @@ class PlayerPipTests(unittest.TestCase):
             teardown_player_widget(widget)
 
 
-def _pip_stub(snapshot: dict):  # noqa: ANN202 - factoría de tests
+def _pip_stub(snapshot: dict, kind: str = "music"):  # noqa: ANN202 - factoría de tests
     """Stub mínimo de OcioTab+OcioPipMixin con el snapshot dado."""
     from ui.ocio_pip import OcioPipMixin
 
     class _FakePlayer:
-        _item = {"path": "/tmp/a.mp3", "title": "Song", "kind": "music"}
-
         def __init__(self) -> None:
+            self._item = {"path": "/tmp/a.mp3", "title": "Song", "kind": kind}
             self.toggles = 0
+            self.enter_video_calls = 0
+            self.exit_video_calls = 0
 
         def playback_snapshot(self):  # noqa: ANN202
             return dict(snapshot)
@@ -273,8 +274,12 @@ def _pip_stub(snapshot: dict):  # noqa: ANN202 - factoría de tests
         def is_pip_active(self) -> bool:
             return False
 
+        def enter_pip_video(self) -> bool:
+            self.enter_video_calls += 1
+            return True
+
         def exit_pip_video(self) -> None:
-            pass
+            self.exit_video_calls += 1
 
     class _Stub(OcioPipMixin):
         def __init__(self) -> None:
@@ -375,6 +380,49 @@ class PipGateTests(unittest.TestCase):
             stub._on_pip_close_requested()
             self.assertEqual(stub._player_widget.toggles, 0)
             self.assertTrue(stub._pip_suppressed)
+        finally:
+            _drop_stub_window(stub)
+
+
+class TabVideoOnlyGateTests(unittest.TestCase):
+    """Puerta de cambio de pestaña (video_only): vídeo sí, música no."""
+
+    def setUp(self) -> None:
+        qapp()
+
+    def test_video_only_music_never_opens_floating(self) -> None:
+        stub = _pip_stub({"active": True, "playing": True, "paused": False,
+                          "kind": "music", "ended": False})
+        try:
+            self.assertFalse(stub.enter_pip(video_only=True))
+            self.assertIsNone(stub._pip_music_window)
+            self.assertEqual(stub._player_widget.enter_video_calls, 0)
+            # La entrada clásica (minimizar/ocultar) sigue abriendo música.
+            self.assertTrue(stub.enter_pip())
+        finally:
+            _drop_stub_window(stub)
+
+    def test_video_only_movie_enters_video_pip(self) -> None:
+        stub = _pip_stub({"active": True, "playing": True, "paused": False,
+                          "kind": "movie", "ended": False}, kind="movie")
+        try:
+            self.assertTrue(stub.enter_pip(video_only=True))
+            self.assertEqual(stub._player_widget.enter_video_calls, 1)
+            self.assertIsNone(stub._pip_music_window)
+        finally:
+            _drop_stub_window(stub)
+
+    def test_video_close_pauses_and_suppresses(self) -> None:
+        stub = _pip_stub({"active": True, "playing": True, "paused": False,
+                          "kind": "movie", "ended": False}, kind="movie")
+        try:
+            self.assertTrue(stub.enter_pip(video_only=True))
+            stub._on_pip_close_requested()
+            self.assertEqual(stub._player_widget.toggles, 1)
+            self.assertTrue(stub._pip_suppressed)
+            self.assertGreaterEqual(stub._player_widget.exit_video_calls, 1)
+            # Suprimida: ni por pestaña vuelve a abrir hasta restaurar.
+            self.assertFalse(stub.enter_pip(video_only=True))
         finally:
             _drop_stub_window(stub)
 
@@ -512,6 +560,217 @@ class MusicPipMixinTests(unittest.TestCase):
                 except Exception:
                     pass
             qapp().processEvents()
+
+
+class TabLeavePipTests(unittest.TestCase):
+    """Integración MainWindow: salir de Ocio sonando abre la PiP de vídeo."""
+
+    def setUp(self) -> None:
+        qapp()
+
+    def _pump(self) -> None:
+        for _ in range(5):
+            qapp().processEvents()
+
+    def _make_window(self, tmp: str, *, pip_enabled: bool = True):  # noqa: ANN202
+        from unittest import mock
+
+        from core.vault_manager import VaultManager
+        from ui import vault_tab as vault_mod
+        from ui.main_window import MainWindow
+
+        vault = VaultManager(str(Path(tmp) / "vault.enc"))
+        vault.create("clave-prueba-pip-123")
+        config = {
+            "close_to_tray": False,
+            "window": {},
+            "media": {
+                "player_pip": bool(pip_enabled),
+                "movies_folder": str(Path(tmp) / "pelis"),
+                "series_folder": "",
+                "scan_on_startup": False,
+            },
+        }
+        with mock.patch.object(vault_mod.VaultTab, "_startup",
+                               lambda self: None), \
+             mock.patch("ui.main_window.MonitorThread.start",
+                        lambda self: None), \
+             mock.patch("ui.tasks_tab.TasksTab.start",
+                        lambda self: None):
+            window = MainWindow(config=config, vault=vault)
+        window.show()
+        self._pump()
+        return window
+
+    def _attach_player(self, window, snap: dict, *, kind: str = "movie"):  # noqa: ANN001, ANN202
+        import ui.player_widget as pw
+
+        if not pw.has_multimedia():
+            self.skipTest("Qt Multimedia unavailable")
+        widget = pw.PlayerWidget()
+        item = {"path": "/tmp/a.mp4", "title": "Peli", "kind": kind}
+        widget._item = dict(item)
+        widget.playback_snapshot = lambda: dict(snap)
+        saved: list[bool] = []
+        widget._pip_test_saved = saved
+        widget.save_progress_now = lambda: saved.append(True)
+        window.ocio_tab._player_widget = widget
+        window.ocio_tab._player_item = dict(item)
+        return widget
+
+    def _teardown(self, window, widget) -> None:  # noqa: ANN001
+        try:
+            if widget is not None:
+                window.ocio_tab._player_widget = None
+        except Exception:
+            pass
+        if widget is not None:
+            teardown_player_widget(widget)
+        try:
+            window.shutdown()
+        except Exception:
+            pass
+        try:
+            window.deleteLater()
+        except Exception:
+            pass
+        self._pump()
+
+    @staticmethod
+    def _snap(*, playing: bool, kind: str = "movie") -> dict:
+        return {"active": True, "playing": playing, "paused": not playing,
+                "kind": kind, "ended": False}
+
+    def test_leave_ocio_enters_pip_and_return_exits(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            window = self._make_window(tmp)
+            widget = None
+            try:
+                widget = self._attach_player(window, self._snap(playing=True))
+                ocio_idx = window.tabs.indexOf(window.ocio_tab)
+                window.tabs.setCurrentIndex(ocio_idx)
+                self._pump()
+                self.assertFalse(widget.is_pip_active())
+                self.assertIs(widget._player.videoOutput(), widget._video)
+                # Salir a Dashboard sonando: PiP flotante, sin detener.
+                window.tabs.setCurrentIndex(0)
+                self._pump()
+                self.assertTrue(widget.is_pip_active())
+                win = widget._pip_window
+                self.assertIsNotNone(win)
+                self.assertTrue(win.isVisible())
+                self.assertIs(widget._player.videoOutput(), win.video_widget)
+                self.assertTrue(widget._pip_test_saved)  # guardado pasivo previo
+                # Volver a Ocio: el vídeo regresa embebido.
+                window.tabs.setCurrentIndex(ocio_idx)
+                self._pump()
+                self.assertFalse(widget.is_pip_active())
+                self.assertIs(widget._player.videoOutput(), widget._video)
+            finally:
+                self._teardown(window, widget)
+
+    def test_paused_leave_does_not_enter(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            window = self._make_window(tmp)
+            widget = None
+            try:
+                widget = self._attach_player(window, self._snap(playing=False))
+                window.tabs.setCurrentIndex(window.tabs.indexOf(window.ocio_tab))
+                self._pump()
+                window.tabs.setCurrentIndex(0)
+                self._pump()
+                self.assertFalse(widget.is_pip_active())
+            finally:
+                self._teardown(window, widget)
+
+    def test_pip_disabled_by_config(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            window = self._make_window(tmp, pip_enabled=False)
+            widget = None
+            try:
+                widget = self._attach_player(window, self._snap(playing=True))
+                window.tabs.setCurrentIndex(window.tabs.indexOf(window.ocio_tab))
+                self._pump()
+                window.tabs.setCurrentIndex(0)
+                self._pump()
+                self.assertFalse(widget.is_pip_active())
+            finally:
+                self._teardown(window, widget)
+
+    def test_music_leave_no_floating_pip(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            window = self._make_window(tmp)
+            widget = None
+            try:
+                widget = self._attach_player(
+                    window, self._snap(playing=True, kind="music"), kind="music")
+                window.tabs.setCurrentIndex(window.tabs.indexOf(window.ocio_tab))
+                self._pump()
+                window.tabs.setCurrentIndex(0)
+                self._pump()
+                self.assertFalse(widget.is_pip_active())
+                self.assertIsNone(window.ocio_tab._pip_music_window)
+            finally:
+                self._teardown(window, widget)
+
+    def test_window_restore_keeps_tab_pip_and_restore_button_lands_in_ocio(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            window = self._make_window(tmp)
+            widget = None
+            try:
+                widget = self._attach_player(window, self._snap(playing=True))
+                ocio_idx = window.tabs.indexOf(window.ocio_tab)
+                window.tabs.setCurrentIndex(ocio_idx)
+                self._pump()
+                window.tabs.setCurrentIndex(0)
+                self._pump()
+                self.assertTrue(widget.is_pip_active())
+                # Mostrar la ventana en Dashboard NO retira la PiP.
+                window._show_window_front()
+                self._pump()
+                self.assertTrue(widget.is_pip_active())
+                self.assertIs(window.tabs.currentWidget(), window.dashboard_tab)
+                window._exit_pip()
+                self.assertTrue(widget.is_pip_active())
+                # ⤢: aterriza en Ocio y la PiP se retira.
+                window.ocio_tab.pip_restore_requested.emit()
+                self._pump()
+                self.assertIs(window.tabs.currentWidget(), window.ocio_tab)
+                self.assertFalse(widget.is_pip_active())
+                self.assertIs(widget._player.videoOutput(), widget._video)
+            finally:
+                self._teardown(window, widget)
+
+    def test_force_exit_bypasses_tab_guard(self) -> None:
+        # Ajustes→off y «cerrar reproductor» salen vía ocio_tab.exit_pip
+        # directo: la guarda de pestaña de MainWindow no debe retener.
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            window = self._make_window(tmp)
+            widget = None
+            try:
+                widget = self._attach_player(window, self._snap(playing=True))
+                window.tabs.setCurrentIndex(window.tabs.indexOf(window.ocio_tab))
+                self._pump()
+                window.tabs.setCurrentIndex(0)
+                self._pump()
+                self.assertTrue(widget.is_pip_active())
+                window.ocio_tab.exit_pip()
+                self.assertFalse(widget.is_pip_active())
+                self.assertIs(widget._player.videoOutput(), widget._video)
+            finally:
+                self._teardown(window, widget)
 
 
 class PlayerPipConfigTests(unittest.TestCase):

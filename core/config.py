@@ -64,6 +64,14 @@ __all__ = [
     "purge_legacy_key_from_memory",
     "sanitize_download_folders",
     "sanitize_mouse_led_off_in_fullscreen",
+    "sanitize_video_resume",
+    "sanitize_autoplay_countdown",
+    "sanitize_skip_interval",
+    "sanitize_finished_threshold",
+    "sanitize_idle_inhibit_mode",
+    "sanitize_track_language",
+    "sanitize_subtitle_preference",
+    "TRACK_LANGUAGE_CODES",
     "sanitize_task_history_limit",
     "sanitize_network_settings",
     "sanitize_headset_low_setting",
@@ -231,6 +239,27 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "music_mini_player": True,
         # Tinte ambiental del reproductor musical según la carátula.
         "music_ambient": True,
+        # Reanudar vídeos donde se dejaron (películas/series). ON por
+        # defecto (comportamiento histórico); espejo de music_resume.
+        "video_resume": True,
+        # Cuenta atrás antes del siguiente episodio (s, 0 = inmediato).
+        # 8 es el valor histórico de la tarjeta de siguiente episodio.
+        "autoplay_countdown_seconds": 8,
+        # Salto rápido de los botones ± y las teclas ←/→ (s): 5/10/20/30/60.
+        # 20 es el valor histórico (SKIP_MS del reproductor).
+        "skip_interval_seconds": 20,
+        # Inhibición de bloqueo/suspensión durante la reproducción:
+        # "fullscreen" (histórico: solo FS), "playing" (también embebido)
+        # o "never" (nunca inhibir).
+        "idle_inhibit_mode": "fullscreen",
+        # Idioma preferido de la pista de audio: "" = automático (backend)
+        # o un código es/en/fr/de/it/pt. Los subtítulos usan un combo único:
+        # "auto" (backend), "off" (nunca) o un código de idioma.
+        "audio_language": "",
+        "subtitle_preference": "auto",
+        # % de reproducción para considerar algo «terminado» al reabrir
+        # (a partir de ahí se reinicia desde el principio). 95 histórico.
+        "finished_threshold_percent": 95,
         # Legado: las bóvedas antiguas guardaban la key aquí en claro.
         # Siempre se purga al leer/escribir (L1); solo existe para que la
         # migración la detecte y la traslade a la bóveda. No documentar
@@ -940,6 +969,13 @@ def update_media_preferences(
     music_resume: Any = _KEEP,
     music_mini_player: Any = _KEEP,
     music_ambient: Any = _KEEP,
+    video_resume: Any = _KEEP,
+    autoplay_countdown_seconds: Any = _KEEP,
+    skip_interval_seconds: Any = _KEEP,
+    idle_inhibit_mode: Any = _KEEP,
+    audio_language: Any = _KEEP,
+    subtitle_preference: Any = _KEEP,
+    finished_threshold_percent: Any = _KEEP,
 ) -> tuple[dict[str, Any], WriteResult]:
     """Conveniencia sobre update_config para Ocio (W4)."""
 
@@ -1008,6 +1044,27 @@ def update_media_preferences(
             if not isinstance(music_ambient, bool):
                 raise ConfigWriteError("Opción music_ambient no válida.")
             media["music_ambient"] = music_ambient
+        if video_resume is not _KEEP:
+            if not isinstance(video_resume, bool):
+                raise ConfigWriteError("Opción video_resume no válida.")
+            media["video_resume"] = video_resume
+        if autoplay_countdown_seconds is not _KEEP:
+            media["autoplay_countdown_seconds"] = sanitize_autoplay_countdown(
+                autoplay_countdown_seconds)
+        if skip_interval_seconds is not _KEEP:
+            media["skip_interval_seconds"] = sanitize_skip_interval(
+                skip_interval_seconds)
+        if idle_inhibit_mode is not _KEEP:
+            media["idle_inhibit_mode"] = sanitize_idle_inhibit_mode(
+                idle_inhibit_mode)
+        if audio_language is not _KEEP:
+            media["audio_language"] = sanitize_track_language(audio_language)
+        if subtitle_preference is not _KEEP:
+            media["subtitle_preference"] = sanitize_subtitle_preference(
+                subtitle_preference)
+        if finished_threshold_percent is not _KEEP:
+            media["finished_threshold_percent"] = sanitize_finished_threshold(
+                finished_threshold_percent)
 
     return update_config(_mut)
 
@@ -1169,6 +1226,122 @@ def sanitize_player_volume(raw: Any) -> int:
     except (TypeError, ValueError, OverflowError):
         return 70
     return max(0, min(100, value))
+
+
+def sanitize_video_resume(raw: Any) -> bool:
+    """Sanea ``media.video_resume``. Ausente/no booleano -> ``True``."""
+    try:
+        if isinstance(raw, bool):
+            return raw
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        _logger.debug("core/config.py:sanitize_video_resume fallo ignorado: %r", exc)
+    return True
+
+
+def sanitize_autoplay_countdown(raw: Any) -> int:
+    """Sanea ``media.autoplay_countdown_seconds`` (0-30; 0 = inmediato).
+
+    Ausente/no numérico/booleano -> 8 (histórico). Nunca lanza.
+    """
+    if isinstance(raw, bool):
+        return 8
+    try:
+        value = int(raw)  # type: ignore[arg-type]
+    except (TypeError, ValueError, OverflowError):
+        return 8
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        _logger.debug(
+            "core/config.py:sanitize_autoplay_countdown fallo ignorado: %r", exc)
+        return 8
+    return max(0, min(30, value))
+
+
+def sanitize_skip_interval(raw: Any) -> int:
+    """Sanea ``media.skip_interval_seconds``: solo 5/10/20/30/60 (s).
+
+    Cualquier otro valor (incluido ausente/no numérico) -> 20 (histórico).
+    Nunca lanza.
+    """
+    if isinstance(raw, bool):
+        return 20
+    try:
+        value = int(raw)  # type: ignore[arg-type]
+    except (TypeError, ValueError, OverflowError):
+        return 20
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        _logger.debug("core/config.py:sanitize_skip_interval fallo ignorado: %r", exc)
+        return 20
+    return value if value in (5, 10, 20, 30, 60) else 20
+
+
+def sanitize_finished_threshold(raw: Any) -> int:
+    """Sanea ``media.finished_threshold_percent`` (80-100).
+
+    Ausente/no numérico/booleano -> 95 (histórico). Nunca lanza.
+    """
+    if isinstance(raw, bool):
+        return 95
+    try:
+        value = int(raw)  # type: ignore[arg-type]
+    except (TypeError, ValueError, OverflowError):
+        return 95
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback + log
+        _logger.debug(
+            "core/config.py:sanitize_finished_threshold fallo ignorado: %r", exc)
+        return 95
+    return max(80, min(100, value))
+
+
+def sanitize_idle_inhibit_mode(raw: Any) -> str:
+    """Sanea ``media.idle_inhibit_mode``.
+
+    Solo ``"fullscreen"``/``"playing"``/``"never"``; cualquier otro valor
+    (incluido ausente) -> ``"fullscreen"`` (histórico). Nunca lanza.
+    """
+    try:
+        value = str(raw or "fullscreen").strip().lower()
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        _logger.debug(
+            "core/config.py:sanitize_idle_inhibit_mode fallo ignorado: %r", exc)
+        return "fullscreen"
+    return value if value in ("fullscreen", "playing", "never") else "fullscreen"
+
+
+#: Códigos de idioma admitidos para las pistas preferidas del reproductor.
+TRACK_LANGUAGE_CODES = ("es", "en", "fr", "de", "it", "pt")
+
+
+def sanitize_track_language(raw: Any) -> str:
+    """Sanea ``media.audio_language``: ``""`` (auto) o un código válido.
+
+    Acepta también ``"auto"`` como sinónimo de ``""``. Cualquier otro
+    valor -> ``""``. Nunca lanza.
+    """
+    try:
+        value = str(raw or "").strip().lower()
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        _logger.debug(
+            "core/config.py:sanitize_track_language fallo ignorado: %r", exc)
+        return ""
+    if value in ("", "auto"):
+        return ""
+    return value if value in TRACK_LANGUAGE_CODES else ""
+
+
+def sanitize_subtitle_preference(raw: Any) -> str:
+    """Sanea ``media.subtitle_preference``: ``auto``/``off``/código idioma.
+
+    Cualquier otro valor (incluido ausente) -> ``"auto"``. Nunca lanza.
+    """
+    try:
+        value = str(raw or "auto").strip().lower()
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback + log
+        _logger.debug(
+            "core/config.py:sanitize_subtitle_preference fallo ignorado: %r", exc)
+        return "auto"
+    if value in ("auto", "off") or value in TRACK_LANGUAGE_CODES:
+        return value
+    return "auto"
 
 
 def sanitize_download_folders(raw: Any) -> list[str]:

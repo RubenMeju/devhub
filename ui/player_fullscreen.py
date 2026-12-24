@@ -282,6 +282,21 @@ class PlayerFullscreenMixin:
             logger.debug("ui/player_fullscreen.py:_ensure_fs_window fallo ignorado: %r", exc)
         self._fs_window = fs_window
         self._fs_overlay = overlay
+        # Salto rápido vigente (media.skip_interval_seconds) para la
+        # ventana recién creada (overlay FS reutilizable entre entradas).
+        try:
+            _skip_ms = int(getattr(self, "_skip_ms", 20000))
+        except (TypeError, ValueError, OverflowError):
+            _skip_ms = 20000
+        for _target in (overlay, fs_window):
+            _setter = getattr(_target, "set_skip_interval_ms", None)
+            if callable(_setter):
+                try:
+                    _setter(_skip_ms)
+                except Exception as exc:  # noqa: BLE001 - nunca lanza
+                    logger.debug(
+                        "ui/player_fullscreen.py:_ensure_fs_window salto "
+                        "ignorado: %r", exc)
         self._fs_title = title
         self._fs_flash = flash
         # Fase 4: guardar la tarjeta FS (contenido sync en _fill_next).
