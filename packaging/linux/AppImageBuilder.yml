@@ -27,7 +27,7 @@ AppDir:
     id: devhub
     name: DevHub
     icon: devhub
-    version: 0.4.0
+    version: 0.5.0
     # El entry point es el intérprete (ELF requerido por el runtime AppRun v2);
     # el script de la app se pasa como argumento. Los lanzadores
     # usr/bin/{devhub,devhub-task,devhub-notify} quedan para uso vía AppDir.
@@ -326,5 +326,5 @@ AppDir:
 
 AppImage:
   arch: x86_64
-  file_name: DevHub-0.4.0-x86_64.AppImage
+  file_name: DevHub-0.5.0-x86_64.AppImage
   update-information: guess

@@ -3,8 +3,15 @@
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/).
 La versión actual vive en `core/version.py`.
 
-## [No publicado]
+## [0.5.0] — 2026-12-24
 
+- **CI (publicación automática de releases):** empujar un tag `vX.Y.Z`
+  publica la Release directamente (sin borrador) cuando la suite
+  rápida de ambos sistemas y ambos builds pasan en el mismo run;
+  `publish` sigue exigiendo firma Ed25519 válida y ahora verifica
+  antes de firmar que la clave del secret coincide con la pública
+  fijada en `core/updater.py`. El despacho manual con `publish=yes`
+  queda como rescate para re-publicar un tag ya empujado.
 - **Ajustes → Reproducción reorganizada y ampliada (A–G).** El tab se
   agrupa en «Vídeo y episodios», «Música», «Pantalla y sistema» y
   «Audio», y suma siete preferencias nuevas, todas con los valores
@@ -627,6 +634,7 @@ Primera publicación:
 - **Wayland:** no validado en sesión real; la app elige el plugin Qt
   según la sesión.
 
+[0.5.0]: https://github.com/RubenMeju/devhub/releases/tag/v0.5.0
 [0.4.0]: https://github.com/RubenMeju/devhub/releases/tag/v0.4.0
 [0.3.1]: https://github.com/RubenMeju/devhub/releases/tag/v0.3.1
 [0.3.0]: https://github.com/RubenMeju/devhub/releases/tag/v0.3.0
