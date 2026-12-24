@@ -58,7 +58,20 @@ except ImportError:  # pragma: no cover - depende del entorno
 
 class PlayerSessionMixin:
     def _start_session(self, item: dict[str, Any]) -> None:
-        """Crea el tracker y su meta (started_at/date locales). No hace I/O."""
+        """Crea el tracker y su meta (started_at/date locales). No hace I/O.
+
+        La música no abre sesión: no hay estadísticas de escucha (decisión
+        de producto). El historial sigue marcando lo escuchado, pero
+        ``watch_sessions.jsonl`` solo registra películas y series.
+        """
+        try:
+            if isinstance(item, dict) and str(item.get("kind") or "") == "music":
+                self._session_tracker = None
+                self._session_meta = None
+                self._session_open = False
+                return
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_sessions.py:_start_session fallo ignorado: %r", exc)
         try:
             from datetime import datetime as _dt
 

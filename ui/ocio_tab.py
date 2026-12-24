@@ -61,6 +61,7 @@ from ui.ocio_workers import (
 from ui.ocio_widgets import LibraryGridWidget
 from ui.ocio_history import OcioHistoryMixin
 from ui.ocio_music import OcioMusicMixin
+from ui.ocio_pip import OcioPipMixin
 from ui.ocio_player_bridge import OcioPlayerBridgeMixin
 from ui.ocio_posters import OcioPostersMixin
 from ui.ocio_scan import OcioScanMixin
@@ -92,6 +93,7 @@ class OcioTab(
     OcioSendMixin,
     OcioHistoryMixin,
     OcioPlayerBridgeMixin,
+    OcioPipMixin,
 ):
     """Main Ocio tab: TopBar + persistent stack (Inicio/biblioteca/Historial).
 
@@ -114,6 +116,9 @@ class OcioTab(
     # cambio de tema): (copia de pistas, posición). Lo consume el modo
     # compacto estilo Winamp de MainWindow para pintar su lista.
     music_queue_changed = Signal(list, int)
+    # «Volver» desde la miniatura PiP (vídeo o música): MainWindow
+    # muestra la ventana principal (al hacerlo sale del modo PiP).
+    pip_restore_requested = Signal()
 
     def __init__(
         self,
@@ -248,6 +253,11 @@ class OcioTab(
         # H5: último refresco visual del historial (el guardado persiste
         # siempre; la reconstrucción de tarjetas se limita en el tiempo).
         self._history_ui_last_ms: float | None = None
+        # Ventana PiP musical (perezosa): None hasta la primera
+        # minimización con música en reproducción (ver ocio_pip.py).
+        self._pip_music_window = None
+        # ✕ de la PiP: no reaparece hasta volver a mostrar la ventana.
+        self._pip_suppressed = False
 
         self._build_ui()
         self._restore_folders()

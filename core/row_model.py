@@ -176,39 +176,6 @@ def _shows_in_progress(
     return flagged
 
 
-def _music_artist_in_progress(item: dict[str, Any]) -> tuple[bool, float]:
-    """(¿alguna pista a medias?, última actividad) para un cantante."""
-    try:
-        from core.history_progress import movie_progress
-
-        best_ts = float("-inf")
-        in_progress = False
-        candidates: list[dict[str, Any]] = []
-        for album in (item.get("albums") or []):
-            if isinstance(album, dict):
-                candidates.extend(
-                    t for t in (album.get("tracks") or []) if isinstance(t, dict)
-                )
-        candidates.extend(
-            t for t in (item.get("loose_tracks") or []) if isinstance(t, dict)
-        )
-        for track in candidates:
-            try:
-                info = movie_progress(
-                    track.get("progress_ms"),
-                    track.get("duration_ms"),
-                    track.get("watched_at"),
-                )
-                if info.get("state") == "en_progreso":
-                    in_progress = True
-                best_ts = max(best_ts, watched_ts(track.get("watched_at")))
-            except Exception:  # noqa: BLE001 - defensivo por pista
-                continue
-        return in_progress, best_ts
-    except Exception:  # noqa: BLE001 - helper total: sin datos -> False
-        return False, float("-inf")
-
-
 def build_rows(
     movies: list[dict[str, Any]] | None,
     shows: list[dict[str, Any]] | None,
@@ -255,14 +222,8 @@ def build_rows(
         continuing.append((watched_ts(movie.get("watched_at")), item_id_of(movie), movie))
     for show, ts in _shows_in_progress(shows):
         continuing.append((ts, item_id_of(show), show))
-    # Música a medias: cantantes con alguna pista en progreso.
-    for artist in ([m for m in (music or []) if isinstance(m, dict)]):
-        try:
-            in_prog, ts = _music_artist_in_progress(artist)
-            if in_prog:
-                continuing.append((ts, item_id_of(artist), artist))
-        except Exception:  # noqa: BLE001 - defensivo por artista
-            continue
+    # La música nunca entra en «Continuar viendo» (las canciones no se
+    # reanudan a medias como una película; su fila propia es «Tu música»).
     try:
         dl_items = [d for d in (downloads or []) if isinstance(d, dict)]
     except TypeError:

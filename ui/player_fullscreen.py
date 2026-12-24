@@ -1329,6 +1329,13 @@ class PlayerFullscreenMixin:
 
     def _sync_fs_title(self) -> None:
         """Actualiza la OSD superior con el item actual (sin tocar timers)."""
+        # Espejo en la miniatura PiP (exista o no la ventana FS).
+        try:
+            _pip = getattr(self, "_pip_window", None)
+            if _pip is not None:
+                _pip.set_title(format_fs_title(getattr(self, "_item", None)))
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_fullscreen.py:_sync_fs_title PiP fallo ignorado: %r", exc)
         if self._fs_title is None:
             return
         try:

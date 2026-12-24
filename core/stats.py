@@ -238,6 +238,13 @@ def compute_stats(
                 continue
             if day is None or seconds <= 0:
                 continue
+            # Sin estadísticas de música: una sesión con kind explícito
+            # distinto de movie/series (p. ej. "music") no suma a totales,
+            # rachas ni rankings. Sin kind se conserva el histórico
+            # (movie, como siempre).
+            _sess_kind = sess.get("kind")
+            if _sess_kind is not None and str(_sess_kind) not in ("movie", "series"):
+                continue
             key = day.isoformat()
             per_day[key] = per_day.get(key, 0.0) + seconds
             session_lengths.append(seconds)

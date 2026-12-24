@@ -494,6 +494,8 @@ class OcioPlayerBridgeMixin:
                 ("track_finished", self._on_music_track_finished),
                 ("prev_requested", self._on_music_prev_requested),
                 ("playback_state_changed", self._on_player_playback_state),
+                ("pip_restore_requested", self._on_pip_restore_requested),
+                ("pip_close_requested", self._on_pip_close_requested),
             ):
                 try:
                     _sig = getattr(widget, _sig_name, None)
@@ -582,7 +584,7 @@ class OcioPlayerBridgeMixin:
         _record = self._history_record_for(str(item.get("path") or ""))
         resume_ms = self._resume_position_ms(item, _record)
         known_ms = self._known_duration_ms(item, _record)
-        next_item = self._next_for_player(item)
+        next_item, next_source = self._next_for_player_ex(item)
         try:
             from core.config import sanitize_autoplay_next
 
@@ -633,6 +635,7 @@ class OcioPlayerBridgeMixin:
                     resume_ms=resume_ms,
                     next_item=next_item,
                     known_duration_ms=known_ms,
+                    next_source=next_source,
                 )
             )
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
@@ -939,6 +942,13 @@ class OcioPlayerBridgeMixin:
 
     def _hide_player(self) -> None:
         """Detiene, guarda y vuelve a la vista de biblioteca/historial."""
+        # Volver/cerrar: la miniatura PiP no debe quedar flotando.
+        try:
+            _exit_pip = getattr(self, "exit_pip", None)
+            if callable(_exit_pip):
+                _exit_pip()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_hide_player PiP fallo ignorado: %r", exc)
         player = getattr(self, "_player_widget", None)
         if player is not None:
             try:

@@ -262,6 +262,26 @@ class OcioHistoryMixin:
             logger.debug("ui/ocio_history.py:_next_for_player fallo ignorado: %r", exc)
             return None
 
+    def _next_for_player_ex(
+        self, item: dict[str, Any]
+    ) -> tuple[dict[str, Any] | None, str]:
+        """Proveedor único de «siguiente»: ``(item, fuente)``.
+
+        ``fuente`` es ``"series"`` (tarjeta + cuenta atrás en el player),
+        ``"music"`` (avance inmediato por cola en OcioTab) o ``""`` sin
+        siguiente. El reproductor no deduce la política por ``kind``:
+        la declara quien conoce la biblioteca y la cola.
+        """
+        try:
+            nxt = self._next_for_player(item)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: sin siguiente
+            logger.debug("ui/ocio_history.py:_next_for_player_ex fallo ignorado: %r", exc)
+            return None, ""
+        if not nxt:
+            return None, ""
+        src = str(item.get("kind") or "")
+        return nxt, src if src in ("series", "music") else ""
+
     def _queue_mark_watched(self, **kwargs: Any) -> None:
         """Guardado de progreso en fondo (S2): encola en vez de escribir
         el JSON entero en el hilo GUI. Las lecturas críticas hacen

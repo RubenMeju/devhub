@@ -209,6 +209,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # Playing/Paused). ON por defecto (comportamiento histórico);
         # DEVHUB_NO_MOUSE_LED=1 sigue teniendo precedencia como kill-switch.
         "mouse_led_off_in_fullscreen": True,
+        # Miniatura flotante (PiP) al minimizar/ocultar la ventana con
+        # algo en reproducción (vídeo o música). ON por defecto; los
+        # config antiguos (sin clave) migran a True por saneado.
+        "player_pip": True,
         # Salida de audio del reproductor: "default" sigue la salida
         # predeterminada del sistema; cualquier otro valor es el id de
         # un QAudioDevice concreto (p. ej. auriculares o monitor).
@@ -928,6 +932,7 @@ def update_media_preferences(
     scan_on_startup: Any = _KEEP,
     autoplay_next: Any = _KEEP,
     mouse_led_off_in_fullscreen: Any = _KEEP,
+    player_pip: Any = _KEEP,
     audio_output: Any = _KEEP,
     volume: Any = _KEEP,
     music_repeat: Any = _KEEP,
@@ -971,6 +976,10 @@ def update_media_preferences(
                     "Opción mouse_led_off_in_fullscreen no válida."
                 )
             media["mouse_led_off_in_fullscreen"] = mouse_led_off_in_fullscreen
+        if player_pip is not _KEEP:
+            if not isinstance(player_pip, bool):
+                raise ConfigWriteError("Opción player_pip no válida.")
+            media["player_pip"] = player_pip
         if audio_output is not _KEEP:
             media["audio_output"] = sanitize_audio_output(audio_output)
         if volume is not _KEEP:
@@ -1079,6 +1088,20 @@ def sanitize_autoplay_next(raw: Any) -> bool:
             return raw
     except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
         _logger.debug("core/config.py:sanitize_autoplay_next fallo ignorado: %r", exc)
+    return True
+
+
+def sanitize_player_pip(raw: Any) -> bool:
+    """Sanea ``media.player_pip`` (miniatura al minimizar/ocultar).
+
+    Ausente o no booleano -> ``True`` (ON por defecto, migración de
+    configs antiguos). Nunca lanza.
+    """
+    try:
+        if isinstance(raw, bool):
+            return raw
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        _logger.debug("core/config.py:sanitize_player_pip fallo ignorado: %r", exc)
     return True
 
 

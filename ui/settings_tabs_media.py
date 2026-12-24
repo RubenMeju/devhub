@@ -1076,6 +1076,14 @@ class MediaTabMixin:
                         )
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                     logger.debug("ui/settings_tabs_media.py:_save_media fallo ignorado: %r", exc)
+            # PiP desactivada en caliente: retirar la miniatura visible.
+            if "player_pip" in kwargs and not bool(kwargs["player_pip"]):
+                try:
+                    _exit_pip = getattr(self._ocio, "exit_pip", None)
+                    if callable(_exit_pip):
+                        _exit_pip()
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/settings_tabs_media.py:_save_media fallo ignorado: %r", exc)
             # Salida de audio: aplicarla en caliente al reproductor.
             if "audio_output" in kwargs:
                 try:

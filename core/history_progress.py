@@ -701,6 +701,10 @@ def entry_percent(entry: Mapping[str, Any]) -> int:
 
 
 def _entry_in_continue(entry: Mapping[str, Any]) -> bool:
+    # La música no tiene «continuar viendo»: una canción a medias no es
+    # un visionado en curso (sale en la lista completa de Historial).
+    if str(entry.get("kind") or "") == "music":
+        return False
     return entry.get("primary_action") in ("continue", "next") or entry.get(
         "state_key"
     ) in ("en_progreso", "en_curso")

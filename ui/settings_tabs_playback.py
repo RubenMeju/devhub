@@ -59,6 +59,18 @@ class PlaybackTabMixin:
         self.chk_mouse_led_off.toggled.connect(self._on_mouse_led_off_toggled)
         layout.addWidget(self.chk_mouse_led_off)
 
+        self.chk_player_pip = QCheckBox(
+            "Mostrar miniatura flotante al minimizar u ocultar la ventana"
+        )
+        self.chk_player_pip.setToolTip(
+            "Si hay un vídeo o música en reproducción, al minimizar la "
+            "ventana (o cerrarla a la bandeja) queda una miniatura "
+            "flotante siempre visible con la imagen o el reproductor "
+            "musical. Arrástrala para moverla; pulsa ⤢ para volver."
+        )
+        self.chk_player_pip.toggled.connect(self._on_player_pip_toggled)
+        layout.addWidget(self.chk_player_pip)
+
         layout.addWidget(
             self._make_info_label(
                 "Música (Ocio): la mini-barra sigue sonando en todas las "
@@ -253,6 +265,10 @@ class PlaybackTabMixin:
         if not self._save_media(mouse_led_off_in_fullscreen=bool(checked)):
             self.refresh()
 
+    def _on_player_pip_toggled(self, checked: bool) -> None:
+        if not self._save_media(player_pip=bool(checked)):
+            self.refresh()
+
     def _on_music_mini_toggled(self, checked: bool) -> None:
         if not self._save_media(music_mini_player=bool(checked)):
             self.refresh()
@@ -285,7 +301,8 @@ class PlaybackTabMixin:
         # valor no elegido por el usuario). Se desbloquea al final.
         _blocked_controls: list[Any] = []
         for _name in (
-            "chk_autoplay_next", "chk_mouse_led_off", "chk_music_mini",
+            "chk_autoplay_next", "chk_mouse_led_off", "chk_player_pip",
+            "chk_music_mini",
             "chk_music_shuffle", "combo_music_repeat", "chk_music_resume",
             "chk_music_ambient",
         ):
@@ -322,6 +339,17 @@ class PlaybackTabMixin:
             logger.debug("ui/settings_tabs_playback.py:_refresh_playback_from_config fallo ignorado: %r", exc)
             mouse_led_off = True
         self.chk_mouse_led_off.setChecked(bool(mouse_led_off))
+        try:
+            from core.config import sanitize_player_pip
+
+            player_pip = sanitize_player_pip(media.get("player_pip"))
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_playback.py:_refresh_playback_from_config fallo ignorado: %r", exc)
+            player_pip = True
+        try:
+            self.chk_player_pip.setChecked(bool(player_pip))
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/settings_tabs_playback.py:_refresh_playback_from_config fallo ignorado: %r", exc)
         try:
             from core.config import (
                 sanitize_music_ambient,

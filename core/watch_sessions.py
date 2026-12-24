@@ -6,7 +6,9 @@ Formato (una línea JSON por sesión, append-only) en
 ``core.config.WATCH_SESSIONS_FILE`` (``watch_sessions.jsonl``):
 
 - ``v``: versión de esquema (``1``).
-- ``path``, ``title``, ``kind`` (``"movie"``|``"series"``).
+- ``path``, ``title``, ``kind`` (``"movie"``|``"series"``|``"music"``;
+  la música ya no abre sesiones desde el reproductor, pero el kind se
+  conserva para que las estadísticas puedan excluirla si llegara).
 - ``show`` (solo series: título de la serie), ``season``, ``episode``.
 - ``started_at``: ISO 8601 con offset local. ``date``: ``YYYY-MM-DD`` local.
 - ``seconds_played``: segundos reales reproducidos (``int``, suelo).
@@ -175,7 +177,7 @@ def build_session_meta(
     return {
         "path": str(item.get("path") or ""),
         "title": title,
-        "kind": kind if kind in ("movie", "series") else "movie",
+        "kind": kind if kind in ("movie", "series", "music") else "movie",
         "show": title if kind == "series" else None,
         "season": season,
         "episode": episode,

@@ -743,6 +743,26 @@ class OcioMusicMixin:
                     bar.set_state(dict(payload))
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/ocio_music.py:_music_push_state fallo ignorado: %r", exc)
+            # La miniatura PiP musical (si existe) comparte la misma foto.
+            try:
+                _pip_win = getattr(self, "_pip_music_window", None)
+                if _pip_win is not None:
+                    _pip_win.set_state(dict(payload))
+                    # Fin de cola (o parada): el envoltorio no debe quedar
+                    # flotando vacío. Con la cola aún activa (cambio de
+                    # pista en curso) no se toca: parpadearía entre temas.
+                    if (
+                        _pip_win.isVisible()
+                        and not payload.get("active")
+                        and not payload.get("queue_active")
+                    ):
+                        _pip_win.hide()
+                        try:
+                            self._save_pip_music_geometry(_pip_win)
+                        except Exception as exc:  # noqa: BLE001 - nunca lanza
+                            logger.debug("ui/ocio_music.py:_music_push_state PiP guardar fallo ignorado: %r", exc)
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_music.py:_music_push_state PiP fallo ignorado: %r", exc)
             try:
                 _pw = getattr(self, "_player_widget", None)
                 _set_amb = getattr(_pw, "set_music_ambient", None)

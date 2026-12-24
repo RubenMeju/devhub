@@ -1001,6 +1001,15 @@ class MainWindow(QMainWindow):
                     )
             except (TypeError, RuntimeError, AttributeError):
                 pass
+            try:
+                pip_sig = getattr(self.ocio_tab, "pip_restore_requested", None)
+                if pip_sig is not None:
+                    pip_sig.connect(
+                        self.show_from_external,
+                        Qt.ConnectionType.UniqueConnection,
+                    )
+            except (TypeError, RuntimeError, AttributeError):
+                pass
             # Al cambiar de pestaña, reevaluar la mini-barra (en Ocio
             # con Now Playing abierto se oculta; en el resto, manda).
             try:
@@ -1017,6 +1026,45 @@ class MainWindow(QMainWindow):
                 "ui/main_window.py:_build_music_players fallo ignorado: %r", exc)
             self._music_mini = None
             self._music_compact_panel = None
+
+    def _pip_enabled(self) -> bool:
+        try:
+            from core.config import sanitize_player_pip
+
+            media = self.config.get("media") if isinstance(
+                getattr(self, "config", None), dict) else None
+            raw = media.get("player_pip") if isinstance(media, dict) else None
+            return sanitize_player_pip(raw)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logging.getLogger(__name__).debug(
+                "ui/main_window.py:_pip_enabled fallo ignorado: %r", exc)
+            return True
+
+    def _enter_pip(self) -> None:
+        """Minimizar/ocultar con algo sonando: mostrar la miniatura."""
+        try:
+            if getattr(self, "_shutting_down", False) or getattr(
+                self, "_deferred_quit", False
+            ):
+                return
+            if not self._pip_enabled():
+                return
+            enter = getattr(getattr(self, "ocio_tab", None), "enter_pip", None)
+            if callable(enter):
+                enter()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logging.getLogger(__name__).debug(
+                "ui/main_window.py:_enter_pip fallo ignorado: %r", exc)
+
+    def _exit_pip(self) -> None:
+        """La ventana principal vuelve: retirar la miniatura."""
+        try:
+            exit_pip = getattr(getattr(self, "ocio_tab", None), "exit_pip", None)
+            if callable(exit_pip):
+                exit_pip()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logging.getLogger(__name__).debug(
+                "ui/main_window.py:_exit_pip fallo ignorado: %r", exc)
 
     def _music_mini_enabled(self) -> bool:
         try:
@@ -1270,6 +1318,9 @@ class MainWindow(QMainWindow):
         )
 
     def _show_window_front(self) -> None:
+        # Antes de enseñar la ventana: retirar la miniatura PiP (el
+        # VideoOutput vuelve al vídeo embebido sin parpadeo).
+        self._exit_pip()
         self.show()
         self.raise_()
         self.activateWindow()
@@ -1723,6 +1774,11 @@ class MainWindow(QMainWindow):
                         self.ocio_tab.save_player_progress()
                     except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                         logger.debug("ui/main_window.py:changeEvent fallo ignorado: %r", exc)
+                    # Minimizada con algo sonando: miniatura flotante PiP.
+                    self._enter_pip()
+                elif self.isVisible():
+                    # Restaurada (taskbar): retirar la miniatura.
+                    self._exit_pip()
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/main_window.py:changeEvent fallo ignorado: %r", exc)
 
@@ -1741,6 +1797,8 @@ class MainWindow(QMainWindow):
             and self._tray.is_visible()
         ):
             event.ignore()
+            # Oculta a la bandeja con algo sonando: miniatura flotante.
+            self._enter_pip()
             self.hide()
             self._tray._sync_toggle_label()
             self._maybe_tray_hint()

@@ -78,6 +78,7 @@ logger = logging.getLogger(__name__)
 from ui.player_fullscreen import PlayerFullscreenMixin
 from ui.player_idle import PlayerIdleMixin
 from ui.player_next import PlayerNextMixin
+from ui.player_pip import PlayerPipMixin
 from ui.player_sessions import PlayerSessionMixin
 from ui.player_tracks import PlayerTracksMixin
 
@@ -100,6 +101,7 @@ class PlayerWidget(
     PlayerIdleMixin,
     PlayerTracksMixin,
     PlayerFullscreenMixin,
+    PlayerPipMixin,
 ):
     """Vista de reproducción integrada (zona de vídeo + controles).
 
@@ -127,6 +129,12 @@ class PlayerWidget(
     prev_requested = Signal()  # «Anterior» (solo música; decide OcioTab)
     # Foto ligera del estado para la mini-barra global (throttled como la UI).
     playback_state_changed = Signal(dict)
+    # «Volver» desde la miniatura flotante (PiP): OcioTab la reenvía a
+    # la ventana principal, que se muestra y sale del modo PiP.
+    pip_restore_requested = Signal()
+    # ✕ desde la miniatura: OcioTab oculta la PiP y suprime su reaparición
+    # hasta volver a mostrar la ventana principal (sigue sonando).
+    pip_close_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -138,6 +146,7 @@ class PlayerWidget(
             logger.debug("ui/player_widget.py:__init__ fallo ignorado: %r", exc)
         self._item: dict[str, Any] | None = None
         self._next_item: dict[str, Any] | None = None
+        self._next_source: str = ""  # proveedor: "series" | "music" | ""
         # Modo audio (Now Playing musical): carátula en vez de vídeo,
         # sin pantalla completa ni OSD de vídeo (manda la de Ocio).
         self._is_audio_mode = False
@@ -243,6 +252,10 @@ class PlayerWidget(
         # forma perezosa al primer uso y se reutiliza. El QMediaPlayer
         # sigue siendo único; solo conmuta su VideoOutput.
         self._fs_window = None
+        # Ventana flotante PiP (minimizar/ocultar la app): perezosa como
+        # la de fullscreen; el VideoOutput se mueve entre ambas/widgets.
+        self._pip_window = None
+        self._is_pip = False
         self._fs_overlay = None
         self._fs_title = None
         self._fs_flash = None
@@ -337,6 +350,7 @@ class PlayerWidget(
         # se paran timers y se destruyen las ventanas fs/OSD.
         try:
             self.destroyed.connect(self._cleanup_fs)
+            self.destroyed.connect(self._cleanup_pip)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_widget.py:__init__ fallo ignorado: %r", exc)
 
@@ -923,6 +937,7 @@ class PlayerWidget(
         resume_ms: int | None = None,
         next_item: dict[str, Any] | None = None,
         known_duration_ms: int | None = None,
+        next_source: str = "",
     ) -> bool:
         """Abre ``item`` en el reproductor integrado.
 
@@ -965,6 +980,9 @@ class PlayerWidget(
         self._stop_resume_timer()
         self.btn_next.setVisible(False)
         self._next_item = dict(next_item) if next_item else None
+        # Fuente del «siguiente» declarada por el proveedor de OcioTab
+        # ("series" | "music" | ""): manda sobre la deducción por kind.
+        self._next_source = str(next_source or "")
         self._item = dict(item)
         # Fase 4: rellenar la tarjeta con el nuevo siguiente (una vez).
         try:
@@ -1124,6 +1142,13 @@ class PlayerWidget(
             )
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_widget.py:_refresh_play_button fallo ignorado: %r", exc)
+        # Espejo en la miniatura PiP (si existe): mismo icono de estado.
+        try:
+            _pip = getattr(self, "_pip_window", None)
+            if _pip is not None:
+                _pip.set_playing(bool(playing))
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_refresh_play_button PiP fallo ignorado: %r", exc)
 
     def playback_snapshot(self) -> dict:
         """Foto ligera del estado actual (mini-barra global). Nunca lanza."""
@@ -1434,11 +1459,13 @@ class PlayerWidget(
         """Botón 'Siguiente' visible con siguiente conocido (series/música)."""
         try:
             item = self._item or {}
-            show = bool(self._next_item) and str(item.get("kind") or "") in (
-                "series", "music")
+            # Fuente del proveedor si está declarada; si no, por kind.
+            _src = str(getattr(self, "_next_source", "") or "")
+            _kind = _src or str(item.get("kind") or "")
+            show = bool(self._next_item) and _kind in ("series", "music")
             # Texto del botón grande según tipo (episodio/canción).
             try:
-                if str(item.get("kind") or "") == "music":
+                if _kind == "music":
                     self.btn_next.setText("Reproducir siguiente canción")
                     self.btn_next.setToolTip(
                         "Reproduce la siguiente canción de la cola")
@@ -1964,6 +1991,10 @@ class PlayerWidget(
             logger.debug("ui/player_widget.py:shutdown fallo ignorado: %r", exc)
         # Nunca dejar ventanas huérfanas ni filtros colgando al cerrar.
         try:
+            self._cleanup_pip()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:shutdown fallo ignorado: %r", exc)
+        try:
             self._cleanup_fs()
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_widget.py:shutdown fallo ignorado: %r", exc)
@@ -2088,6 +2119,11 @@ class PlayerWidget(
             logger.debug("ui/player_widget.py:stop fallo ignorado: %r", exc)
             self._stopping = False
             return
+        # Detener expreso: la miniatura PiP no debe quedar flotando.
+        try:
+            self.exit_pip_video()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:stop fallo ignorado: %r", exc)
         if self._item is not None:
             try:
                 self.stopped.emit(dict(self._item))
@@ -2636,6 +2672,21 @@ class PlayerWidget(
     def _on_next_clicked(self) -> None:
         if self._next_item is None:
             return
+        # Política A: con la ventana principal oculta/minimizada y sin
+        # PiP activa, la cuenta atrás no autoavanza (sería sonido sin
+        # imagen ni cancelación posible). Se cancela sin rearmar; al
+        # restaurar, la tarjeta queda en su estado manual. Un clic
+        # explícito con la ventana visible nunca entra aquí.
+        try:
+            _win = self.window()
+            _oculta = _win is not self and (
+                _win.isMinimized() or not _win.isVisible()
+            )
+            if _oculta and not bool(getattr(self, "_is_pip", False)):
+                self._on_next_cancel()
+                return
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_on_next_clicked oculto fallo ignorado: %r", exc)
         # Fase 4: parar cuentas antes de emitir (un solo next_requested).
         try:
             self._cancel_next_timers()
@@ -3162,6 +3213,19 @@ class PlayerWidget(
                     self._update_next_state()
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                     logger.debug("ui/player_widget.py:_on_media_status fallo ignorado: %r", exc)
+                # Política A (PiP): al terminar un vídeo la miniatura se
+                # cierra y la cuenta atrás NO autoavanza en oculto (sin
+                # imagen ni forma de cancelarla). Al restaurar queda la
+                # tarjeta de fin con su botón manual de siguiente. En
+                # música manda la cola (track_finished, más abajo).
+                try:
+                    if bool(getattr(self, "_is_pip", False)) and not bool(
+                        getattr(self, "_is_audio_mode", False)
+                    ):
+                        self.exit_pip_video()
+                        self._on_next_cancel()
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_widget.py:_on_media_status PiP fallo ignorado: %r", exc)
                 # Fin de medio: ya no hay imagen en movimiento → liberar
                 # la inhibición aunque se siga en FS con la tarjeta.
                 try:

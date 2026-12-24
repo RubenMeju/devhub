@@ -174,7 +174,8 @@ def test_row_model_music_row_and_continue():
     assert "music" in ids
     music_row = next(r for r in rows if r.row_id == "music")
     assert music_row.title == "Tu música"
-    continue_row = next(r for r in rows if r.row_id == "continue")
-    assert continue_row.items[0]["id"] == "musicartist:x"
+    # La música nunca entra en «Continuar viendo» (decisión de producto):
+    # una pista a medias es solo marca de escuchado, no un visionado en curso.
+    assert "continue" not in ids
     # Sin music=, comportamiento histórico intacto.
     assert build_rows([], [], [], []) == []

@@ -80,12 +80,22 @@ class PlayerNextMixin:
         return self._next_card
 
     def _next_eligible(self) -> bool:
-        """Misma condición que btn_next_inline + no descartada."""
+        """¿Tarjeta de siguiente? La fuente la declara el proveedor.
+
+        ``_next_source`` lo fija ``open_item(next_source=...)`` desde
+        OcioTab (``"series"`` = con tarjeta y cuenta atrás; ``"music"``
+        = avance inmediato por cola, sin tarjeta). Sin fuente declarada
+        (tests / aperturas directas) se conserva la deducción histórica
+        por ``kind``.
+        """
         try:
             if bool(self._next_dismissed):
                 return False
             if self._next_item is None:
                 return False
+            source = str(getattr(self, "_next_source", "") or "")
+            if source:
+                return source == "series"
             item = self._item or {}
             return str(item.get("kind") or "") == "series"
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log

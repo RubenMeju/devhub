@@ -90,6 +90,9 @@ def _transparent_scroll(scroll: QScrollArea) -> None:
 
 
 def _is_continue(entry: dict[str, Any]) -> bool:
+    # Sin música en la franja «Continuar viendo» (sí en la lista completa).
+    if str(entry.get("kind") or "") == "music":
+        return False
     return str(entry.get("primary_action") or "") in ("continue", "next") or str(
         entry.get("state_key") or ""
     ) in ("en_progreso", "en_curso")
