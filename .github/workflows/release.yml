@@ -3,9 +3,13 @@
 # - CI (`push`/`pull_request` en main): tests rápidos (bloqueantes en
 #   Linux), tests lentos (informativos) y builds en paralelo.
 #   Publica AppImage e instalador como artefactos de CI (NO como Release).
-# - Publicación: SOLO manual vía `workflow_dispatch` con confirmación
-#   y tag `vX.Y.Z`. El tag debe coincidir con `core/version.py`.
-#   Un push de tag construye y valida, pero no publica.
+# - Publicación AUTOMÁTICA al empujar un tag `vX.Y.Z`: si la suite
+#   rápida (ambos SO) y ambos builds pasan, `publish` firma el
+#   AppImage y crea la Release publicada (draft: false) con los
+#   artefactos de Linux y Windows. El tag debe coincidir con
+#   `core/version.py` (lo verifican ambos builds). `workflow_dispatch`
+#   con publish=yes queda como vía manual de rescate para un tag ya
+#   empujado cuyo run no llegó a publicar.
 # - Windows se publica como experimental: aún no está validado en una
 #   máquina real. El artefacto CI se construye igual, pero `publish`
 #   exige test-fast-windows en verde (needs); sin firma Authenticode
@@ -14,8 +18,8 @@
 #   `pytest -m "not slow"` en paralelo (xdist); la suite lenta corre
 #   en serie y no bloquea. unittest sigue valiendo en local.
 #
-# NUNCA se publica por cada push: la Release de GitHub la crea una
-# persona deliberadamente.
+# NUNCA se publica por cada push a main: solo un tag vX.Y.Z (el acto
+# deliberado de release) publica, y solo con todo el gate en verde.
 #
 # Cadena de suministro (Fase 1a): permiso por defecto `contents: read`
 # (solo `publish` escribe), actions fijadas por SHA de commit y
@@ -542,10 +546,15 @@ jobs:
 
   publish:
     needs: [build-linux, build-windows, test-fast-windows]
+    # Automático: push de tag vX.Y.Z con needs en verde (este mismo
+    # run ya pasó tests y builds). El dispatch manual queda como
+    # rescate para re-publicar un tag existente sin recrearlo.
     if: >-
-      github.event_name == 'workflow_dispatch' &&
-      github.event.inputs.publish == 'yes' &&
-      startsWith(github.ref, 'refs/tags/v')
+      (github.event_name == 'push' &&
+       startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'workflow_dispatch' &&
+       github.event.inputs.publish == 'yes' &&
+       startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     permissions:
@@ -553,6 +562,11 @@ jobs:
     environment:
       name: release
     steps:
+      - name: Checkout (para verificar la clave contra la fijada)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - name: Python 3.12 (para la firma Ed25519)
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -590,7 +604,10 @@ jobs:
       # los 32 bytes crudos); la publica va fijada en core/updater.py.
       # Sin secret: ERROR bloqueante. No se publica una Release sin .sig:
       # el updater exige firma valida (fail-closed) y abortaria siempre
-      # al actualizar desde ella, asi que el borrador seria inutil.
+      # al actualizar desde ella, asi que la release seria inutil.
+      # Antes de firmar se verifica que la publica derivada del secret
+      # coincide con la fijada en core/updater.py: si no, los clientes
+      # >=0.4.0 rechazarian la descarga y la publicacion se aborta.
       - name: Firmar AppImage (Ed25519)
         env:
           DEVHUB_SIGN_KEY_B64: ${{ secrets.DEVHUB_UPDATE_PRIVATE_KEY_B64 }}
@@ -600,10 +617,23 @@ jobs:
             exit 1
           fi
           python3 - <<'PYEOF'
-          import base64, glob, hashlib, os
+          import base64, glob, hashlib, os, re
+          from cryptography.hazmat.primitives import serialization
           from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
           raw = base64.b64decode(os.environ["DEVHUB_SIGN_KEY_B64"])
           key = Ed25519PrivateKey.from_private_bytes(raw)
+          derived_pub = base64.b64encode(key.public_key().public_bytes(
+              serialization.Encoding.Raw, serialization.PublicFormat.Raw)).decode("ascii")
+          src = open("core/updater.py", encoding="utf-8").read()
+          match = re.search(r'UPDATE_SIGNING_PUBLIC_KEY_B64\s*=\s*"([^"]+)"', src)
+          pinned_pub = match.group(1) if match else ""
+          if not pinned_pub or derived_pub != pinned_pub:
+              raise SystemExit(
+                  "La clave del secret NO coincide con la publica fijada en "
+                  "core/updater.py (derivada="
+                  + derived_pub + ", fijada=" + pinned_pub
+                  + "): los clientes la rechazarian; abortando publicacion.")
+          print("clave verificada contra la publica fijada en core/updater.py")
           app = sorted(glob.glob("DevHub-*-x86_64.AppImage"))[0]
           digest = hashlib.sha256(open(app, "rb").read()).digest()
           sig_path = app + ".sig"
@@ -613,10 +643,10 @@ jobs:
           PYEOF
           ls -lh DevHub-*.sig
 
-      - name: Crear Release de GitHub (borrador para revisión)
+      - name: Crear Release de GitHub (publicada; automática por tag)
         uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
-          draft: true
+          draft: false
           prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
           files: |
