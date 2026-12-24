@@ -575,24 +575,61 @@ class MiniBarExclusionTests(_TabFixture):
                 panel = window._music_compact_panel
                 self.assertIsNotNone(panel)
                 self.assertFalse(panel.isVisible())
-                # Now Playing visible en Ocio → mini oculta (sin duplicar).
+                # La exclusión manda el stack REAL de Ocio en vivo, no la
+                # foto now_playing del payload (en pausa no hay pushes
+                # nuevos y un replay viejo duplicaría controles al volver).
+                def _show_player() -> None:
+                    window.ocio_tab.view_stack.setCurrentWidget(
+                        window.ocio_tab.player_page)
+                    self._pump()
+
+                def _show_library() -> None:
+                    window.ocio_tab.view_stack.setCurrentWidget(
+                        window.ocio_tab.library_page)
+                    self._pump()
+
+                # Now Playing en pantalla (player_page) → mini oculta.
+                _show_player()
                 window._on_music_playback_state(dict(payload))
                 self.assertFalse(mini.isVisible())
                 self.assertFalse(panel.isVisible())
-                # Minimizado (sin Now Playing) → mini visible.
-                window._on_music_playback_state(
-                    {**payload, "now_playing": False})
+                # Biblioteca delante → mini visible, aunque el payload
+                # diga now_playing=True: manda el stack en vivo.
+                _show_library()
+                window._on_music_playback_state(dict(payload))
                 self.assertTrue(mini.isVisible())
-                # Otra vez Now Playing y cambio a Dashboard → visible.
+                # Otra vez player_page y cambio a Dashboard → visible.
+                _show_player()
                 window._on_music_playback_state(dict(payload))
                 self.assertFalse(mini.isVisible())
                 window.tabs.setCurrentIndex(0)
                 self._pump()
                 self.assertTrue(mini.isVisible())
-                # Vuelta a Ocio con Now Playing → oculta de nuevo.
+                # Foto vieja: la pila pasa a biblioteca «a tus espaldas»;
+                # al volver a Ocio la mini se muestra pese a que el
+                # payload guardado dice now_playing=True.
+                _show_library()
+                window.tabs.setCurrentIndex(ocio_idx)
+                self._pump()
+                self.assertTrue(mini.isVisible())
+                # Reabrir el reproductor oculta por la conexión del
+                # stack, sin push nuevo del puente.
+                _show_player()
+                self.assertFalse(mini.isVisible())
+                # Pausa: el retorno a Ocio reevalúa en vivo vía el replay
+                # de pestaña (sin pushes nuevos) y no duplica.
+                paused = {**payload, "playing": False}
+                window._on_music_playback_state(dict(paused))
+                self.assertFalse(mini.isVisible())
+                window.tabs.setCurrentIndex(0)
+                self._pump()
+                self.assertTrue(mini.isVisible())
+                _h_shown = window.tabs.height()
                 window.tabs.setCurrentIndex(ocio_idx)
                 self._pump()
                 self.assertFalse(mini.isVisible())
+                # Sin resto de la mini: las pestañas recuperan su franja.
+                self.assertGreater(window.tabs.height(), _h_shown)
                 # Modo compacto: solo él muestra el panel (y oculta pestañas).
                 window.toggle_compact_mode()
                 self._pump()
@@ -602,6 +639,9 @@ class MiniBarExclusionTests(_TabFixture):
                 self._pump()
                 self.assertFalse(panel.isVisible())
                 self.assertTrue(window.tabs.isVisible())
+                # Salir de compacto con Now Playing delante NO resucita
+                # la mini (antes: set_state directo la auto-mostraba).
+                self.assertFalse(mini.isVisible())
                 # Memoria de tamaño: redimensionar en compacto se recuerda.
                 from PySide6.QtCore import QSettings
 
@@ -624,6 +664,53 @@ class MiniBarExclusionTests(_TabFixture):
                         qs.remove("ocio/compact_size")
                     else:
                         qs.setValue("ocio/compact_size", prev_size)
+            finally:
+                try:
+                    window.shutdown()
+                except Exception:
+                    pass
+                window.deleteLater()
+                self._pump()
+
+    def test_expand_from_mini_navigates_to_ocio_tab(self) -> None:
+        """«Abrir reproductor» desde la mini-barra aterriza en Ocio.
+
+        Sin saltar de pestaña, el stack interno cambiaría tras la
+        pestaña oculta y al volver la mini duplicaría el transporte.
+        """
+        from core.vault_manager import VaultManager
+        from ui import vault_tab as vault_mod
+        from ui.main_window import MainWindow
+
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = VaultManager(str(Path(tmp) / "vault.enc"))
+            vault.create("clave-prueba-expand-123")
+            config = {
+                "close_to_tray": False,
+                "window": {},
+                "media": {
+                    "movies_folder": str(Path(tmp) / "pelis"),
+                    "series_folder": "",
+                    "scan_on_startup": False,
+                },
+            }
+            with mock.patch.object(vault_mod.VaultTab, "_startup",
+                                   lambda self: None), \
+                 mock.patch("ui.main_window.MonitorThread.start",
+                            lambda self: None), \
+                 mock.patch("ui.tasks_tab.TasksTab.start",
+                            lambda self: None):
+                window = MainWindow(config=config, vault=vault)
+            try:
+                self.addCleanup(window.deleteLater)
+                window.show()
+                self._pump()
+                window.tabs.setCurrentIndex(0)
+                self._pump()
+                self.assertIsNotNone(window._music_mini)
+                window._music_mini.expand_requested.emit()
+                self._pump()
+                self.assertIs(window.tabs.currentWidget(), window.ocio_tab)
             finally:
                 try:
                     window.shutdown()

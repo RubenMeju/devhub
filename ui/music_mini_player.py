@@ -784,8 +784,16 @@ class MusicMiniPlayer(QWidget):
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/music_mini_player.py:_set_mute_icon fallo ignorado: %r", exc)
 
-    def set_state(self, payload: dict[str, Any] | None) -> None:
-        """Refleja la foto musical; oculta la barra si no hay música."""
+    def set_state(
+        self, payload: dict[str, Any] | None, *, suppress_auto_show: bool = False
+    ) -> None:
+        """Refleja la foto musical; oculta la barra si no hay música.
+
+        ``suppress_auto_show`` lo usa la capa propietaria (MainWindow)
+        cuando el transporte Now Playing ya está en pantalla: la foto
+        se aplica igual, pero la barra no se auto-muestra ni por un
+        tick (evita el parpadeo/estela de show-then-hide).
+        """
         try:
             data = dict(payload) if isinstance(payload, dict) else {}
             _prev_playing = bool((self._state or {}).get("playing"))
@@ -799,7 +807,7 @@ class MusicMiniPlayer(QWidget):
             # compacto (si se mostrara aquí, ocuparía media ventana en
             # cuanto sonara la primera canción).
             if active and self._hide_when_inactive:
-                self.setVisible(True)
+                self.setVisible(not suppress_auto_show)
             self._full_title = str(data.get("title") or "Sin título")
             self._full_artist = str(data.get("artist") or "")
             self.title_label.setToolTip(self._full_title)

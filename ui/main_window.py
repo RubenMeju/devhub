@@ -902,6 +902,17 @@ class MainWindow(QMainWindow):
             logging.getLogger(__name__).debug(
                 "ui/main_window.py:_ocio_call fallo ignorado: %r", exc)
 
+    def _expand_music_player(self) -> None:
+        """«Abrir reproductor» desde la mini-barra: página Y pestaña Ocio.
+
+        Igual que el ⤢ de la PiP (`_on_pip_restore_requested`): sin
+        saltar a Ocio, el stack interno cambiaría tras una pestaña
+        oculta y al volver la mini-barra duplicaría el transporte
+        (la foto replayada envejece, en pausa no hay pushes nuevos).
+        """
+        self._ocio_call("_expand_player")
+        self._goto_tab("ocio")
+
     def _wire_music_widget(self, widget: Any) -> None:
         try:
             widget.play_pause_requested.connect(
@@ -924,8 +935,7 @@ class MainWindow(QMainWindow):
                 lambda: self._ocio_call("music_cycle_repeat"))
             widget.queue_requested.connect(
                 lambda: self._ocio_call("show_music_queue_panel"))
-            widget.expand_requested.connect(
-                lambda: self._ocio_call("_expand_player"))
+            widget.expand_requested.connect(self._expand_music_player)
             widget.minimize_requested.connect(
                 lambda: self._ocio_call("_minimize_player"))
             widget.stop_requested.connect(
@@ -1012,6 +1022,9 @@ class MainWindow(QMainWindow):
                 pass
             # Al cambiar de pestaña, reevaluar la mini-barra (en Ocio
             # con Now Playing abierto se oculta; en el resto, manda).
+            # El handler reevalúa EN VIVO (pestaña + stack de Ocio): la
+            # foto replayada puede venir congelada (en pausa no hay
+            # pushes nuevos que la refresquen al volver a Ocio).
             try:
                 # Sin UniqueConnection: con un callable (lambda) Qt la
                 # rechaza en silencio y el cambio de pestaña no llegaría.
@@ -1019,6 +1032,19 @@ class MainWindow(QMainWindow):
                     lambda _i: self._on_music_playback_state(
                         dict(getattr(self, "_music_last_payload", {}) or {}))
                 )
+            except (TypeError, RuntimeError, AttributeError):
+                pass
+            # Cambios INTERNOS de página en Ocio (reproductor <->
+            # biblioteca): misma reevaluación en vivo aunque el puente
+            # no empuje tras el cambio de stack.
+            try:
+                _stack = getattr(self.ocio_tab, "view_stack", None)
+                if _stack is not None:
+                    _stack.currentChanged.connect(
+                        lambda _i: self._on_music_playback_state(
+                            dict(getattr(
+                                self, "_music_last_payload", {}) or {}))
+                    )
             except (TypeError, RuntimeError, AttributeError):
                 pass
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
@@ -1139,6 +1165,34 @@ class MainWindow(QMainWindow):
                 "ui/main_window.py:_music_mini_enabled fallo ignorado: %r", exc)
             return True
 
+    def _music_now_playing_visible(self, data: dict) -> bool:
+        """True si el transporte Now Playing está en pantalla AHORA.
+
+        Se comprueba en vivo (pestaña actual + página del stack de
+        Ocio): la foto ``now_playing`` del payload puede venir
+        congelada de un push anterior — en pausa no hay pushes nuevos
+        y al volver a Ocio un replay de foto vieja dejaría la
+        mini-barra duplicando controles. Sin stack en vivo manda el
+        payload, y ante error también (fail-closed en dirección a
+        ocultar la mini si el payload dice Now Playing).
+        """
+        try:
+            tabs = getattr(self, "tabs", None)
+            ocio = getattr(self, "ocio_tab", None)
+            if tabs is None or ocio is None:
+                return bool((data or {}).get("now_playing"))
+            if tabs.currentWidget() is not ocio:
+                return False
+            stack = getattr(ocio, "view_stack", None)
+            page = getattr(ocio, "player_page", None)
+            if stack is None or page is None:
+                return bool((data or {}).get("now_playing"))
+            return bool(stack.currentWidget() is page)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logging.getLogger(__name__).debug(
+                "ui/main_window.py:_music_now_playing_visible fallo ignorado: %r", exc)
+            return bool((data or {}).get("now_playing"))
+
     def _on_music_playback_state(self, payload: dict) -> None:
         try:
             data = dict(payload) if isinstance(payload, dict) else {}
@@ -1147,22 +1201,34 @@ class MainWindow(QMainWindow):
             if mini is not None:
                 if self._music_mini_enabled() and not getattr(
                         self, "_compact_mode", False):
-                    mini.set_state(data)
                     # Si Now Playing ya está en pantalla (pestaña Ocio
                     # visible y reproductor abierto), la mini-barra
                     # duplicaría portada y controles: se oculta hasta
-                    # minimizar o cambiar de pestaña.
+                    # minimizar o cambiar de pestaña. La decisión se
+                    # toma ANTES de aplicar la foto (suppress_auto_show)
+                    # para no mostrar-then-ocultar ni un tick, y se
+                    # reevalúa en vivo (stack real), no con la foto vieja.
+                    hide_for_now_playing = self._music_now_playing_visible(data)
                     try:
-                        ocio_current = (
-                            self.tabs.currentWidget() is self.ocio_tab)
-                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                        logging.getLogger(__name__).debug(
-                            "ui/main_window.py:_on_music_playback_state fallo ignorado: %r", exc)
-                        ocio_current = False
-                    if ocio_current and data.get("now_playing"):
+                        mini.set_state(
+                            data, suppress_auto_show=hide_for_now_playing)
+                    except TypeError:
+                        # Superficie sin el kwarg (dobles de test viejos).
+                        mini.set_state(data)
+                    if hide_for_now_playing:
                         mini.setVisible(False)
                 else:
                     mini.setVisible(False)
+                # La franja que ocupaba la mini-barra debe repintarse al
+                # ocultarla/mostrarla (si no, queda resto de la pestaña
+                # anterior sobre Ocio al volver en pausa).
+                try:
+                    _cw = self.centralWidget()
+                    if _cw is not None:
+                        _cw.update()
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logging.getLogger(__name__).debug(
+                        "ui/main_window.py:_on_music_playback_state repintado fallo ignorado: %r", exc)
             panel = getattr(self, "_music_compact_panel", None)
             if panel is not None:
                 panel.set_state(data)
@@ -1262,7 +1328,9 @@ class MainWindow(QMainWindow):
             panel = getattr(self, "_music_compact_panel", None)
             if panel is not None:
                 panel.setVisible(False)
-            self.tabs.setVisible(True)
+            # Las pestañas vuelven DESPUÉS de restaurar tamaño/geometría
+            # (abajo): mostrarlas a tamaño compacto fuerza dos pases de
+            # layout con la mini-barra a destiempo.
             prev_min = getattr(self, "_compact_prev_minimum", None)
             if prev_min is not None:
                 try:
@@ -1277,11 +1345,13 @@ class MainWindow(QMainWindow):
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                     logging.getLogger(__name__).debug(
                         "ui/main_window.py:_exit_compact_mode fallo ignorado: %r", exc)
-            # Restaurar la mini-barra según la última foto musical.
+            self.tabs.setVisible(True)
+            # Restaurar la mini-barra según la última foto musical, por
+            # el handler (con su guarda de duplicación en vivo): un
+            # set_state directo la auto-mostraría junto al transporte
+            # Now Playing si Ocio quedó delante al salir de compacto.
             payload = getattr(self, "_music_last_payload", {}) or {}
-            mini = getattr(self, "_music_mini", None)
-            if mini is not None and self._music_mini_enabled():
-                mini.set_state(dict(payload))
+            self._on_music_playback_state(dict(payload))
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logging.getLogger(__name__).debug(
                 "ui/main_window.py:_exit_compact_mode fallo ignorado: %r", exc)
@@ -1301,10 +1371,14 @@ class MainWindow(QMainWindow):
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                     logger.debug("ui/main_window.py:_on_tab_changed fallo ignorado: %r", exc)
                 self._enter_pip(video_only=True)
-            elif index == ocio_index and previous != ocio_index:
+            elif index == ocio_index:
                 # De vuelta en Ocio con la ventana a la vista: el vídeo
-                # vuelve embebido. Minimizada/oculta la PiP se queda
-                # (salir aquí la dejaría sin salida visible).
+                # y la música vuelven embebidos (sin PiP flotando encima).
+                # Se decide en vivo (`index` ES Ocio ahora), no con el
+                # índice previo rastreado: si este se desincroniza, la
+                # PiP musical quedaba sobre el reproductor duplicando
+                # controles. Minimizada/oculta la PiP se queda (salir
+                # aquí la dejaría sin salida visible).
                 try:
                     if self.isVisible() and not self.isMinimized():
                         self._exit_pip()

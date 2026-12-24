@@ -3,6 +3,21 @@
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/).
 La versión actual vive en `core/version.py`.
 
+## [No publicado]
+
+- **Música (mini-barra duplicada al volver a Ocio): corregido.** Al
+  cambiar de pestaña escuchando música, la mini-barra global no debe
+  verse junto al transporte Now Playing al regresar a Ocio (quedaba
+  resto de la pestaña anterior, sobre todo en pausa, cuando no hay
+  pushes nuevos que refresquen el estado). Ahora la exclusión se
+  reevalúa en vivo (pestaña actual + página real del stack de Ocio,
+  no la foto guardada), la foto se aplica sin auto-mostrar ni un tick
+  cuando toca ocultar y se repinta la franja liberada; salir del modo
+  compacto ya no resucita la mini, «Abrir reproductor» desde la mini
+  aterriza en la pestaña Ocio y la PiP musical se retira al volver
+  según la pestaña viva. Tests de regresión del round-trip en pausa,
+  la foto vieja, la salida de compacto y el expand.
+
 ## [0.5.0] — 2026-12-24
 
 - **CI (publicación automática de releases):** empujar un tag `vX.Y.Z`
