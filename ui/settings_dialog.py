@@ -100,6 +100,7 @@ class SettingsDialog(
         vault_path: Path | str | None = None,
         vault: Any | None = None,
         tmdb_store: Any | None = None,
+        scrobble_store: Any | None = None,
     ):
         super().__init__(parent)
         self.setWindowTitle("Ajustes")
@@ -125,6 +126,16 @@ class SettingsDialog(
                 )
         self._vault = vault
         self._tmdb_store = tmdb_store
+        # Token de ListenBrainz (scrobbling): misma inyección que TMDB;
+        # sin store, el grupo queda en estado bloqueado.
+        if scrobble_store is not None and vault is not None:
+            store_vault = getattr(scrobble_store, "vault", None)
+            if store_vault is not None and store_vault is not vault:
+                raise ValueError(
+                    "El ListenBrainzKeyStore inyectado no está asociado "
+                    "al VaultManager compartido."
+                )
+        self._scrobble_store = scrobble_store
         self._tmdb_key_state_emitted: bool | None = None
 
         layout = QVBoxLayout(self)
@@ -662,6 +673,7 @@ def open_settings(
     on_config_fresh: Callable[[dict[str, Any]], None] | None = None,
     vault: Any | None = None,
     tmdb_store: Any | None = None,
+    scrobble_store: Any | None = None,
 ) -> SettingsDialog:
     """Crea, muestra (modal) y devuelve el diálogo de Ajustes."""
     dlg = SettingsDialog(
@@ -671,6 +683,7 @@ def open_settings(
         on_config_fresh=on_config_fresh,
         vault=vault,
         tmdb_store=tmdb_store,
+        scrobble_store=scrobble_store,
     )
     try:
         dlg.exec()

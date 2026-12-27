@@ -127,6 +127,7 @@ class OcioTab(
         tmdb_store: Any | None = None,
         worker_registry: Any | None = None,
         on_config_fresh: Callable[[dict[str, Any]], None] | None = None,
+        scrobble_store: Any | None = None,
     ):
         super().__init__(parent)
         self.config = config if isinstance(config, dict) else load_config()
@@ -140,6 +141,9 @@ class OcioTab(
         # Se evita importar TmdbKeyStore aquí para no acoplar la UI al
         # tipo en tiempo de importación; la identidad se verifica en tests.
         self._tmdb_store = tmdb_store
+        # Token de ListenBrainz para scrobbling (mismo patrón TMDB).
+        self._scrobble_store = scrobble_store
+        self._scrobbler = None
         self._tmdb_client_cache = None
         # Fase 2D.2-c: disponibilidad online aplicada (None = aún sin
         # calcular). Solo lectura local vía ``has_key()``; sin red.
@@ -245,6 +249,13 @@ class OcioTab(
         # Permutación de índices cuando shuffle está activo (None = se
         # reconstruye perezosamente al validar contra la cola actual).
         self._music_shuffle_order: list[int] | None = None
+        # Posición desacoplada: la pista que suena fue eliminada de la
+        # cola a mitad de reproducción; al terminar debe sonar la
+        # sucesora que ocupó su hueco (ver _music_queue_remove).
+        self._music_detached_pos: int | None = None
+        # Caché de existencia en disco (TTL 30 s) para no hacer stat()
+        # por pista en el hilo GUI al filtrar artistas/álbumes.
+        self._music_exists_cache: dict[str, tuple[float, bool]] = {}
         self._home_novedades: list[dict[str, Any]] = []
         self._novedades_thread: _NovedadesFetchThread | None = None
         # H6: rutas detenidas expresamente (Detener = reiniciar): la
@@ -285,6 +296,10 @@ class OcioTab(
         self._tmdb_store = store
         self._tmdb_client_cache = None
         self.refresh_tmdb_state()
+
+    def set_scrobble_store(self, store: Any | None) -> None:
+        """Retiene el store de ListenBrainz (o None) para el scrobbler."""
+        self._scrobble_store = store
 
     def set_worker_registry(self, registry: Any | None) -> None:
         """Retiene el registro de trabajadores de aplicación (o None)."""
@@ -765,6 +780,16 @@ class OcioTab(
                 self._home_stack.music_enqueue_requested.connect(self._on_music_enqueue)
                 self._home_stack.scan_music_requested.connect(
                     lambda _=False: self.start_music_scan())
+                # Gestión de playlists desde su página (renombrar/borrar):
+                # señales directas de la página (no pasan por el stack).
+                try:
+                    _mpage = self._home_stack.music_page
+                    _mpage.playlist_rename_requested.connect(
+                        self._on_music_playlist_rename)
+                    _mpage.playlist_delete_requested.connect(
+                        self._on_music_playlist_delete)
+                except (RuntimeError, AttributeError):
+                    pass
             except (RuntimeError, AttributeError):
                 pass
             try:
@@ -2085,6 +2110,14 @@ class OcioTab(
                 active_series.close()
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/ocio_tab.py:cleanup fallo ignorado: %r", exc)
+        # Scrobbler (hilo daemon propio): parada limpia sin esperar
+        # envíos largos; lo pendiente queda persistido en disco.
+        try:
+            _scrobbler = getattr(self, "_scrobbler", None)
+            if _scrobbler is not None:
+                _scrobbler.shutdown()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_tab.py:cleanup scrobbler fallo ignorado: %r", exc)
         # Todos los workers largos de Ocio: cancelación cooperativa, espera
         # acotada y, si alguno sigue vivo, desprendimiento seguro. Nunca
         # terminate() ni destrucción de un QThread en marcha.
@@ -2098,6 +2131,7 @@ class OcioTab(
             "_poster_thread",
             "_redownload_thread",
             "_novedades_thread",
+            "_drop_expand_worker",
         ):
             try:
                 candidates.append(getattr(self, attr, None))
@@ -2172,6 +2206,7 @@ class OcioTab(
             "_poster_thread",
             "_redownload_thread",
             "_novedades_thread",
+            "_drop_expand_worker",
         ):
             try:
                 setattr(self, attr, None)

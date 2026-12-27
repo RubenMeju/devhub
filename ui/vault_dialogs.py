@@ -499,6 +499,9 @@ class TmdbKeyInputDialog(QDialog):
         self,
         parent: QWidget | None = None,
         title: str = "Configurar clave TMDB",
+        field_label: str = "Clave TMDB",
+        placeholder: str = "Pega aquí la clave TMDB",
+        info_text: str | None = None,
     ):
         super().__init__(parent)
         self._captured_key: str | None = None
@@ -515,7 +518,8 @@ class TmdbKeyInputDialog(QDialog):
         layout.addWidget(heading)
 
         info = QLabel(
-            "La clave se guarda solo en la bóveda cifrada. "
+            info_text
+            or "La clave se guarda solo en la bóveda cifrada. "
             "No se muestra ni se envía a ningún servicio."
         )
         info.setWordWrap(True)
@@ -526,10 +530,10 @@ class TmdbKeyInputDialog(QDialog):
         form.setSpacing(9)
         self.key_edit = QLineEdit()
         self.key_edit.setEchoMode(QLineEdit.EchoMode.Password)
-        self.key_edit.setPlaceholderText("Pega aquí la clave TMDB")
+        self.key_edit.setPlaceholderText(placeholder)
         self.key_edit.setClearButtonEnabled(True)
         self.key_edit.setMaxLength(512)
-        form.addRow("Clave TMDB", self.key_edit)
+        form.addRow(field_label, self.key_edit)
         layout.addLayout(form)
 
         self.show_check = QCheckBox("Mostrar temporalmente")

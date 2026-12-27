@@ -70,7 +70,9 @@ class OcioHistoryMixin:
                 return ep
         return ordered[0] if ordered else None
 
-    def _history_record_for(self, path: str) -> dict[str, Any] | None:
+    def _history_record_for(
+        self, path: str, *, flush: bool = True
+    ) -> dict[str, Any] | None:
         """Registro previo del historial para ``path`` (o ``None``).
 
         Fase 1: lectura directa sin overlay TMDB ni ordenación (el
@@ -78,10 +80,14 @@ class OcioHistoryMixin:
         antes se leía el historial completo dos veces por apertura.
         S2: flush previo — un guardado encolado aún sin aplicar no
         debe dejar el resume obsoleto (flush sin pendientes = no-op).
+        ``flush=False`` (avance musical EOF, gapless): lee lo ya
+        aplicado sin esperar a la cola; el guardado del tema anterior
+        sigue en el worker y aterriza instantes después.
         """
         if not path:
             return None
-        self._flush_pending_saves()
+        if flush:
+            self._flush_pending_saves()
         try:
             records = None
             reader = getattr(self._media_manager, "_history_records", None)
@@ -322,7 +328,15 @@ class OcioHistoryMixin:
         flush = getattr(self._media_manager, "flush_pending_saves", None)
         if callable(flush):
             try:
-                flush()
+                # Espera acotada: esto corre en el hilo GUI antes de
+                # lecturas de resume; 1 s basta (la aplicación normal
+                # tarda ~decenas de ms) y evita congelar la ventana
+                # con un disco lento/colgado. Managers sin el
+                # parámetro conservan la llamada clásica.
+                try:
+                    flush(1.0)
+                except TypeError:
+                    flush()
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/ocio_history.py:_flush_pending_saves fallo ignorado: %r", exc)
 

@@ -33,6 +33,9 @@ from ui.ocio_workers import (
 
 import logging
 
+# Debounce (ms) al persistir media.volume tras arrastrar el slider.
+_VOLUME_PERSIST_DEBOUNCE_MS = 500
+
 logger = logging.getLogger("ui.ocio_tab")
 
 class OcioPlayerBridgeMixin:
@@ -368,6 +371,11 @@ class OcioPlayerBridgeMixin:
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/ocio_player_bridge.py:_play_item fallo ignorado: %r", exc)
             return
+        # Scrobbling: arranque de escucha (now-playing + estado para el
+        # umbral). Solo caminos con registro (la preescucha externa no
+        # informa de posición y no cuenta).
+        if record_watched and item.get("kind") == "music":
+            self._scrobble_begin(item)
 
         # Ruta integrada (Fase 14.1/H3): reproductor dentro de DevHub.
         # Solo para reproducciones con registro; la vista previa sin
@@ -510,7 +518,8 @@ class OcioPlayerBridgeMixin:
                     self._player_volume_pending: int | None = None
                     self._player_volume_timer = QTimer(self)
                     self._player_volume_timer.setSingleShot(True)
-                    self._player_volume_timer.setInterval(500)
+                    self._player_volume_timer.setInterval(
+                        _VOLUME_PERSIST_DEBOUNCE_MS)
                     self._player_volume_timer.timeout.connect(
                         self._save_player_volume_pending
                     )
@@ -565,11 +574,25 @@ class OcioPlayerBridgeMixin:
         player = self._ensure_player_widget()
         if player is None:
             return False
+        # Mitigación gapless (avance musical EOF): el player ya paró y
+        # ya guardó al llegar al final (EndOfMedia); stop_and_save
+        # re-emitiría el guardado y drenaría eventos, y el flush de la
+        # lectura siguiente podía esperar bloqueando el arranque. La
+        # música no reanuda por defecto y no abre sesión, así que
+        # saltar ambos pasos en música→música tras EOF no pierde
+        # semántica (el guardado del tema anterior sigue en la cola
+        # del worker). El hueco restante es la recarga del backend.
+        _eof_music = (
+            str(item.get("kind") or "") == "music"
+            and bool(getattr(player, "_ended", False))
+            and str((getattr(player, "_item", None) or {}).get("kind") or "")
+            == "music"
+        )
         # H4: guardar el contenido actual antes de cambiar, sin ceros
         # espurios, y drenar sus señales pendientes mientras están
         # suprimidas por _stopping.
         try:
-            if getattr(player, "_item", None):
+            if getattr(player, "_item", None) and not _eof_music:
                 player.stop_and_save()
                 try:
                     from PySide6.QtCore import QCoreApplication
@@ -581,7 +604,8 @@ class OcioPlayerBridgeMixin:
             logger.debug("ui/ocio_player_bridge.py:_open_in_player fallo ignorado: %r", exc)
         # Fase 1: una sola lectura del historial por apertura (antes
         # dos completas, cada una con overlay TMDB por registro).
-        _record = self._history_record_for(str(item.get("path") or ""))
+        _record = self._history_record_for(
+            str(item.get("path") or ""), flush=not _eof_music)
         resume_ms = self._resume_position_ms(item, _record)
         known_ms = self._known_duration_ms(item, _record)
         next_item, next_source = self._next_for_player_ex(item)
@@ -804,15 +828,19 @@ class OcioPlayerBridgeMixin:
         """El usuario pulsa «Reproducir siguiente»: decisión manual explícita."""
         try:
             nxt = dict(next_item) if isinstance(next_item, dict) else {}
-            if nxt.get("kind") == "music" and getattr(self, "_music_queue_active", False):
-                try:
-                    queue = getattr(self, "_music_queue", None) or []
-                    for i, t in enumerate(queue):
-                        if isinstance(t, dict) and str(t.get("path") or "") == str(nxt.get("path") or ""):
-                            self._music_queue_pos = i
-                            break
-                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                    logger.debug("ui/ocio_player_bridge.py:_on_player_next fallo ignorado: %r", exc)
+            if getattr(self, "_music_queue_active", False) and (
+                str(nxt.get("kind") or "") == "music" or not nxt
+            ):
+                # Música: siguiente del orden VIVO de la cola
+                # (shuffle/repeat/salta borradas), mismo camino que el
+                # transporte de la mini-barra. Antes se reproducía el
+                # precomputado al abrir el tema (y se resincronizaba
+                # pos a él), así que con shuffle activado a mitad de
+                # canción la tecla multimedia y el transporte
+                # discrepaban. Sin siguiente vivo, _advance desactiva
+                # la cola (el player ya paró antes de emitir).
+                self._advance_music_queue()
+                return
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/ocio_player_bridge.py:_on_player_next fallo ignorado: %r", exc)
         self._play_item(dict(next_item))
@@ -1025,11 +1053,116 @@ class OcioPlayerBridgeMixin:
     # Toda la API es defensiva (nunca lanza) y delega en PlayerWidget
     # (único dueño del QMediaPlayer) o en la cola de OcioTab.
     # ------------------------------------------------------------------
+    # -- Scrobbling (ListenBrainz) ----------------------------------
+    # Todo defensivo y sin red en el hilo GUI: el Scrobbler encola y
+    # su worker envía. Sin store/token, no-op silencioso.
+
+    def _get_scrobbler(self) -> Any:
+        scrobbler = getattr(self, "_scrobbler", None)
+        if scrobbler is not None:
+            return scrobbler
+        store = getattr(self, "_scrobble_store", None)
+        if store is None:
+            return None
+        try:
+            from core.scrobbler import Scrobbler
+
+            scrobbler = Scrobbler(store)
+            self._scrobbler = scrobbler
+            return scrobbler
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: sin scrobbling
+            logger.debug("ui/ocio_player_bridge.py:_get_scrobbler fallo ignorado: %r", exc)
+            return None
+
+    def _scrobble_begin(self, item: dict[str, Any]) -> None:
+        """Inicio de escucha: estado para el umbral + now-playing."""
+        try:
+            import time as _time
+
+            self._scrobble_state = {
+                "path": str(item.get("path") or ""),
+                "item": dict(item),
+                "started_at": _time.time(),
+                "done": False,
+                "last_pos_ms": 0,
+            }
+            scrobbler = self._get_scrobbler()
+            if scrobbler is not None:
+                scrobbler.submit_now_playing(item)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_scrobble_begin fallo ignorado: %r", exc)
+
+    def _scrobble_check_state(self, payload: Any) -> None:
+        """Umbral clásico (50 % o 240 s, pista >= 30 s) desde la foto."""
+        try:
+            state = getattr(self, "_scrobble_state", None)
+            if not isinstance(state, dict) or not isinstance(payload, dict):
+                return
+            if str(payload.get("kind") or "") != "music":
+                return
+            try:
+                pos_ms = int(payload.get("position_ms") or 0)
+                dur_ms = int(payload.get("duration_ms") or 0)
+            except (TypeError, ValueError):
+                return
+            last_pos = int(state.get("last_pos_ms") or 0)
+            state["last_pos_ms"] = pos_ms
+            if dur_ms < 30000:
+                return
+            import time as _time
+
+            threshold = min(dur_ms // 2, 240000)
+            # Reinicio (repeat-one/bucle o seek atrás fuerte): la
+            # escucha vuelve a contar desde aquí.
+            if state.get("done") and pos_ms < last_pos - 5000 and pos_ms < threshold:
+                state["done"] = False
+                state["started_at"] = _time.time() - (pos_ms / 1000.0)
+            if state.get("done"):
+                return
+            from core.scrobbler import should_scrobble
+
+            if should_scrobble(pos_ms, dur_ms):
+                state["done"] = True
+                scrobbler = self._get_scrobbler()
+                if scrobbler is not None:
+                    scrobbler.submit_scrobble(
+                        state["item"], float(state.get("started_at") or _time.time()))
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_scrobble_check_state fallo ignorado: %r", exc)
+
+    def _scrobble_maybe_finish(self, item: dict[str, Any]) -> None:
+        """EOF natural: escuchar hasta el final también cuenta."""
+        try:
+            state = getattr(self, "_scrobble_state", None)
+            if not isinstance(state, dict) or state.get("done"):
+                return
+            if str(state.get("path") or "") != str(item.get("path") or ""):
+                return
+            dur_ms = item.get("duration_ms")
+            if not isinstance(dur_ms, int) or isinstance(dur_ms, bool) or dur_ms < 30000:
+                return
+            import time as _time
+
+            state["done"] = True
+            scrobbler = self._get_scrobbler()
+            if scrobbler is not None:
+                scrobbler.submit_scrobble(
+                    state["item"], float(state.get("started_at") or _time.time()))
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_player_bridge.py:_scrobble_maybe_finish fallo ignorado: %r", exc)
+
     def _on_player_playback_state(self, _payload: Any = None) -> None:
         try:
+            self._scrobble_check_state(_payload)
             push = getattr(self, "_music_push_state", None)
             if callable(push):
-                push()
+                # Reutilizar la foto ya construida por el emisor en
+                # vez de fotografiar otra vez el mismo player (el
+                # tick de posición corre a 10 Hz en modo audio).
+                try:
+                    push(_payload)
+                except TypeError:
+                    push()
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/ocio_player_bridge.py:_on_player_playback_state fallo ignorado: %r", exc)
 
@@ -1125,10 +1258,23 @@ class OcioPlayerBridgeMixin:
             if player is None:
                 return
             percent = max(0, min(100, int(value)))
+            # Fijar el slider SIN emitir y aplicar por el handler: el
+            # setValue a pelo disparaba valueChanged → _on_volume_
+            # changed → persistencia + push → set_state de la mini →
+            # volume_requested de vuelta (eco convergente pero triple
+            # trabajo por arrastre). Mismo estado final, un solo camino.
             slider = getattr(player, "volume_slider", None)
             if slider is not None:
-                slider.setValue(percent)
-                return
+                try:
+                    blocked = slider.blockSignals(True)
+                    try:
+                        slider.setValue(percent)
+                    finally:
+                        slider.blockSignals(blocked)
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug(
+                        "ui/ocio_player_bridge.py:music_set_volume slider "
+                        "fallo ignorado: %r", exc)
             handler = getattr(player, "_on_volume_changed", None)
             if callable(handler):
                 handler(percent)

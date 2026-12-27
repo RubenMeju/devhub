@@ -521,7 +521,45 @@ class OcioScanMixin:
 
             save_music_library(tracks, folder)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: la UI ya está aplicada
-            logger.debug("ui/ocio_scan.py:_on_music_completed caché fallo ignorado: %r", exc)
+            # Fallo accionable (disco lleno/sin permisos): la biblioteca
+            # en memoria sigue, pero sin caché el próximo arranque
+            # reescanea; que se vea en warning, no solo en debug.
+            logger.warning(
+                "ui/ocio_scan.py:_on_music_completed no se pudo guardar "
+                "la caché musical: %r", exc)
+        # Limpieza conservadora de portadas huérfanas: las cachés de
+        # disco crecían sin límite (covers de pistas/álbumes borrados).
+        # Solo se borran ficheros no referenciados por la biblioteca
+        # recién aplicada y con más de 7 días (ver prune_orphan_covers).
+        if tracks:
+            try:
+                from core.config import DATA_DIR, MEDIA_POSTERS_DIR
+                from core.music_tags import prune_orphan_covers
+
+                keep: set[str] = set()
+
+                def _collect(node: Any) -> None:
+                    if isinstance(node, dict):
+                        for _key in ("cover", "poster", "cover_path"):
+                            _val = node.get(_key)
+                            if isinstance(_val, str) and _val:
+                                keep.add(_val)
+                        for _val in node.values():
+                            _collect(_val)
+                    elif isinstance(node, (list, tuple)):
+                        for _val in node:
+                            _collect(_val)
+
+                _collect(tracks)
+                _collect(getattr(self, "_music_groups", None) or [])
+                _collect(getattr(self, "_music_artists", None) or [])
+                prune_orphan_covers(Path(DATA_DIR) / "music_covers", keep)
+                prune_orphan_covers(
+                    Path(MEDIA_POSTERS_DIR), keep, name_prefix="music_")
+            except Exception as exc:  # noqa: BLE001 - la limpieza nunca bloquea la UI
+                logger.debug(
+                    "ui/ocio_scan.py:_on_music_completed limpieza portadas "
+                    "fallo ignorado: %r", exc)
         try:
             base = (self.scan_label.text() or "").strip()
             if tracks:
@@ -607,6 +645,43 @@ class OcioScanMixin:
             self._refresh_home_music()
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/ocio_scan.py:_apply_music_tracks home fallo ignorado: %r", exc)
+
+    def _republish_music_collections(self, folder: str) -> None:
+        """Relee solo las playlists del disco y refresca Colecciones.
+
+        Tras guardar/renombrar/borrar una lista: no se re-escanea la
+        biblioteca (las pistas ya están en memoria); se sustituyen
+        las tarjetas ``musicplaylist`` por las recién leídas y se
+        re-publica la página Música con los modelos vigentes.
+        """
+        try:
+            from core.music_manager import load_music_playlists
+
+            rows = list(getattr(self, "_music_items", None) or [])
+            fresh = load_music_playlists(folder, rows)
+            kept = [
+                dict(c) for c in (getattr(self, "_music_collections", None) or [])
+                if isinstance(c, dict)
+                and str(c.get("kind") or "") != "musicplaylist"
+            ]
+            self._music_collections = kept + fresh
+            try:
+                _stack = getattr(self, "_home_stack", None)
+                _mp = getattr(_stack, "music_page", None) if _stack is not None else None
+                if _mp is not None:
+                    _mp.set_library(
+                        artists=list(getattr(self, "_music_artists", None) or []),
+                        albums=list(getattr(self, "_music_groups", None) or []),
+                        tracks=rows,
+                        collections=self._music_collections)
+            except Exception as exc:  # noqa: BLE001 - sin refresco visual si falla
+                logger.debug(
+                    "ui/ocio_scan.py:_republish_music_collections página "
+                    "fallo ignorado: %r", exc)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: la lista ya está en disco
+            logger.debug(
+                "ui/ocio_scan.py:_republish_music_collections fallo "
+                "ignorado: %r", exc)
 
     def load_cached_music(self) -> bool:
         """Carga el índice musical persistido (arranque, sin escanear)."""

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import random
+import time
 from pathlib import Path
 from typing import Any
 
@@ -92,7 +93,10 @@ class _DropExpandThread(QThread):
                     candidate = Path(str(raw)).expanduser()
                     if candidate.is_dir():
                         for dirpath, _dirs, files in os.walk(candidate):
-                            if len(items) >= _MAX_DROP_ITEMS:
+                            if (
+                                len(items) >= _MAX_DROP_ITEMS
+                                or self.isInterruptionRequested()
+                            ):
                                 break
                             for name in sorted(files):
                                 if name.lower().endswith(PARTIAL_SUFFIXES):
@@ -241,7 +245,7 @@ class OcioMusicMixin:
     def _play_music_artist(self, artist: dict[str, Any]) -> None:
         """Reproduce un cantante completo (álbumes ordenados + sueltas)."""
         tracks = self._artist_all_tracks(artist)
-        tracks = [t for t in tracks if t.get("path") and Path(str(t["path"])).is_file()]
+        tracks = [t for t in tracks if self._music_track_exists(t)]
         if not tracks:
             try:
                 QMessageBox.information(self, "Música", "Este cantante no tiene canciones reproducibles.")
@@ -251,6 +255,8 @@ class OcioMusicMixin:
         self._music_queue = tracks
         self._music_queue_pos = 0
         self._music_queue_active = True
+        self._music_shuffle_order = None
+        self._music_detached_pos = None
         self._play_item(dict(tracks[0]))
 
     def _open_music_folder_dialog(self, group: dict[str, Any]) -> None:
@@ -337,7 +343,7 @@ class OcioMusicMixin:
     def _enqueue_track(self, track: dict[str, Any], notify: bool = True) -> bool:
         try:
             path = str(track.get("path") or "")
-            if not path or not Path(path).is_file():
+            if not self._music_path_exists(path):
                 return False
             queue = getattr(self, "_music_queue", None)
             if not isinstance(queue, list):
@@ -349,6 +355,10 @@ class OcioMusicMixin:
                     self._notify_music_queue("Ya está en la cola.")
                 return False
             queue.append(dict(track))
+            # La permutación shuffle se calculó sin esta pista: si
+            # luego se quita otra, la longitud volvería a coincidir y
+            # la permutación vieja parecería válida sobre esta cola.
+            self._music_shuffle_order = None
             if notify:
                 self._notify_music_queue(f"Añadida a la cola ({len(queue)}).")
             self._music_push_state()
@@ -387,6 +397,8 @@ class OcioMusicMixin:
             if target.get("path") in {str(t.get("path") or "") for t in tracks}:
                 self._music_queue = tracks
                 self._music_queue_active = True
+                self._music_shuffle_order = None
+                self._music_detached_pos = None
                 self._music_queue_pos = next(
                     (i for i, t in enumerate(tracks) if str(t.get("path") or "") == str(target.get("path") or "")),
                     0,
@@ -396,6 +408,8 @@ class OcioMusicMixin:
         self._music_queue = [target]
         self._music_queue_pos = 0
         self._music_queue_active = True
+        self._music_shuffle_order = None
+        self._music_detached_pos = None
         self._play_item(target)
 
     def _play_music_folder(self, group: dict[str, Any]) -> None:
@@ -405,7 +419,7 @@ class OcioMusicMixin:
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/ocio_music.py:_play_music_folder fallo ignorado: %r", exc)
             tracks = []
-        tracks = [t for t in tracks if t.get("path") and Path(str(t["path"])).is_file()]
+        tracks = [t for t in tracks if self._music_track_exists(t)]
         if not tracks:
             try:
                 QMessageBox.information(self, "Música", "Esta carpeta no tiene canciones reproducibles.")
@@ -415,6 +429,8 @@ class OcioMusicMixin:
         self._music_queue = tracks
         self._music_queue_pos = 0
         self._music_queue_active = True
+        self._music_shuffle_order = None
+        self._music_detached_pos = None
         self._play_item(dict(tracks[0]))
 
     def _find_music_group_for(self, track: dict[str, Any]) -> dict[str, Any] | None:
@@ -559,11 +575,40 @@ class OcioMusicMixin:
                 logger.debug("ui/ocio_music.py:_music_effective_order fallo ignorado: %r", exc)
                 return []
 
-    @staticmethod
-    def _music_track_exists(track: Any) -> bool:
+    def _music_path_exists(self, path: str) -> bool:
+        """Existencia en disco con caché de 30 s (patrón de PlayerWidget).
+
+        Sin esto, reproducir un artista/álbum en NAS/red hacía cientos
+        de ``stat()`` síncronos en el hilo GUI al filtrar la cola.
+        Durante la ventana TTL una pista recién borrada "parece"
+        existir; se resuelve al abrir: la cola salta borradas de forma
+        perezosa y ``_play_item`` avisa si el fichero ya no está.
+        """
+        try:
+            key = str(path or "")
+            if not key:
+                return False
+            cache = getattr(self, "_music_exists_cache", None)
+            if not isinstance(cache, dict):
+                cache = {}
+                self._music_exists_cache = cache
+            now = time.monotonic()
+            hit = cache.get(key)
+            if hit is not None:
+                checked_at, exists = hit
+                if now - checked_at < 30.0:
+                    return bool(exists)
+            exists = Path(key).is_file()
+            cache[key] = (now, bool(exists))
+            return bool(exists)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_music.py:_music_path_exists fallo ignorado: %r", exc)
+            return False
+
+    def _music_track_exists(self, track: Any) -> bool:
         try:
             path = str(track.get("path") or "") if isinstance(track, dict) else ""
-            return bool(path) and Path(path).is_file()
+            return self._music_path_exists(path)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/ocio_music.py:_music_track_exists fallo ignorado: %r", exc)
             return False
@@ -633,12 +678,46 @@ class OcioMusicMixin:
             logger.debug("ui/ocio_music.py:_music_prev_index fallo ignorado: %r", exc)
             return None
 
-    def _music_push_state(self) -> None:
+    def _music_has_nav(self) -> tuple[bool, bool]:
+        """(hay siguiente, hay anterior) según el orden EFECTIVO.
+
+        Sin tocar disco (ver _music_push_state): solo posición en la
+        permutación/orden secuencial y repeat-all. La existencia real
+        de los ficheros la valida el avance al pulsar.
+        """
+        try:
+            if not getattr(self, "_music_queue_active", False):
+                return False, False
+            queue = getattr(self, "_music_queue", None) or []
+            if not queue:
+                return False, False
+            order = self._music_effective_order()
+            if not order:
+                return False, False
+            pos = self._music_queue_pos_int()
+            repeat_all = self._music_repeat_mode() == "all"
+            if pos in order:
+                idx = order.index(pos)
+                return (
+                    bool(idx + 1 < len(order) or repeat_all),
+                    bool(idx > 0 or repeat_all),
+                )
+            return bool(order), bool(order)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_music.py:_music_has_nav fallo ignorado: %r", exc)
+            return False, False
+
+    def _music_push_state(self, snapshot: Any = None) -> None:
         """Publica el estado musical (mini-barra global) si hay señal.
 
         Payload vacío = sin música activa (la mini-barra se oculta).
         Lee la foto del reproductor si existe (`playback_snapshot`);
         en tabs sintéticos sin señal simplemente no hace nada.
+
+        ``snapshot`` (opcional): foto ya construida por el emisor de
+        ``playback_state_changed`` — evita construirla dos veces por
+        tick (antes el slot del puente recibía el payload y lo
+        descartaba, fotografiando otra vez el mismo player).
         """
         try:
             signal = getattr(self, "music_playback_changed", None)
@@ -646,12 +725,16 @@ class OcioMusicMixin:
                 return
             payload: dict[str, Any] = {}
             try:
-                player = getattr(self, "_player_widget", None)
-                snap = getattr(player, "playback_snapshot", None)
-                if callable(snap):
-                    snap_data = snap()
-                    if isinstance(snap_data, dict):
-                        payload.update(snap_data)
+                snap_data = snapshot if isinstance(snapshot, dict) else None
+                if snap_data is None:
+                    player = getattr(self, "_player_widget", None)
+                    snap = getattr(player, "playback_snapshot", None)
+                    if callable(snap):
+                        maybe = snap()
+                        if isinstance(maybe, dict):
+                            snap_data = maybe
+                if isinstance(snap_data, dict):
+                    payload.update(snap_data)
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/ocio_music.py:_music_push_state fallo ignorado: %r", exc)
             try:
@@ -709,15 +792,17 @@ class OcioMusicMixin:
                     "has_next": payload.get("has_next", False),
                     "has_prev": False,
                 })
-                # Habilitar anterior/siguiente según la cola vigente.
+                # Habilitar anterior/siguiente según la cola vigente,
+                # SIN stat por pista: esto corre a 10 Hz en modo audio
+                # y _music_next_index/_prev hacen Path.is_file() por
+                # candidato (en NAS era jitter constante). La validez
+                # en disco se resuelve al pulsar (el avance salta las
+                # borradas igualmente), así que basta saber si hay
+                # candidato en el orden efectivo.
                 try:
-                    if payload.get("has_next") is None:
-                        payload["has_next"] = self._music_next_index() is not None
-                    else:
-                        payload["has_next"] = bool(payload.get("has_next")) or (
-                            self._music_next_index() is not None
-                        )
-                    payload["has_prev"] = self._music_prev_index() is not None
+                    has_next, has_prev = self._music_has_nav()
+                    payload["has_next"] = has_next
+                    payload["has_prev"] = has_prev
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                     logger.debug("ui/ocio_music.py:_music_push_state fallo ignorado: %r", exc)
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
@@ -810,8 +895,36 @@ class OcioMusicMixin:
                 return
             if not isinstance(item, dict) or str(item.get("kind") or "") != "music":
                 return
+            # Scrobbling: haber llegado al final también cuenta (si el
+            # umbral de posición no llegó a dispararse).
+            finish = getattr(self, "_scrobble_maybe_finish", None)
+            if callable(finish):
+                try:
+                    finish(item)
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/ocio_music.py:_on_music_track_finished scrobble fallo ignorado: %r", exc)
             player = getattr(self, "_player_widget", None)
-            if self._music_repeat_mode() == "one":
+            queue = getattr(self, "_music_queue", None) or []
+            # Pista desacoplada: sonó una canción eliminada de la cola a
+            # mitad de reproducción (ver _music_queue_remove). Al
+            # terminar manda su sucesora —la que ocupó su hueco— sobre
+            # repeat-one (el usuario la quitó a propósito) y sobre
+            # _music_next_index (que saltaría a la siguiente tras ella).
+            # El flag se consume en este EOF sí o sí; la comprobación
+            # por ruta protege ante flags obsoletos.
+            detached = getattr(self, "_music_detached_pos", None)
+            self._music_detached_pos = None
+            detached_next: int | None = None
+            if isinstance(detached, int) and 0 <= detached < len(queue):
+                finished_path = str(item.get("path") or "")
+                queue_paths = {
+                    str(t.get("path") or "")
+                    for t in queue
+                    if isinstance(t, dict)
+                }
+                if finished_path and finished_path not in queue_paths:
+                    detached_next = detached
+            if detached_next is None and self._music_repeat_mode() == "one":
                 # Repetir el mismo tema sin reapertura completa.
                 try:
                     if player is not None:
@@ -825,13 +938,16 @@ class OcioMusicMixin:
                     logger.debug("ui/ocio_music.py:_on_music_track_finished fallo ignorado: %r", exc)
                 self._music_push_state()
                 return
-            nxt = self._music_next_index()
+            nxt = (
+                detached_next
+                if detached_next is not None
+                else self._music_next_index()
+            )
             if nxt is None:
                 self._music_queue_active = False
                 self._music_queue_pos = -1
                 self._music_push_state()
                 return
-            queue = getattr(self, "_music_queue", None) or []
             self._music_queue_pos = nxt
             self._play_item(dict(queue[nxt]))
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
@@ -862,6 +978,7 @@ class OcioMusicMixin:
                 return
             queue = getattr(self, "_music_queue", None) or []
             self._music_queue_pos = prv
+            self._music_detached_pos = None
             self._play_item(dict(queue[prv]))
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/ocio_music.py:_on_music_prev_requested fallo ignorado: %r", exc)
@@ -880,6 +997,7 @@ class OcioMusicMixin:
                 panel.jump_requested.connect(self._music_queue_jump)
                 panel.remove_requested.connect(self._music_queue_remove)
                 panel.clear_requested.connect(self._music_queue_clear)
+                panel.save_requested.connect(self._on_music_save_playlist)
                 try:
                     panel.reorder_requested.connect(self.music_queue_reorder)
                 except Exception:  # noqa: BLE001 - paneles antiguos sin la señal
@@ -921,6 +1039,132 @@ class OcioMusicMixin:
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/ocio_music.py:_refresh_music_queue_panel fallo ignorado: %r", exc)
 
+    def _music_folder_str(self) -> str:
+        try:
+            media = self.config.get("media") if isinstance(
+                getattr(self, "config", None), dict) else None
+            return str((media or {}).get("music_folder", "") or "").strip()
+        except Exception:  # noqa: BLE001 - sin carpeta si falla
+            return ""
+
+    def _on_music_save_playlist(self) -> None:
+        """«Guardar como lista…» (panel de cola): escribe un .m3u8.
+
+        Pide nombre, escribe con ``save_music_playlist`` (relativas a
+        la carpeta de música cuando es posible) y re-publica las
+        colecciones sin re-escanear la biblioteca. Nunca lanza.
+        """
+        try:
+            queue = [
+                dict(t) for t in (getattr(self, "_music_queue", None) or [])
+                if isinstance(t, dict) and t.get("path")
+            ]
+            if not queue:
+                self._notify_music_queue("La cola está vacía.")
+                return
+            folder = self._music_folder_str()
+            if not folder:
+                QMessageBox.information(
+                    self, "Guardar lista",
+                    "Configura primero la carpeta de música en Ajustes.")
+                return
+            from PySide6.QtWidgets import QInputDialog
+
+            name, ok = QInputDialog.getText(
+                self, "Guardar como lista", "Nombre de la playlist:")
+            if not ok or not str(name or "").strip():
+                return
+            from core.music_manager import save_music_playlist
+
+            dest = save_music_playlist(folder, str(name), queue)
+            if dest is None:
+                answer = QMessageBox.question(
+                    self, "Guardar lista",
+                    "Ya existe una lista con ese nombre. ¿Sobrescribirla?",
+                    QMessageBox.StandardButton.Yes
+                    | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No)
+                if answer != QMessageBox.StandardButton.Yes:
+                    return
+                dest = save_music_playlist(
+                    folder, str(name), queue, overwrite=True)
+            if dest is None:
+                QMessageBox.information(
+                    self, "Guardar lista",
+                    "No se pudo guardar la lista (nombre no válido o "
+                    "carpeta de música no escribible).")
+                return
+            self._notify_music_queue(f"Lista guardada: {dest.stem}")
+            republish = getattr(self, "_republish_music_collections", None)
+            if callable(republish):
+                republish(folder)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_music.py:_on_music_save_playlist fallo ignorado: %r", exc)
+
+    def _on_music_playlist_rename(self, item: dict[str, Any]) -> None:
+        """«Renombrar lista» (página de la playlist): pide nombre nuevo."""
+        try:
+            source = str((item or {}).get("source_path") or "")
+            if not source:
+                return
+            from PySide6.QtWidgets import QInputDialog
+
+            current = Path(source).stem
+            name, ok = QInputDialog.getText(
+                self, "Renombrar lista", "Nuevo nombre:", text=current)
+            if not ok or not str(name or "").strip():
+                return
+            from core.music_manager import rename_music_playlist
+
+            dest = rename_music_playlist(source, str(name))
+            if dest is None:
+                QMessageBox.information(
+                    self, "Renombrar lista",
+                    "No se pudo renombrar (nombre no válido o ya existe "
+                    "una lista con ese nombre).")
+                return
+            self._notify_music_queue(f"Lista renombrada: {dest.stem}")
+            republish = getattr(self, "_republish_music_collections", None)
+            if callable(republish):
+                republish(self._music_folder_str())
+            go_back = getattr(self._music_page(), "go_back", None)
+            if callable(go_back):
+                go_back()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_music.py:_on_music_playlist_rename fallo ignorado: %r", exc)
+
+    def _on_music_playlist_delete(self, item: dict[str, Any]) -> None:
+        """«Borrar lista» (página de la playlist): confirma y borra el .m3u8."""
+        try:
+            source = str((item or {}).get("source_path") or "")
+            if not source:
+                return
+            answer = QMessageBox.question(
+                self, "Borrar lista",
+                f"¿Borrar la lista «{Path(source).stem}»?\n"
+                "Solo se borra el fichero .m3u8; las canciones no se tocan.",
+                QMessageBox.StandardButton.Yes
+                | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No)
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+            from core.music_manager import delete_music_playlist
+
+            if not delete_music_playlist(source):
+                QMessageBox.information(
+                    self, "Borrar lista",
+                    "No se pudo borrar la lista del disco.")
+                return
+            self._notify_music_queue(f"Lista borrada: {Path(source).stem}")
+            republish = getattr(self, "_republish_music_collections", None)
+            if callable(republish):
+                republish(self._music_folder_str())
+            go_back = getattr(self._music_page(), "go_back", None)
+            if callable(go_back):
+                go_back()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_music.py:_on_music_playlist_delete fallo ignorado: %r", exc)
+
     def enqueue_media_paths(self, paths: Any) -> None:
         """Añade ficheros de audio (y carpetas recursivas) a la cola.
 
@@ -944,6 +1188,20 @@ class OcioMusicMixin:
                     pass
             worker = _DropExpandThread(raw_paths, self)  # type: ignore[arg-type]
             self._drop_expand_worker = worker
+            # Registro global de apagado (como el hilo de covers): sin
+            # esto, cerrar la app con una expansión en marcha destruía
+            # un QThread corriendo (riesgo de crash al salir).
+            registry = getattr(self, "_worker_registry", None)
+            if registry is not None:
+                try:
+                    accepted = registry.track(worker)
+                except RuntimeError:
+                    accepted = False
+                if not accepted:
+                    # Registro drenando: no arrancar un hilo que nadie
+                    # esperará ni cancelará.
+                    self._drop_expand_worker = None
+                    return
             worker.expanded.connect(self._on_drop_expanded)
             worker.finished.connect(worker.deleteLater)
             worker.start()
@@ -981,6 +1239,7 @@ class OcioMusicMixin:
                 return
             self._music_queue_pos = idx
             self._music_queue_active = True
+            self._music_detached_pos = None
             self._play_item(dict(track))
             self._refresh_music_queue_panel()
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
@@ -997,15 +1256,39 @@ class OcioMusicMixin:
             if not isinstance(queue, list) or not (0 <= idx < len(queue)):
                 return
             queue.pop(idx)
+            # La permutación shuffle era de la cola anterior: descartar
+            # (si luego se encola otra, la longitud volvería a coincidir
+            # y la permutación vieja parecería válida).
+            self._music_shuffle_order = None
             pos = self._music_queue_pos_int()
+            detached = getattr(self, "_music_detached_pos", None)
             if not queue:
                 self._music_queue_active = False
                 self._music_queue_pos = -1
+                self._music_detached_pos = None
             elif idx < pos:
                 self._music_queue_pos = pos - 1
+                if isinstance(detached, int) and idx < detached:
+                    self._music_detached_pos = detached - 1
             elif idx == pos:
-                # La siguiente pasa a ocupar este hueco (si la había).
-                self._music_queue_pos = min(idx, len(queue) - 1)
+                # La pista que suena sale de la cola pero sigue sonando
+                # hasta el final; su sucesora es la que se desliza a
+                # este hueco. Se anota la posición desacoplada para que
+                # el EOF la reproduzca a ella (sin esto, el siguiente
+                # cálculo partía de pos y se saltaba una pista). Si era
+                # la última no hay sucesora: pos retrocede y el EOF
+                # parará según _music_next_index.
+                if idx < len(queue):
+                    self._music_queue_pos = idx
+                    self._music_detached_pos = idx
+                else:
+                    self._music_queue_pos = len(queue) - 1
+                    self._music_detached_pos = None
+            elif isinstance(detached, int) and idx == detached:
+                # Se quita también la sucesora de la pista desacoplada:
+                # la que ocupe el hueco (si queda alguien) será la
+                # siguiente al terminar la que suena.
+                self._music_detached_pos = idx if idx < len(queue) else None
             self._refresh_music_queue_panel()
             self._music_push_state()
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
@@ -1031,6 +1314,7 @@ class OcioMusicMixin:
                 self._music_queue_pos = new_order.index(old_pos)
             try:
                 self._music_shuffle_order = None
+                self._music_detached_pos = None
             except Exception:  # noqa: BLE001 - nunca lanza
                 pass
             self._refresh_music_queue_panel()
@@ -1051,6 +1335,8 @@ class OcioMusicMixin:
                 self._music_queue = []
                 self._music_queue_pos = -1
                 self._music_queue_active = False
+            self._music_shuffle_order = None
+            self._music_detached_pos = None
             self._refresh_music_queue_panel()
             self._music_push_state()
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
@@ -1070,6 +1356,7 @@ class OcioMusicMixin:
             nxt = self._music_next_index()
             if nxt is not None and 0 <= nxt < len(queue):
                 self._music_queue_pos = nxt
+                self._music_detached_pos = None
                 self._play_item(dict(queue[nxt]))
                 return True
             self._music_queue_active = False

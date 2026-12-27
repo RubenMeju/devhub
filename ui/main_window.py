@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 
 from core.config import load_config
 from core.monitor import MonitorThread
+from core.scrobbler import ListenBrainzKeyStore
 from core.tmdb_key_store import TmdbKeyStore
 from ui.tmdb_worker_registry import TmdbWorkerRegistry
 from core.vault_manager import VaultManager
@@ -100,6 +101,8 @@ class MainWindow(QMainWindow):
             self.tmdb_store = tmdb_store
         else:
             self.tmdb_store = TmdbKeyStore(self.vault)
+        # Token de ListenBrainz (misma bóveda, instancia compartida).
+        self.scrobble_store = ListenBrainzKeyStore(self.vault)
         # Fase 2C (C3): registro de trabajadores con vida de aplicación.
         # Lo ideal es inyectarlo con padre QApplication (ver main.py);
         # sin inyección se crea uno local como degradado funcional.
@@ -124,6 +127,7 @@ class MainWindow(QMainWindow):
             tmdb_store=self.tmdb_store,
             worker_registry=self.tmdb_workers,
             on_config_fresh=self._on_ocio_config_fresh,
+            scrobble_store=self.scrobble_store,
         )
         self.tabs.addTab(self.dashboard_tab, "Dashboard")
         self.tabs.addTab(self.tasks_tab, "Actividad")
@@ -863,6 +867,7 @@ class MainWindow(QMainWindow):
                 on_config_fresh=self._on_ocio_config_fresh,
                 vault=getattr(self, "vault", None),
                 tmdb_store=getattr(self, "tmdb_store", None),
+                scrobble_store=getattr(self, "scrobble_store", None),
             )
             try:
                 dlg.tmdbKeyStateChanged.connect(
@@ -1199,6 +1204,7 @@ class MainWindow(QMainWindow):
             self._music_last_payload = data
             mini = getattr(self, "_music_mini", None)
             if mini is not None:
+                _mini_was_visible = bool(mini.isVisible())
                 if self._music_mini_enabled() and not getattr(
                         self, "_compact_mode", False):
                     # Si Now Playing ya está en pantalla (pestaña Ocio
@@ -1221,11 +1227,15 @@ class MainWindow(QMainWindow):
                     mini.setVisible(False)
                 # La franja que ocupaba la mini-barra debe repintarse al
                 # ocultarla/mostrarla (si no, queda resto de la pestaña
-                # anterior sobre Ocio al volver en pausa).
+                # anterior sobre Ocio al volver en pausa). Solo si la
+                # visibilidad cambió de verdad: en modo audio esto
+                # corre a 10 Hz y un update() global por tick era
+                # repintado constante del widget central.
                 try:
-                    _cw = self.centralWidget()
-                    if _cw is not None:
-                        _cw.update()
+                    if bool(mini.isVisible()) != _mini_was_visible:
+                        _cw = self.centralWidget()
+                        if _cw is not None:
+                            _cw.update()
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                     logging.getLogger(__name__).debug(
                         "ui/main_window.py:_on_music_playback_state repintado fallo ignorado: %r", exc)

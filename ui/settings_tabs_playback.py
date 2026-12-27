@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QLabel,
+    QMessageBox,
     QPushButton,
     QSpinBox,
     QVBoxLayout,
@@ -225,6 +226,8 @@ class PlaybackTabMixin:
         )
         self.chk_music_ambient.toggled.connect(self._on_music_ambient_toggled)
         music_layout.addWidget(self.chk_music_ambient)
+
+        layout.addWidget(self._build_scrobble_group())
 
         # -- Pantalla y sistema --------------------------------------------
         screen_group = QGroupBox("Pantalla y sistema")
@@ -557,6 +560,176 @@ class PlaybackTabMixin:
     def _on_player_pip_toggled(self, checked: bool) -> None:
         if not self._save_media(player_pip=bool(checked)):
             self.refresh()
+
+    # -- Scrobbling (ListenBrainz) -------------------------------------
+    # Espejo del grupo TMDB (Biblioteca): el token vive cifrado en la
+    # bóveda vía ListenBrainzKeyStore; aquí solo se configura/valida.
+
+    def _build_scrobble_group(self) -> QGroupBox:
+        """Grupo «Scrobbling»: token de ListenBrainz en la bóveda."""
+        group = QGroupBox("Scrobbling (ListenBrainz)")
+        glayout = QVBoxLayout(group)
+        glayout.setSpacing(8)
+        glayout.addWidget(
+            self._make_info_label(
+                "Envía lo que escuchas a tu cuenta de ListenBrainz "
+                "(historial y estadísticas). El token se guarda cifrado "
+                "en la bóveda y nunca se muestra. En listenbrainz.org "
+                "está en tu perfil («User Settings → API Tokens»)."
+            )
+        )
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.scrobble_status_label = QLabel("Sin configurar.")
+        self.scrobble_status_label.setObjectName("muted")
+        self.scrobble_status_label.setWordWrap(True)
+        row.addWidget(self.scrobble_status_label, 1)
+        self.btn_scrobble_retry = QPushButton("Reintentar")
+        self.btn_scrobble_retry.setToolTip(
+            "Vuelve a consultar si hay token de ListenBrainz en la bóveda.")
+        self.btn_scrobble_retry.clicked.connect(self.refresh_scrobble_status)
+        row.addWidget(self.btn_scrobble_retry)
+        glayout.addLayout(row)
+        self.scrobble_locked_note = self._make_info_label(
+            "Desbloquea la bóveda (pestaña Bóveda) para configurar "
+            "o eliminar el token de ListenBrainz."
+        )
+        glayout.addWidget(self.scrobble_locked_note)
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
+        self.btn_scrobble_save = QPushButton("Configurar token")
+        self.btn_scrobble_save.setObjectName("primaryButton")
+        self.btn_scrobble_save.setToolTip(
+            "Guarda tu token de ListenBrainz solo en la bóveda cifrada.")
+        self.btn_scrobble_save.clicked.connect(self._on_scrobble_save)
+        actions.addWidget(self.btn_scrobble_save)
+        self.btn_scrobble_delete = QPushButton("Eliminar token")
+        self.btn_scrobble_delete.setObjectName("dangerButton")
+        self.btn_scrobble_delete.setToolTip(
+            "Elimina el token de ListenBrainz de la bóveda.")
+        self.btn_scrobble_delete.clicked.connect(self._on_scrobble_delete)
+        actions.addWidget(self.btn_scrobble_delete)
+        actions.addStretch(1)
+        glayout.addLayout(actions)
+        try:
+            self.refresh_scrobble_status()
+        except Exception:  # noqa: BLE001 - el grupo se construye igual
+            pass
+        return group
+
+    def refresh_scrobble_status(self) -> None:
+        """Pinta el estado del token (bloqueada / sin token / configurado)."""
+        try:
+            store = getattr(self, "_scrobble_store", None)
+            locked = store is None or not getattr(store, "is_available", False)
+            has = False
+            if not locked:
+                try:
+                    has = bool(store.has_token())
+                except Exception:  # noqa: BLE001 - bloqueada a mitad de lectura
+                    locked = True
+            user = str(getattr(self, "_scrobble_user", "") or "")
+            if locked:
+                self.scrobble_status_label.setText(
+                    "Bóveda bloqueada: el scrobbling no puede configurarse.")
+                self.scrobble_locked_note.setVisible(True)
+                self.btn_scrobble_save.setEnabled(False)
+                self.btn_scrobble_delete.setEnabled(False)
+            elif has:
+                self.scrobble_status_label.setText(
+                    f"Configurado{f' como {user}' if user else ''}: "
+                    "lo que escuches se enviará a ListenBrainz.")
+                self.scrobble_locked_note.setVisible(False)
+                self.btn_scrobble_save.setEnabled(True)
+                self.btn_scrobble_delete.setEnabled(True)
+            else:
+                self.scrobble_status_label.setText(
+                    "Sin token: el scrobbling está desactivado.")
+                self.scrobble_locked_note.setVisible(False)
+                self.btn_scrobble_save.setEnabled(True)
+                self.btn_scrobble_delete.setEnabled(False)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza al pintar
+            logger.debug(
+                "ui/settings_tabs_playback.py:refresh_scrobble_status "
+                "fallo ignorado: %r", exc)
+
+    def _scrobble_store_or_none(self):  # type: ignore[no-untyped-def]
+        return getattr(self, "_scrobble_store", None)
+
+    def _on_scrobble_save(self) -> None:
+        """Configura/sustituye el token (valida formato y, si hay red, el token)."""
+        try:
+            store = self._scrobble_store_or_none()
+            if store is None or not getattr(store, "is_available", False):
+                return
+            from ui.vault_dialogs import TmdbKeyInputDialog
+
+            dialog = TmdbKeyInputDialog(
+                self,
+                title="Configurar token de ListenBrainz",
+                field_label="Token de ListenBrainz",
+                placeholder="Pega aquí tu token de ListenBrainz",
+                info_text=(
+                    "El token se guarda solo en la bóveda cifrada. "
+                    "Está en listenbrainz.org, en tu perfil "
+                    "(«User Settings → API Tokens»)."
+                ),
+            )
+            if dialog.exec() != dialog.DialogCode.Accepted:
+                return
+            token = dialog.key()
+            if not token:
+                return
+            from core.scrobbler import validate_listenbrainz_token
+
+            valid, detail = validate_listenbrainz_token(token)
+            if not valid and "no reconoce" in detail:
+                QMessageBox.warning(
+                    self, "Scrobbling",
+                    "ListenBrainz no reconoce este token; no se ha guardado.")
+                return
+            store.set_token(token)
+            self._scrobble_user = detail if valid else ""
+            if not valid:
+                QMessageBox.information(
+                    self, "Scrobbling",
+                    "Token guardado, pero no se pudo verificar ahora "
+                    f"({detail}). Se reintentará al enviar.")
+            self.refresh_scrobble_status()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza al usuario
+            logger.debug(
+                "ui/settings_tabs_playback.py:_on_scrobble_save fallo "
+                "ignorado: %r", exc)
+            try:
+                QMessageBox.warning(
+                    self, "Scrobbling",
+                    "No se pudo guardar el token en la bóveda.")
+            except Exception:  # noqa: BLE001 - diálogo muerto: silencio
+                pass
+
+    def _on_scrobble_delete(self) -> None:
+        """Elimina el token de la bóveda (con confirmación)."""
+        try:
+            store = self._scrobble_store_or_none()
+            if store is None or not getattr(store, "is_available", False):
+                return
+            answer = QMessageBox.question(
+                self, "Scrobbling",
+                "¿Eliminar el token de ListenBrainz de la bóveda?\n"
+                "Dejará de enviarse lo que escuchas; tu historial en "
+                "ListenBrainz no se borra.",
+                QMessageBox.StandardButton.Yes
+                | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No)
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+            store.delete_token()
+            self._scrobble_user = ""
+            self.refresh_scrobble_status()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza al usuario
+            logger.debug(
+                "ui/settings_tabs_playback.py:_on_scrobble_delete fallo "
+                "ignorado: %r", exc)
 
     def _on_music_mini_toggled(self, checked: bool) -> None:
         if not self._save_media(music_mini_player=bool(checked)):
