@@ -32,6 +32,21 @@ SESSION_HEARTBEAT_MS = 30000
 # Desplazamiento de los botones de salto rápido (ms).
 SKIP_MS = 20000
 
+# Supresión del flash de autoplay tras abrir en FS (segundos).
+FS_FLASH_SUPPRESS_S = 1.0
+
+# Throttle de repintado de la posición durante la reproducción (ms).
+POSITION_UI_THROTTLE_MS = 250
+POSITION_UI_THROTTLE_AUDIO_MS = 100
+# Salto de posición que fuerza repintado inmediato (ms).
+POSITION_JUMP_MS = 2000
+
+# TTL de la caché de existencia del item actual en el guardado (ms).
+ITEM_EXISTS_CACHE_MS = 30000
+
+# Gracia tras la ventana de sugerencia del siguiente episodio (ms).
+NEXT_SUGGEST_GRACE_MS = 5000
+
 # Atajos embebidos del reproductor (Qt.Key -> acción), sin modificadores.
 # Las teclas multimedia del sistema solo actúan sobre música (ver
 # PlayerWidget._handle_player_key: sin exigir visibilidad en ese caso).
@@ -48,6 +63,9 @@ _PLAYER_KEY_ACTIONS = {
     Qt.Key.Key_MediaPause: "media_pause",
     Qt.Key.Key_MediaNext: "next_track",
     Qt.Key.Key_MediaPrevious: "prev_track",
+    Qt.Key.Key_MediaStop: "stop",
+    Qt.Key.Key_BracketLeft: "rate_down",
+    Qt.Key.Key_BracketRight: "rate_up",
 }
 
 # Estilos del reproductor: un único acento (theme.py). Las firmas con
@@ -168,7 +186,11 @@ def is_supported_video_path(path: str) -> bool:
         return Path(path).suffix.lower() in VIDEO_EXTENSIONS
     except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
         logger.debug("ui/player_helpers.py:is_supported_video_path fallo ignorado: %r", exc)
-        return Path(path).suffix.lower() in {".mp4", ".mkv", ".avi", ".webm"}
+        return Path(path).suffix.lower() in {
+            ".mp4", ".mkv", ".avi", ".webm",
+            ".mov", ".m4v", ".wmv", ".mpg", ".mpeg",
+            ".ts", ".m2ts", ".ogv", ".3gp", ".flv", ".f4v",
+        }
 
 
 def is_supported_audio_path(path: str) -> bool:

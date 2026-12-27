@@ -20,9 +20,10 @@ para ``OcioStack`` y la cancelación de suscripciones de imágenes.
 from __future__ import annotations
 
 import logging
+import unicodedata
 from typing import Any
 
-from PySide6.QtCore import Qt, QSize, Signal
+from PySide6.QtCore import QTimer, Qt, QSize, Signal
 from PySide6.QtWidgets import (
     QButtonGroup,
     QComboBox,
@@ -85,22 +86,55 @@ def _tracks_duration(tracks: list[dict[str, Any]]) -> int | None:
     return total if known else None
 
 
-def _recent_ts(item: dict[str, Any]) -> str:
-    """Última fecha de escucha legible del item (ISO), o "" si ninguna."""
+def _fold_search(text: str) -> str:
+    """Minúsculas sin tildes para buscar («cancion» encuentra «Canción»)."""
     try:
-        best = str(item.get("watched_at") or "")
+        folded = unicodedata.normalize("NFKD", str(text or ""))
+        ascii_txt = "".join(
+            c for c in folded if not unicodedata.combining(c))
+        return ascii_txt.lower()
+    except Exception:  # noqa: BLE001 - nunca lanza
+        return str(text or "").lower()
+
+
+def _recent_ts_value(raw: Any) -> tuple[float, str]:
+    """Clave comparable de una fecha ISO: (timestamp, texto).
+
+    Comparar las ISO como strings (como antes) solo funciona si
+    TODAS tienen idéntico formato; mezclas con/sin fracción o zona
+    ordenaban mal en silencio. Parseo tolerante: naive = UTC,
+    ilegible = (0, texto) para conservar el desempate léxico.
+    """
+    text = str(raw or "")
+    if not text:
+        return (0.0, "")
+    try:
+        from datetime import datetime, timezone
+
+        parsed = datetime.fromisoformat(text)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return (parsed.timestamp(), text)
+    except Exception:  # noqa: BLE001 - nunca lanza: queda el texto
+        return (0.0, text)
+
+
+def _recent_ts(item: dict[str, Any]) -> tuple[float, str]:
+    """Última fecha de escucha legible del item, o (0.0, "") si ninguna."""
+    try:
+        best = _recent_ts_value(item.get("watched_at"))
         for t in (item.get("tracks") or []):
             if isinstance(t, dict):
-                best = max(best, str(t.get("watched_at") or ""))
+                best = max(best, _recent_ts_value(t.get("watched_at")))
         for t in (item.get("loose_tracks") or []):
             if isinstance(t, dict):
-                best = max(best, str(t.get("watched_at") or ""))
+                best = max(best, _recent_ts_value(t.get("watched_at")))
         for album in (item.get("albums") or []):
             if isinstance(album, dict):
                 best = max(best, _recent_ts(album))
         return best
     except Exception:  # noqa: BLE001 - nunca lanza
-        return ""
+        return (0.0, "")
 
 
 def make_cover_label(title: str, cover_path: Any, size: int) -> QLabel:
@@ -162,6 +196,8 @@ class MusicPage(QWidget):
     play_album_requested = Signal(dict)
     play_artist_requested = Signal(dict)
     enqueue_requested = Signal(dict)
+    playlist_rename_requested = Signal(dict)
+    playlist_delete_requested = Signal(dict)
     empty_action_requested = Signal(str)
     scan_music_requested = Signal()
 
@@ -184,6 +220,14 @@ class MusicPage(QWidget):
         self._view = "artists"
         self._sort = "az"
         self._search = ""
+        self._search_raw = ""
+        # Debounce de búsqueda: cada pulsación reconstruía la lista
+        # completa (con iconos); con miles de pistas teclear era un
+        # dolor. La vista se aplica 180 ms tras la última pulsación.
+        self._search_timer = QTimer(self)
+        self._search_timer.setSingleShot(True)
+        self._search_timer.setInterval(180)
+        self._search_timer.timeout.connect(self._apply_view)
         self._history: list[tuple[str, dict[str, Any] | None]] = []
         self._current_artist: dict[str, Any] | None = None
         self._current_album: dict[str, Any] | None = None
@@ -428,7 +472,8 @@ class MusicPage(QWidget):
             show = has_library and self._current_count == 0
             if show:
                 if self._search:
-                    text = f"Sin resultados para «{self._search}»."
+                    shown = getattr(self, "_search_raw", "") or self._search
+                    text = f"Sin resultados para «{shown}»."
                 else:
                     text = {
                         "artists": "No hay cantantes en esta vista.",
@@ -582,8 +627,9 @@ class MusicPage(QWidget):
         self._apply_view()
 
     def _on_search_changed(self, text: str) -> None:
-        self._search = str(text or "").strip().lower()
-        self._apply_view()
+        self._search_raw = str(text or "").strip()
+        self._search = _fold_search(self._search_raw)
+        self._search_timer.start()
 
     def _on_sort_changed(self) -> None:
         try:
@@ -596,9 +642,9 @@ class MusicPage(QWidget):
         if not self._search:
             return True
         try:
-            hay = " ".join(str(item.get(k) or "") for k in (
+            hay = _fold_search(" ".join(str(item.get(k) or "") for k in (
                 "title", "artist", "album", "album_artist", "display_artist", "subtitle", "rel_dir", "genre",
-            )).lower()
+            )))
             return self._search in hay
         except Exception:  # noqa: BLE001 - nunca lanza
             return False
@@ -742,21 +788,37 @@ class MusicPage(QWidget):
             act_enqueue = menu.addAction("Añadir a la cola")
             act_album = None
             album_name = str(track.get("album") or "").strip()
+            rel_dir = str(track.get("rel_dir") or "")
             album_found = None
-            if album_name:
+            # Por carpeta primero (misma fuente que agrupó el álbum);
+            # el tag de álbum y el título visible limpio no suelen
+            # coincidir literalmente, así que el título exacto dejaba
+            # la opción sin aparecer. Respaldo: nombre plegado.
+            if rel_dir:
                 for cand in self._albums:
-                    if str(cand.get("title") or "") == album_name:
+                    if str(cand.get("rel_dir") or "") == rel_dir:
                         album_found = cand
                         break
-                if album_found is not None:
-                    act_album = menu.addAction("Abrir álbum")
+            if album_found is None and album_name:
+                folded_album = _fold_search(album_name)
+                for cand in self._albums:
+                    if _fold_search(str(cand.get("title") or "")) == folded_album:
+                        album_found = cand
+                        break
+            if album_found is not None:
+                act_album = menu.addAction("Abrir álbum")
             artist_name = str(
                 track.get("artist") or track.get("album_artist") or "").strip()
             act_artist = None
             artist_found = None
             if artist_name:
+                folded_artist = _fold_search(artist_name)
                 for cand in list(self._artists) + list(self._collections):
-                    if str(cand.get("title") or "") == artist_name:
+                    cand_title = str(cand.get("title") or "")
+                    if cand_title == artist_name or (
+                        folded_artist
+                        and _fold_search(cand_title) == folded_artist
+                    ):
                         artist_found = cand
                         break
                 if artist_found is not None:
@@ -886,6 +948,18 @@ class MusicPage(QWidget):
             lambda _=False: self._current_artist and self.enqueue_requested.emit(dict(self._current_artist))
         )
         actions.addWidget(self._btn_artist_enqueue)
+        self._btn_playlist_rename = _ghost_button(
+            "Renombrar lista", "Renombrar esta playlist en el disco")
+        self._btn_playlist_rename.clicked.connect(
+            lambda _=False: self._current_artist and self.playlist_rename_requested.emit(dict(self._current_artist))
+        )
+        actions.addWidget(self._btn_playlist_rename)
+        self._btn_playlist_delete = _ghost_button(
+            "Borrar lista", "Borrar esta playlist del disco")
+        self._btn_playlist_delete.clicked.connect(
+            lambda _=False: self._current_artist and self.playlist_delete_requested.emit(dict(self._current_artist))
+        )
+        actions.addWidget(self._btn_playlist_delete)
         actions.addStretch(1)
         info.addLayout(actions)
         head.addLayout(info, 1)
@@ -948,6 +1022,17 @@ class MusicPage(QWidget):
                 dur = _tracks_duration(all_tracks)  # type: ignore[arg-type]
             dur_text = _fmt_duration(dur)
             self._artist_sub.setText(f"{sub} · {dur_text}" if dur_text and sub else (sub or dur_text))
+            # Gestionar la playlist solo cuando la página ES una
+            # (cantantes/colecciones no tienen fichero que tocar).
+            _is_playlist = (
+                str(full.get("kind") or "") == "musicplaylist"
+                and bool(full.get("source_path"))
+            )
+            for _btn in (self._btn_playlist_rename, self._btn_playlist_delete):
+                try:
+                    _btn.setVisible(_is_playlist)
+                except Exception:  # noqa: BLE001 - nunca lanza
+                    pass
             # Álbumes
             albums = [dict(a) for a in (full.get("albums") or []) if isinstance(a, dict)]
             # Resolver álbumes completos desde la biblioteca si faltan pistas.

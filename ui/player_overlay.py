@@ -373,17 +373,6 @@ def _solid_style(base: str = "", hover: str = "", *, text: str = "#ffffff") -> s
     return _solid()
 
 
-# Compatibilidad: antes cada acción tenía su color; ahora todo al acento.
-PLAY_BASE, PLAY_HOVER = "", ""
-PAUSE_BASE, PAUSE_HOVER = "", ""
-NEXT_BASE, NEXT_HOVER = "", ""
-EXIT_BASE, EXIT_HOVER = "", ""
-SKIP_BASE, SKIP_HOVER = "", ""
-
-# Compatibilidad: el rojo Netflix pasa a ser el acento del tema.
-SEEK_ACCENT = ""
-SEEK_ACCENT_HOVER = ""
-
 
 def _ghost_style_fs() -> str:
     """Botón fantasma claro para la OSD fullscreen (jerarquía secundaria)."""
@@ -438,6 +427,8 @@ class ControlOverlay(QWidget):
     fullscreen_requested = Signal()
     exit_requested = Signal()
     next_requested = Signal()
+    stop_requested = Signal()
+    rate_cycle_requested = Signal()
     folder_requested = Signal()
 
     def __init__(
@@ -644,6 +635,28 @@ class ControlOverlay(QWidget):
         self.btn_next.clicked.connect(self.next_requested.emit)
         btn_row.addWidget(self.btn_next)
 
+        # Detener expreso: para y marca reinicio (la siguiente
+        # reproducción de este contenido empezará desde cero).
+        self.btn_stop = self._icon_btn(
+            "stop",
+            "Detener: la próxima reproducción empezará desde el principio",
+            fallback_text="Detener",
+        )
+        self.btn_stop.clicked.connect(self.stop_requested.emit)
+        btn_row.addWidget(self.btn_stop)
+
+        # Velocidad de reproducción: botón de texto (1×, 1.5×…); el
+        # ciclo y la persistencia los lleva PlayerWidget.
+        self.btn_rate = _mk_button(
+            "1×",
+            "Velocidad de reproducción: clic para cambiar ([ / ])",
+        )
+        self.btn_rate.setStyleSheet(_ghost_style_fs())
+        self.btn_rate.setFixedSize(52, 52)
+        self.btn_rate.setAccessibleName("Velocidad de reproducción")
+        self.btn_rate.clicked.connect(self.rate_cycle_requested.emit)
+        btn_row.addWidget(self.btn_rate)
+
         # Volumen siempre visible: el slider colapsable en hover
         # desplazaba los botones vecinos al aparecer. Fijo no hay saltos.
         self.btn_mute = self._icon_btn(
@@ -736,62 +749,9 @@ class ControlOverlay(QWidget):
         for w in (self.seek_slider, self.volume_slider):
             w.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
-        # Volumen fijo siempre visible (sin colapsar en hover):
-        # el temporizador se conserva como no-op por compatibilidad.
-        self._vol_collapse = QTimer(self)
-        self._vol_collapse.setSingleShot(True)
-        self._vol_collapse.setInterval(600)
-        try:
-            self._vol_collapse.timeout.connect(self._collapse_volume)
-        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-            logger.debug("ui/player_overlay.py:_build_ui fallo ignorado: %r", exc)
-
-    # -- volumen fijo (antes colapsable en hover) -----------------------
-    def _expand_volume(self) -> None:
-        try:
-            self._vol_collapse.stop()
-        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-            logger.debug("ui/player_overlay.py:_expand_volume fallo ignorado: %r", exc)
-        try:
-            if not self.volume_slider.isVisible():
-                self.volume_slider.setVisible(True)
-        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-            logger.debug("ui/player_overlay.py:_expand_volume fallo ignorado: %r", exc)
-
-    def _collapse_volume(self) -> None:
-        # No-op: el slider queda siempre visible para evitar saltos
-        # de layout al aparecer en hover. Se mantiene por compat.
-        try:
-            self.volume_slider.setVisible(True)
-        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-            logger.debug("ui/player_overlay.py:_collapse_volume fallo ignorado: %r", exc)
-
-    def _schedule_vol_collapse(self) -> None:
-        # No-op: no se programa ningún colapso.
-        try:
-            self._vol_collapse.stop()
-        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-            logger.debug("ui/player_overlay.py:_schedule_vol_collapse fallo ignorado: %r", exc)
-
-    def eventFilter(self, watched, event) -> bool:  # noqa: N802 (firma Qt)
-        try:
-            from PySide6.QtCore import QEvent
-
-            etype = event.type() if event is not None else None
-            if watched in (self.btn_mute, self.volume_slider):
-                if etype == QEvent.Type.Enter:
-                    self._expand_volume()
-                    return False
-                if etype == QEvent.Type.Leave:
-                    self._schedule_vol_collapse()
-                    return False
-        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-            logger.debug("ui/player_overlay.py:eventFilter fallo ignorado: %r", exc)
-        try:
-            return super().eventFilter(watched, event)
-        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-            logger.debug("ui/player_overlay.py:eventFilter fallo ignorado: %r", exc)
-            return False
+        # (El volumen es fijo y siempre visible: sin colapso en hover
+        # ni eventFilter; el timer/métodos históricos se eliminaron
+        # en la limpieza de código muerto.)
 
     # -- animaciones (fade + slide, con fast-path offscreen) -----------
     def fade_in(self) -> None:
@@ -864,6 +824,19 @@ class ControlOverlay(QWidget):
                 self.status_label.setVisible(bool(message))
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_overlay.py:set_status fallo ignorado: %r", exc)
+
+    def set_playback_rate(self, rate: float) -> None:
+        """Refleja la velocidad vigente en el botón (1×, 1.25×… )."""
+        try:
+            btn = getattr(self, "btn_rate", None)
+            if btn is not None:
+                try:
+                    value = float(rate)
+                except (TypeError, ValueError):
+                    value = 1.0
+                btn.setText(f"{value:g}×")
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:set_playback_rate fallo ignorado: %r", exc)
 
     def set_audio_mode(self, enabled: bool) -> None:
         """Modo audio: oculta pistas, ±20 s y el botón de pantalla completa.

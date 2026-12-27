@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 from ui.player_overlay import HIDE_DELAY_MS, TRACKED_PROP
 from ui.player_helpers import (  # noqa: F401
     AUDIO_OUTPUT_DEFAULT,
+    FS_FLASH_SUPPRESS_S,
     FS_WATCHDOG_RETRY_MS,
     INHIBIT_RELEASE_GRACE_MS,
     MANUAL_SEEK_THROTTLE_MS,
@@ -309,7 +310,7 @@ class PlayerFullscreenMixin:
         try:
             import time as _time
 
-            self._fs_flash_suppress_until = _time.monotonic() + 1.0
+            self._fs_flash_suppress_until = _time.monotonic() + FS_FLASH_SUPPRESS_S
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_fullscreen.py:_ensure_fs_window fallo ignorado: %r", exc)
             self._fs_flash_suppress_until = 0.0
@@ -603,7 +604,7 @@ class PlayerFullscreenMixin:
         try:
             import time as _time
 
-            self._fs_flash_suppress_until = _time.monotonic() + 1.0
+            self._fs_flash_suppress_until = _time.monotonic() + FS_FLASH_SUPPRESS_S
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_fullscreen.py:_enter_fullscreen fallo ignorado: %r", exc)
         # Abrir en el monitor de la ventana principal: la ventana FS es
@@ -1294,15 +1295,6 @@ class PlayerFullscreenMixin:
                 logger.debug("ui/player_fullscreen.py:_on_fs_poll fallo ignorado: %r", exc)
             self._on_fs_activity()
 
-    def _on_fs_seek(self, value: int) -> None:
-        self._on_bar_seek(value, getattr(self, "_fs_overlay", None))
-
-    def _on_fs_skip(self, delta: int) -> None:
-        self._on_bar_skip(delta, getattr(self, "_fs_overlay", None))
-
-    def _on_fs_volume(self, value: int) -> None:
-        self._on_bar_volume(value, getattr(self, "_fs_overlay", None))
-
     def _on_fs_key_value(self, value: int) -> None:
         try:
             self._fs_key_value = int(value)
@@ -1375,10 +1367,9 @@ class PlayerFullscreenMixin:
             playing = False
         try:
             self._fs_overlay.set_playing(bool(playing))
-            item = self._item or {}
-            self._fs_overlay.set_series_next_visible(
-                bool(self._next_item) and str(item.get("kind") or "") == "series"
-            )
+            # Criterio único del «siguiente» (fuente _next_source manda
+            # sobre kind; descartado oculta): el mismo que la tarjeta.
+            self._fs_overlay.set_series_next_visible(self._next_eligible())
             self._fs_overlay.set_duration(int(self._duration_ms or 0))
             self._fs_overlay.set_position(
                 int(self._position_ms or 0), int(self._duration_ms or 0)

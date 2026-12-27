@@ -37,9 +37,15 @@ from PySide6.QtWidgets import (
 from ui.player_overlay import HIDE_DELAY_MS, POLL_INTERVAL_MS, TRACKED_PROP  # noqa: F401 - re-export
 from ui.player_helpers import (
     AUDIO_OUTPUT_DEFAULT,
+    FS_FLASH_SUPPRESS_S,
     FS_WATCHDOG_RETRY_MS,  # noqa: F401 - re-export (subsistemas movidos)
     INHIBIT_RELEASE_GRACE_MS,
+    ITEM_EXISTS_CACHE_MS,
     MANUAL_SEEK_THROTTLE_MS,
+    NEXT_SUGGEST_GRACE_MS,
+    POSITION_JUMP_MS,
+    POSITION_UI_THROTTLE_AUDIO_MS,
+    POSITION_UI_THROTTLE_MS,
     RESUME_CONFIRM_RATIO,
     RESUME_CONFIRM_TOLERANCE_MS,
     RESUME_TIMEOUT_MS,
@@ -637,16 +643,14 @@ class PlayerWidget(
             logger.debug("ui/player_widget.py:_build_ui fallo ignorado: %r", exc)
 
         self.setStyleSheet(f"background-color: {BG};")
-        # Atajo Esc para salir de pantalla completa.
-        try:
-            from PySide6.QtGui import QShortcut
-
-            self._esc_shortcut = QShortcut(Qt.Key.Key_Escape, self)
-            self._esc_shortcut.setContext(Qt.ShortcutContext.ApplicationShortcut)
-            self._esc_shortcut.activated.connect(self.exit_fullscreen)
-        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-            logger.debug("ui/player_widget.py:_build_ui fallo ignorado: %r", exc)
-            self._esc_shortcut = None
+        # Sin QShortcut de Esc: el anterior era ApplicationShortcut y
+        # secuestraba Esc en toda la app (PlayerWidget vive siempre
+        # tras la primera reproducción; su handler era un no-op fuera
+        # de FS pero consumía la tecla: diálogos y fichas modales
+        # perdían "Esc para cerrar"). Salir de FS con Esc lo cubre la
+        # propia ventana FS (FullscreenWindow.keyPressEvent →
+        # exit_requested). El atributo se conserva a None por compat.
+        self._esc_shortcut = None
         # Fase 1: atajos de reproducción también en modo embebido (antes
         # solo existían en la ventana FS y los tooltips prometían
         # Espacio/←/→/↑↓/M en vano). Se instalan como eventFilter de la
@@ -656,7 +660,6 @@ class PlayerWidget(
         # cambio, consume la tecla aunque el handler decline, lo que
         # rompía la navegación por teclado de otros widgets (←/→ en
         # los chips de Ocio).
-        self._player_shortcuts: list = []  # compat: ya no se usan QShortcuts
         try:
             from PySide6.QtWidgets import QApplication
 
@@ -684,8 +687,8 @@ class PlayerWidget(
                     self._on_prev_clicked()
                     return True
                 if action == "next_track":
-                    if self._next_item is None:
-                        return False
+                    # Sin siguiente precomputado también se delega: la
+                    # cola viva (repeat-all, encolados) puede tener uno.
                     self._on_next_clicked()
                     return True
                 try:
@@ -704,6 +707,11 @@ class PlayerWidget(
                 if action == "media_pause" and not _playing:
                     return True
                 self.toggle_play()
+                return True
+            # Detener (tecla multimedia Stop): vale para vídeo y música
+            # y sin exigir visibilidad, como el resto de multimedia.
+            if action == "stop":
+                self.stop()
                 return True
             try:
                 if not self.isVisible():
@@ -736,6 +744,10 @@ class PlayerWidget(
                 )
             elif action == "mute":
                 self.toggle_mute()
+            elif action == "rate_down":
+                self._cycle_playback_rate(-1)
+            elif action == "rate_up":
+                self._cycle_playback_rate(1)
             elif action == "fullscreen":
                 self.toggle_fullscreen()
             else:
@@ -967,6 +979,21 @@ class PlayerWidget(
         ``known_duration_ms`` (duración válida anterior) mientras el backend
         aún no informa; nunca sobrescribe el progreso previo con ceros.
         """
+        # Validación ANTES de tocar nada: si no hay backend o el archivo
+        # no existe, el item actual, su sesión y los títulos quedan
+        # intactos (antes se cerraba la sesión anterior, se abría una
+        # para un item que nunca sonaba y _feed_session acreditaba el
+        # visionado del item anterior a la sesión del nuevo).
+        try:
+            path = str(item.get("path") or "")
+        except Exception:  # noqa: BLE001 - nunca lanza: sin ruta = fallo limpio
+            path = ""
+        if not HAS_MULTIMEDIA or self._player is None:
+            self.error_message.emit("Reproductor integrado no disponible en este paquete.")
+            return False
+        if not path or not Path(path).is_file():
+            self.error_message.emit("El archivo ya no existe o fue eliminado de la biblioteca.")
+            return False
         # Seguridad: abrir un item nuevo siempre parte de vista normal.
         # Fase A: cerrar la sesión anterior (cambio de item). Aislado:
         # idempotente, nunca altera la apertura ni lanza.
@@ -1014,7 +1041,6 @@ class PlayerWidget(
         self._refresh_series_buttons()
         self._apply_audio_mode()
         self._refresh_file_buttons()
-        path = str(item.get("path") or "")
         title = str(item.get("title") or "Sin título")
         subtitle = str(item.get("episode_label") or item.get("subtitle") or "").strip()
         # Título en dos niveles: serie en pequeño, episodio en grande.
@@ -1045,12 +1071,6 @@ class PlayerWidget(
         # reaplicar el modo: en música la cabecera va oculta.
         self._apply_audio_mode()
         self._set_status_message("")
-        if not HAS_MULTIMEDIA or self._player is None:
-            self.error_message.emit("Reproductor integrado no disponible en este paquete.")
-            return False
-        if not path or not Path(path).is_file():
-            self.error_message.emit("El archivo ya no existe o fue eliminado de la biblioteca.")
-            return False
         self._duration_ms = 0
         self._position_ms = 0
         self._last_save_wall_ms = None
@@ -1118,7 +1138,7 @@ class PlayerWidget(
             try:
                 import time as _st
 
-                self._fs_flash_suppress_until = _st.monotonic() + 1.0
+                self._fs_flash_suppress_until = _st.monotonic() + FS_FLASH_SUPPRESS_S
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/player_widget.py:<módulo> fallo ignorado: %r", exc)
             if self._seeking_resume:
@@ -1135,6 +1155,9 @@ class PlayerWidget(
         # Registro de inicio (abierta, nunca vista por abrir): lo pide OcioTab.
         self._emit_save(force=True)
         self._emit_playback_state()
+        # La velocidad elegida se reaplica por fuente (el backend la
+        # reinicia al cambiar el medio).
+        self._apply_playback_rate()
         return True
 
     # ------------------------------------------------------------------
@@ -1579,7 +1602,7 @@ class PlayerWidget(
             if (
                 force
                 or path != self._item_path_cache
-                or (now_check - float(self._item_exists_check_ms or 0.0)) > 30000
+                or (now_check - float(self._item_exists_check_ms or 0.0)) > ITEM_EXISTS_CACHE_MS
             ):
                 self._item_path_cache = path
                 self._item_exists_cache = Path(path).is_file()
@@ -2092,6 +2115,11 @@ class PlayerWidget(
                 # y _ended deja de estar pegado.
                 try:
                     self._ended = False
+                    # Al volver a sonar tras el final, el botón grande de
+                    # siguiente (visible en EndOfMedia) deja de aplicar.
+                    btn_next = getattr(self, "btn_next", None)
+                    if btn_next is not None:
+                        btn_next.setVisible(False)
                     if (
                         self._item is not None
                         and not bool(getattr(self, "_session_open", False))
@@ -2154,6 +2182,9 @@ class PlayerWidget(
         # Fase 4: Detener cierra la tarjeta (episodio terminado).
         try:
             self._cancel_next_timers()
+            btn_next = getattr(self, "btn_next", None)
+            if btn_next is not None:
+                btn_next.setVisible(False)
             for card in self._next_cards():
                 try:
                     card.hide_card()
@@ -2170,6 +2201,86 @@ class PlayerWidget(
             self._sync_mouse_led()
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_widget.py:stop fallo ignorado: %r", exc)
+
+    # -- Velocidad de reproducción -------------------------------------
+    # Escala cerrada (core.config.PLAYBACK_RATES), persistida en
+    # QSettings (media/playback_rate): el botón de la barra cicla y
+    # [ / ] bajan/suben. Se reaplica en cada open_item (el backend
+    # reinicia la tasa al cambiar la fuente).
+
+    def _loaded_playback_rate(self) -> float:
+        rate = getattr(self, "_playback_rate", None)
+        if rate is None:
+            try:
+                from core.config import sanitize_playback_rate
+
+                from PySide6.QtCore import QSettings
+
+                raw = QSettings("DevHub", "DevHub").value(
+                    "media/playback_rate")
+                rate = sanitize_playback_rate(raw)
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:_loaded_playback_rate fallo ignorado: %r", exc)
+                rate = 1.0
+            self._playback_rate = rate
+        return float(rate)
+
+    def _set_playback_rate(self, rate: float) -> None:
+        try:
+            from core.config import sanitize_playback_rate
+
+            rate = sanitize_playback_rate(rate)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_set_playback_rate fallo ignorado: %r", exc)
+            rate = 1.0
+        self._playback_rate = rate
+        self._apply_playback_rate()
+        try:
+            from PySide6.QtCore import QSettings
+
+            QSettings("DevHub", "DevHub").setValue(
+                "media/playback_rate", rate)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_set_playback_rate fallo ignorado: %r", exc)
+        self._sync_rate_buttons()
+
+    def _apply_playback_rate(self) -> None:
+        try:
+            player = getattr(self, "_player", None)
+            if player is not None:
+                player.setPlaybackRate(self._loaded_playback_rate())
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_apply_playback_rate fallo ignorado: %r", exc)
+
+    def _cycle_playback_rate(self, direction: int = 1) -> None:
+        try:
+            from core.config import PLAYBACK_RATES, sanitize_playback_rate
+
+            rates = list(PLAYBACK_RATES)
+            current = sanitize_playback_rate(self._loaded_playback_rate())
+            try:
+                idx = rates.index(current)
+            except ValueError:
+                idx = rates.index(1.0)
+            step = 1 if direction >= 0 else -1
+            self._set_playback_rate(rates[(idx + step) % len(rates)])
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_cycle_playback_rate fallo ignorado: %r", exc)
+
+    def _sync_rate_buttons(self) -> None:
+        rate = self._loaded_playback_rate()
+        for attr in ("_emb_bar", "_fs_overlay"):
+            try:
+                bar = getattr(self, attr, None)
+                setter = (
+                    getattr(bar, "set_playback_rate", None)
+                    if bar is not None
+                    else None
+                )
+                if callable(setter):
+                    setter(rate)
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:_sync_rate_buttons fallo ignorado: %r", exc)
 
     def set_skip_interval_seconds(self, seconds: int) -> None:
         """Fija el salto rápido ± (media.skip_interval_seconds).
@@ -2205,7 +2316,7 @@ class PlayerWidget(
     def seek_by(self, delta_ms: int) -> None:
         """Desplaza la posición en ``delta_ms`` (p. ej. ±salto rápido).
 
-        Reutiliza la vía de búsqueda existente (``_on_slider_moved``):
+        Reutiliza la vía única de búsqueda (``request_seek``):
         un solo ``setPosition()``, sincronización normal/fullscreen y
         guardado forzado. No altera reproducción ni volumen.
 
@@ -2365,6 +2476,8 @@ class PlayerWidget(
                         return True
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/player_widget.py:_ef_key_press fallo ignorado: %r", exc)
+        return False
+
     def _ef_child_added(self, watched, event) -> bool:
         from PySide6.QtCore import QEvent
 
@@ -2497,6 +2610,8 @@ class PlayerWidget(
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/player_widget.py:_ef_fs_mouse fallo ignorado: %r", exc)
             self._on_fs_activity()
+        return False
+
     def _ef_embedded_geometry(self, watched, event) -> bool:
         from PySide6.QtCore import QEvent
 
@@ -2595,6 +2710,7 @@ class PlayerWidget(
                         return True
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/player_widget.py:_ef_embedded_click fallo ignorado: %r", exc)
+        return False
 
     # -- slots de la barra compartida (embebida y FS) ------------------
     def _connect_controls_bar(self, bar, *, embedded: bool) -> None:
@@ -2616,6 +2732,10 @@ class PlayerWidget(
             )
             bar.mute_toggled.connect(self.toggle_mute)
             bar.next_requested.connect(self._on_next_clicked)
+            bar.stop_requested.connect(self.stop)
+            bar.rate_cycle_requested.connect(
+                lambda: self._cycle_playback_rate(1))
+            self._sync_rate_buttons()
             bar.folder_requested.connect(self._open_item_folder)
             bar.output_requested.connect(
                 lambda _bar=bar: self._show_output_menu_from_button(
@@ -2718,29 +2838,40 @@ class PlayerWidget(
             logger.debug("ui/player_widget.py:_on_prev_clicked fallo ignorado: %r", exc)
 
     def _on_next_clicked(self) -> None:
-        if self._next_item is None:
+        nxt = dict(self._next_item) if self._next_item else {}
+        # Música: manda la cola de OcioTab (orden vivo: shuffle/repeat/
+        # borradas); el precomputado al abrir solo orienta la UI. Sin
+        # precomputado se emite {} y el puente avanza la cola igualmente
+        # (p. ej. repeat-all en el último tema o cola crecida tras abrir
+        # el tema). En vídeo sin siguiente no hay nada que pedir.
+        _cur_kind = str((self._item or {}).get("kind") or "")
+        _is_music = (
+            _cur_kind == "music" or str(nxt.get("kind") or "") == "music"
+        )
+        if not nxt and not _is_music:
             return
-        # Política A: con la ventana principal oculta/minimizada y sin
-        # PiP activa, la cuenta atrás no autoavanza (sería sonido sin
-        # imagen ni cancelación posible). Se cancela sin rearmar; al
-        # restaurar, la tarjeta queda en su estado manual. Un clic
-        # explícito con la ventana visible nunca entra aquí.
-        try:
-            _win = self.window()
-            _oculta = _win is not self and (
-                _win.isMinimized() or not _win.isVisible()
-            )
-            if _oculta and not bool(getattr(self, "_is_pip", False)):
-                self._on_next_cancel()
-                return
-        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-            logger.debug("ui/player_widget.py:_on_next_clicked oculto fallo ignorado: %r", exc)
+        # Política A (solo vídeo): con la ventana principal oculta/
+        # minimizada y sin PiP activa, la cuenta atrás no autoavanza
+        # (sería sonido sin imagen ni cancelación posible). Se cancela
+        # sin rearmar; al restaurar, la tarjeta queda en su estado
+        # manual. En música NO aplica: avanzar minimizado es justo lo
+        # que se pide con las teclas multimedia y la mini-barra.
+        if not _is_music:
+            try:
+                _win = self.window()
+                _oculta = _win is not self and (
+                    _win.isMinimized() or not _win.isVisible()
+                )
+                if _oculta and not bool(getattr(self, "_is_pip", False)):
+                    self._on_next_cancel()
+                    return
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:_on_next_clicked oculto fallo ignorado: %r", exc)
         # Fase 4: parar cuentas antes de emitir (un solo next_requested).
         try:
             self._cancel_next_timers()
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_widget.py:_on_next_clicked fallo ignorado: %r", exc)
-        nxt = dict(self._next_item)
         self.stop_and_save()
         # Fase A: cambio de episodio cierra la sesión (aislado).
         try:
@@ -2857,12 +2988,17 @@ class PlayerWidget(
                     logger.debug("ui/player_widget.py:request_seek fallo ignorado: %r", exc)
             # Fase 1: buscar atrás desde el final deja de ser "terminado"
             # (antes _ended quedaba pegado y la tarjeta no se ocultaba).
+            # El botón grande "Reproducir siguiente" tampoco debe quedar
+            # visible: solo se muestra al terminar (EndOfMedia).
             try:
                 if bool(getattr(self, "_ended", False)) and (
                     int(self._duration_ms or 0) <= 0
                     or target < int(self._duration_ms or 0)
                 ):
                     self._ended = False
+                    btn_next = getattr(self, "btn_next", None)
+                    if btn_next is not None:
+                        btn_next.setVisible(False)
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/player_widget.py:request_seek fallo ignorado: %r", exc)
             self._emit_save(force=True)
@@ -2917,9 +3053,6 @@ class PlayerWidget(
             self._abandon_resume(start_playback=True)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_widget.py:_on_resume_timeout fallo ignorado: %r", exc)
-
-    def _on_slider_moved(self, value: int) -> None:
-        self.request_seek(value, origin="slider")
 
     def _on_volume_changed(self, value: int) -> None:
         try:
@@ -3023,8 +3156,12 @@ class PlayerWidget(
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_widget.py:_on_position_changed fallo ignorado: %r", exc)
             jump = 10**12
-        _ui_interval = 100 if bool(getattr(self, "_is_audio_mode", False)) else 250
-        if now_ui - last_ui >= _ui_interval or jump >= 2000 or last_ui == 0.0:
+        _ui_interval = (
+            POSITION_UI_THROTTLE_AUDIO_MS
+            if bool(getattr(self, "_is_audio_mode", False))
+            else POSITION_UI_THROTTLE_MS
+        )
+        if now_ui - last_ui >= _ui_interval or jump >= POSITION_JUMP_MS or last_ui == 0.0:
             self._last_ui_update_ms = now_ui
             self._last_ui_position_ms = int(self._position_ms)
             if not self.seek_slider.isSliderDown():
@@ -3064,7 +3201,7 @@ class PlayerWidget(
         try:
             _dur = int(self._duration_ms or 0)
             _pos = int(self._position_ms or 0)
-            _near_end = bool(self._ended) or (_dur > 0 and (_dur - _pos) <= (self.NEXT_SUGGEST_MS + 5000))
+            _near_end = bool(self._ended) or (_dur > 0 and (_dur - _pos) <= (self.NEXT_SUGGEST_MS + NEXT_SUGGEST_GRACE_MS))
             if _near_end or not bool(getattr(self, "_next_cards_hidden", True)):
                 self._update_next_state()
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log

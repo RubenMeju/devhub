@@ -253,6 +253,7 @@ class MusicQueuePanel(QDialog):
     jump_requested = Signal(int)  # índice de la cola
     remove_requested = Signal(int)  # índice de la cola
     clear_requested = Signal()
+    save_requested = Signal()  # guardar la cola como playlist .m3u8
     reorder_requested = Signal(list)  # permutación de índices viejos
 
     def __init__(self, parent: Any = None) -> None:
@@ -297,6 +298,12 @@ class MusicQueuePanel(QDialog):
         self.btn_clear.clicked.connect(
             lambda _=False: self.clear_requested.emit())
         actions.addWidget(self.btn_clear)
+        self.btn_save = QPushButton("Guardar como lista…")
+        self.btn_save.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_save.setToolTip("Guarda la cola actual como playlist .m3u8 en tu carpeta de música")
+        self.btn_save.clicked.connect(
+            lambda _=False: self.save_requested.emit())
+        actions.addWidget(self.btn_save)
         actions.addStretch(1)
         self.btn_close = QPushButton("Cerrar")
         self.btn_close.clicked.connect(self.hide)
