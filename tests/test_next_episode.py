@@ -142,6 +142,29 @@ class SuggestionTests(unittest.TestCase):
         finally:
             _teardown(widget)
 
+    def test_seek_back_hides_big_next_button(self) -> None:
+        # Regresión: tras EndOfMedia el botón grande "Reproducir
+        # siguiente" quedaba visible aunque el usuario buscara atrás.
+        if not pw.has_multimedia():
+            self.skipTest("Qt Multimedia unavailable")
+        from types import SimpleNamespace
+
+        from PySide6.QtMultimedia import QMediaPlayer as _P
+
+        widget = _series_widget()
+        widget.show()
+        try:
+            widget._on_media_status(_P.MediaStatus.EndOfMedia)
+            self.assertTrue(widget._ended)
+            self.assertTrue(widget.btn_next.isVisible())
+            # Solo importa que setPosition acepte el seek.
+            widget._player = SimpleNamespace(setPosition=lambda ms: None)
+            self.assertTrue(widget.request_seek(1000, origin="keyboard"))
+            self.assertFalse(widget._ended)
+            self.assertFalse(widget.btn_next.isVisible())
+        finally:
+            _teardown(widget)
+
 
 class CountdownTests(unittest.TestCase):
     def setUp(self) -> None:

@@ -201,6 +201,90 @@ class EmbeddedKeysTests(unittest.TestCase):
             finally:
                 _teardown(w)
 
+    def test_no_appwide_escape_shortcut_and_fs_window_handles_escape(self) -> None:
+        # Regresión: el QShortcut de Esc era ApplicationShortcut y
+        # secuestraba Esc en toda la app; fuera de FS su handler era un
+        # no-op que consumía la tecla (los diálogos modales perdían
+        # "Esc para cerrar"). La ventana FS ya responde a Esc sola.
+        from PySide6.QtCore import QEvent, Qt
+        from PySide6.QtGui import QKeyEvent
+
+        from ui.player_overlay import FullscreenWindow
+
+        w = PlayerWidget()
+        try:
+            self.assertIsNone(w._esc_shortcut)
+        finally:
+            _teardown(w)
+
+        win = FullscreenWindow()
+        try:
+            fired: list[bool] = []
+            win.exit_requested.connect(lambda: fired.append(True))
+            ev = QKeyEvent(
+                QEvent.Type.KeyPress, Qt.Key.Key_Escape,
+                Qt.KeyboardModifier.NoModifier,
+            )
+            win.keyPressEvent(ev)
+            self.assertEqual(len(fired), 1)
+        finally:
+            win.deleteLater()
+            _app().processEvents()
+
+    def test_stop_button_and_media_stop_key_reach_stop(self) -> None:
+        # Regresión: PlayerWidget.stop() era inalcanzable desde la UI
+        # (sin botón ni tecla); la maquinaria restart quedaba muerta.
+        from ui import player_widget as _pw
+
+        if not _pw.has_multimedia():
+            self.skipTest("Qt Multimedia unavailable")
+        w = PlayerWidget()
+        try:
+            item = {"path": "/tmp/x.mp4", "title": "X", "kind": "movie"}
+            w._item = dict(item)
+            self.assertIsNotNone(w._emb_bar.btn_stop)
+            stopped: list = []
+            w.stopped.connect(lambda it: stopped.append(it))
+            w._emb_bar.btn_stop.click()
+            self.assertEqual([s["path"] for s in stopped], ["/tmp/x.mp4"])
+            # Tecla multimedia Stop también delega en stop().
+            w._item = dict(item)
+            self.assertTrue(w._handle_player_key("stop"))
+            self.assertEqual(len(stopped), 2)
+        finally:
+            _teardown(w)
+
+    def test_playback_rate_cycle_apply_and_persist(self) -> None:
+        from ui import player_widget as _pw
+
+        if not _pw.has_multimedia():
+            self.skipTest("Qt Multimedia unavailable")
+        from PySide6.QtCore import QSettings
+
+        settings = QSettings("DevHub", "DevHub")
+        previous = settings.value("media/playback_rate")
+        w = PlayerWidget()
+        try:
+            w._playback_rate = 1.0
+            w._player = mock.Mock()
+            w._cycle_playback_rate(1)
+            self.assertEqual(w._playback_rate, 1.25)
+            w._player.setPlaybackRate.assert_called_with(1.25)
+            self.assertEqual(w._emb_bar.btn_rate.text(), "1.25×")
+            w._set_playback_rate(2.0)
+            w._cycle_playback_rate(1)  # envuelve al mínimo de la escala
+            self.assertEqual(w._playback_rate, 0.5)
+            w._cycle_playback_rate(-1)  # y de vuelta al máximo
+            self.assertEqual(w._playback_rate, 2.0)
+            raw = QSettings("DevHub", "DevHub").value("media/playback_rate")
+            self.assertEqual(float(raw), 2.0)
+        finally:
+            _teardown(w)
+            if previous is None:
+                settings.remove("media/playback_rate")
+            else:
+                settings.setValue("media/playback_rate", previous)
+
 
 class FullscreenStatusTests(unittest.TestCase):
     def setUp(self) -> None:

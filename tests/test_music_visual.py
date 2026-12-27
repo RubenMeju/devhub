@@ -85,10 +85,12 @@ def test_music_page_now_playing_marker_and_empty_view():
     assert not row.text().startswith(("▶", "❚❚"))
 
     page.search_edit.setText("no existe")
+    page._search_timer.timeout.emit()  # debounce de búsqueda (180 ms)
     assert page._current_count == 0
     assert not page._view_empty_label.isHidden()
     assert "no existe" in page._view_empty_label.text()
     page.search_edit.setText("")
+    page._search_timer.timeout.emit()
     assert page._view_empty_label.isHidden()
     page.close()
 

@@ -116,6 +116,37 @@ class TrackLanguageMatcherTests(unittest.TestCase):
         self.assertIsNone(pick_track_by_language(None, "es"))
 
 
+class PlaybackRateSanitizerTests(unittest.TestCase):
+    def test_sanitize_playback_rate(self) -> None:
+        from core.config import PLAYBACK_RATES, sanitize_playback_rate
+
+        self.assertEqual(sanitize_playback_rate(None), 1.0)
+        self.assertEqual(sanitize_playback_rate("x"), 1.0)
+        self.assertEqual(sanitize_playback_rate(0.5), 0.5)
+        self.assertEqual(sanitize_playback_rate(2), 2.0)
+        self.assertEqual(sanitize_playback_rate(99), 2.0)
+        self.assertEqual(sanitize_playback_rate(0.1), 0.5)
+        self.assertEqual(sanitize_playback_rate(1.3), 1.25)
+        for rate in PLAYBACK_RATES:
+            self.assertEqual(sanitize_playback_rate(rate), rate)
+
+
+class SupportedVideoPathTests(unittest.TestCase):
+    def test_common_containers_included(self) -> None:
+        # Antes solo .mp4/.mkv/.avi/.webm: .mov/.wmv/.ts… (reproducibles
+        # por el backend FFmpeg) eran invisibles para escáner y drop.
+        from core.media_manager import VIDEO_EXTENSIONS
+        from ui.player_helpers import is_supported_video_path
+
+        for ext in (".mp4", ".mkv", ".avi", ".webm", ".mov", ".m4v",
+                    ".wmv", ".mpg", ".mpeg", ".ts", ".m2ts", ".ogv",
+                    ".3gp", ".flv"):
+            self.assertIn(ext, VIDEO_EXTENSIONS)
+            self.assertTrue(
+                is_supported_video_path(f"/tmp/peli{ext}"), ext)
+        self.assertFalse(is_supported_video_path("/tmp/nota.txt"))
+
+
 class _FakeSignal:
     def __init__(self) -> None:
         self.emitted = 0

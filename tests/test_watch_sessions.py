@@ -265,6 +265,31 @@ class PlayerHookTests(unittest.TestCase):
         finally:
             self._teardown(w)
 
+    def test_missing_file_preserves_current_item_and_session(self) -> None:
+        # Regresión: open_item validaba el archivo DESPUÉS de mutar el
+        # estado: cerraba la sesión anterior, abría una para el item
+        # inexistente y cambiaba _item/títulos aunque nada sonara.
+        if not pw.has_multimedia():
+            self.skipTest("Qt Multimedia unavailable")
+        w = self._widget()
+        try:
+            item = {"path": str(self.clip), "title": "A", "kind": "movie"}
+            self.assertTrue(w.open_item(item))
+            errors: list[str] = []
+            w.error_message.connect(errors.append)
+            missing = {
+                "path": str(self.tmp / "nope.mp4"),
+                "title": "Ghost",
+                "kind": "movie",
+            }
+            self.assertFalse(w.open_item(missing))
+            self.assertEqual(len(errors), 1)
+            self.assertEqual(w._item, item)
+            self.assertEqual((w._session_meta or {}).get("title"), "A")
+            self.assertFalse(self.jsonl.exists())  # sesión anterior intacta
+        finally:
+            self._teardown(w)
+
     def test_write_failure_never_breaks_playback(self) -> None:
         if not pw.has_multimedia():
             self.skipTest("Qt Multimedia unavailable")

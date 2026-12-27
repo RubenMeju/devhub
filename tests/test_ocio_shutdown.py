@@ -71,6 +71,18 @@ def _make_stubborn_thread_class():
     return _StubbornThread
 
 
+class _FakeRegistry:
+    """Registro de apagado mínimo: anota ``track()`` y acepta/rechaza."""
+
+    def __init__(self, accept: bool = True) -> None:
+        self.accept = accept
+        self.tracked: list = []
+
+    def track(self, thread) -> bool:  # type: ignore[no-untyped-def]
+        self.tracked.append(thread)
+        return self.accept
+
+
 class CopyServiceTests(unittest.TestCase):
     def test_cancelled_copy_leaves_no_destination_or_temp(self) -> None:
         from core.downloads_service import CopyCancelled, copy_to_library
@@ -205,7 +217,9 @@ class OcioShutdownTests(unittest.TestCase):
                 "_copy_series_thread",
                 "_stats_loader",
                 "_poster_thread",
+                "_redownload_thread",
                 "_novedades_thread",
+                "_drop_expand_worker",
             )
             try:
                 for attr in attrs:
@@ -230,6 +244,43 @@ class OcioShutdownTests(unittest.TestCase):
                 for worker in workers:
                     worker.cancel()
                     worker.wait(1000)
+                self._close_tab(tab)
+
+    def test_drop_expand_worker_registered_with_registry(self) -> None:
+        # El worker de expansión de drops se registra en el registro
+        # global de apagado: cerrar la app con una carpeta enorme en
+        # marcha no debe destruir un QThread corriendo.
+        with tempfile.TemporaryDirectory() as tmp:
+            registry = _FakeRegistry(accept=True)
+            tab = self._make_tab(tmp, registry=registry)
+            try:
+                clip = Path(tmp) / "tema.mp3"
+                clip.write_bytes(b"fake")
+                tab.enqueue_media_paths([str(clip)])
+                self.assertEqual(len(registry.tracked), 1)
+                self.assertIsNotNone(tab._drop_expand_worker)
+                for _ in range(100):
+                    worker = tab._drop_expand_worker
+                    if worker is None or not worker.isRunning():
+                        break
+                    _pump(2)
+                self.assertEqual(
+                    [t["path"] for t in tab._music_queue], [str(clip)])
+            finally:
+                self._close_tab(tab)
+
+    def test_drop_expand_worker_rejected_when_draining(self) -> None:
+        # Si el registro está drenando (apagado), el drop no arranca.
+        with tempfile.TemporaryDirectory() as tmp:
+            registry = _FakeRegistry(accept=False)
+            tab = self._make_tab(tmp, registry=registry)
+            try:
+                clip = Path(tmp) / "tema.mp3"
+                clip.write_bytes(b"fake")
+                tab.enqueue_media_paths([str(clip)])
+                self.assertIsNone(tab._drop_expand_worker)
+                self.assertEqual(tab._music_queue, [])
+            finally:
                 self._close_tab(tab)
 
     def test_stubborn_worker_is_detached_and_released_on_finish(self) -> None:

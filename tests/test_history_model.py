@@ -381,6 +381,47 @@ class MediaManagerBatchTests(unittest.TestCase):
     def test_flush_without_saves_is_true(self) -> None:
         self.assertTrue(self.mgr.flush_pending_saves(timeout_s=1))
 
+    def test_queue_retries_transient_failure(self) -> None:
+        # Un fallo transitorio de E/S no debe perder el lote: el
+        # worker reintenta antes de rendirse (antes se descartaba).
+        from unittest import mock as _mock
+
+        real_apply = self.mgr._apply_mark_records
+        attempts = {"n": 0}
+
+        def flaky(records):
+            attempts["n"] += 1
+            if attempts["n"] < 3:
+                raise OSError("usb parpadeó")
+            return real_apply(records)
+
+        self.mgr.queue_mark_watched(
+            "/m/a.mkv", "A", "movie", progress_ms=777, duration_ms=9000)
+        with _mock.patch.object(self.mgr, "_apply_mark_records", flaky):
+            self.assertTrue(self.mgr.flush_pending_saves(timeout_s=10))
+        self.assertGreaterEqual(attempts["n"], 3)
+        rec = self.mgr.get_history(limit=10)[0]
+        self.assertEqual(rec["progress_ms"], 777)
+
+    def test_queue_requeues_batch_when_apply_keeps_failing(self) -> None:
+        # Si el disco sigue caído tras los reintentos, el lote vuelve
+        # a la cola (no se pierde) y se aplica al recuperarse el disco.
+        from unittest import mock as _mock
+
+        def broken(records):
+            raise OSError("disco caído")
+
+        self.mgr.queue_mark_watched(
+            "/m/a.mkv", "A", "movie", progress_ms=555, duration_ms=9000)
+        with _mock.patch.object(self.mgr, "_apply_mark_records", broken):
+            # Con el disco caído el flush vence sin aplicar (no hay
+            # espera de 10 s bloqueando al llamante en este camino).
+            self.assertFalse(self.mgr.flush_pending_saves(timeout_s=0.5))
+        # El disco "vuelve": el lote reencolado se aplica solo.
+        self.assertTrue(self.mgr.flush_pending_saves(timeout_s=15))
+        rec = self.mgr.get_history(limit=10)[0]
+        self.assertEqual(rec["progress_ms"], 555)
+
     def test_stable_id_cached_and_consistent(self) -> None:
         import core.media_manager as mm
 

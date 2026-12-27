@@ -142,6 +142,82 @@ class QueueNavigationTests(_TabFixture):
             self.assertIn(nxt, (1, 2, 3))
             self.assertEqual(tab._music_prev_index(), tab._music_prev_index())
 
+    def test_eof_music_open_skips_stop_and_save(self) -> None:
+        # Mitigación gapless: tras EOF musical, _open_in_player no
+        # repite stop_and_save (el player ya paró y guardó al final) ni
+        # espera flush; sin EOF el camino habitual se conserva.
+        with tempfile.TemporaryDirectory() as tmp:
+            tab = self._make_tab(tmp)
+            paths = self._setup_queue(tab, tmp)
+            player = tab._ensure_player_widget()
+            self.assertIsNotNone(player)
+            player._item = {"path": paths[0], "kind": "music"}
+            player._ended = True
+            nxt = {"path": paths[1], "kind": "music", "title": "b"}
+            with mock.patch.object(player, "stop_and_save") as stop_mock, \
+                    mock.patch.object(player, "open_item", return_value=True):
+                self.assertTrue(tab._open_in_player(nxt))
+            stop_mock.assert_not_called()
+            # Apertura manual (sin EOF): stop_and_save habitual.
+            player._item = {"path": paths[0], "kind": "music"}
+            player._ended = False
+            with mock.patch.object(player, "stop_and_save") as stop_mock, \
+                    mock.patch.object(player, "open_item", return_value=True):
+                self.assertTrue(tab._open_in_player(nxt))
+            stop_mock.assert_called_once()
+
+    def test_music_has_nav_without_disk(self) -> None:
+        # has_next/has_prev para la mini-barra: solo orden efectivo,
+        # sin stat (corre a 10 Hz). Inactiva -> (False, False).
+        with tempfile.TemporaryDirectory() as tmp:
+            tab = self._make_tab(tmp)
+            self._setup_queue(tab, tmp)
+            self.assertEqual(tab._music_has_nav(), (True, False))
+            tab._music_queue_pos = 2
+            self.assertEqual(tab._music_has_nav(), (False, True))
+            tab._music_repeat = "all"
+            self.assertEqual(tab._music_has_nav(), (True, True))
+            tab._music_queue_active = False
+            self.assertEqual(tab._music_has_nav(), (False, False))
+
+    def test_player_next_uses_live_shuffle_order(self) -> None:
+        # El botón/tecla siguiente del reproductor no reproduce el
+        # precomputado al abrir (secuencial), sino el orden vivo de
+        # la cola —mismo camino que el transporte—. Antes, con
+        # shuffle activado a mitad de canción, ambos discrepaban.
+        with tempfile.TemporaryDirectory() as tmp:
+            tab = self._make_tab(tmp)
+            paths = self._setup_queue(
+                tab, tmp, names=("a.mp3", "b.mp3", "c.mp3", "d.mp3"))
+            tab._music_queue_pos = 0
+            tab._music_shuffle = True
+            tab._music_shuffle_order = [0, 2, 1, 3]
+            precomputed = {"path": paths[1], "kind": "music"}
+            played: list = []
+            with mock.patch.object(
+                    tab, "_play_item",
+                    side_effect=lambda it: played.append(it)):
+                tab._on_player_next(precomputed)
+            # Orden vivo: tras 0 viene 2 (C), no el precomputado B.
+            self.assertEqual([p["path"] for p in played], [paths[2]])
+            self.assertEqual(tab._music_queue_pos, 2)
+
+    def test_player_next_without_precomputed_wraps_repeat_all(self) -> None:
+        # Sin precomputado (última pista) la petición llega como {}
+        # y el puente avanza la cola viva: repeat-all envuelve.
+        with tempfile.TemporaryDirectory() as tmp:
+            tab = self._make_tab(tmp)
+            paths = self._setup_queue(tab, tmp)
+            tab._music_queue_pos = 2
+            tab._music_repeat = "all"
+            played: list = []
+            with mock.patch.object(
+                    tab, "_play_item",
+                    side_effect=lambda it: played.append(it)):
+                tab._on_player_next({})
+            self.assertEqual([p["path"] for p in played], [paths[0]])
+            self.assertEqual(tab._music_queue_pos, 0)
+
     def test_track_finished_advances_then_deactivates(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tab = self._make_tab(tmp)
@@ -313,6 +389,119 @@ class QueuePanelOpsTests(_TabFixture):
             self.assertEqual(tab._music_queue[0]["path"], paths[2])
             self.assertEqual(tab._music_queue_pos, 0)
             self.assertTrue(tab._music_queue_active)
+
+    def test_remove_playing_track_eof_plays_successor(self) -> None:
+        # Quitar la pista EN reproducción no debe saltar la siguiente:
+        # al terminar la eliminada suena su sucesora (la que ocupó el
+        # hueco), no la que venía tras ella.
+        with tempfile.TemporaryDirectory() as tmp:
+            tab = self._make_tab(tmp)
+            paths = self._setup_queue(tab, tmp)
+            tab._music_queue_pos = 1  # suena B
+            tab._music_queue_remove(1)
+            self.assertEqual(len(tab._music_queue), 2)
+            self.assertEqual(tab._music_detached_pos, 1)
+            played: list = []
+            with mock.patch.object(
+                    tab, "_play_item",
+                    side_effect=lambda it: played.append(it)):
+                tab._on_music_track_finished(
+                    {"path": paths[1], "kind": "music"})
+            self.assertEqual([p["path"] for p in played], [paths[2]])
+            self.assertEqual(tab._music_queue_pos, 1)
+            self.assertIsNone(tab._music_detached_pos)
+
+    def test_remove_last_playing_track_eof_stops(self) -> None:
+        # Sin sucesora (era la última), al terminar la cola se desactiva.
+        with tempfile.TemporaryDirectory() as tmp:
+            tab = self._make_tab(tmp)
+            paths = self._setup_queue(tab, tmp)
+            tab._music_queue_pos = 2  # suena C (última)
+            tab._music_queue_remove(2)
+            self.assertIsNone(tab._music_detached_pos)
+            played: list = []
+            with mock.patch.object(
+                    tab, "_play_item",
+                    side_effect=lambda it: played.append(it)):
+                tab._on_music_track_finished(
+                    {"path": paths[2], "kind": "music"})
+            self.assertEqual(played, [])
+            self.assertFalse(tab._music_queue_active)
+            self.assertEqual(tab._music_queue_pos, -1)
+
+    def test_remove_playing_repeat_one_still_advances(self) -> None:
+        # repeat-one no debe resucitar una pista eliminada de la cola.
+        with tempfile.TemporaryDirectory() as tmp:
+            tab = self._make_tab(tmp)
+            paths = self._setup_queue(tab, tmp)
+            tab._music_repeat = "one"
+            tab._music_queue_pos = 1  # suena B
+            tab._music_queue_remove(1)
+            played: list = []
+            with mock.patch.object(
+                    tab, "_play_item",
+                    side_effect=lambda it: played.append(it)):
+                tab._on_music_track_finished(
+                    {"path": paths[1], "kind": "music"})
+            self.assertEqual([p["path"] for p in played], [paths[2]])
+
+    def test_remove_and_enqueue_invalidate_shuffle_order(self) -> None:
+        # La permutación shuffle se descarta al mutar la cola (si no,
+        # remove+enqueue con la misma longitud deja válido un orden
+        # calculado sobre otra lista de pistas).
+        with tempfile.TemporaryDirectory() as tmp:
+            tab = self._make_tab(tmp)
+            self._setup_queue(tab, tmp)
+            tab._music_shuffle_order = [2, 0, 1]
+            tab._music_queue_remove(0)
+            self.assertIsNone(tab._music_shuffle_order)
+            extra = self._audio(tmp, "d.mp3")
+            tab._music_shuffle_order = [1, 0]
+            self.assertTrue(tab._enqueue_track(
+                {"path": extra, "kind": "music", "title": "d"}))
+            self.assertIsNone(tab._music_shuffle_order)
+
+    def test_save_queue_as_playlist_and_republish(self) -> None:
+        # «Guardar como lista…»: escribe el .m3u8 en la carpeta de
+        # música y la colección aparece sin re-escanear.
+        with tempfile.TemporaryDirectory() as tmp:
+            tab = self._make_tab(tmp, {"music_folder": tmp})
+            self._setup_queue(tab, tmp)
+            # Como tras un escaneo real: la biblioteca está aplicada.
+            tab._music_items = [dict(t) for t in tab._music_queue]
+            with mock.patch(
+                    "PySide6.QtWidgets.QInputDialog.getText",
+                    return_value=("Mi Cola", True)):
+                tab._on_music_save_playlist()
+            dest = Path(tmp) / "Mi Cola.m3u8"
+            self.assertTrue(dest.is_file())
+            text = dest.read_text(encoding="utf-8")
+            self.assertIn("a.mp3", text)
+            self.assertIn("b.mp3", text)
+            titles = [c.get("title") for c in tab._music_collections]
+            self.assertIn("Mi Cola", titles)
+            # Renombrar borra el viejo y deja el nuevo; borrar lo quita.
+            renamed = Path(tmp) / "Otra Cola.m3u8"
+            item = {"source_path": str(dest), "kind": "musicplaylist"}
+            with mock.patch(
+                    "PySide6.QtWidgets.QInputDialog.getText",
+                    return_value=("Otra Cola", True)):
+                tab._on_music_playlist_rename(item)
+            self.assertFalse(dest.exists())
+            self.assertTrue(renamed.is_file())
+            tab._music_collections  # refrescada por el republish
+            titles = [c.get("title") for c in tab._music_collections]
+            self.assertIn("Otra Cola", titles)
+            from PySide6.QtWidgets import QMessageBox
+
+            with mock.patch.object(
+                    QMessageBox, "question",
+                    return_value=QMessageBox.StandardButton.Yes):
+                tab._on_music_playlist_delete(
+                    {"source_path": str(renamed), "kind": "musicplaylist"})
+            self.assertFalse(renamed.exists())
+            titles = [c.get("title") for c in tab._music_collections]
+            self.assertNotIn("Otra Cola", titles)
 
     def test_jump_plays_and_rejects_missing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -501,6 +690,17 @@ class MediaKeyTests(_TabFixture):
         self.assertTrue(player._handle_player_key("prev_track"))
         self.assertEqual([g["path"] for g in got_next], ["y.mp3"])
         self.assertEqual(got_prev, [True])
+
+    def test_media_next_without_precomputed_still_emits(self) -> None:
+        # Sin _next_item precomputado la tecla delega igual ({}):
+        # decide la cola viva en OcioTab (repeat-all / encolados).
+        player = self._make_player()
+        player._item = {"path": "x.mp3", "kind": "music", "title": "x"}
+        player._next_item = None
+        got: list = []
+        player.next_requested.connect(lambda it: got.append(it))
+        self.assertTrue(player._handle_player_key("next_track"))
+        self.assertEqual(got, [{}])
 
     def test_audio_mode_hides_player_header(self) -> None:
         # En música la cabecera del reproductor (Volver + título) se

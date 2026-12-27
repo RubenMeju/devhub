@@ -116,9 +116,13 @@ def test_music_page_local_search_filters():
     artist, album, tracks, _collections = _sample()
     page = MusicPage()
     page.set_library(artists=[artist], albums=[album], tracks=tracks, collections=[])
+    # La búsqueda lleva debounce (180 ms): se dispara el temporizador
+    # para aplicar el filtro como haría el bucle de eventos.
     page.search_edit.setText("no existe")
+    page._search_timer.timeout.emit()
     assert page.model_size() == 0
     page.search_edit.setText("cantante")
+    page._search_timer.timeout.emit()
     assert page.model_size() == 1
     page.close()
 
@@ -179,3 +183,54 @@ def test_row_model_music_row_and_continue():
     assert "continue" not in ids
     # Sin music=, comportamiento histórico intacto.
     assert build_rows([], [], [], []) == []
+
+
+def test_recent_ts_parses_timezones():
+    # Comparar las ISO como strings ordenaba mal con zonas distintas:
+    # 09:00+02:00 son las 07:00 UTC, ANTES que las 08:00 UTC.
+    ensure_qapp()
+    from ui.music_page import _recent_ts, _recent_ts_value
+
+    assert _recent_ts_value("2026-01-01T09:00:00+02:00") < _recent_ts_value(
+        "2026-01-01T08:00:00+00:00")
+    # Naive se interpreta como UTC: mismo instante que con +00:00.
+    assert _recent_ts_value("2026-01-01T08:00:00")[0] == _recent_ts_value(
+        "2026-01-01T08:00:00+00:00")[0]
+    assert _recent_ts_value("basura") == (0.0, "basura")
+    item = {"tracks": [
+        {"watched_at": "2026-01-01T09:00:00+02:00"},
+        {"watched_at": "2026-01-01T08:00:00+00:00"},
+    ]}
+    assert _recent_ts(item) == _recent_ts_value("2026-01-01T08:00:00+00:00")
+
+
+def test_music_page_search_folds_accents_and_debounces():
+    ensure_qapp()
+    from ui.music_page import MusicPage, _fold_search
+
+    assert _fold_search("Canción") == "cancion"
+    assert _fold_search("CANCIÓN") == "cancion"
+
+    artist, album, tracks, collections = _sample()
+    tracks = [dict(tracks[0], title="Canción Uno")] + list(tracks[1:])
+    page = MusicPage()
+    page.set_library(artists=[artist], albums=[album], tracks=tracks,
+                     collections=collections)
+    page._set_view("tracks")
+    # Teclear no reconstruye al instante (debounce de 180 ms).
+    page._on_search_changed("cancion")
+    assert page._search == "cancion"
+    assert page.track_list.count() == 2
+    # Al vencer el temporizador filtra sin distinguir tildes.
+    page._search_timer.timeout.emit()
+    assert page.track_list.count() == 1
+    # Consulta con tilde y mayúsculas: mismo resultado.
+    page._on_search_changed("CANCIÓN")
+    page._search_timer.timeout.emit()
+    assert page.track_list.count() == 1
+    # Sin resultados: el aviso muestra el texto tal cual se escribió.
+    page._on_search_changed("zzz")
+    page._search_timer.timeout.emit()
+    assert page.track_list.count() == 0
+    assert "«zzz»" in page._view_empty_label.text()
+    page.close()

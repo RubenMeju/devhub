@@ -230,3 +230,27 @@ def test_build_groups_uses_downloaded_cover_fallback(tmp_path: Path, monkeypatch
     assert len(groups) == 1
     assert groups[0]["cover"] == str(fake)
     assert groups[0]["poster"] == str(fake)
+
+
+def test_cover_batch_total_failure_warns(caplog, tmp_path):
+    # Fallo total del lote (sin red/servicios caídos) debe verse a
+    # nivel warning, no esconderse en debug.
+    import logging
+    from unittest import mock
+
+    ensure_qapp()
+    from core import music_cover_downloader as mcd
+
+    thread = mcd.MusicCoverDownloaderThread(
+        [{"id": "a1", "title": "Disco", "artist": "Artista"}],
+        tmp_path,
+    )
+    payloads = []
+    thread.completed.connect(payloads.append)
+    with mock.patch.object(mcd, "search_deezer_cover", return_value=None), \
+            mock.patch.object(mcd, "search_itunes_cover", return_value=None), \
+            caplog.at_level(
+                logging.WARNING, logger="core.music_cover_downloader"):
+        thread.run()
+    assert payloads and payloads[0]["errors"] == ["a1"]
+    assert any("ninguna conseguida" in r.message for r in caplog.records)

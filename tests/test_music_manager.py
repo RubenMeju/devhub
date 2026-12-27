@@ -298,6 +298,83 @@ def test_read_tags_and_scan_prefers_tags(tmp_path: Path):
     assert tracks[0]["cover"]
 
 
+def test_scan_memoizes_missing_cover_per_album(tmp_path: Path, monkeypatch):
+    # El memo de portadas por álbum también guarda el negativo: antes,
+    # cada pista sin cover embebida volvía a leerse con extracción
+    # (doble parseo mutagen de casi toda la biblioteca).
+    import core.music_tags as mt
+
+    for name in ("01 - Uno.mp3", "02 - Dos.mp3", "03 - Tres.mp3"):
+        (tmp_path / name).touch()
+
+    extraction_reads: list[str] = []
+
+    def fake_read(path, *, cover_cache_dir=None):
+        if cover_cache_dir is not None:
+            extraction_reads.append(str(path))
+        return {
+            "artist": "Artista",
+            "album_artist": "",
+            "album": "Álbum X",
+            "title": Path(path).stem,
+            "year": None,
+            "track_no": None,
+            "disc_no": None,
+            "genre": "",
+            "duration_ms": None,
+            "cover_path": None,
+            "has_tags": True,
+        }
+
+    monkeypatch.setattr(mt, "read_music_tags", fake_read)
+    tracks = MusicManager().scan_folder(
+        tmp_path, cover_cache_dir=tmp_path / "covers")
+    assert len(tracks) == 3
+    assert len(extraction_reads) == 1
+
+
+def test_prune_orphan_covers(tmp_path: Path):
+    # Poda conservadora de cachés de portadas: solo huérfanas viejas,
+    # nunca las referenciadas ni las recientes, y el prefijo acota el
+    # directorio compartido de pósters (vídeo) a los de música.
+    import os
+    import time as _time
+
+    from core.music_tags import prune_orphan_covers
+
+    cache = tmp_path / "covers"
+    cache.mkdir()
+    keep = cache / "keep.jpg"
+    keep.write_bytes(b"x")
+    fresh = cache / "fresh.jpg"
+    fresh.write_bytes(b"x")
+    old_plain = cache / "0123456789abcdef01.jpg"
+    old_plain.write_bytes(b"x")
+    old_music = cache / "music_deadbeef.jpg"
+    old_music.write_bytes(b"x")
+    old_video = cache / "peli_poster.jpg"
+    old_video.write_bytes(b"x")
+    eight_days_ago = _time.time() - 8 * 86400
+    for stale in (old_plain, old_music, old_video):
+        os.utime(stale, (eight_days_ago, eight_days_ago))
+
+    # Con prefijo: solo caen las de música viejas sin referencia.
+    assert prune_orphan_covers(
+        cache, {str(keep)}, name_prefix="music_") == 1
+    assert not old_music.exists()
+    assert old_video.exists() and old_plain.exists()
+    # Sin prefijo y con la guarda de edad: caen las viejas huérfanas.
+    assert prune_orphan_covers(cache, {str(keep)}) == 2
+    assert not old_plain.exists() and not old_video.exists()
+    assert keep.exists() and fresh.exists()
+    # Edad 0 explícita: también la reciente sin referencia.
+    assert prune_orphan_covers(
+        cache, {str(keep)}, min_age_seconds=0) == 1
+    assert not fresh.exists() and keep.exists()
+    # Directorio inexistente: 0 sin lanzar.
+    assert prune_orphan_covers(tmp_path / "no-existe", set()) == 0
+
+
 def test_tracks_get_display_artist_from_folder():
     # Sin tag ni "Artista -" en el nombre: la pista debe quedar anotada
     # con el artista resuelto (vista Canciones y su buscador lo usan).
@@ -570,3 +647,90 @@ def test_playlists_loader_matches_tracks(tmp_path: Path):
     assert playlists[0]["title"] == "Mi lista"
     assert playlists[0]["track_count"] == 2
     assert playlists[0]["duration_ms"] == 3000
+
+
+def test_load_playlists_case_and_folder_scope(tmp_path: Path):
+    # .M3U en mayúsculas se descubre (rglob era case-sensitive) y el
+    # fallback por nombre NO cruza carpetas: una entrada desnuda solo
+    # casa con pistas de su misma carpeta.
+    from core.music_manager import load_music_playlists
+
+    a_dir = tmp_path / "AlbumA"
+    b_dir = tmp_path / "AlbumB"
+    a_dir.mkdir()
+    b_dir.mkdir()
+    a_track = a_dir / "01 - Tema.mp3"
+    a_track.touch()
+    b_track = b_dir / "01 - Tema.mp3"
+    b_track.touch()
+    tracks = [
+        {"path": str(a_track), "title": "Tema A", "artist": "Artista"},
+        {"path": str(b_track), "title": "Tema B", "artist": "Artista"},
+    ]
+    (tmp_path / "MiLista.M3U").write_text(
+        "#EXTM3U\nAlbumA/01 - Tema.mp3\n", encoding="utf-8")
+    (b_dir / "Ajena.m3u8").write_text(
+        "#EXTM3U\n01 - Tema.mp3\n", encoding="utf-8")
+    (tmp_path / "Suelta.m3u8").write_text(
+        "#EXTM3U\n01 - Tema.mp3\n", encoding="utf-8")
+    playlists = load_music_playlists(tmp_path, tracks)
+    by_title = {p["title"]: p for p in playlists}
+    assert by_title["MiLista"]["loose_tracks"][0]["path"] == str(a_track)
+    # Entrada desnuda dentro de AlbumB: es la de AlbumB, no la homónima.
+    assert by_title["Ajena"]["loose_tracks"][0]["path"] == str(b_track)
+    # Entrada desnuda en la raíz: sin carpeta que la ancle, no casa.
+    assert "Suelta" not in by_title
+
+
+def test_save_rename_delete_music_playlist(tmp_path: Path):
+    from core.music_manager import (
+        delete_music_playlist,
+        load_music_playlists,
+        rename_music_playlist,
+        save_music_playlist,
+    )
+
+    album = tmp_path / "Disco"
+    album.mkdir()
+    song = album / "01 - Tema.mp3"
+    song.touch()
+    outside = tmp_path.parent / "fuera.mp3"
+    tracks = [
+        {"path": str(song), "title": "Tema", "artist": "Artista",
+         "duration_ms": 185000},
+        {"path": str(outside), "title": "Fuera", "artist": "",
+         "duration_ms": None},
+    ]
+    dest = save_music_playlist(tmp_path, "Mi Lista", tracks)
+    assert dest is not None and dest.name == "Mi Lista.m3u8"
+    text = dest.read_text(encoding="utf-8")
+    assert text.startswith("#EXTM3U")
+    # Ruta de la pista bajo la raíz: relativa; duración en EXTINF.
+    assert "Disco/01 - Tema.mp3" in text
+    assert "#EXTINF:185,Artista - Tema" in text
+    # Sin overwrite: el segundo guardado con el mismo nombre no toca.
+    assert save_music_playlist(tmp_path, "Mi Lista", tracks) is None
+    dest2 = save_music_playlist(
+        tmp_path, "Mi Lista", tracks[:1], overwrite=True)
+    assert dest2 == dest
+    assert "Fuera" not in dest.read_text(encoding="utf-8")
+    # Round-trip por el loader (la lista se descubre y casa la pista).
+    pls = load_music_playlists(tmp_path, tracks)
+    assert [p["title"] for p in pls] == ["Mi Lista"]
+    # Nombre con separadores: se sanea (nunca escapa de la raíz).
+    evil = save_music_playlist(tmp_path, "../evil", tracks)
+    assert evil is not None and evil.parent == tmp_path
+    assert evil.name == "evil.m3u8"
+    assert delete_music_playlist(evil) is True
+    evil2 = save_music_playlist(tmp_path, "con/barras", tracks)
+    assert evil2 is not None and evil2.parent == tmp_path
+    assert delete_music_playlist(evil2) is True
+    # Renombrar conserva extensión; destino ocupado -> None.
+    renamed = rename_music_playlist(dest, "Otra Lista")
+    assert renamed is not None and renamed.name == "Otra Lista.m3u8"
+    assert not dest.exists() and renamed.exists()
+    assert rename_music_playlist(renamed, "   ") is None
+    assert save_music_playlist(tmp_path, "Otra Lista", tracks) is None
+    assert delete_music_playlist(renamed) is True
+    assert not renamed.exists()
+    assert delete_music_playlist(renamed) is False

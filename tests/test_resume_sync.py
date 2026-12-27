@@ -397,7 +397,7 @@ class ResumeSyncSimulatedTests(_IsolatedEnv):
             clip = str(self._write_fake("peli.mp4"))
             self._restore_state(widget, clip)
             widget._duration_ms = 600000
-            widget._on_slider_moved(5000)
+            widget.request_seek(5000, origin="slider")
             self.assertFalse(widget._seeking_resume)
             self.assertIsNone(widget._pending_resume_ms)
             self.assertEqual(widget._position_ms, 5000)

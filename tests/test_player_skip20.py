@@ -291,7 +291,7 @@ class OverlaySkipTests(_Base):
         self.assertTrue(w._ensure_fs_window())
         try:
             w._is_fullscreen = True
-            w._on_fs_skip(SKIP_MS)  # 60000 -> 80000 vía _on_slider_moved
+            w._on_bar_skip(SKIP_MS, w._fs_overlay)  # 60000 -> 80000
             self.assertEqual(w._player.positions, [80000])
             self.assertEqual(w._position_ms, 80000)
             # El overlay se sincroniza en el propio seek; el slider normal
