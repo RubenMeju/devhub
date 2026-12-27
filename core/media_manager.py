@@ -19,6 +19,7 @@ import os
 import re
 import tempfile
 import threading
+import time
 
 from core.filelock import fdopen_owning, file_lock
 from datetime import datetime, timezone
@@ -30,7 +31,12 @@ from PySide6.QtCore import QThread, Signal
 
 from core.config import MEDIA_HISTORY_FILE, MEDIA_POSTERS_DIR, MEDIA_TMDB_CACHE_FILE
 
-VIDEO_EXTENSIONS = {".mp4", ".mkv", ".avi", ".webm"}
+# Contenedores que el backend FFmpeg de Qt Multimedia sabe abrir.
+VIDEO_EXTENSIONS = {
+    ".mp4", ".mkv", ".avi", ".webm",
+    ".mov", ".m4v", ".wmv", ".mpg", ".mpeg",
+    ".ts", ".m2ts", ".ogv", ".3gp", ".flv", ".f4v",
+}
 POSTER_NAMES = {"poster.jpg", "poster.jpeg", "poster.png", "folder.jpg", "folder.jpeg", "cover.jpg", "cover.png"}
 EPISODE_PATTERN = re.compile(r"[\[(]?s(\d+)[e \-_](\d+)[\])]?", re.IGNORECASE)
 HISTORY_VERSION = 1
@@ -2271,7 +2277,11 @@ class MediaManager:
         # (flush sin pendientes = no-op inmediato; el worker aplica
         # por lotes en ~decenas de ms). Sin esto, un resume/stats
         # podría leer un progreso obsoleto tras un guardado reciente.
-        self.flush_pending_saves()
+        # Espera ACOTADA (1 s): con un disco colgado, esperar los 10 s
+        # por defecto congelaba el hilo GUI en cada lectura; al vencer
+        # se lee tal cual (el guardado sigue vivo en la cola del
+        # worker y la siguiente lectura ya lo verá).
+        self.flush_pending_saves(timeout_s=1.0)
         try:
             return self._read_unlocked(repair=True).get("items", [])
         except MediaHistoryError:
@@ -2432,6 +2442,23 @@ class MediaManager:
 
         return self._mutate(mutation)
 
+    def _apply_mark_records_with_retry(self, records: list[dict[str, Any]]) -> int:
+        """Aplica el lote con reintentos cortos ante fallos transitorios.
+
+        Un USB extraído a medias o un disco que parpadea no deben
+        costar el progreso: 3 intentos con backoff antes de rendirse
+        (el llamante reencola el lote si aun así falla).
+        """
+        attempts = 0
+        while True:
+            try:
+                return self._apply_mark_records(records)
+            except Exception:
+                attempts += 1
+                if attempts >= 3:
+                    raise
+                time.sleep(0.15 * attempts)
+
     def _save_worker_loop(self) -> None:
         while True:
             self._save_event.wait()
@@ -2444,12 +2471,24 @@ class MediaManager:
                 self._save_applying = True
             try:
                 if batch:
-                    self._apply_mark_records(batch)
+                    self._apply_mark_records_with_retry(batch)
             except Exception as exc:  # noqa: BLE001 - el worker nunca muere
-                _logger.debug(
-                    "guardado en fondo falló (%s); lote descartado",
+                # Lote no aplicado ni con reintentos: NO se descarta.
+                # Vuelve al frente de la cola (conserva el orden de
+                # llegada) y se reintentará en el siguiente ciclo: un
+                # disco caído retrasa el guardado, no lo pierde. El
+                # aviso va a warning (fallo accionable: USB extraído,
+                # disco lleno), no a debug invisible en producción.
+                _logger.warning(
+                    "guardado en fondo falló (%s); lote reencolado",
                     type(exc).__name__,
                 )
+                with self._save_cond:
+                    self._save_pending[0:0] = batch
+                # Enfriamiento: sin pausa, un disco muerto haría girar
+                # el worker reintentando sin parar.
+                time.sleep(2.0)
+                self._save_event.set()
             finally:
                 with self._save_cond:
                     self._save_applying = False

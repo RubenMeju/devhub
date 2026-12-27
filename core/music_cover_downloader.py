@@ -566,7 +566,17 @@ class MusicCoverDownloaderThread(QThread):
                     pass
                 time.sleep(0.35)  # cortesía: iTunes limita por ráfaga (403)
         except Exception as exc:  # noqa: BLE001 - nunca lanza
-            logger.debug("core/music_cover_downloader.py:run fallo ignorado: %r", exc)
+            logger.warning(
+                "core/music_cover_downloader.py:run error del lote: %r", exc)
+        # Fallo total del lote (sin red o servicios caídos): visible a
+        # nivel warning para que no pase inadvertido en producción;
+        # los fallos por álbum individuales quedan en debug vía el
+        # resumen que la UI ya muestra ("N descargadas / M sin encontrar").
+        if errors and not downloaded and not already and not cancelled:
+            logger.warning(
+                "core/music_cover_downloader.py:run %d portada(s) sin "
+                "descargar y ninguna conseguida (sin red o servicios "
+                "caídos)", len(errors))
         try:
             self.completed.emit({
                 "downloaded": downloaded,

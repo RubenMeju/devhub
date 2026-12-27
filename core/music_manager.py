@@ -22,6 +22,7 @@ import hashlib
 import os
 import re as _re
 import unicodedata as _unicodedata
+from functools import lru_cache as _lru_cache
 from pathlib import Path
 from typing import Any, Callable
 
@@ -449,12 +450,42 @@ def resolve_track_artist(
        (se saltan álbumes con año inicial, CDs y contenedores
        genéricos como "Discografías" o "Cantantes").
     4. Primera carpeta bajo la raíz como colección (p. ej. "Bachata").
+
+    Memoizado vía ``_resolve_track_artist_cached`` (clave: los únicos
+    campos leídos — stem, rel_dir, álbum y artista de tag): la
+    biblioteca lo resolvía 2-4 veces por pista en cada construcción
+    (voto de álbum + display_artist + raíz + sueltas) y en cada
+    arranque desde la caché.
     """
+    del root  # el cuerpo histórico solo usa rel_dir/path/tags
     try:
         stem = Path(str(track.get("path") or "")).stem
     except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
         logger.debug("core/music_manager.py:<módulo> fallo ignorado: %r", exc)
         stem = ""
+
+    def _field(key: str) -> str:
+        try:
+            return str(track.get(key) or "")
+        except Exception:  # noqa: BLE001 - campo ilegible = vacío
+            return ""
+
+    return _resolve_track_artist_cached(
+        stem,
+        _field("rel_dir"),
+        _field("album").strip(),
+        str(_field("album_artist") or _field("artist")).strip(),
+    )
+
+
+@_lru_cache(maxsize=8192)
+def _resolve_track_artist_cached(
+    stem: str,
+    rel: str,
+    album_tag: str,
+    tag_artist: str,
+) -> tuple[str, str]:
+    """Cuerpo de ``resolve_track_artist`` con los campos ya extraídos."""
     try:
         _no, rest = parse_track_no(stem)
     except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
@@ -465,7 +496,6 @@ def resolve_track_artist(
     # fiarse del artista del tag. Con dos candidatos distintos
     # ("Discografia Pimpinela" > "Buena onda [00]") la profunda es el
     # álbum y la superior el artista; con uno solo, esa es ("Estopa").
-    rel = str(track.get("rel_dir") or "")
     parts = list(Path(rel).parts) if rel else []
     found: list[tuple[str, str]] = []
     for part in reversed(parts):
@@ -483,7 +513,6 @@ def resolve_track_artist(
     # de Malu con artista="mione"/álbum="Malu - Vive". Exige ≥2
     # candidatas para no pisar artistas diversos en carpetas de género.
     try:
-        album_tag = str(track.get("album") or "").strip()
         if album_tag and len(found) >= 2:
             cand_keys = {k for k, _ in found}
             deepest_key = found[0][0]
@@ -503,9 +532,7 @@ def resolve_track_artist(
     # nombre) tiene prioridad sobre re-dividir el stem en crudo: con
     # >=4 segmentos ("Artista - Álbum - 01 - Tema") la división ingenua
     # pegaba el álbum al nombre del artista.
-    parsed = _clean_artist_name(
-        str(track.get("album_artist") or track.get("artist") or "").strip()
-    )
+    parsed = _clean_artist_name(tag_artist)
     if parsed and not _is_junk_artist_name(parsed):
         key = _artist_key(parsed)
         if key and len(key) >= 3:
@@ -1349,16 +1376,27 @@ def load_music_playlists(
         if not root_path.is_dir():
             return []
         by_path: dict[str, dict[str, Any]] = {}
+        # Fallback por nombre ACOTADO a la carpeta: antes emparejaba
+        # CUALQUIER pista homónima de la biblioteca («01 - Tema.mp3» de
+        # otro álbum cruzaba), ni siquiera la de la carpeta de la lista.
         by_name: dict[str, dict[str, Any]] = {}
         for t in tracks or []:
             p = str(t.get("path") or "")
             if not p:
                 continue
             by_path[p] = t
-            by_name.setdefault(Path(p).name.lower(), t)
+            by_name.setdefault(
+                str(Path(p).parent) + "|" + Path(p).name.lower(), t)
         playlists: list[dict[str, Any]] = []
         seen_files: set[str] = set()
-        for playlist_path in sorted(root_path.rglob("*.m3u")) + sorted(root_path.rglob("*.m3u8")):
+        # rglob es case-sensitive en Linux: un pase con filtro por
+        # sufijo en minúsculas para cazar también .M3U/.M3U8.
+        playlist_files = sorted(
+            (p for p in root_path.rglob("*")
+             if p.is_file() and p.suffix.lower() in (".m3u", ".m3u8")),
+            key=lambda p: str(p),
+        )
+        for playlist_path in playlist_files:
             try:
                 if str(playlist_path) in seen_files:
                     continue
@@ -1383,7 +1421,8 @@ def load_music_playlists(
                     key = str(candidate)
                     track = by_path.get(key)
                     if track is None:
-                        track = by_name.get(candidate.name.lower())
+                        track = by_name.get(
+                            str(candidate.parent) + "|" + candidate.name.lower())
                 except Exception:  # noqa: BLE001 - defensivo por línea
                     track = None
                 if track is None:
@@ -1424,6 +1463,114 @@ def load_music_playlists(
     except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
         logger.debug("core/music_manager.py:load_music_playlists fallo ignorado: %r", exc)
         return []
+
+
+def _sanitize_playlist_name(name: str) -> str:
+    """Nombre de fichero seguro para una playlist (sin rutas ni saltos)."""
+    try:
+        clean = _re.sub(r'[\\/:*?"<>|\x00-\x1f]', "", str(name or "")).strip()
+        clean = _re.sub(r"\s+", " ", clean).strip(" .")
+        return clean[:80]
+    except Exception:  # noqa: BLE001 - nunca lanza
+        return ""
+
+
+def save_music_playlist(
+    root: str | Path,
+    name: str,
+    tracks: list[dict[str, Any]],
+    *,
+    overwrite: bool = False,
+) -> Path | None:
+    """Escribe ``<root>/<nombre>.m3u8`` (UTF-8) con las pistas dadas.
+
+    Rutas relativas a ``root`` cuando la pista vive bajo ella (la
+    lista sigue funcionando si se mueve la carpeta entera) y
+    absolutas en caso contrario. Devuelve la ruta escrita o ``None``
+    si el nombre es inválido, la raíz no existe o ya hay una lista
+    con ese nombre sin ``overwrite``. Nunca lanza.
+    """
+    try:
+        clean = _sanitize_playlist_name(name)
+        if not clean:
+            return None
+        root_path = Path(root).expanduser()
+        if not root_path.is_dir():
+            return None
+        dest = root_path / f"{clean}.m3u8"
+        if dest.exists() and not overwrite:
+            return None
+        try:
+            root_resolved = root_path.resolve()
+        except Exception:  # noqa: BLE001 - seguir con la ruta tal cual
+            root_resolved = root_path
+        lines = ["#EXTM3U"]
+        for t in tracks or []:
+            if not isinstance(t, dict):
+                continue
+            raw_path = str(t.get("path") or "")
+            if not raw_path:
+                continue
+            dur_ms = t.get("duration_ms")
+            dur_s = (
+                int(round(dur_ms / 1000))
+                if isinstance(dur_ms, int) and not isinstance(dur_ms, bool)
+                and dur_ms > 0
+                else -1
+            )
+            artist = str(
+                t.get("artist") or t.get("display_artist") or "").strip()
+            title = str(t.get("title") or Path(raw_path).stem).strip()
+            label = f"{artist} - {title}" if artist else title
+            lines.append(f"#EXTINF:{dur_s},{label}")
+            try:
+                rel = Path(raw_path).resolve().relative_to(root_resolved)
+                lines.append(rel.as_posix())
+            except Exception:  # noqa: BLE001 - fuera de la raíz: absoluta
+                lines.append(raw_path)
+        dest.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return dest
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: sin lista si falla
+        logger.debug("core/music_manager.py:save_music_playlist fallo ignorado: %r", exc)
+        return None
+
+
+def rename_music_playlist(source_path: str | Path, new_name: str) -> Path | None:
+    """Renombra el fichero de una playlist conservando la extensión.
+
+    Devuelve la ruta nueva o ``None`` (nombre inválido, origen
+    inexistente o destino ocupado). Nunca lanza.
+    """
+    try:
+        clean = _sanitize_playlist_name(new_name)
+        if not clean:
+            return None
+        src = Path(source_path)
+        if not src.is_file():
+            return None
+        dest = src.with_name(clean + (src.suffix or ".m3u8"))
+        if dest == src:
+            return src
+        if dest.exists():
+            return None
+        src.rename(dest)
+        return dest
+    except Exception as exc:  # noqa: BLE001 - nunca lanza
+        logger.debug("core/music_manager.py:rename_music_playlist fallo ignorado: %r", exc)
+        return None
+
+
+def delete_music_playlist(source_path: str | Path) -> bool:
+    """Borra el fichero de una playlist. True si se borró. Nunca lanza."""
+    try:
+        path = Path(source_path)
+        if not path.is_file():
+            return False
+        path.unlink()
+        return True
+    except Exception as exc:  # noqa: BLE001 - nunca lanza
+        logger.debug("core/music_manager.py:delete_music_playlist fallo ignorado: %r", exc)
+        return False
 
 
 def find_folder_cover(folder: Path) -> str | None:
@@ -1527,7 +1674,11 @@ class MusicManager:
             logger.debug("core/music_manager.py:<módulo> fallo ignorado: %r", exc)
 
         seen = 0
-        _embedded_cover_memo: dict[str, str] = {}
+        # Portada embebida memoizada por (carpeta, álbum): la ruta si
+        # la primera pista del álbum tenía cover; None si se comprobó
+        # que no tiene (antes el negativo no se guardaba y CADA pista
+        # sin cover volvía a parsear dos veces con mutagen).
+        _embedded_cover_memo: dict[str, str | None] = {}
         for directory, _, files in os.walk(root):
             if is_cancelled is not None and is_cancelled():
                 break
@@ -1581,14 +1732,26 @@ class MusicManager:
                     tags = read_music_tags(audio_path, cover_cache_dir=None)
                     _memo_key = _memo_rel + "|" + _norm_key(str(tags.get("album") or ""))
                     if _memo_key in _embedded_cover_memo:
-                        tags["cover_path"] = _embedded_cover_memo[_memo_key]
+                        _memo_cover = _embedded_cover_memo[_memo_key]
+                        if _memo_cover:
+                            tags["cover_path"] = _memo_cover
                     elif _tags_cover_dir is not None:
                         _tags_cover = read_music_tags(
                             audio_path, cover_cache_dir=_tags_cover_dir
                         )
-                        if _tags_cover.get("cover_path"):
-                            _embedded_cover_memo[_memo_key] = str(_tags_cover["cover_path"])
-                            tags["cover_path"] = _tags_cover["cover_path"]
+                        _found_cover = _tags_cover.get("cover_path")
+                        # Memoizar también el negativo: la inmensa
+                        # mayoría de álbumes no trae cover embebida y
+                        # sin esto cada pista pagaba la doble lectura.
+                        # (Una recopilación con portada distinta por
+                        # canción hereda la de la primera pista —como
+                        # ya pasaba con el memo positivo— y el
+                        # descargador de portadas rellena lo que falte.)
+                        _embedded_cover_memo[_memo_key] = (
+                            str(_found_cover) if _found_cover else None
+                        )
+                        if _found_cover:
+                            tags["cover_path"] = _found_cover
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                     logger.debug("core/music_manager.py:scan_folder fallo ignorado: %r", exc)
                     tags = {}

@@ -1093,6 +1093,23 @@ def sanitize_music_shuffle(raw: Any) -> bool:
     return False
 
 
+# Escala de velocidad de reproducción del reproductor integrado.
+PLAYBACK_RATES = (0.5, 0.75, 1.0, 1.25, 1.5, 2.0)
+
+
+def sanitize_playback_rate(raw: Any) -> float:
+    """Sanea ``media/playback_rate``: valor más cercano de la escala.
+
+    Ausente/no numérico -> ``1.0``. Nunca lanza.
+    """
+    try:
+        value = float(raw)  # type: ignore[arg-type]
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        _logger.debug("core/config.py:sanitize_playback_rate fallo ignorado: %r", exc)
+        return 1.0
+    return min(PLAYBACK_RATES, key=lambda r: abs(r - value))
+
+
 def sanitize_music_resume(raw: Any) -> bool:
     """Sanea ``media.music_resume``.
 

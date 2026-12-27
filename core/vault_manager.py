@@ -1225,6 +1225,19 @@ class VaultManager:
         section = self._app_data.get(self.TMDB_APP_SECTION)
         return section if isinstance(section, dict) else None
 
+    # -- Token de ListenBrainz (scrobbling) -----------------------------
+    # Misma maquinaria que TMDB (misma compuerta, misma generación):
+    # sección ``app_data["listenbrainz"]``, clave ``token``.
+    LB_APP_SECTION = "listenbrainz"
+    LB_MAX_TOKEN_LENGTH = 512
+
+    def _lb_section(self) -> dict[str, Any] | None:
+        """Sección ``app_data["listenbrainz"]`` si es un dict, si no ``None``."""
+        if not isinstance(self._app_data, dict):
+            return None
+        section = self._app_data.get(self.LB_APP_SECTION)
+        return section if isinstance(section, dict) else None
+
     def has_tmdb_api_key(self) -> bool:
         """True si hay una clave TMDB válida almacenada (requiere desbloqueo)."""
         with self._persist_gate:
@@ -1355,6 +1368,123 @@ class VaultManager:
                 self._save()
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("core/vault_manager.py:delete_tmdb_api_key fallo ignorado: %r", exc)
+                self._app_data = old_app_data
+                self._credentials = old_credentials
+                self._salt = old_salt
+                self._iterations = old_iterations
+                raise
+            self._bump_locked()
+            return existed
+
+    def has_listenbrainz_token(self) -> bool:
+        """True si hay token de ListenBrainz válido (requiere desbloqueo)."""
+        with self._persist_gate:
+            self._require_unlocked()
+            section = self._lb_section()
+            if section is None:
+                return False
+            return isinstance(section.get("token"), str) and bool(section["token"])
+
+    def get_listenbrainz_token(self) -> str | None:
+        """Devuelve el token de ListenBrainz o ``None`` (requiere desbloqueo)."""
+        with self._persist_gate:
+            self._require_unlocked()
+            section = self._lb_section()
+            if section is None:
+                return None
+            token = section.get("token")
+            return token if isinstance(token, str) and token else None
+
+    def set_listenbrainz_token(self, token: str) -> None:
+        """Guarda el token de ListenBrainz (requiere desbloqueo) preservando el resto.
+
+        Mismo contrato que ``set_tmdb_api_key``: valida sin incluir
+        el valor en los errores, rechaza estructuras desconocidas sin
+        sobrescribirlas y restaura el estado previo si el guardado
+        falla.
+        """
+        self._require_unlocked()
+        if not isinstance(token, str):
+            raise VaultError("El token de ListenBrainz debe ser una cadena de texto.")
+        cleaned = token.strip()
+        if not cleaned:
+            raise VaultError("El token de ListenBrainz no puede estar vacío.")
+        if len(cleaned) > self.LB_MAX_TOKEN_LENGTH:
+            raise VaultError("El token de ListenBrainz excede la longitud máxima.")
+        import re as _re
+
+        if not _re.fullmatch(r"[A-Za-z0-9._-]+", cleaned):
+            raise VaultError("El token de ListenBrainz contiene caracteres no válidos.")
+        if not isinstance(self._app_data, dict):
+            raise VaultError(
+                "Los datos privados de la bóveda tienen un formato no válido;"
+                " no se puede guardar el token sin descartarlos."
+            )
+        raw_section = self._app_data.get(self.LB_APP_SECTION)
+        if raw_section is not None and not isinstance(raw_section, dict):
+            raise VaultError(
+                "La sección ListenBrainz de la bóveda tiene un formato no válido;"
+                " no se puede guardar el token sin descartarla."
+            )
+        with self._locked():
+            old_app_data = self._app_data
+            old_credentials = self._credentials
+            old_salt = self._salt
+            old_iterations = self._iterations
+            self._reload_state_under_lock()
+            if not isinstance(self._app_data, dict):
+                raise VaultError(
+                    "Los datos privados de la bóveda tienen un formato no válido;"
+                    " no se puede guardar el token sin descartarlos."
+                )
+            raw_section = self._app_data.get(self.LB_APP_SECTION)
+            if raw_section is not None and not isinstance(raw_section, dict):
+                raise VaultError(
+                    "La sección ListenBrainz de la bóveda tiene un formato no válido;"
+                    " no se puede guardar el token sin descartarla."
+                )
+            section: dict[str, Any] = (
+                self._app_data.setdefault(self.LB_APP_SECTION, {})
+            )
+            section["token"] = cleaned
+            section["updated_at"] = _now()
+            try:
+                self._save()
+            except Exception as exc:  # noqa: BLE001 - restauración exacta y propagación
+                logger.debug("core/vault_manager.py:set_listenbrainz_token fallo ignorado: %r", exc)
+                self._app_data = old_app_data
+                self._credentials = old_credentials
+                self._salt = old_salt
+                self._iterations = old_iterations
+                raise
+            self._bump_locked()
+
+    def delete_listenbrainz_token(self) -> bool:
+        """Elimina el token de ListenBrainz. Retorna True si existía.
+
+        Misma invalidación por generación que ``delete_tmdb_api_key``
+        (bajo la misma compuerta, siempre en éxito).
+        """
+        self._require_unlocked()
+        with self._locked():
+            old_app_data = self._app_data
+            old_credentials = self._credentials
+            old_salt = self._salt
+            old_iterations = self._iterations
+            self._reload_state_under_lock()
+            section = self._lb_section()
+            if section is None or not isinstance(section.get("token"), str):
+                self._bump_locked()
+                return False
+            existed = bool(section.get("token"))
+            section.pop("token", None)
+            section.pop("updated_at", None)
+            if not section:
+                self._app_data.pop(self.LB_APP_SECTION, None)
+            try:
+                self._save()
+            except Exception as exc:  # noqa: BLE001 - restauración exacta y propagación
+                logger.debug("core/vault_manager.py:delete_listenbrainz_token fallo ignorado: %r", exc)
                 self._app_data = old_app_data
                 self._credentials = old_credentials
                 self._salt = old_salt

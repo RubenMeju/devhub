@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+import time
 from pathlib import Path
 from typing import Any
 
@@ -219,6 +220,60 @@ def _store_cover(data: bytes, mime: str, cache_dir: Path) -> str | None:
     except Exception as exc:  # noqa: BLE001 - nunca lanza
         logger.debug("core/music_tags.py:_store_cover fallo ignorado: %r", exc)
         return None
+
+
+def prune_orphan_covers(
+    cache_dir: str | Path,
+    keep_paths: Any,
+    *,
+    name_prefix: str = "",
+    min_age_seconds: float = 7 * 24 * 3600,
+    now: float | None = None,
+) -> int:
+    """Borra ficheros de caché no referenciados y viejos. Devuelve el nº borrado.
+
+    Conservador a propósito: un fichero solo se borra si (a) no está
+    en ``keep_paths`` (por ruta o por nombre), (b) casa con
+    ``name_prefix`` ("" = todos) y (c) su edad supera
+    ``min_age_seconds`` (7 días por defecto): las portadas recién
+    extraídas/descargadas nunca se tocan aunque aún no estén en la
+    biblioteca en memoria. Sin lanzamientos: por fichero se ignora y
+    se sigue.
+    """
+    try:
+        root = Path(cache_dir)
+        if not root.is_dir():
+            return 0
+        keep_abs: set[str] = set()
+        keep_names: set[str] = set()
+        for kept in keep_paths or []:
+            if kept:
+                keep_abs.add(str(kept))
+                keep_names.add(Path(str(kept)).name)
+        cutoff = float(now if now is not None else time.time()) - float(
+            min_age_seconds)
+        removed = 0
+        for entry in root.iterdir():
+            try:
+                if not entry.is_file():
+                    continue
+                if name_prefix and not entry.name.startswith(name_prefix):
+                    continue
+                if str(entry) in keep_abs or entry.name in keep_names:
+                    continue
+                if entry.stat().st_mtime > cutoff:
+                    continue
+                entry.unlink()
+                removed += 1
+            except Exception as exc:  # noqa: BLE001 - por fichero, nunca lanza
+                logger.debug(
+                    "core/music_tags.py:prune_orphan_covers fallo ignorado: %r",
+                    exc)
+                continue
+        return removed
+    except Exception as exc:  # noqa: BLE001 - nunca lanza
+        logger.debug("core/music_tags.py:prune_orphan_covers fallo ignorado: %r", exc)
+        return 0
 
 
 def read_music_tags(path: str | Path, *, cover_cache_dir: Path | None = None) -> dict[str, Any]:
