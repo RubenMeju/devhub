@@ -133,6 +133,42 @@ class PlayerWidget(
     volume_changed = Signal(int)  # Volumen elegido por el usuario (0-100)
     track_finished = Signal(dict)  # EndOfMedia (autoplay musical lo consume OcioTab)
     prev_requested = Signal()  # «Anterior» (solo música; decide OcioTab)
+
+    # -- Doble reproductor (gapless musical) --------------------------
+    # ``_player``/``_audio`` son propiedades al par ACTIVO. El gemelo
+    # (``_player_twin``/``_audio_twin``) precarga el siguiente tema
+    # mientras suena el actual; en el EOF musical se intercambian sin
+    # recargar el backend. Los slots discriminan por emisor
+    # (``_sender_is_active_player``): los eventos del libre se ignoran.
+    @property
+    def _player(self):  # type: ignore[no-untyped-def]
+        return getattr(self, "_player_active", None)
+
+    @_player.setter
+    def _player(self, value) -> None:  # type: ignore[no-untyped-def]
+        self._player_active = value
+
+    @property
+    def _audio(self):  # type: ignore[no-untyped-def]
+        return getattr(self, "_audio_active", None)
+
+    @_audio.setter
+    def _audio(self, value) -> None:  # type: ignore[no-untyped-def]
+        self._audio_active = value
+
+    def _sender_is_active_player(self) -> bool:
+        """True si el emisor de la señal actual es el player activo.
+
+        Sin emisor (llamada directa, p. ej. tests) se acepta: conserva
+        el comportamiento histórico de los slots.
+        """
+        try:
+            sender = self.sender()
+        except Exception:  # noqa: BLE001 - sin sender usable: aceptar
+            return True
+        if sender is None:
+            return True
+        return sender is getattr(self, "_player_active", None)
     # Foto ligera del estado para la mini-barra global (throttled como la UI).
     playback_state_changed = Signal(dict)
     # «Volver» desde la miniatura flotante (PiP): OcioTab la reenvía a
@@ -785,6 +821,32 @@ class PlayerWidget(
                 tracks_changed.connect(self._on_tracks_changed)
         except Exception:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.warning("player: no se pudieron conectar las señales del backend", exc_info=True)
+        # Segundo reproductor para gapless musical: precarga el
+        # siguiente tema (pausado) mientras suena el actual; en el EOF
+        # se intercambian los pares activo/gemelo. Sin VideoOutput: el
+        # gemelo solo se usa en modo audio. Si su creación falla, el
+        # comportamiento es el histórico (un solo player).
+        try:
+            self._player_twin = QMediaPlayer(self)
+            self._audio_twin = QAudioOutput(self)
+            _vol_twin = getattr(self, "_volume_percent", 70)
+            self._audio_twin.setVolume(
+                max(0.0, min(1.0, int(_vol_twin) / 100.0)))
+            self._player_twin.setAudioOutput(self._audio_twin)
+            self._player_twin.positionChanged.connect(self._on_position_changed)
+            self._player_twin.durationChanged.connect(self._on_duration_changed)
+            self._player_twin.playbackStateChanged.connect(
+                self._on_state_changed)
+            self._player_twin.mediaStatusChanged.connect(self._on_media_status)
+            self._player_twin.errorOccurred.connect(self._on_player_error)
+            _tracks_twin = getattr(self._player_twin, "tracksChanged", None)
+            if _tracks_twin is not None:
+                _tracks_twin.connect(self._on_tracks_changed)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: sin gemelo, sin gapless
+            logger.debug(
+                "ui/player_widget.py:_build_player gemelo fallo ignorado: %r", exc)
+            self._player_twin = None
+            self._audio_twin = None
         # Cambios de dispositivos (enchufar/desconectar auriculares):
         # seguir al sistema en modo "default" o re-elegir si el
         # dispositivo desaparece. Sin recrear nada: la reproducción sigue.
@@ -1158,6 +1220,14 @@ class PlayerWidget(
         # La velocidad elegida se reaplica por fuente (el backend la
         # reinicia al cambiar el medio).
         self._apply_playback_rate()
+        # Gapless: precargar el siguiente tema en el player libre
+        # (solo avance musical inmediato por cola).
+        if (
+            str(next_source or "") == "music"
+            and self._next_item
+            and bool(getattr(self, "_is_audio_mode", False))
+        ):
+            self._preload_gapless(dict(self._next_item))
         return True
 
     # ------------------------------------------------------------------
@@ -2079,6 +2149,14 @@ class PlayerWidget(
                 self._player.setSource(QUrl())
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_widget.py:shutdown fallo ignorado: %r", exc)
+        # Gapless: parar también el gemelo (precarga) si existe.
+        try:
+            _twin = getattr(self, "_player_twin", None)
+            if _twin is not None:
+                _twin.stop()
+                _twin.setSource(QUrl())
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:shutdown gemelo fallo ignorado: %r", exc)
         self._item = None
         self._next_item = None
         try:
@@ -2281,6 +2359,147 @@ class PlayerWidget(
                     setter(rate)
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/player_widget.py:_sync_rate_buttons fallo ignorado: %r", exc)
+
+    # -- Gapless musical (doble player) --------------------------------
+    # El gemelo precarga el siguiente tema (pausado); en el EOF
+    # musical se intercambian los pares activo/gemelo y el nuevo
+    # activo suena ya cargado. El puente (OcioTab) sincroniza la cola
+    # al recibir track_finished vía ``_gapless_swapped_path`` y
+    # provee el siguiente mediante ``_gapless_next_provider``.
+
+    def _sync_twin_audio_from_active(self) -> None:
+        """Copia volumen/mute/dispositivo del activo al gemelo."""
+        try:
+            src = getattr(self, "_audio_active", None)
+            dst = getattr(self, "_audio_twin", None)
+            if src is None or dst is None:
+                return
+            try:
+                dst.setVolume(src.volume())
+            except Exception:  # noqa: BLE001 - el swap reintenta al sonar
+                pass
+            try:
+                dst.setMuted(src.isMuted())
+            except Exception:  # noqa: BLE001 - idem
+                pass
+            try:
+                dst.setDevice(src.device())
+            except Exception:  # noqa: BLE001 - idem
+                pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_sync_twin_audio fallo ignorado: %r", exc)
+
+    def _preload_gapless(self, item: dict[str, Any]) -> None:
+        """Carga ``item`` (pausado) en el player libre para el EOF."""
+        try:
+            twin = getattr(self, "_player_twin", None)
+            path = str(item.get("path") or "") if isinstance(item, dict) else ""
+            if twin is None or not path:
+                self._gapless_preloaded_item = None
+                self._gapless_preloaded_path = ""
+                return
+            from PySide6.QtCore import QUrl
+
+            self._sync_twin_audio_from_active()
+            try:
+                twin.setPlaybackRate(self._loaded_playback_rate())
+            except Exception:  # noqa: BLE001 - la tasa se reaplica al sonar
+                pass
+            twin.setSource(QUrl.fromLocalFile(path))
+            try:
+                twin.pause()
+            except Exception:  # noqa: BLE001 - setSource ya deja el medio parado
+                pass
+            self._gapless_preloaded_item = dict(item)
+            self._gapless_preloaded_path = path
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: sin precarga = flujo EOF normal
+            logger.debug("ui/player_widget.py:_preload_gapless fallo ignorado: %r", exc)
+            self._gapless_preloaded_item = None
+            self._gapless_preloaded_path = ""
+
+    def _gapless_try_swap(self) -> bool:
+        """Intenta el intercambio EOF con el tema precargado.
+
+        True si el gemelo pasó a activo y suena el siguiente tema. El
+        llamante (EOF) ya guardó el progreso del tema terminado; aquí
+        solo se conmuta la maquinaria y se precarga el posterior.
+        """
+        try:
+            if str(getattr(self, "_next_source", "") or "") != "music":
+                return False
+            if not bool(getattr(self, "_is_audio_mode", False)):
+                return False
+            twin = getattr(self, "_player_twin", None)
+            preloaded = getattr(self, "_gapless_preloaded_item", None)
+            pre_path = str(getattr(self, "_gapless_preloaded_path", "") or "")
+            if twin is None or not isinstance(preloaded, dict) or not pre_path:
+                return False
+            if str(preloaded.get("path") or "") != pre_path:
+                return False
+            active = getattr(self, "_player_active", None)
+            if active is None or active is twin:
+                return False
+            self._sync_twin_audio_from_active()
+            # Intercambio de pares (player + salida de audio).
+            self._player_active, self._player_twin = twin, active
+            self._audio_active, self._audio_twin = (
+                getattr(self, "_audio_twin", None),
+                getattr(self, "_audio_active", None),
+            )
+            self._gapless_swapped_path = pre_path
+            self._gapless_preloaded_item = None
+            self._gapless_preloaded_path = ""
+            self._item = dict(preloaded)
+            # El siguiente quedó como «siguiente» conocido; el puente
+            # lo refrescará al sincronizar la cola.
+            self._next_item = None
+            self._ended = False
+            self._position_ms = 0
+            try:
+                self._duration_ms = int(twin.duration() or 0)
+            except Exception:  # noqa: BLE001 - durationChanged lo pondrá
+                self._duration_ms = 0
+            try:
+                self.time_current.setText(format_time_ms(0))
+            except Exception:  # noqa: BLE001 - la UI se realinea al tick
+                pass
+            twin.play()
+            # Precargar el posterior del tema que ahora suena.
+            provider = getattr(self, "_gapless_next_provider", None)
+            if callable(provider):
+                try:
+                    following = provider(dict(preloaded))
+                except Exception:  # noqa: BLE001 - sin proveedor, sin precarga
+                    following = None
+                if isinstance(following, dict) and following.get("path"):
+                    self._next_item = dict(following)
+                    self._preload_gapless(following)
+            return True
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: flujo EOF normal
+            logger.debug("ui/player_widget.py:_gapless_try_swap fallo ignorado: %r", exc)
+            return False
+
+    def _gapless_cancel_swap(self) -> None:
+        """Deshace un swap recién hecho (la precargada ya no vale)."""
+        try:
+            from PySide6.QtCore import QUrl
+            twin = getattr(self, "_player_twin", None)
+            active = getattr(self, "_player_active", None)
+            if active is not None:
+                try:
+                    active.stop()
+                except Exception:  # noqa: BLE001 - el puente reabre enseguida
+                    pass
+            if twin is not None:
+                try:
+                    twin.setSource(QUrl())
+                except Exception:  # noqa: BLE001 - sin limpiar: se sobrescribe
+                    pass
+            self._gapless_preloaded_item = None
+            self._gapless_preloaded_path = ""
+            self._gapless_swapped_path = ""
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_gapless_cancel_swap fallo ignorado: %r", exc)
 
     def set_skip_interval_seconds(self, seconds: int) -> None:
         """Fija el salto rápido ± (media.skip_interval_seconds).
@@ -3101,6 +3320,9 @@ class PlayerWidget(
             logger.debug("ui/player_widget.py:_sync_emb_remaining fallo ignorado: %r", exc)
 
     def _on_position_changed(self, position: int) -> None:
+        # Gapless: eventos del player libre (precarga) no tocan nada.
+        if not self._sender_is_active_player():
+            return
         # H2: durante la parada propia se ignora todo (el cero reseteado
         # por stop() no debe tocar ni la posición ni el historial).
         if self._stopping:
@@ -3208,6 +3430,9 @@ class PlayerWidget(
             logger.debug("ui/player_widget.py:_on_position_changed fallo ignorado: %r", exc)
 
     def _on_duration_changed(self, duration: int) -> None:
+        # Gapless: la duración del tema precargado no es la actual.
+        if not self._sender_is_active_player():
+            return
         # H2: ignorar duraciones tardías de una parada propia en curso.
         if self._stopping:
             return
@@ -3246,6 +3471,8 @@ class PlayerWidget(
         self._emit_playback_state()
 
     def _on_state_changed(self, _state: object) -> None:
+        if not self._sender_is_active_player():
+            return
         if self._player is None:
             return
         try:
@@ -3328,6 +3555,10 @@ class PlayerWidget(
         self._emit_playback_state()
 
     def _on_media_status(self, status: object) -> None:
+        # Gapless: LoadedMedia/duración del libre no deben tocar el
+        # estado del tema en curso (solo el swap lee su fuente).
+        if not self._sender_is_active_player():
+            return
         try:
             from PySide6.QtMultimedia import QMediaPlayer as _P
 
@@ -3357,6 +3588,9 @@ class PlayerWidget(
                         self._abandon_resume(start_playback=True)
                 return
             if status == _P.MediaStatus.EndOfMedia:
+                _finished_item = (
+                    dict(self._item) if isinstance(self._item, dict) else {}
+                )
                 self._ended = True
                 # R4: llegar al final es verlo hasta el final aunque la
                 # última señal de posición llegara algo corta (p. ej. 93%
@@ -3393,6 +3627,14 @@ class PlayerWidget(
                     self._close_session()
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                     logger.debug("ui/player_widget.py:_on_media_status fallo ignorado: %r", exc)
+                # Gapless: con el tema ya guardado/cerrado, si el
+                # siguiente está precargado se cambia y suena sin
+                # recargar; el puente sincroniza la cola al recibir
+                # track_finished (con _gapless_swapped_path marcado).
+                try:
+                    self._gapless_try_swap()
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: flujo EOF normal
+                    logger.debug("ui/player_widget.py:_on_media_status gapless fallo ignorado: %r", exc)
                 # Fase 4: tarjeta + cuenta atrás AL FINAL (solo escucha).
                 try:
                     self._update_next_state()
@@ -3426,8 +3668,7 @@ class PlayerWidget(
                 # (la cola y los modos viven allí). Se emite AL FINAL,
                 # con sesión ya cerrada y progreso guardado.
                 try:
-                    self.track_finished.emit(
-                        dict(self._item) if isinstance(self._item, dict) else {})
+                    self.track_finished.emit(dict(_finished_item))
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                     logger.debug("ui/player_widget.py:_on_media_status fallo ignorado: %r", exc)
                 self._emit_playback_state()
@@ -3451,6 +3692,8 @@ class PlayerWidget(
             logger.debug("ui/player_widget.py:_on_media_status fallo ignorado: %r", exc)
 
     def _on_player_error(self, error: object, error_string: str = "") -> None:
+        if not self._sender_is_active_player():
+            return
         message = str(error_string or "Formato no compatible o archivo dañado.")
         # Un error cancela cualquier restauración: no insistir con seeks.
         self._seeking_resume = False

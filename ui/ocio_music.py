@@ -257,6 +257,8 @@ class OcioMusicMixin:
         self._music_queue_active = True
         self._music_shuffle_order = None
         self._music_detached_pos = None
+        self._music_reset_play_history()
+        self._music_note_played(0)
         self._play_item(dict(tracks[0]))
 
     def _open_music_folder_dialog(self, group: dict[str, Any]) -> None:
@@ -383,13 +385,33 @@ class OcioMusicMixin:
 
     def _play_music_track(self, track: dict[str, Any]) -> None:
         """Reproduce una canción suelta (reinicia la cola a ese punto)."""
+        # Contexto de vista (p. ej. «Canciones» filtrada): manda sobre
+        # el grupo; se retira del payload para no contaminar la cola.
+        queue_context = None
         try:
             target = dict(track) if isinstance(track, dict) else {}
+            queue_context = target.pop("_queue_context", None)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/ocio_music.py:_play_music_track fallo ignorado: %r", exc)
             return
         if not target.get("path"):
             return
+        if isinstance(queue_context, list) and queue_context:
+            ctx_tracks = [
+                dict(t) for t in queue_context
+                if isinstance(t, dict) and t.get("path")
+            ]
+            ctx_paths = [str(t["path"]) for t in ctx_tracks]
+            if str(target["path"]) in ctx_paths:
+                self._music_queue = ctx_tracks
+                self._music_queue_active = True
+                self._music_shuffle_order = None
+                self._music_detached_pos = None
+                self._music_queue_pos = ctx_paths.index(str(target["path"]))
+                self._music_reset_play_history()
+                self._music_note_played(self._music_queue_pos_int())
+                self._play_item(target)
+                return
         # Cola = carpeta de la pista si se conoce, si no la pista sola.
         group = self._find_music_group_for(target)
         if group is not None:
@@ -403,6 +425,8 @@ class OcioMusicMixin:
                     (i for i, t in enumerate(tracks) if str(t.get("path") or "") == str(target.get("path") or "")),
                     0,
                 )
+                self._music_reset_play_history()
+                self._music_note_played(self._music_queue_pos_int())
                 self._play_item(target)
                 return
         self._music_queue = [target]
@@ -410,6 +434,8 @@ class OcioMusicMixin:
         self._music_queue_active = True
         self._music_shuffle_order = None
         self._music_detached_pos = None
+        self._music_reset_play_history()
+        self._music_note_played(0)
         self._play_item(target)
 
     def _play_music_folder(self, group: dict[str, Any]) -> None:
@@ -431,6 +457,8 @@ class OcioMusicMixin:
         self._music_queue_active = True
         self._music_shuffle_order = None
         self._music_detached_pos = None
+        self._music_reset_play_history()
+        self._music_note_played(0)
         self._play_item(dict(tracks[0]))
 
     def _find_music_group_for(self, track: dict[str, Any]) -> dict[str, Any] | None:
@@ -678,6 +706,60 @@ class OcioMusicMixin:
             logger.debug("ui/ocio_music.py:_music_prev_index fallo ignorado: %r", exc)
             return None
 
+    # -- Historial de reproducción (para «anterior» real) ------------
+
+    def _music_play_history_list(self) -> list[int]:
+        hist = getattr(self, "_music_play_history", None)
+        if not isinstance(hist, list):
+            hist = []
+            self._music_play_history = hist
+        return hist
+
+    def _music_note_played(self, index: int) -> None:
+        """Anota una reproducción en la pila de «anterior» (acotada)."""
+        try:
+            idx = int(index)
+        except (TypeError, ValueError):
+            return
+        try:
+            hist = self._music_play_history_list()
+            if not hist or hist[-1] != idx:
+                hist.append(idx)
+                del hist[:-200]
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_music.py:_music_note_played fallo ignorado: %r", exc)
+
+    def _music_reset_play_history(self) -> None:
+        try:
+            self._music_play_history_list().clear()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_music.py:_music_reset_play_history fallo ignorado: %r", exc)
+
+    def _music_prev_from_history(self) -> int | None:
+        """«Anterior» SEGÚN LO ESCUCHADO (no el orden): consume la pila.
+
+        Descarta la pista actual y devuelve la anterior reproducida
+        que siga en la cola y en disco. Solo si la cima de la pila es
+        la posición actual (invariante mantenido al reproducir);
+        en caso contrario el llamante cae al orden efectivo.
+        """
+        try:
+            hist = self._music_play_history_list()
+            pos = self._music_queue_pos_int()
+            if len(hist) < 2 or hist[-1] != pos:
+                return None
+            queue = getattr(self, "_music_queue", None) or []
+            hist.pop()
+            while hist:
+                cand = hist[-1]
+                if 0 <= cand < len(queue) and self._music_track_exists(queue[cand]):
+                    return cand
+                hist.pop()
+            return None
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_music.py:_music_prev_from_history fallo ignorado: %r", exc)
+            return None
+
     def _music_has_nav(self) -> tuple[bool, bool]:
         """(hay siguiente, hay anterior) según el orden EFECTIVO.
 
@@ -905,6 +987,46 @@ class OcioMusicMixin:
                     logger.debug("ui/ocio_music.py:_on_music_track_finished scrobble fallo ignorado: %r", exc)
             player = getattr(self, "_player_widget", None)
             queue = getattr(self, "_music_queue", None) or []
+            # Gapless: el widget YA cambió al tema precargado y suena;
+            # solo hay que sincronizar la cola (sin reaperturas ni
+            # repeat-one: sonar desde 0 ya es la repetición).
+            _swapped = (
+                str(getattr(player, "_gapless_swapped_path", "") or "")
+                if player is not None else ""
+            )
+            if _swapped:
+                try:
+                    player._gapless_swapped_path = ""
+                except Exception:  # noqa: BLE001 - el flag se limpia igual abajo
+                    pass
+                _found_at = None
+                for _i, _t in enumerate(queue):
+                    if isinstance(_t, dict) and str(_t.get("path") or "") == _swapped:
+                        _found_at = _i
+                        break
+                if _found_at is not None:
+                    self._music_queue_pos = _found_at
+                    self._music_note_played(_found_at)
+                    _begin = getattr(self, "_scrobble_begin", None)
+                    if callable(_begin):
+                        try:
+                            _begin(dict(queue[_found_at]))
+                        except Exception as exc2:  # noqa: BLE001 - sin scrobble si falla
+                            logger.debug(
+                                "ui/ocio_music.py:_on_music_track_finished "
+                                "gapless scrobble begin fallo ignorado: %r", exc2)
+                    self._music_push_state()
+                    return
+                # La precargada ya no está en la cola (quitada tras
+                # precargar): se cancela el swap y se avanza normal.
+                _cancel = getattr(player, "_gapless_cancel_swap", None)
+                if callable(_cancel):
+                    try:
+                        _cancel()
+                    except Exception as exc2:  # noqa: BLE001 - el flujo normal sigue
+                        logger.debug(
+                            "ui/ocio_music.py:_on_music_track_finished "
+                            "gapless cancel fallo ignorado: %r", exc2)
             # Pista desacoplada: sonó una canción eliminada de la cola a
             # mitad de reproducción (ver _music_queue_remove). Al
             # terminar manda su sucesora —la que ocupó su hueco— sobre
@@ -949,6 +1071,7 @@ class OcioMusicMixin:
                 self._music_push_state()
                 return
             self._music_queue_pos = nxt
+            self._music_note_played(nxt)
             self._play_item(dict(queue[nxt]))
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/ocio_music.py:_on_music_track_finished fallo ignorado: %r", exc)
@@ -969,7 +1092,11 @@ class OcioMusicMixin:
                     seek(0, origin="button")
                 self._music_push_state()
                 return
-            prv = self._music_prev_index()
+            # Primero lo ESCUCHADO (con shuffle, el orden no refleja
+            # lo que sonó); respaldo: orden efectivo.
+            prv = self._music_prev_from_history()
+            if prv is None:
+                prv = self._music_prev_index()
             if prv is None:
                 if player is not None:
                     seek = getattr(player, "request_seek", None)
@@ -1240,6 +1367,7 @@ class OcioMusicMixin:
             self._music_queue_pos = idx
             self._music_queue_active = True
             self._music_detached_pos = None
+            self._music_note_played(idx)
             self._play_item(dict(track))
             self._refresh_music_queue_panel()
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
@@ -1260,6 +1388,16 @@ class OcioMusicMixin:
             # (si luego se encola otra, la longitud volvería a coincidir
             # y la permutación vieja parecería válida).
             self._music_shuffle_order = None
+            # La pila de «anterior» sigue a la cola: fuera el índice
+            # quitado y recoloca los posteriores.
+            try:
+                self._music_play_history = [
+                    (i - 1 if i > idx else i)
+                    for i in self._music_play_history_list()
+                    if i != idx
+                ]
+            except Exception:  # noqa: BLE001 - sin pila si falla: orden manda
+                pass
             pos = self._music_queue_pos_int()
             detached = getattr(self, "_music_detached_pos", None)
             if not queue:
@@ -1315,6 +1453,12 @@ class OcioMusicMixin:
             try:
                 self._music_shuffle_order = None
                 self._music_detached_pos = None
+                _inverse = {old: new for new, old in enumerate(new_order)}
+                self._music_play_history = [
+                    _inverse[i]
+                    for i in self._music_play_history_list()
+                    if i in _inverse
+                ]
             except Exception:  # noqa: BLE001 - nunca lanza
                 pass
             self._refresh_music_queue_panel()
@@ -1337,6 +1481,9 @@ class OcioMusicMixin:
                 self._music_queue_active = False
             self._music_shuffle_order = None
             self._music_detached_pos = None
+            self._music_reset_play_history()
+            if self._music_queue:
+                self._music_note_played(0)
             self._refresh_music_queue_panel()
             self._music_push_state()
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
@@ -1357,6 +1504,7 @@ class OcioMusicMixin:
             if nxt is not None and 0 <= nxt < len(queue):
                 self._music_queue_pos = nxt
                 self._music_detached_pos = None
+                self._music_note_played(nxt)
                 self._play_item(dict(queue[nxt]))
                 return True
             self._music_queue_active = False

@@ -256,6 +256,8 @@ class OcioTab(
         # Caché de existencia en disco (TTL 30 s) para no hacer stat()
         # por pista en el hilo GUI al filtrar artistas/álbumes.
         self._music_exists_cache: dict[str, tuple[float, bool]] = {}
+        # Pila de índices reproducidos (orden real) para «anterior».
+        self._music_play_history: list[int] = []
         self._home_novedades: list[dict[str, Any]] = []
         self._novedades_thread: _NovedadesFetchThread | None = None
         # H6: rutas detenidas expresamente (Detener = reiniciar): la

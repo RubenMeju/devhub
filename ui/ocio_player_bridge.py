@@ -496,6 +496,16 @@ class OcioPlayerBridgeMixin:
                 )
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/ocio_player_bridge.py:_ensure_player_widget fallo ignorado: %r", exc)
+            # Gapless: el widget pide el siguiente tema al proveedor
+            # (orden vivo de la cola) para precargarlo en su segundo
+            # reproductor; sin proveedor no hay precarga (flujo normal).
+            try:
+                widget._gapless_next_provider = (
+                    lambda it: self._next_for_player(dict(it))
+                    if isinstance(it, dict) else None
+                )
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/ocio_player_bridge.py:_ensure_player_widget gapless fallo ignorado: %r", exc)
             # Cola musical: autoplay al terminar tema, «anterior» y foto
             # de estado para la mini-barra global (todas tolerantes).
             for _sig_name, _slot in (

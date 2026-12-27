@@ -290,6 +290,9 @@ class PlayerTracksMixin:
             logger.debug("ui/player_tracks.py:_refresh_track_combos fallo ignorado: %r", exc)
 
     def _on_tracks_changed(self) -> None:
+        # Gapless: las pistas del tema precargado no son las actuales.
+        if not self._sender_is_active_player():
+            return
         try:
             self._refresh_track_combos()
             self._apply_preferred_tracks()

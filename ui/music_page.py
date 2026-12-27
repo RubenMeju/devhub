@@ -765,6 +765,24 @@ class MusicPage(QWidget):
         except Exception:  # noqa: BLE001 - nunca lanza
             return []
 
+    def _emit_play_track(self, widget: Any, track: dict[str, Any]) -> None:
+        """Emite ``play_track_requested``; desde «Canciones» adjunta la
+        lista visible (filtrada/ordenada) como ``_queue_context`` para
+        que la cola siga los resultados en vez del álbum entero. El
+        puente la consume y la retira del dict antes de usarlo."""
+        try:
+            payload = dict(track)
+            if widget is getattr(self, "track_list", None) and self._view == "tracks":
+                visible = [
+                    dict(t) for t in self._tracks_of(widget)
+                    if isinstance(t, dict)
+                ]
+                if len(visible) > 1:
+                    payload["_queue_context"] = visible
+            self.play_track_requested.emit(payload)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza
+            logger.debug("ui/music_page.py:_emit_play_track fallo ignorado: %r", exc)
+
     def _wire_track_menu(self, widget: QListWidget) -> None:
         try:
             widget.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -825,7 +843,7 @@ class MusicPage(QWidget):
                     act_artist = menu.addAction("Abrir cantante")
             chosen = menu.exec(widget.viewport().mapToGlobal(pos))
             if chosen is act_play:
-                self.play_track_requested.emit(dict(track))
+                self._emit_play_track(widget, track)
             elif chosen is act_enqueue:
                 self.enqueue_requested.emit(dict(track))
             elif act_album is not None and chosen is act_album and album_found is not None:
@@ -843,7 +861,7 @@ class MusicPage(QWidget):
             idx = int(item.data(Qt.ItemDataRole.UserRole))
             tracks = self._tracks_of(widget)  # type: ignore[arg-type]
             if 0 <= idx < len(tracks):
-                self.play_track_requested.emit(dict(tracks[idx]))
+                self._emit_play_track(widget, tracks[idx])
         except Exception as exc:  # noqa: BLE001 - nunca lanza
             logger.debug("ui/music_page.py:_on_track_list_double fallo ignorado: %r", exc)
 
