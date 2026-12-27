@@ -178,21 +178,38 @@ class OcioShutdownTests(unittest.TestCase):
         # "stats", el constructor lanza un StatsLoader y el registro
         # nace con 1 worker (además, conftest ya lo aísla bajo pytest;
         # esto cubre `python -m unittest discover`, que ignora conftest).
+        # Se guarda el valor previo y se restaura al salir: sin
+        # conftest, escribir sin restaurar pisaba las preferencias del
+        # desarrollador (3 fallos locales documentados en conftest).
+        settings = None
+        previous = None
         try:
             from PySide6.QtCore import QSettings
 
-            QSettings("DevHub", "DevHub").setValue("ocio/last_section", "home")
+            settings = QSettings("DevHub", "DevHub")
+            previous = settings.value("ocio/last_section")
+            settings.setValue("ocio/last_section", "home")
         except Exception:
-            pass
+            settings = None
 
         def _manager():
             return MediaManager(str(Path(tmp) / "history.json"))
 
-        with mock.patch("ui.ocio_tab.MediaManager", side_effect=_manager):
-            return OcioTab(
-                config={"media": {"scan_on_startup": False}},
-                worker_registry=registry,
-            )
+        try:
+            with mock.patch("ui.ocio_tab.MediaManager", side_effect=_manager):
+                return OcioTab(
+                    config={"media": {"scan_on_startup": False}},
+                    worker_registry=registry,
+                )
+        finally:
+            if settings is not None:
+                try:
+                    if previous is None:
+                        settings.remove("ocio/last_section")
+                    else:
+                        settings.setValue("ocio/last_section", previous)
+                except Exception:
+                    pass
 
     def _close_tab(self, tab) -> None:
         try:

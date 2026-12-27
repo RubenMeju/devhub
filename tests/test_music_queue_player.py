@@ -142,6 +142,104 @@ class QueueNavigationTests(_TabFixture):
             self.assertIn(nxt, (1, 2, 3))
             self.assertEqual(tab._music_prev_index(), tab._music_prev_index())
 
+class GaplessSwapTests(_TabFixture):
+    def test_widget_swap_plays_preloaded_and_preloads_following(self) -> None:
+        from ui import player_widget as pw
+        from ui.player_widget import PlayerWidget
+
+        if not pw.has_multimedia():
+            self.skipTest("Qt Multimedia unavailable")
+        w = PlayerWidget()
+        self.addCleanup(lambda: (w.shutdown(), w.deleteLater(), self._pump()))
+        old_active, twin = mock.Mock(), mock.Mock()
+        w._player_active = old_active
+        w._player_twin = twin
+        w._audio_active = mock.Mock()
+        w._audio_active.volume.return_value = 0.7
+        w._audio_active.isMuted.return_value = False
+        w._audio_twin = mock.Mock()
+        w._next_source = "music"
+        w._is_audio_mode = True
+        nxt = {"path": "/m/b.mp3", "kind": "music", "title": "b"}
+        following = {"path": "/m/c.mp3", "kind": "music", "title": "c"}
+        w._gapless_preloaded_item = dict(nxt)
+        w._gapless_preloaded_path = "/m/b.mp3"
+        seen: list = []
+
+        def _provider(item):
+            seen.append(item)
+            return dict(following)
+
+        w._gapless_next_provider = _provider
+        self.assertTrue(w._gapless_try_swap())
+        self.assertIs(w._player_active, twin)
+        self.assertIs(w._player_twin, old_active)
+        twin.play.assert_called_once()
+        self.assertEqual(w._item["path"], "/m/b.mp3")
+        self.assertEqual(w._gapless_swapped_path, "/m/b.mp3")
+        self.assertEqual(seen[0]["path"], "/m/b.mp3")
+        # El antiguo activo precarga el posterior (setSource de /m/c.mp3).
+        sources = [str(c.args[0].toLocalFile())
+                   for c in old_active.setSource.call_args_list]
+        self.assertIn("/m/c.mp3", sources)
+        self.assertEqual(w._gapless_preloaded_path, "/m/c.mp3")
+
+    def test_swap_without_preload_returns_false(self) -> None:
+        from ui import player_widget as pw
+        from ui.player_widget import PlayerWidget
+
+        if not pw.has_multimedia():
+            self.skipTest("Qt Multimedia unavailable")
+        w = PlayerWidget()
+        self.addCleanup(lambda: (w.shutdown(), w.deleteLater(), self._pump()))
+        w._next_source = "music"
+        w._is_audio_mode = True
+        w._gapless_preloaded_item = None
+        w._gapless_preloaded_path = ""
+        self.assertFalse(w._gapless_try_swap())
+
+    def test_bridge_consume_syncs_pos_without_reopen(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tab = self._make_tab(tmp)
+            paths = self._setup_queue(tab, tmp)
+            fake = SimpleNamespace(
+                _gapless_swapped_path=paths[1],
+                _gapless_cancel_swap=lambda: self.fail("no debió cancelar"),
+            )
+            tab._player_widget = fake
+            played: list = []
+            with mock.patch.object(
+                    tab, "_play_item",
+                    side_effect=lambda it: played.append(it)):
+                tab._on_music_track_finished(
+                    {"path": paths[0], "kind": "music"})
+            self.assertEqual(played, [])
+            self.assertEqual(tab._music_queue_pos, 1)
+            self.assertEqual(fake._gapless_swapped_path, "")
+
+    def test_bridge_stale_swap_cancels_and_advances_normally(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tab = self._make_tab(tmp)
+            paths = self._setup_queue(tab, tmp)
+            cancelled: list = []
+            fake = SimpleNamespace(
+                _gapless_swapped_path="/m/ya-no-esta.mp3",
+                _gapless_cancel_swap=lambda: cancelled.append(True),
+            )
+            tab._player_widget = fake
+            tab._music_queue_pos = 0
+            played: list = []
+            with mock.patch.object(
+                    tab, "_play_item",
+                    side_effect=lambda it: played.append(it)):
+                tab._on_music_track_finished(
+                    {"path": paths[0], "kind": "music"})
+            self.assertEqual(cancelled, [True])
+            self.assertEqual([p["path"] for p in played], [paths[1]])
+            self.assertEqual(tab._music_queue_pos, 1)
+
+
+class QueueNavigationResumeTests(_TabFixture):
     def test_eof_music_open_skips_stop_and_save(self) -> None:
         # Mitigación gapless: tras EOF musical, _open_in_player no
         # repite stop_and_save (el player ya paró y guardó al final) ni
@@ -165,6 +263,49 @@ class QueueNavigationTests(_TabFixture):
                     mock.patch.object(player, "open_item", return_value=True):
                 self.assertTrue(tab._open_in_player(nxt))
             stop_mock.assert_called_once()
+
+    def test_play_track_with_queue_context_uses_visible_list(self) -> None:
+        # Desde «Canciones» filtrada: la cola es la lista VISIBLE, no
+        # el álbum entero; la clave de contexto no contamina la pista.
+        with tempfile.TemporaryDirectory() as tmp:
+            tab = self._make_tab(tmp)
+            paths = self._setup_queue(tab, tmp)
+            played: list = []
+            ctx = [
+                {"path": paths[2], "kind": "music", "title": "c"},
+                {"path": paths[0], "kind": "music", "title": "a"},
+            ]
+            payload = dict(ctx[1], _queue_context=ctx)
+            with mock.patch.object(
+                    tab, "_play_item",
+                    side_effect=lambda it: played.append(it)):
+                tab._play_music_track(payload)
+            self.assertEqual(
+                [t["path"] for t in tab._music_queue], [paths[2], paths[0]])
+            self.assertEqual(tab._music_queue_pos, 1)
+            self.assertNotIn("_queue_context", played[0])
+
+    def test_prev_uses_play_history_under_shuffle(self) -> None:
+        # «Anterior» vuelve a lo ESCUCHADO, no al vecino en la
+        # permutación: con shuffle [0,2,3,1], tras sonar a->c y saltar
+        # a b, anterior debe ser c (2), no el previo del orden (d, 3).
+        with tempfile.TemporaryDirectory() as tmp:
+            tab = self._make_tab(tmp)
+            paths = self._setup_queue(
+                tab, tmp, names=("a.mp3", "b.mp3", "c.mp3", "d.mp3"))
+            tab._music_shuffle = True
+            tab._music_shuffle_order = [0, 2, 3, 1]
+            played: list = []
+            with mock.patch.object(
+                    tab, "_play_item",
+                    side_effect=lambda it: played.append(it)):
+                tab._music_queue_jump(0)  # suena a
+                tab._on_music_track_finished(
+                    {"path": paths[0], "kind": "music"})  # shuffle -> c
+                tab._music_queue_jump(1)  # salto manual a b
+                tab._on_music_prev_requested()
+            self.assertEqual(played[-1]["path"], paths[2])
+            self.assertEqual(tab._music_queue_pos, 2)
 
     def test_music_has_nav_without_disk(self) -> None:
         # has_next/has_prev para la mini-barra: solo orden efectivo,

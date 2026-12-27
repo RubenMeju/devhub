@@ -187,6 +187,45 @@ def test_queue_playing_marker_toggle():
     lst.close()
 
 
+def test_queue_panel_drag_emits_reorder():
+    # El drop interno de Qt (super().dropEvent) no se puede completar
+    # con un QDrag sintético offscreen (no mueve los ítems); se
+    # reproduce su EFECTO (mover el ítem como hace el modelo) y se
+    # dispara el dropEvent real del widget: la lógica propia
+    # (leer UserRole por fila + validar permutación + emitir) es lo
+    # que se ejercita de verdad.
+    ensure_qapp()
+    from PySide6.QtCore import QEvent, Qt, QMimeData
+    from PySide6.QtGui import QDropEvent
+
+    from ui.music_queue_panel import QueueListWidget
+
+    tracks = [
+        {"title": c, "path": f"/m/{c}.mp3"} for c in ("a", "b", "c")
+    ]
+    lst = QueueListWidget()
+    lst.set_queue(tracks, 0, playing=True)
+    lst.resize(320, 200)
+    lst.show()
+    orders: list = []
+    lst.reorder_requested.connect(orders.append)
+    # «a» (fila 0) arrastrada tras «c»: el modelo la deja al final.
+    lst.insertItem(2, lst.takeItem(0))
+    event = QDropEvent(
+        lst.rect().center(), Qt.DropAction.MoveAction, QMimeData(),
+        Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+        QEvent.Type.Drop,
+    )
+    lst.dropEvent(event)
+    assert orders, "sin emisión tras el drop"
+    order = orders[0]
+    assert order == [1, 2, 0]
+    row_roles = [lst.item(r).data(Qt.ItemDataRole.UserRole)
+                 for r in range(lst.count())]
+    assert row_roles == order
+    lst.close()
+
+
 def test_cover_helper_crop_round_placeholder_cache(tmp_path):
     ensure_qapp()
     from ui.music_covers import (

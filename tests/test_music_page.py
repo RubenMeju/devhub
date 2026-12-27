@@ -234,3 +234,23 @@ def test_music_page_search_folds_accents_and_debounces():
     assert page.track_list.count() == 0
     assert "«zzz»" in page._view_empty_label.text()
     page.close()
+
+
+def test_music_page_tracks_view_emits_queue_context():
+    ensure_qapp()
+    from ui.music_page import MusicPage
+
+    artist, album, tracks, collections = _sample()
+    page = MusicPage()
+    page.set_library(artists=[artist], albums=[album], tracks=tracks,
+                     collections=collections)
+    page._set_view("tracks")
+    got = []
+    page.play_track_requested.connect(got.append)
+    item = page.track_list.item(0)
+    page._on_track_list_double(item, page.track_list)
+    assert got and got[0]["_queue_context"]
+    visible_titles = [t["title"] for t in got[0]["_queue_context"]]
+    # Orden visible de la lista (A-Z: «Dos» < «Uno»).
+    assert visible_titles == ["Tema Dos", "Tema Uno"]
+    page.close()
