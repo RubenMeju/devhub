@@ -26,6 +26,49 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWi
 
 logger = logging.getLogger(__name__)
 
+
+def load_saved_pip_geometry(
+    key: str, min_width: int, min_height: int
+) -> tuple[int, int, int, int] | None:
+    """Lee una geometría PiP persistida (``x,y,w,h``) si sigue siendo válida.
+
+    Descarta valores malformados, tamaños bajo el mínimo y geometrías
+    cuyo centro ya no cae en ninguna pantalla (monitor desenchufado).
+    Compartido por la miniatura de vídeo y la de música (cada una con
+    su clave QSettings y su tamaño mínimo). Nunca lanza.
+    """
+    try:
+        from PySide6.QtCore import QSettings
+        from PySide6.QtGui import QGuiApplication
+
+        raw = str(QSettings("DevHub", "DevHub").value(key, "") or "")
+        parts = [int(p) for p in raw.split(",") if p.strip() != ""]
+        if len(parts) != 4:
+            return None
+        x, y, w, h = parts
+        if w < min_width or h < min_height:
+            return None
+        for scr in QGuiApplication.screens():
+            if scr.availableGeometry().contains(x + w // 2, y + h // 2):
+                return x, y, w, h
+    except Exception as exc:  # noqa: BLE001 - nunca lanza
+        logger.debug("ui/pip_window.py:load_saved_pip_geometry fallo ignorado: %r", exc)
+    return None
+
+
+def save_pip_geometry(win: Any, key: str) -> None:
+    """Persiste la geometría actual de ``win`` bajo ``key``. Nunca lanza."""
+    try:
+        from PySide6.QtCore import QSettings
+
+        geo = win.geometry()
+        QSettings("DevHub", "DevHub").setValue(
+            key,
+            f"{geo.x()},{geo.y()},{geo.width()},{geo.height()}",
+        )
+    except Exception as exc:  # noqa: BLE001 - nunca lanza
+        logger.debug("ui/pip_window.py:save_pip_geometry fallo ignorado: %r", exc)
+
 try:  # Import opcional, igual que en player_overlay/player_widget.
     from PySide6.QtMultimediaWidgets import QVideoWidget
 

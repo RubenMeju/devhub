@@ -280,32 +280,11 @@ class OcioPipMixin:
             logger.debug("ui/ocio_pip.py:_place_pip_music_window fallo ignorado: %r", exc)
 
     def _pip_music_saved_geometry(self) -> tuple[int, int, int, int] | None:
-        try:
-            from PySide6.QtCore import QSettings
-            from PySide6.QtGui import QGuiApplication
+        from ui.pip_window import load_saved_pip_geometry
 
-            raw = str(QSettings("DevHub", "DevHub").value("ocio/pip_music_geometry", "") or "")
-            parts = [int(p) for p in raw.split(",") if p.strip() != ""]
-            if len(parts) != 4:
-                return None
-            x, y, w, h = parts
-            if w < 240 or h < 80:
-                return None
-            for scr in QGuiApplication.screens():
-                if scr.availableGeometry().contains(x + w // 2, y + h // 2):
-                    return x, y, w, h
-        except Exception as exc:  # noqa: BLE001 - nunca lanza
-            logger.debug("ui/ocio_pip.py:_pip_music_saved_geometry fallo ignorado: %r", exc)
-        return None
+        return load_saved_pip_geometry("ocio/pip_music_geometry", 240, 80)
 
     def _save_pip_music_geometry(self, win: Any) -> None:
-        try:
-            from PySide6.QtCore import QSettings
+        from ui.pip_window import save_pip_geometry
 
-            geo = win.geometry()
-            QSettings("DevHub", "DevHub").setValue(
-                "ocio/pip_music_geometry",
-                f"{geo.x()},{geo.y()},{geo.width()},{geo.height()}",
-            )
-        except Exception as exc:  # noqa: BLE001 - nunca lanza
-            logger.debug("ui/ocio_pip.py:_save_pip_music_geometry fallo ignorado: %r", exc)
+        save_pip_geometry(win, "ocio/pip_music_geometry")
