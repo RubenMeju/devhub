@@ -1307,7 +1307,7 @@ class OcioPlayerBridgeMixin(OcioHostAttrs):
             player = getattr(self, "_player_widget", None)
             if player is None:
                 return
-            percent = max(0, min(100, int(value)))
+            percent = max(0, min(200, int(value)))
             # Fijar el slider SIN emitir y aplicar por el handler: el
             # setValue a pelo disparaba valueChanged → _on_volume_
             # changed → persistencia + push → set_state de la mini →

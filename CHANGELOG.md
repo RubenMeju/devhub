@@ -15,6 +15,13 @@ La versión actual vive en `core/version.py`.
   legacy de migración); si hay subtítulos laterales `.srt/.ass` junto
   al vídeo, el menú de pistas avisa de que no se cargan en vez de
   parecer que no existen.
+- **Volumen del reproductor hasta 200 %.** Qt limita su volumen al
+  100 %, así que DevHub sonaba más bajo que VLC (que amplifica en
+  software hasta 125 % por defecto). En Linux/PipeWire el exceso
+  sobre 100 % se aplica ahora como ganancia del stream del proceso
+  (`core/stream_gain.py`, vía `pactl`); en otros sistemas el máximo
+  sigue siendo 100 %. El slider y el volumen inicial de Ajustes
+  llegan a 200 %.
 - **Interno (auditoría 2026-12, sin cambio visible):** el refactor de
   música y el soporte OpenCode V2 quedan commiteados por capas; los
   `except: pass` silenciosos de Ocio/player/música ahora loguean (S110:

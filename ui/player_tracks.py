@@ -584,6 +584,12 @@ class PlayerTracksMixin(PlayerHostAttrs):
                     self._audio.setMuted(muted)
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                     logger.debug("ui/player_tracks.py:_apply_audio_output_pref fallo ignorado: %r", exc)
+                try:
+                    _sched = getattr(self, "_schedule_stream_gain", None)
+                    if callable(_sched):
+                        _sched()
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_tracks.py:_apply_audio_output_pref ganancia fallo ignorado: %r", exc)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_tracks.py:_apply_audio_output_pref fallo ignorado: %r", exc)
         finally:

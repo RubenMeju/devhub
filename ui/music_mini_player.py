@@ -291,7 +291,7 @@ class MusicMiniPlayer(QWidget):
 
     def _make_volume(self) -> QSlider:
         slider = QSlider(Qt.Orientation.Horizontal)
-        slider.setRange(0, 100)
+        slider.setRange(0, 200)
         slider.setValue(70)
         slider.setToolTip("Volumen")
         slider.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -908,7 +908,7 @@ class MusicMiniPlayer(QWidget):
                 vol = 70
             blocked_vol = self.volume_slider.blockSignals(True)
             try:
-                self.volume_slider.setValue(max(0, min(100, vol)))
+                self.volume_slider.setValue(max(0, min(200, vol)))
             finally:
                 self.volume_slider.blockSignals(blocked_vol)
 

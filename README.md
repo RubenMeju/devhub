@@ -85,7 +85,7 @@ Lo comparto públicamente por si le resulta útil a alguien más. Eres libre de 
 ### 🎬 Ocio
 - Tu biblioteca de películas, series y música, con **pósters** y búsqueda (escaneo en segundo plano).
 - Continuar viendo, historial y **Novedades** (estrenos TMDB, opcional).
-- **Reproductor integrado** (QtMultimedia + FFmpeg) con tarjeta del siguiente capítulo y autoplay cancelable (8 s, desactivable en Ajustes → Reproducción).
+- **Reproductor integrado** (QtMultimedia + FFmpeg) con tarjeta del siguiente capítulo y autoplay cancelable (8 s, desactivable en Ajustes → Reproducción). Volumen hasta 200 % en Linux/PipeWire (ganancia por stream; Qt topa al 100 % en el resto de plataformas).
 - **Estadísticas** locales de visionado: horas, rachas y semana.
 
 </td>

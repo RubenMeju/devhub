@@ -1342,7 +1342,7 @@ class PlayerFullscreenMixin(PlayerHostAttrs):
                 if delta:
                     try:
                         self.volume_slider.setValue(
-                            max(0, min(100, int(self.volume_slider.value()) + int(delta)))
+                            max(0, min(200, int(self.volume_slider.value()) + int(delta)))
                         )
                     except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                         logger.debug("ui/player_fullscreen.py:_on_fs_key_action fallo ignorado: %r", exc)

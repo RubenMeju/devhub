@@ -326,13 +326,14 @@ class PlaybackTabMixin(SettingsHostAttrs):
         volume_row.addWidget(QLabel("Volumen al abrir el reproductor:"))
         self.spin_volume_initial = QSpinBox()
         self.spin_volume_initial.setMinimum(0)
-        self.spin_volume_initial.setMaximum(100)
+        self.spin_volume_initial.setMaximum(200)
         self.spin_volume_initial.setSuffix(" %")
         self.spin_volume_initial.setAccessibleName(
             "Volumen inicial del reproductor")
         self.spin_volume_initial.setToolTip(
-            "Volumen con el que arranca cada reproducción. El slider "
-            "del reproductor guarda el último nivel usado."
+            "Volumen con el que arranca cada reproducción (0-200 %; "
+            "por encima de 100 solo amplifica en Linux/PipeWire). "
+            "El slider del reproductor guarda el último nivel usado."
         )
         try:
             self.spin_volume_initial.valueChanged.connect(

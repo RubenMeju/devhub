@@ -1,0 +1,136 @@
+"""Ganancia de stream >100 % vía PulseAudio/PipeWire (solo Linux).
+
+Qt limita ``QAudioOutput.setVolume()`` a [0, 1]: el reproductor no
+puede amplificar por encima del 100 % (VLC/mpv sí, en software). En
+Linux el servidor PulseAudio/PipeWire sí acepta volumen por stream
+>100 % (verificado en spike: ``pactl set-sink-input-volume`` 125 %/
+200 % sobre el stream de Qt). Este módulo busca los sink-inputs de
+*este* proceso (sink-input → cliente → ``application.process.id``)
+y les aplica el porcentaje pedido. Fuera de Linux o sin ``pactl``
+es un no-op: Qt sigue mandando con su tope del 100 %.
+
+Nunca lanza. El runner es inyectable para tests.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+import shutil
+import subprocess
+import sys
+from typing import Any, Callable
+
+logger = logging.getLogger(__name__)
+
+# Cabeceras de bloque localizadas (es/en según el locale de pactl).
+_SINK_INPUT_RE = re.compile(r"(?:Sink Input|Entrada del destino) #(\d+)")
+_CLIENT_RE = re.compile(r"(?:Client|Cliente) #(\d+)")
+_CLIENT_OF_RE = re.compile(r"(?:Client|Cliente):\s*(\d+)")
+_PROCESS_ID_RE = re.compile(r"application\.process\.id\s*=\s*\"(\d+)\"")
+
+RunFn = Callable[..., Any]
+
+
+def _default_runner(cmd: list[str]) -> Any:
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=5, check=False)
+    except Exception:  # noqa: BLE001 - sin runner si falla el spawn
+        return None
+
+
+def parse_sink_input_clients(text: str) -> dict[int, int]:
+    """``{sink_input_id: client_id}`` desde ``pactl list sink-inputs``."""
+    result: dict[int, int] = {}
+    parts = _SINK_INPUT_RE.split(text or "")
+    # split con grupo: [pre, id1, bloque1, id2, bloque2, ...]
+    for i in range(1, len(parts) - 1, 2):
+        try:
+            sink_id = int(parts[i])
+        except (TypeError, ValueError):
+            continue
+        m = _CLIENT_OF_RE.search(parts[i + 1])
+        if m:
+            result[sink_id] = int(m.group(1))
+    return result
+
+
+def parse_client_pids(text: str) -> dict[int, int]:
+    """``{client_id: pid}`` desde ``pactl list clients``."""
+    result: dict[int, int] = {}
+    parts = _CLIENT_RE.split(text or "")
+    for i in range(1, len(parts) - 1, 2):
+        try:
+            client_id = int(parts[i])
+        except (TypeError, ValueError):
+            continue
+        m = _PROCESS_ID_RE.search(parts[i + 1])
+        if m:
+            result[client_id] = int(m.group(1))
+    return result
+
+
+def stream_ids_for_pid(sink_inputs_text: str, clients_text: str, pid: int) -> list[int]:
+    """Ids de sink-input cuyo cliente pertenece a ``pid``."""
+    clients = parse_sink_input_clients(sink_inputs_text)
+    pids = parse_client_pids(clients_text)
+    return [sink_id for sink_id, client_id in sorted(clients.items()) if pids.get(client_id) == pid]
+
+
+def apply_stream_gain(
+    percent: int,
+    *,
+    pid: int | None = None,
+    runner: RunFn | None = None,
+    which: Callable[[str], Any] = shutil.which,
+) -> bool:
+    """Aplica ``percent`` (>100) a los streams de este proceso.
+
+    Devuelve True si al menos un stream aceptó el cambio. Con
+    ``percent <= 100`` no toca nada (Qt ya aplica ese rango) y
+    devuelve False. Nunca lanza.
+    """
+    try:
+        pct = int(percent)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    if pct <= 100 or not sys.platform.startswith("linux"):
+        return False
+    pactl = which("pactl")
+    if not pactl:
+        return False
+    run = runner or _default_runner
+    own_pid = pid if pid is not None else _own_pid()
+    try:
+        sinks = run([str(pactl), "list", "sink-inputs"])
+        clients = run([str(pactl), "list", "clients"])
+        if sinks is None or clients is None:
+            return False
+        ids = stream_ids_for_pid(
+            str(getattr(sinks, "stdout", "") or ""),
+            str(getattr(clients, "stdout", "") or ""),
+            own_pid,
+        )
+        ok = False
+        for sink_id in ids:
+            res = run([str(pactl), "set-sink-input-volume", str(sink_id), f"{pct}%"])
+            if res is not None and getattr(res, "returncode", 1) == 0:
+                ok = True
+        return ok
+    except Exception as exc:  # noqa: BLE001 - ganancia best-effort
+        logger.debug("core/stream_gain.py:apply_stream_gain fallo ignorado: %r", exc)
+        return False
+
+
+def _own_pid() -> int:
+    import os
+
+    return os.getpid()
+
+
+__all__ = [
+    "apply_stream_gain",
+    "parse_client_pids",
+    "parse_sink_input_clients",
+    "stream_ids_for_pid",
+]

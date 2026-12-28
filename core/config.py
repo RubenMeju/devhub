@@ -1054,7 +1054,7 @@ def update_media_preferences(
                 vol = int(volume)
             except (TypeError, ValueError, OverflowError):
                 raise ConfigWriteError("Volumen no válido.")
-            media["volume"] = max(0, min(100, vol))
+            media["volume"] = max(0, min(200, vol))
         if playback_rate is not _KEEP:
             media["playback_rate"] = sanitize_playback_rate(playback_rate)
         if music_repeat is not _KEEP:
@@ -1262,10 +1262,13 @@ def sanitize_audio_output(raw: Any) -> str:
 
 
 def sanitize_player_volume(raw: Any) -> int:
-    """Sanea ``media.volume`` (volumen del reproductor, 0-100).
+    """Sanea ``media.volume`` (volumen del reproductor, 0-200).
 
     Ausente/no numérico/booleano -> 70 (valor histórico del slider).
-    Fuera de rango se limita a [0, 100]. Nunca lanza.
+    Fuera de rango se limita a [0, 200]: por encima de 100 es
+    amplificación por stream (solo Linux/PipeWire, ver
+    ``core.stream_gain``); Qt recorta siempre su volumen a 1.0.
+    Nunca lanza.
     """
     if isinstance(raw, bool):
         return 70
@@ -1273,7 +1276,7 @@ def sanitize_player_volume(raw: Any) -> int:
         value = int(raw)  # type: ignore[arg-type]
     except (TypeError, ValueError, OverflowError):
         return 70
-    return max(0, min(100, value))
+    return max(0, min(200, value))
 
 
 def sanitize_video_resume(raw: Any) -> bool:

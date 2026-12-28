@@ -760,11 +760,11 @@ class PlayerWidget(
                 self.seek_by(int(getattr(self, "_skip_ms", SKIP_MS)))
             elif action == "vol_up":
                 self.volume_slider.setValue(
-                    max(0, min(100, int(self.volume_slider.value()) + 5))
+                    max(0, min(200, int(self.volume_slider.value()) + 5))
                 )
             elif action == "vol_down":
                 self.volume_slider.setValue(
-                    max(0, min(100, int(self.volume_slider.value()) - 5))
+                    max(0, min(200, int(self.volume_slider.value()) - 5))
                 )
             elif action == "mute":
                 self.toggle_mute()
@@ -1209,6 +1209,9 @@ class PlayerWidget(
         # La velocidad elegida se reaplica por fuente (el backend la
         # reinicia al cambiar el medio).
         self._apply_playback_rate()
+        # Ganancia >100 %: el stream puede no existir aun; el timer
+        # de debounce la reaplica y LoadedMedia la reprograma.
+        self._schedule_stream_gain()
         # Gapless: precargar el siguiente tema en el player libre
         # (solo avance musical inmediato por cola).
         if (
@@ -1848,7 +1851,7 @@ class PlayerWidget(
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_widget.py:set_volume_percent fallo ignorado: %r", exc)
             try:
-                percent = max(0, min(100, int(value)))  # type: ignore[arg-type]
+                percent = max(0, min(200, int(value)))  # type: ignore[arg-type]
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/player_widget.py:set_volume_percent fallo ignorado: %r", exc)
                 percent = 70
@@ -1876,10 +1879,47 @@ class PlayerWidget(
                 logger.debug("ui/player_widget.py:set_volume_percent fallo ignorado: %r", exc)
         if self._audio is not None:
             try:
-                self._audio.setVolume(percent / 100.0)
+                # Qt recorta a 1.0: por encima de 100 manda la
+                # ganancia de stream (Linux/PipeWire), programada abajo.
+                self._audio.setVolume(min(percent, 100) / 100.0)
                 self._refresh_mute_icon()
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/player_widget.py:set_volume_percent fallo ignorado: %r", exc)
+        try:
+            _sched = getattr(self, "_schedule_stream_gain", None)
+            if callable(_sched):
+                _sched()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:set_volume_percent ganancia fallo ignorado: %r", exc)
+
+    def _schedule_stream_gain(self) -> None:
+        """Programa la ganancia de stream >100 % (debounce 300 ms).
+
+        Qt no puede pasar de 1.0; en Linux/PipeWire se aplica el
+        exceso sobre el stream de este proceso (core.stream_gain).
+        Sin servidor/herramienta es no-op. Nunca lanza.
+        """
+        try:
+            if int(getattr(self, "_volume_percent", 70) or 0) <= 100:
+                return
+            timer = getattr(self, "_stream_gain_timer", None)
+            if timer is None:
+                timer = QTimer(self)
+                timer.setSingleShot(True)
+                timer.setInterval(300)
+                timer.timeout.connect(self._apply_stream_gain_now)
+                self._stream_gain_timer = timer
+            timer.start()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_schedule_stream_gain fallo ignorado: %r", exc)
+
+    def _apply_stream_gain_now(self) -> None:
+        try:
+            from core.stream_gain import apply_stream_gain
+
+            apply_stream_gain(int(getattr(self, "_volume_percent", 70) or 0))
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_apply_stream_gain_now fallo ignorado: %r", exc)
 
 
 
@@ -3054,7 +3094,7 @@ class PlayerWidget(
         try:
             blocked = self.volume_slider.blockSignals(True)
             try:
-                self.volume_slider.setValue(max(0, min(100, int(value))))
+                self.volume_slider.setValue(max(0, min(200, int(value))))
             finally:
                 self.volume_slider.blockSignals(blocked)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
@@ -3326,7 +3366,7 @@ class PlayerWidget(
 
     def _on_volume_changed(self, value: int) -> None:
         try:
-            percent = max(0, min(100, int(value)))
+            percent = max(0, min(200, int(value)))
         except (TypeError, ValueError):
             return
         self._volume_percent = percent
@@ -3340,7 +3380,7 @@ class PlayerWidget(
         if self._audio is None:
             return
         try:
-            self._audio.setVolume(percent / 100.0)
+            self._audio.setVolume(min(percent, 100) / 100.0)
             if percent == 0:
                 # Volumen a cero = silenciado también en el icono/estado.
                 self._audio.setMuted(True)
@@ -3359,6 +3399,12 @@ class PlayerWidget(
                     logger.debug("ui/player_widget.py:_on_volume_changed fallo ignorado: %r", exc)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_widget.py:_on_volume_changed fallo ignorado: %r", exc)
+        try:
+            _sched = getattr(self, "_schedule_stream_gain", None)
+            if callable(_sched):
+                _sched()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:_on_volume_changed ganancia fallo ignorado: %r", exc)
         self._emit_playback_state()
 
     def _sync_emb_remaining(self, position_ms: int, duration_ms: int) -> None:
@@ -3618,6 +3664,7 @@ class PlayerWidget(
                 # resume pendiente, este es el momento fiable (más que
                 # durationChanged solo) para enviar el setPosition una vez.
                 self._media_loaded = True
+                self._schedule_stream_gain()
                 # Salir de un posible aviso de buffering previo.
                 try:
                     if str(self.status_label.text() or "") in ("Cargando…", "Buffer insuficiente…"):

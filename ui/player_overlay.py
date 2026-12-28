@@ -688,7 +688,7 @@ class ControlOverlay(QWidget):
         btn_row.addWidget(self.btn_mute)
 
         self.volume_slider = QSlider(Qt.Orientation.Horizontal)
-        self.volume_slider.setRange(0, 100)
+        self.volume_slider.setRange(0, 200)
         self.volume_slider.setValue(70)
         # Ancho mínimo garantizado (90px, el de fullscreen) aunque la
         # ventana normal sea estrecha; crece hasta 140px si hay hueco.
@@ -953,7 +953,7 @@ class ControlOverlay(QWidget):
     def set_volume(self, percent: int, muted: bool = False) -> None:
         blocked = self.volume_slider.blockSignals(True)
         try:
-            self.volume_slider.setValue(max(0, min(100, int(percent))))
+            self.volume_slider.setValue(max(0, min(200, int(percent))))
         finally:
             self.volume_slider.blockSignals(blocked)
         self.set_muted(muted)

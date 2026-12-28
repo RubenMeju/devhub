@@ -129,7 +129,8 @@ class AudioSanitizeTests(unittest.TestCase):
         self.assertEqual(sanitize_player_volume(True), 70)
         self.assertEqual(sanitize_player_volume(0), 0)
         self.assertEqual(sanitize_player_volume(33), 33)
-        self.assertEqual(sanitize_player_volume(150), 100)
+        self.assertEqual(sanitize_player_volume(150), 150)
+        self.assertEqual(sanitize_player_volume(250), 200)
         self.assertEqual(sanitize_player_volume(-5), 0)
 
 

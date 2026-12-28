@@ -87,6 +87,35 @@ class VolumeReleaseTests(unittest.TestCase):
             overlay.deleteLater()
 
 
+class VolumeOver100Tests(unittest.TestCase):
+    def setUp(self) -> None:
+        _app()
+
+    def test_volume_over_100_caps_qt_and_schedules_gain(self) -> None:
+        from ui.player_widget import PlayerWidget
+
+        if not has_multimedia():
+            self.skipTest("Qt Multimedia unavailable")
+        w = PlayerWidget()
+        try:
+            fake_audio = mock.Mock()
+            fake_audio.volume.return_value = 1.0
+            w._audio = fake_audio
+            w.set_volume_percent(150)
+            self.assertEqual(w._volume_percent, 150)
+            # Qt recorta a 1.0; el exceso va por stream_gain.
+            fake_audio.setVolume.assert_called_with(1.0)
+            self.assertIsNotNone(getattr(w, "_stream_gain_timer", None))
+            w._on_volume_changed(180)
+            self.assertEqual(w._volume_percent, 180)
+            fake_audio.setVolume.assert_called_with(1.0)
+            w._on_volume_changed(90)
+            self.assertEqual(w._volume_percent, 90)
+            fake_audio.setVolume.assert_called_with(0.9)
+        finally:
+            _teardown(w)
+
+
 class ClickSeekTests(unittest.TestCase):
     def setUp(self) -> None:
         _app()
