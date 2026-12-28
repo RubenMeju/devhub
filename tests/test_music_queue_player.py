@@ -602,6 +602,15 @@ class QueuePanelOpsTests(_TabFixture):
                 {"path": extra, "kind": "music", "title": "d"}))
             self.assertIsNone(tab._music_shuffle_order)
 
+    def _wait_playlists_republished(self, tab) -> None:
+        # F3: el republish relee las .m3u en fondo; esperar al hilo.
+        for _ in range(400):
+            if getattr(tab, "_music_playlists_thread", None) is None:
+                return
+            self._app.processEvents()
+            time.sleep(0.005)
+        self.fail("el republish de playlists no terminó")
+
     def test_save_queue_as_playlist_and_republish(self) -> None:
         # «Guardar como lista…»: escribe el .m3u8 en la carpeta de
         # música y la colección aparece sin re-escanear.
@@ -619,6 +628,7 @@ class QueuePanelOpsTests(_TabFixture):
             text = dest.read_text(encoding="utf-8")
             self.assertIn("a.mp3", text)
             self.assertIn("b.mp3", text)
+            self._wait_playlists_republished(tab)
             titles = [c.get("title") for c in tab._music_collections]
             self.assertIn("Mi Cola", titles)
             # Renombrar borra el viejo y deja el nuevo; borrar lo quita.
@@ -630,7 +640,7 @@ class QueuePanelOpsTests(_TabFixture):
                 tab._on_music_playlist_rename(item)
             self.assertFalse(dest.exists())
             self.assertTrue(renamed.is_file())
-            tab._music_collections  # refrescada por el republish
+            self._wait_playlists_republished(tab)
             titles = [c.get("title") for c in tab._music_collections]
             self.assertIn("Otra Cola", titles)
             from PySide6.QtWidgets import QMessageBox
@@ -641,6 +651,7 @@ class QueuePanelOpsTests(_TabFixture):
                 tab._on_music_playlist_delete(
                     {"source_path": str(renamed), "kind": "musicplaylist"})
             self.assertFalse(renamed.exists())
+            self._wait_playlists_republished(tab)
             titles = [c.get("title") for c in tab._music_collections]
             self.assertNotIn("Otra Cola", titles)
 
@@ -727,7 +738,10 @@ class MiniPlayerWidgetTests(_TabFixture):
         self.assertTrue(mini.isVisible())
         self.assertTrue(mini.is_active())
         self.assertEqual(mini.btn_queue.text(), "Cola (3)")
-        self.assertEqual(mini.btn_compact.text(), "Vista compacta")
+        # Sin botones de modo: al compacto solo se entra con «—» de la
+        # barra de título de la app.
+        self.assertFalse(hasattr(mini, "btn_compact"))
+        self.assertFalse(hasattr(mini, "btn_minimize"))
         self.assertTrue(mini.btn_shuffle.isChecked())
         self.assertTrue(mini.btn_repeat.isChecked())
         self.assertFalse(mini.btn_prev.isEnabled())
@@ -756,8 +770,10 @@ class MiniPlayerWidgetTests(_TabFixture):
         transport.set_state(self._payload())
         self.assertTrue(transport.isVisible())
         self.assertFalse(transport.cover_label.isVisible())
-        self.assertEqual(transport.btn_minimize.text(), "Minimizar")
-        self.assertEqual(transport.btn_compact.text(), "Vista compacta")
+        # Sin «Minimizar»/«Vista compacta»: el compacto se abre solo
+        # con el «—» de la barra de título de la app.
+        self.assertFalse(hasattr(transport, "btn_minimize"))
+        self.assertFalse(hasattr(transport, "btn_compact"))
 
     def test_compact_winamp_has_playlist_and_stop(self) -> None:
         from ui.music_mini_player import MusicMiniPlayer
@@ -768,7 +784,9 @@ class MiniPlayerWidgetTests(_TabFixture):
         panel.set_state(self._payload(playing=True))
         self.assertIsNotNone(panel.queue_list)
         self.assertIsNotNone(panel.btn_stop)
-        self.assertIsNotNone(panel.btn_restore)
+        # Sin botón de salida propio: se sale con «❐» de la barra de
+        # título de la app (restaura el estado anterior).
+        self.assertFalse(hasattr(panel, "btn_restore"))
         tracks = [
             {"path": "a.mp3", "kind": "music", "title": "Uno", "artist": "A"},
             {"path": "b.mp3", "kind": "music", "title": "Dos", "artist": "A"},

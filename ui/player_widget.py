@@ -316,7 +316,6 @@ class PlayerWidget(
         self._fs_title = None
         self._fs_flash = None
         self._fs_flash_suppress_until = 0.0
-        self._fs_connected = False
         self._fs_key_value = -1
         # Inhibición de bloqueo/suspensión (FS + Playing/Paused).
         # Se crea de forma perezosa para no tocar el arranque si el
@@ -1235,20 +1234,15 @@ class PlayerWidget(
     # ------------------------------------------------------------------
     def _refresh_play_button(self, playing: bool) -> None:
         """Alterna solo el icono play/pausa (el color siempre es el acento)."""
-        from ui.icons import set_button_icon
-
         try:
-            name = "pause" if playing else "play"
-            try:
-                if not set_button_icon(self.btn_play, name, size_px=28):
-                    self.btn_play.setText("Pausar" if playing else "Reproducir")
-                else:
-                    self.btn_play.setText("")
-            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                logger.debug("ui/player_widget.py:_refresh_play_button fallo ignorado: %r", exc)
-                self.btn_play.setText("Pausar" if playing else "Reproducir")
-            self.btn_play.setToolTip(
-                "Pausar (Espacio)" if playing else "Reproducir (Espacio)"
+            from ui.icons import set_play_pause_icon
+
+            set_play_pause_icon(
+                self.btn_play,
+                bool(playing),
+                size_px=28,
+                tooltip_playing="Pausar (Espacio)",
+                tooltip_paused="Reproducir (Espacio)",
             )
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_widget.py:_refresh_play_button fallo ignorado: %r", exc)
@@ -2061,6 +2055,14 @@ class PlayerWidget(
                 logger.debug("ui/player_widget.py:stop_and_save fallo ignorado: %r", exc)
                 self._stopping = False
         self.exit_fullscreen()
+        # Espejo de stop(): sin salir de la PiP, cualquier llamador de
+        # stop_and_save dejaba la miniatura flotando con el vídeo
+        # desacoplado (solo _hide_player lo compensaba llamando antes
+        # a exit_pip).
+        try:
+            self.exit_pip_video()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_widget.py:stop_and_save salir de PiP fallo ignorado: %r", exc)
         # Parado y fuera de FS: la inhibición cae tras la gracia (cubre
         # un replay inmediato sin huecos que despierten al salvapantallas).
         try:

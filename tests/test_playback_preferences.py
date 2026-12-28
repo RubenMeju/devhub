@@ -39,6 +39,8 @@ class NewSanitizersTests(unittest.TestCase):
         self.assertEqual(media["audio_language"], "")
         self.assertEqual(media["subtitle_preference"], "auto")
         self.assertEqual(media["finished_threshold_percent"], 95)
+        # «—» ya no entra en compacto: la clave desapareció del esquema.
+        self.assertNotIn("music_compact_on_minimize", media)
 
     def test_sanitizers(self) -> None:
         from core.config import (
@@ -347,6 +349,219 @@ class PlaybackSettingsDialogTests(unittest.TestCase):
                 dlg._on_autoplay_next_toggled(False)
                 self.assertFalse(sink[-1]["media"]["autoplay_next"])
                 self.assertFalse(dlg.spin_autoplay_countdown.isEnabled())
+
+
+class TitleMinimizeTests(unittest.TestCase):
+    """«—» de la barra de título: música activa → modo compacto.
+
+    Es la única entrada al reproductor compacto (los botones
+    «Minimizar»/«Vista compacta» de los reproductores musicales se
+    eliminaron). Sin música activa, o ya en compacto, minimiza
+    clásico. «❐» es la única salida: restaura el estado anterior.
+    """
+
+    @staticmethod
+    def _window(active: bool = True, compact: bool = False,
+                panel: bool = True):
+        from ui.main_window import MainWindow
+
+        win = MainWindow.__new__(MainWindow)
+        win.config = {"media": {}}
+        win._compact_mode = compact
+        win._music_compact_panel = object() if panel else None
+        win._music_last_payload = {"active": active}
+        calls: list[str] = []
+        win.toggle_compact_mode = lambda: calls.append("compact")
+        win.showMinimized = lambda: calls.append("minimize")
+        return win, calls
+
+    def _run(self, win) -> None:
+        from ui.main_window import MainWindow
+
+        MainWindow._on_title_minimize_requested(win)
+
+    def test_active_music_enters_compact(self) -> None:
+        win, calls = self._window(active=True)
+        self._run(win)
+        self.assertEqual(calls, ["compact"])
+
+    def test_no_music_minimizes_classic(self) -> None:
+        win, calls = self._window(active=False)
+        self._run(win)
+        self.assertEqual(calls, ["minimize"])
+
+    def test_already_compact_minimizes_classic(self) -> None:
+        win, calls = self._window(active=True, compact=True)
+        self._run(win)
+        self.assertEqual(calls, ["minimize"])
+
+    def test_no_panel_minimizes_classic(self) -> None:
+        win, calls = self._window(active=True, panel=False)
+        self._run(win)
+        self.assertEqual(calls, ["minimize"])
+
+
+class TitleMaximizeCompactTests(unittest.TestCase):
+    """«❐» de la barra de título: en compacto sale restaurando."""
+
+    @staticmethod
+    def _window(compact: bool, maximized: bool = False):
+        from ui.main_window import MainWindow
+
+        win = MainWindow.__new__(MainWindow)
+        win.config = {"media": {}}
+        win._compact_mode = compact
+        win.title_bar = None
+        calls: list[str] = []
+        win._exit_compact_mode = lambda: calls.append("exit-compact")
+        win.showNormal = lambda: calls.append("normal")
+        win.showMaximized = lambda: calls.append("maximized")
+        win._maximized = maximized
+        win.isMaximized = lambda: bool(win._maximized)
+        return win, calls
+
+    def test_in_compact_exits_compact(self) -> None:
+        from ui.main_window import MainWindow
+
+        win, calls = self._window(compact=True)
+        MainWindow._on_title_maximize_requested(win)
+        self.assertEqual(calls, ["exit-compact"])
+
+    def test_not_compact_maximizes(self) -> None:
+        from ui.main_window import MainWindow
+
+        win, calls = self._window(compact=False, maximized=False)
+        MainWindow._on_title_maximize_requested(win)
+        self.assertEqual(calls, ["maximized"])
+
+    def test_not_compact_restores(self) -> None:
+        from ui.main_window import MainWindow
+
+        win, calls = self._window(compact=False, maximized=True)
+        MainWindow._on_title_maximize_requested(win)
+        self.assertEqual(calls, ["normal"])
+
+
+class CompactAutoExitTests(unittest.TestCase):
+    """Sin música, el modo compacto se sale solo (no queda vacío)."""
+
+    @staticmethod
+    def _window(compact: bool):
+        from ui.main_window import MainWindow
+
+        win = MainWindow.__new__(MainWindow)
+        win.config = {"media": {}}
+        win._compact_mode = compact
+        win._music_mini = None
+        win._music_compact_panel = None
+        win._music_last_payload = {}
+        calls: list[str] = []
+        win._exit_compact_mode = lambda: calls.append("exit")
+        return win, calls
+
+    def test_stopped_music_exits_compact(self) -> None:
+        from ui.main_window import MainWindow
+
+        win, calls = self._window(compact=True)
+        MainWindow._on_music_playback_state(win, {"active": False})
+        self.assertEqual(calls, ["exit"])
+
+    def test_active_music_stays_in_compact(self) -> None:
+        from ui.main_window import MainWindow
+
+        win, calls = self._window(compact=True)
+        MainWindow._on_music_playback_state(win, {"active": True})
+        self.assertEqual(calls, [])
+
+    def test_inactive_outside_compact_no_exit(self) -> None:
+        from ui.main_window import MainWindow
+
+        win, calls = self._window(compact=False)
+        MainWindow._on_music_playback_state(win, {"active": False})
+        self.assertEqual(calls, [])
+
+
+class CompactToggleMaximizedTests(unittest.TestCase):
+    """toggle_compact_mode con la ventana MAXIMIZADA (arranque habitual).
+
+    Sin salir del maximizado primero, el WM ignora el resize y el
+    panel quedaba dentro de la ventana maximizada («otra vista»);
+    al salir hay que restaurar el ESTADO maximizado, no una
+    geometría gigante.
+    """
+
+    @staticmethod
+    def _window(maximized: bool):
+        from ui.main_window import MainWindow
+
+        win = MainWindow.__new__(MainWindow)
+        win.config = {"media": {}}
+        win._compact_mode = False
+        win._compact_prev_geometry = None
+        win._compact_prev_minimum = None
+        win._compact_prev_maximized = False
+        win._music_last_payload = {"active": True}
+        win._music_mini = None
+        win._music_compact_panel = mock.Mock()
+        win.tabs = mock.Mock()
+        win.ocio_tab = mock.Mock()
+        win.ocio_tab._music_queue = []
+        win.ocio_tab._music_queue_pos_int = lambda: -1
+        win.title_bar = None
+        order: list[str] = []
+        win.isMaximized = lambda: maximized
+        win.geometry = lambda: object()
+        win.minimumSize = lambda: object()
+        win.showNormal = lambda: order.append("showNormal")
+        win.showMaximized = lambda: order.append("showMaximized")
+        win.setGeometry = lambda *a: order.append("setGeometry")
+        win.resize = lambda *a: order.append("resize")
+        win.setMinimumSize = lambda *a: None
+        win.width = lambda: 800
+        return win, order
+
+    def test_enter_from_maximized_shows_normal_before_resize(self) -> None:
+        from ui.main_window import MainWindow
+
+        win, order = self._window(maximized=True)
+        MainWindow.toggle_compact_mode(win)
+        self.assertTrue(win._compact_mode)
+        self.assertTrue(win._compact_prev_maximized)
+        self.assertIn("showNormal", order)
+        self.assertIn("resize", order)
+        self.assertLess(order.index("showNormal"), order.index("resize"))
+
+    def test_enter_from_normal_skips_show_normal(self) -> None:
+        from ui.main_window import MainWindow
+
+        win, order = self._window(maximized=False)
+        MainWindow.toggle_compact_mode(win)
+        self.assertTrue(win._compact_mode)
+        self.assertFalse(win._compact_prev_maximized)
+        self.assertNotIn("showNormal", order)
+        self.assertIn("resize", order)
+
+    def test_exit_restores_maximized_state(self) -> None:
+        from ui.main_window import MainWindow
+
+        win, order = self._window(maximized=True)
+        win._compact_prev_maximized = True
+        win._compact_mode = True
+        order.clear()
+        MainWindow._exit_compact_mode(win)
+        self.assertIn("showMaximized", order)
+        self.assertNotIn("setGeometry", order)
+
+    def test_exit_restores_geometry_when_not_maximized(self) -> None:
+        from ui.main_window import MainWindow
+
+        win, order = self._window(maximized=False)
+        win._compact_prev_geometry = object()
+        win._compact_mode = True
+        order.clear()
+        MainWindow._exit_compact_mode(win)
+        self.assertIn("setGeometry", order)
+        self.assertNotIn("showMaximized", order)
 
 
 if __name__ == "__main__":

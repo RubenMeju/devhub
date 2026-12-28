@@ -16,6 +16,7 @@ resto de la UI musical.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from typing import Any
 
 from PySide6.QtCore import Qt, QTimer, Signal
@@ -30,6 +31,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from core.textutils import queue_count_text, songs_label
+from ui.music_format import elide_text
 from ui.player_time import format_time_ms
 from ui.theme import (
     ACCENT,
@@ -116,24 +119,81 @@ def _text_btn(
 
 
 def _local_paths_from_mime(mime: Any) -> list[str]:
-    """Rutas locales de un `QMimeData` con URLs (arrastre Winamp). Nunca lanza."""
-    paths: list[str] = []
+    """Rutas locales de un `QMimeData` con URLs (extracción única en
+    ``ui.player_helpers``). Nunca lanza."""
     try:
-        if mime is None or not mime.hasUrls():
-            return []
-        for url in mime.urls():
-            try:
-                if url.isLocalFile():
-                    local = url.toLocalFile()
-                    if local:
-                        paths.append(str(local))
-            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                logger.debug("ui/music_mini_player.py:_local_paths_from_mime fallo ignorado: %r", exc)
-                continue
-    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        from ui.player_helpers import local_paths_from_mime
+
+        return local_paths_from_mime(mime)
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: sin rutas si falla
         logger.debug("ui/music_mini_player.py:_local_paths_from_mime fallo ignorado: %r", exc)
         return []
-    return paths
+
+
+def wire_music_intents(
+    widget: Any,
+    dispatch: Callable[..., None],
+    *,
+    expand: Callable[[], None] | None = None,
+) -> None:
+    """Conecta las señales de intención de un ``MusicMiniPlayer``.
+
+    ``dispatch(nombre, *args)`` es el destino único (métodos del
+    host vía ``getattr`` o ``_ocio_call`` de MainWindow). Cableado
+    ÚNICO para las superficies (mini/transporte/compacto): antes
+    cada host conectaba su subconjunto a mano y divergían
+    (transport/PiP sin salto de cola ni drop de ficheros).
+    ``expand`` es destino propio del host (callable sin args); si
+    es ``None``, esa señal no se conecta. Nunca lanza.
+    """
+
+    def _go(name: str, *args: Any) -> None:
+        try:
+            dispatch(name, *args)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza
+            logger.debug(
+                "ui/music_mini_player.py:wire_music_intents %s fallo ignorado: %r",
+                name, exc)
+
+    def _wire(signal: Any, slot: Any) -> None:
+        try:
+            signal.connect(slot)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza
+            logger.debug(
+                "ui/music_mini_player.py:wire_music_intents cableado fallo ignorado: %r",
+                exc)
+
+    try:
+        _wire(widget.play_pause_requested, lambda: _go("music_toggle_play"))
+        _wire(widget.next_requested, lambda: _go("music_next_track"))
+        _wire(widget.prev_requested, lambda: _go("music_prev_track"))
+        _wire(widget.seek_requested, lambda v: _go("music_seek", int(v)))
+        _wire(
+            widget.seek_released_requested,
+            lambda v: _go("music_seek_final", int(v)))
+        _wire(widget.volume_requested, lambda v: _go("music_set_volume", int(v)))
+        _wire(widget.mute_requested, lambda: _go("music_toggle_mute"))
+        _wire(
+            widget.shuffle_toggled,
+            lambda on=False: _go("music_set_shuffle", bool(on)))
+        _wire(widget.repeat_requested, lambda: _go("music_cycle_repeat"))
+        _wire(widget.queue_requested, lambda: _go("show_music_queue_panel"))
+        _wire(widget.stop_requested, lambda: _go("music_stop"))
+        _wire(widget.queue_jump_requested, lambda i: _go("music_queue_jump", int(i)))
+        _wire(
+            widget.queue_remove_requested,
+            lambda i: _go("music_queue_remove", int(i)))
+        _wire(
+            widget.queue_reorder_requested,
+            lambda order: _go("music_queue_reorder", list(order)))
+        _wire(
+            widget.enqueue_files_requested,
+            lambda paths: _go("enqueue_media_paths", list(paths)))
+        if expand is not None:
+            _wire(widget.expand_requested, expand)
+    except Exception as exc:  # noqa: BLE001 - nunca lanza
+        logger.debug(
+            "ui/music_mini_player.py:wire_music_intents fallo ignorado: %r", exc)
 
 
 class MusicMiniPlayer(QWidget):
@@ -150,8 +210,6 @@ class MusicMiniPlayer(QWidget):
     repeat_requested = Signal()
     queue_requested = Signal()
     expand_requested = Signal()
-    minimize_requested = Signal()
-    compact_requested = Signal()
     stop_requested = Signal()
     # Solo variante compacta (lista Winamp + arrastre de ficheros).
     queue_jump_requested = Signal(int)
@@ -329,11 +387,9 @@ class MusicMiniPlayer(QWidget):
         self.time_total.setAlignment(Qt.AlignmentFlag.AlignRight)
         times.addWidget(self.time_total)
         header.addLayout(times)
-        self.btn_restore = _icon_btn(
-            "fullscreen_exit", "Restaurar ventana", fallback="⤢")
-        self.btn_restore.clicked.connect(
-            lambda _=False: self.compact_requested.emit())
-        header.addWidget(self.btn_restore)
+        # Sin botón de salida propio: del modo compacto se sale con
+        # el «❐» de la barra de título de la app, que restaura el
+        # estado anterior. Un segundo botón duplicaba la salida.
         outer.addLayout(header)
 
         # Seek fino a ancho completo.
@@ -433,10 +489,7 @@ class MusicMiniPlayer(QWidget):
                 qlist.set_queue(items, int(pos))
             label = getattr(self, "queue_count_label", None)
             if label is not None:
-                n = len(items)
-                label.setText(
-                    "Cola vacía" if n == 0 else
-                    f"{n} {'canción' if n == 1 else 'canciones'}")
+                label.setText(queue_count_text(len(items)))
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/music_mini_player.py:set_queue fallo ignorado: %r", exc)
 
@@ -524,12 +577,10 @@ class MusicMiniPlayer(QWidget):
         top.addLayout(self._build_transport())
         top.addLayout(self._build_modes())
 
+        # Sin botones de modo: al reproductor compacto se entra solo
+        # con «—» de la barra de título de la app (con música activa);
+        # «Minimizar»/«Vista compacta» aquí duplicaban esa entrada.
         if self._variant == "transport":
-            self.btn_minimize = _text_btn(
-                "minimize", "Minimizar", "Minimizar (sigue sonando)")
-            self.btn_minimize.clicked.connect(
-                lambda _=False: self.minimize_requested.emit())
-            top.addWidget(self.btn_minimize)
             self.btn_expand = None
         else:
             self.btn_expand = _icon_btn(
@@ -537,13 +588,6 @@ class MusicMiniPlayer(QWidget):
             self.btn_expand.clicked.connect(
                 lambda _=False: self.expand_requested.emit())
             top.addWidget(self.btn_expand)
-            self.btn_minimize = None
-
-        self.btn_compact = _text_btn(
-            "compact", "Vista compacta", "Vista compacta de la app")
-        self.btn_compact.clicked.connect(
-            lambda _=False: self.compact_requested.emit())
-        top.addWidget(self.btn_compact)
 
         self.btn_stop = _icon_btn("stop", "Detener", fallback="✕")
         self.btn_stop.setObjectName("musicStopBtn")
@@ -648,22 +692,27 @@ class MusicMiniPlayer(QWidget):
             logger.debug("ui/music_mini_player.py:_tick_eq fallo ignorado: %r", exc)
 
     def _apply_ambient_tint(self) -> None:
-        """Borde superior teñido con el color dominante (o global)."""
-        try:
-            if not bool(getattr(self, "_ambient_enabled", True)) or not self._cover_path:
-                self.setStyleSheet("")
-                return
-            from ui.music_covers import dominant_color
+        """Borde superior teñido con el color dominante (o global).
 
-            color = dominant_color(self._cover_path)
-            if color is None:
-                self.setStyleSheet("")
-                return
-            self.setStyleSheet(
-                "QWidget#musicMiniPlayer {"
-                f" background-color: {SURFACE};"
-                f" border-top: 1px solid {color.name()}; }}"
-            )
+        ``set_state`` corre a 10 Hz en modo audio: reaplicar el QSS
+        idéntico en cada tick re-parsaba la hoja; solo se toca si el
+        string resultante cambia.
+        """
+        try:
+            css = ""
+            if bool(getattr(self, "_ambient_enabled", True)) and self._cover_path:
+                from ui.music_covers import dominant_color
+
+                color = dominant_color(self._cover_path)
+                if color is not None:
+                    css = (
+                        "QWidget#musicMiniPlayer {"
+                        f" background-color: {SURFACE};"
+                        f" border-top: 1px solid {color.name()}; }}}}"
+                    )
+            if css != getattr(self, "_tint_css", None):
+                self._tint_css = css
+                self.setStyleSheet(css)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: sin tinte si falla
             logger.debug("ui/music_mini_player.py:_apply_ambient_tint fallo ignorado: %r", exc)
 
@@ -705,14 +754,9 @@ class MusicMiniPlayer(QWidget):
             return {}
 
     def _elide(self, label: QLabel, full: str) -> None:
+        # Implementación única en ui.music_format.
         try:
-            width = int(label.width())
-            if width <= 0:
-                label.setText(full)
-                return
-            fm = label.fontMetrics()
-            label.setText(
-                fm.elidedText(full, Qt.TextElideMode.ElideRight, width))
+            label.setText(elide_text(label, full))
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/music_mini_player.py:_elide fallo ignorado: %r", exc)
             try:
@@ -727,13 +771,13 @@ class MusicMiniPlayer(QWidget):
         self._cover_path = path
         pix = None
         try:
-            from ui.music_covers import placeholder_pixmap, rounded_cover_pixmap
+            from ui.music_covers import (
+                device_dpr,
+                placeholder_pixmap,
+                rounded_cover_pixmap,
+            )
 
-            dpr = 1.0
-            try:
-                dpr = float(self.cover_label.devicePixelRatioF()) or 1.0
-            except Exception:  # noqa: BLE001 - DPR por defecto
-                dpr = 1.0
+            dpr = device_dpr(self.cover_label)
             if path:
                 pix = rounded_cover_pixmap(path, self._cover_size, 6, dpr)
             if pix is None:
@@ -755,32 +799,33 @@ class MusicMiniPlayer(QWidget):
 
     def _set_play_icon(self, playing: bool) -> None:
         try:
-            from ui.icons import set_button_icon
+            from ui.icons import set_play_pause_icon
 
-            name = "pause" if playing else "play"
-            if not set_button_icon(
-                    self.btn_play, name, size_px=22 if self._variant != "compact" else 24):
-                self.btn_play.setText("||" if playing else ">")
-            else:
-                self.btn_play.setText("")
-            self.btn_play.setToolTip(
-                "Pausar" if playing else "Reproducir")
+            set_play_pause_icon(
+                self.btn_play,
+                bool(playing),
+                size_px=22 if self._variant != "compact" else 24,
+                text_playing="||",
+                text_paused=">",
+                tooltip_playing="Pausar",
+                tooltip_paused="Reproducir",
+            )
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/music_mini_player.py:_set_play_icon fallo ignorado: %r", exc)
 
     def _set_mute_icon(self, muted: bool) -> None:
         try:
-            from ui.icons import set_button_icon
+            from ui.icons import set_mute_icon
 
-            name = "volume_muted" if muted else "volume"
-            if not set_button_icon(self.btn_mute, name, size_px=20):
-                self.btn_mute.setText("Silencio" if muted else "Sonido")
-            else:
-                self.btn_mute.setText("")
-            self.btn_mute.setToolTip(
-                "Activar sonido (M)" if muted else "Silenciar (M)")
-            self.btn_mute.setAccessibleName(
-                "Activar sonido" if muted else "Silenciar")
+            set_mute_icon(
+                self.btn_mute,
+                bool(muted),
+                size_px=20,
+                tooltip_muted="Activar sonido (M)",
+                tooltip_unmuted="Silenciar (M)",
+                accessible_muted="Activar sonido",
+                accessible_unmuted="Silenciar",
+            )
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/music_mini_player.py:_set_mute_icon fallo ignorado: %r", exc)
 
@@ -911,7 +956,7 @@ class MusicMiniPlayer(QWidget):
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                     logger.debug("ui/music_mini_player.py:set_state fallo ignorado: %r", exc)
                 _btn_q.setToolTip(
-                    f"Cola de reproducción ({qlen} canciones)")
+                    f"Cola de reproducción ({songs_label(qlen)})")
 
             # Anterior/siguiente según cola (si la foto no lo trae, activos).
             has_prev = data.get("has_prev", True)

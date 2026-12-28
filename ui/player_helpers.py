@@ -196,14 +196,13 @@ def is_supported_video_path(path: str) -> bool:
 def is_supported_audio_path(path: str) -> bool:
     """Indica si ``path`` es un audio reproducible por extensión."""
     try:
-        from core.music_manager import AUDIO_EXTENSIONS
+        # Única fuente de verdad (music_consts): sin copia manual.
+        from core.music_consts import AUDIO_EXTENSIONS
 
         return Path(path).suffix.lower() in AUDIO_EXTENSIONS
-    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: sin extensión
         logger.debug("ui/player_helpers.py:is_supported_audio_path fallo ignorado: %r", exc)
-        return Path(path).suffix.lower() in {
-            ".mp3", ".flac", ".ogg", ".m4a", ".wav", ".opus",
-        }
+        return False
 
 
 def is_supported_media_path(path: str) -> bool:
@@ -215,6 +214,30 @@ def is_supported_media_path(path: str) -> bool:
         return False
 
 
+def local_paths_from_mime(mime_data) -> list[str]:
+    """Rutas locales de un ``QMimeData`` con URLs (todas, en orden).
+
+    Única extracción de drops: la comparten el reproductor (primera
+    ruta válida) y la ventana compacta musical (todas). Nunca lanza.
+    """
+    paths: list[str] = []
+    try:
+        if mime_data is None or not mime_data.hasUrls():
+            return []
+        for url in mime_data.urls():
+            try:
+                local = url.toLocalFile() if hasattr(url, "toLocalFile") else ""
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: siguiente URL
+                logger.debug("ui/player_helpers.py:local_paths_from_mime fallo ignorado: %r", exc)
+                continue
+            if local:
+                paths.append(str(local))
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: sin rutas si falla
+        logger.debug("ui/player_helpers.py:local_paths_from_mime fallo ignorado: %r", exc)
+        return []
+    return paths
+
+
 def extract_dropped_video_path(mime_data) -> str | None:
     """Extrae la primera ruta de vídeo/audio válida de un ``QMimeData``.
 
@@ -223,19 +246,10 @@ def extract_dropped_video_path(mime_data) -> str | None:
     hay ninguno. Nunca lanza. Se conserva el nombre por compatibilidad.
     """
     try:
-        if mime_data is None or not mime_data.hasUrls():
-            return None
-        for url in mime_data.urls():
-            try:
-                local = url.toLocalFile() if hasattr(url, "toLocalFile") else ""
-            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                logger.debug("ui/player_helpers.py:extract_dropped_video_path fallo ignorado: %r", exc)
-                continue
-            if not local:
-                continue
+        for local in local_paths_from_mime(mime_data):
             try:
                 candidate = Path(local)
-            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: siguiente ruta
                 logger.debug("ui/player_helpers.py:extract_dropped_video_path fallo ignorado: %r", exc)
                 continue
             if not candidate.is_file():
@@ -260,9 +274,10 @@ def build_dropped_item(path: str) -> dict[str, Any]:
     except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
         logger.debug("ui/player_helpers.py:build_dropped_item fallo ignorado: %r", exc)
         name = str(path)
-    # Audio: kind="music" con artista/título separados.
+    # Audio: kind de pista con artista/título separados.
     try:
         if is_supported_audio_path(path):
+            from core.music_consts import KIND_TRACK
             from core.music_manager import parse_music_filename
 
             try:
@@ -273,7 +288,7 @@ def build_dropped_item(path: str) -> dict[str, Any]:
             item: dict[str, Any] = {
                 "path": str(path),
                 "title": str(title or Path(name).stem),
-                "kind": "music",
+                "kind": KIND_TRACK,
             }
             if artist:
                 item["artist"] = str(artist)

@@ -478,40 +478,15 @@ class OcioPostersMixin:
             "errors": len(errors),
         }
         # Re-agrupar con las portadas nuevas (el escáner las aplica
-        # como respaldo) sin re-escanear el disco.
+        # como respaldo) sin re-escanear el disco. La construcción
+        # corre en fondo (F3); al terminar se reasignan los modelos
+        # conservando las playlists ya publicadas.
         try:
-            from core.music_manager import build_music_library
-
             tracks = list(getattr(self, "_music_items", None) or [])
             if tracks:
-                _root_name = ""
-                try:
-                    _root_name = Path(
-                        str(getattr(self, "_scan_current_music_folder", "") or "")
-                    ).name
-                except Exception:  # noqa: BLE001 - defensivo
-                    _root_name = ""
-                lib = build_music_library(tracks, root_name=_root_name or "Música")
-                playlists = [
-                    c for c in (getattr(self, "_music_collections", None) or [])
-                    if isinstance(c, dict) and c.get("kind") == "musicplaylist"
-                ]
-                self._music_artists = [
-                    dict(a) for a in (lib.get("artists") or []) if isinstance(a, dict)
-                ]
-                self._music_groups = [
-                    dict(g) for g in (lib.get("albums") or []) if isinstance(g, dict)
-                ]
-                self._music_collections = [
-                    dict(c) for c in (lib.get("collections") or []) if isinstance(c, dict)
-                ] + playlists
-                try:
-                    self.music_grid.set_items(
-                        self._music_artists or self._music_groups or tracks
-                    )
-                except Exception:  # noqa: BLE001 - nunca lanza
-                    pass
-                self._refresh_home_music()
+                folder = str(getattr(self, "_scan_current_music_folder", "") or "")
+                self._start_music_build(
+                    tracks, folder, mode="covers", load_playlists=False)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: se conserva lo anterior
             logger.debug("ui/ocio_posters.py:_on_music_covers_completed fallo ignorado: %r", exc)
 

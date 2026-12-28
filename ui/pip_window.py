@@ -1,19 +1,19 @@
-"""Ventanas flotantes tipo PiP (miniatura al minimizar/ocultar la app).
+"""Ventana flotante tipo PiP (miniatura de vídeo al minimizar/ocultar).
 
-Dos widgets top-level sin marco, siempre por encima y sin activarse al
+Un widget top-level sin marco, siempre por encima y sin activarse al
 mostrarse:
 
 - :class:`PipVideoWindow`: lleva el ``QVideoWidget`` que pasa a ser el
   ``VideoOutput`` del único ``QMediaPlayer`` (mismo truco que la ventana
   fullscreen). Barra inferior de arrastre con título, play/pausa y
   «volver» (⤢). Rueda del ratón: cicla tamaños 16:9 crecientes.
-- :class:`PipMusicWindow`: envuelve un ``MusicMiniPlayer`` (variante
-  mini) con una barra superior de arrastre y botón de volver.
 
-Ninguna toca el reproductor: solo emiten señales de intención
+La música no tiene flotante: minimizar con música es minimizado
+simple (sigue sonando) y la mini-vista es el modo compacto de la app.
+No toca el reproductor: solo emite señales de intención
 (``restore_requested``, ``play_pause_requested``, ``geometry_released``).
 La geometría (posición/tamaño) la persiste el dueño vía ``QSettings``.
-Nunca lanzan en el constructor más allá de lo que Qt exija.
+Nunca lanza en el constructor más allá de lo que Qt exija.
 """
 
 from __future__ import annotations
@@ -270,44 +270,3 @@ class PipVideoWindow(QWidget):
         except Exception as exc:  # noqa: BLE001 - nunca lanza
             logger.debug("ui/pip_window.py:wheelEvent fallo ignorado: %r", exc)
         super().wheelEvent(event)
-
-
-class PipMusicWindow(QWidget):
-    """Miniatura musical: envuelve un ``MusicMiniPlayer`` (mini)."""
-
-    restore_requested = Signal()
-    close_requested = Signal()  # ✕ de la barra: ocultar sin detener
-    geometry_released = Signal()
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent, _PIP_FLAGS)
-        self.setObjectName("pipWindow")
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
-        self.setStyleSheet(_PIP_QSS)
-
-        from ui.music_mini_player import MusicMiniPlayer
-
-        self.mini = MusicMiniPlayer(self, variant="mini")
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(0)
-        self.handle = _DragHandle(self)
-        self.handle.btn_restore.clicked.connect(
-            lambda _=False: self.restore_requested.emit()
-        )
-        lay.addWidget(self.handle)
-        lay.addWidget(self.mini)
-        self.setFixedWidth(480)
-
-    def _pip_geometry_released(self) -> None:
-        try:
-            self.geometry_released.emit()
-        except Exception as exc:  # noqa: BLE001 - nunca lanza
-            logger.debug("ui/pip_window.py:_pip_geometry_released fallo ignorado: %r", exc)
-
-    def set_state(self, payload: dict[str, Any] | None) -> None:
-        try:
-            self.mini.set_state(payload)
-        except Exception as exc:  # noqa: BLE001 - nunca lanza
-            logger.debug("ui/pip_window.py:set_state fallo ignorado: %r", exc)

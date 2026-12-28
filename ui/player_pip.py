@@ -3,10 +3,9 @@
 Hermano del fullscreen (`ui/player_fullscreen.py`): conmuta el
 ``VideoOutput`` del único ``QMediaPlayer`` a una ventana flotante
 (`ui/pip_window.PipVideoWindow`) SIN detener ni recrear la reproducción.
-La entrada/salida la gobierna OcioTab (al minimizar/ocultar la ventana
-principal, al salir de la pestaña Ocio con un vídeo sonando o al
-volver a ella); este mixin solo sabe adjuntar y desadjuntar la
-ventana de vídeo. Nunca lanza.
+La entrada/salida la gobierna OcioTab (solo al minimizar/ocultar la
+ventana principal con reproducción activa); este mixin solo sabe
+adjuntar y desadjuntar la ventana de vídeo. Nunca lanza.
 """
 
 from __future__ import annotations
@@ -33,13 +32,23 @@ class PlayerPipMixin:
         """Mueve el ``VideoOutput`` a la ventana PiP. False si no aplica.
 
         No aplica con: sin backend, sin item, modo audio (la PiP musical
-        la muestra OcioTab), fullscreen activo o PiP ya activa.
+        la muestra OcioTab), episodio terminado o PiP ya activa. Con
+        pantalla completa activa sale primero de FS (el vídeo pasa a
+        la miniatura sin interrupción): minimizar en FS ya no deja la
+        ventana FS huérfana sobre la app minimizada.
         """
         try:
             if bool(getattr(self, "_is_pip", False)):
                 return True
             if bool(getattr(self, "_is_fullscreen", False)):
-                return False
+                # Minimizar en FS: retirar la ventana FS ANTES de
+                # adjuntar la PiP (mismo orden restore-before-show).
+                try:
+                    _exit_fs = getattr(self, "exit_fullscreen", None)
+                    if callable(_exit_fs):
+                        _exit_fs()
+                except Exception as exc:  # noqa: BLE001 - nunca lanza
+                    logger.debug("ui/player_pip.py:enter_pip_video salir de FS fallo ignorado: %r", exc)
             if bool(getattr(self, "_ended", False)):
                 # Episodio terminado: sin miniatura (fotograma final).
                 return False

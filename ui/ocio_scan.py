@@ -424,6 +424,13 @@ class OcioScanMixin:
         except RuntimeError:
             self._music_thread = None
         try:
+            # La caché vieja no debe pisar el escaneo fresco al llegar.
+            _cache = getattr(self, "_music_cache_thread", None)
+            if _cache is not None and _cache.isRunning():
+                _cache.requestInterruption()
+        except RuntimeError:
+            pass
+        try:
             from core.music_manager import MusicScanThread
 
             thread = MusicScanThread(music_folder, parent=self)
@@ -494,13 +501,25 @@ class OcioScanMixin:
         thread = getattr(self, "_music_thread", None)
         results = getattr(thread, "results", None) if thread is not None else None
         self._music_thread = None
+        try:
+            if thread is not None:
+                # finished llega al salir de run(): borrar ahí es
+                # seguro (aquí solo limpiamos la referencia). Sin
+                # esto, los QThread terminados se acumulaban como
+                # hijos del widget en cada escaneo.
+                thread.finished.connect(thread.deleteLater)
+        except Exception:  # noqa: BLE001 - nunca lanza: sin borrar si falla
+            pass
         if self._is_closing():
             return
         if error:
-            try:
-                self.scan_label.setText(f"No se pudo escanear música: {error}")
-            except RuntimeError:
-                pass
+            # "cancelado": limpieza silenciosa (cierre/cambio de
+            # carpeta), sin mensaje de error en la etiqueta.
+            if error != "cancelado":
+                try:
+                    self.scan_label.setText(f"No se pudo escanear música: {error}")
+                except RuntimeError:
+                    pass
             self._emit_scan_state()
             return
         tracks = [dict(t) for t in (results or []) if isinstance(t, dict)]
@@ -515,71 +534,21 @@ class OcioScanMixin:
         if folder and _current and folder != _current:
             self._emit_scan_state()
             return
-        self._apply_music_tracks(tracks, folder)
-        try:
-            from core.music_cache import save_music_library
-
-            save_music_library(tracks, folder)
-        except Exception as exc:  # noqa: BLE001 - nunca lanza: la UI ya está aplicada
-            # Fallo accionable (disco lleno/sin permisos): la biblioteca
-            # en memoria sigue, pero sin caché el próximo arranque
-            # reescanea; que se vea en warning, no solo en debug.
-            logger.warning(
-                "ui/ocio_scan.py:_on_music_completed no se pudo guardar "
-                "la caché musical: %r", exc)
-        # Limpieza conservadora de portadas huérfanas: las cachés de
-        # disco crecían sin límite (covers de pistas/álbumes borrados).
-        # Solo se borran ficheros no referenciados por la biblioteca
-        # recién aplicada y con más de 7 días (ver prune_orphan_covers).
-        if tracks:
-            try:
-                from core.config import DATA_DIR, MEDIA_POSTERS_DIR
-                from core.music_tags import prune_orphan_covers
-
-                keep: set[str] = set()
-
-                def _collect(node: Any) -> None:
-                    if isinstance(node, dict):
-                        for _key in ("cover", "poster", "cover_path"):
-                            _val = node.get(_key)
-                            if isinstance(_val, str) and _val:
-                                keep.add(_val)
-                        for _val in node.values():
-                            _collect(_val)
-                    elif isinstance(node, (list, tuple)):
-                        for _val in node:
-                            _collect(_val)
-
-                _collect(tracks)
-                _collect(getattr(self, "_music_groups", None) or [])
-                _collect(getattr(self, "_music_artists", None) or [])
-                prune_orphan_covers(Path(DATA_DIR) / "music_covers", keep)
-                prune_orphan_covers(
-                    Path(MEDIA_POSTERS_DIR), keep, name_prefix="music_")
-            except Exception as exc:  # noqa: BLE001 - la limpieza nunca bloquea la UI
-                logger.debug(
-                    "ui/ocio_scan.py:_on_music_completed limpieza portadas "
-                    "fallo ignorado: %r", exc)
-        try:
-            base = (self.scan_label.text() or "").strip()
-            if tracks:
-                extra = f"🎵 {len(tracks)} canciones"
-                if "🎵" not in base:
-                    self.scan_label.setText(f"{base} · {extra}" if base else extra)
-                    self.scan_label.setToolTip(extra)
-        except RuntimeError:
-            pass
-        self._emit_scan_state()
+        # Construcción + persistencia en fondo (F3): publicar,
+        # guardar caché, podar portadas y etiquetar ocurren al
+        # terminar MusicBuildThread (ver _on_music_build_completed
+        # y _after_scan_build); vacío aplica síncrono al momento.
+        self._start_music_build(tracks, folder, mode="scan")
 
     def _apply_music_tracks(self, tracks: Any, folder: str) -> None:
         """Construye la biblioteca desde tracks planos y la publica.
 
-        Es el único camino de aplicación (escaneo manual y caché al
-        abrir): asigna los modelos musicales, alimenta la rejilla
-        legacy, la página Música dedicada y el Home.
+        Camino SÍNCRONO (construcción en el hilo GUI): lo usan los
+        tests y la invalidación por carpeta vacía. Escaneo manual,
+        caché y portadas construyen en fondo (``MusicBuildThread``,
+        F3) y publican por el mismo ``_publish_music_library``.
         """
         rows = [dict(t) for t in (tracks or []) if isinstance(t, dict)]
-        self._music_items = rows
         try:
             from core.music_manager import build_music_groups, build_music_library
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
@@ -617,13 +586,22 @@ class OcioScanMixin:
             groups = []
             artists = []
             collections = []
+        self._publish_music_library(rows, groups, artists, collections)
+
+    def _publish_music_library(
+        self, rows: list[dict[str, Any]], groups: list[dict[str, Any]],
+        artists: list[dict[str, Any]], collections: list[dict[str, Any]],
+    ) -> None:
+        """Asigna los modelos musicales y los publica (página + Home).
+
+        Único punto de publicación (hilo GUI), compartido por la ruta
+        síncrona (``_apply_music_tracks``) y la construcción en fondo
+        (``MusicBuildThread``, F3).
+        """
+        self._music_items = rows
         self._music_groups = groups
         self._music_artists = artists
         self._music_collections = collections
-        try:
-            self.music_grid.set_items(artists or groups or rows)
-        except RuntimeError:
-            pass
         # Página Música dedicada: push directo además del rebuild del
         # Home (con _home_ready=False el rebuild no llega a la página).
         try:
@@ -638,13 +616,219 @@ class OcioScanMixin:
                     if callable(_watched_fn):
                         _mp.set_watched_paths(_watched_fn())
                 except Exception as exc:  # noqa: BLE001 - sin ✓ frescos si falla
-                    logger.debug("ui/ocio_scan.py:_apply_music_tracks watched fallo ignorado: %r", exc)
+                    logger.debug("ui/ocio_scan.py:_publish_music_library watched fallo ignorado: %r", exc)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-            logger.debug("ui/ocio_scan.py:_apply_music_tracks página fallo ignorado: %r", exc)
+            logger.debug("ui/ocio_scan.py:_publish_music_library página fallo ignorado: %r", exc)
         try:
             self._refresh_home_music()
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-            logger.debug("ui/ocio_scan.py:_apply_music_tracks home fallo ignorado: %r", exc)
+            logger.debug("ui/ocio_scan.py:_publish_music_library home fallo ignorado: %r", exc)
+
+    # ------------------------------------------------------------------
+    # Construcción/persistencia en fondo (F3): la agrupación, el
+    # rglob de playlists, el volcado de caché y la poda de portadas
+    # ya no corren en el hilo GUI.
+    # ------------------------------------------------------------------
+    def _start_music_build(
+        self, tracks: Any, folder: str, *, mode: str = "scan",
+        load_playlists: bool = True,
+    ) -> bool:
+        """Construye la biblioteca en fondo y publica al terminar.
+
+        Modos: ``scan`` (manual: publica + persiste + etiqueta),
+        ``cache`` (arranque: publica) y ``covers`` (portadas nuevas:
+        reasigna sin tocar página ni pistas). Sin pistas es síncrono
+        (instantáneo). Devuelve True si arrancó o aplicó.
+        """
+        try:
+            rows = [dict(t) for t in (tracks or []) if isinstance(t, dict)]
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: sin construir
+            logger.debug("ui/ocio_scan.py:_start_music_build fallo ignorado: %r", exc)
+            return False
+        if not rows:
+            return self._apply_music_sync(rows, folder, mode)
+        old = getattr(self, "_music_build_thread", None)
+        if old is not None:
+            try:
+                old.requestInterruption()
+            except Exception:  # noqa: BLE001 - dibujo defensivo
+                pass
+        try:
+            from core.music_manager import MusicBuildThread
+
+            thread = MusicBuildThread(
+                rows, folder, load_playlists=load_playlists, mode=mode,
+                parent=self)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback síncrono
+            logger.debug("ui/ocio_scan.py:_start_music_build hilo fallo ignorado: %r", exc)
+            return self._apply_music_sync(rows, folder, mode)
+        if not self._track_worker(thread):
+            try:
+                thread.setParent(None)
+                thread.deleteLater()
+            except RuntimeError:
+                pass
+            return self._apply_music_sync(rows, folder, mode)
+        self._music_build_thread = thread
+        try:
+            thread.build_completed.connect(self._on_music_build_completed)
+        except RuntimeError:
+            pass
+        try:
+            thread.start()
+        except RuntimeError:
+            self._music_build_thread = None
+            return self._apply_music_sync(rows, folder, mode)
+        return True
+
+    def _apply_music_sync(
+        self, rows: list[dict[str, Any]], folder: str, mode: str,
+    ) -> bool:
+        """Aplicación síncrona (vacío o si el hilo no arranca)."""
+        if mode == "covers":
+            return False  # sin fondo: se conserva lo anterior
+        try:
+            self._apply_music_tracks(rows, folder)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: sin aplicar
+            logger.debug("ui/ocio_scan.py:_apply_music_sync fallo ignorado: %r", exc)
+            return False
+        if mode == "scan":
+            self._after_scan_build(rows, folder)
+        elif mode == "cache":
+            logger.info(
+                "ui/ocio_scan.py:biblioteca musical cargada desde caché (%d canciones)",
+                len(rows))
+        return True
+
+    def _music_current_folder(self) -> str:
+        """Carpeta de música vigente en config ("" si no se puede leer)."""
+        try:
+            media = self.config.get("media") if isinstance(
+                getattr(self, "config", None), dict) else None
+            return str((media or {}).get("music_folder", "") or "")
+        except Exception:  # noqa: BLE001 - sin contraste si la config falla
+            return ""
+
+    def _on_music_build_completed(self) -> None:
+        """Publica en el hilo GUI lo construido por ``MusicBuildThread``."""
+        thread = getattr(self, "_music_build_thread", None)
+        if thread is None:
+            return
+        self._music_build_thread = None
+        results = getattr(thread, "results", None)
+        folder = str(getattr(thread, "_folder", "") or "")
+        rows = list(getattr(thread, "_tracks", None) or [])
+        mode = str(getattr(thread, "_mode", "scan") or "scan")
+        try:
+            thread.finished.connect(thread.deleteLater)
+        except Exception:  # noqa: BLE001 - nunca lanza: sin borrar si falla
+            pass
+        if self._is_closing() or results is None:
+            return
+        groups, artists, collections = results
+        if mode == "covers":
+            # Portadas nuevas: reasigna modelos conservando las
+            # playlists ya publicadas (sin tocar página ni pistas).
+            playlists = [
+                dict(c) for c in (getattr(self, "_music_collections", None) or [])
+                if isinstance(c, dict) and c.get("kind") == "musicplaylist"
+            ]
+            self._music_artists = artists
+            self._music_groups = groups
+            self._music_collections = collections + playlists
+            try:
+                self._refresh_home_music()
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: sin refresco
+                logger.debug(
+                    "ui/ocio_scan.py:_on_music_build_completed home "
+                    "fallo ignorado: %r", exc)
+            return
+        # La carpeta cambió durante la construcción: descartar (misma
+        # guarda que escaneo manual y caché).
+        current = self._music_current_folder()
+        if folder and current and folder != current:
+            if mode == "scan":
+                self._emit_scan_state()
+            return
+        self._publish_music_library(rows, groups, artists, collections)
+        if mode == "scan":
+            self._after_scan_build(rows, folder)
+        elif mode == "cache":
+            logger.info(
+                "ui/ocio_scan.py:biblioteca musical cargada desde caché (%d canciones)",
+                len(rows))
+
+    def _after_scan_build(
+        self, rows: list[dict[str, Any]], folder: str,
+    ) -> None:
+        """Tras publicar (escaneo manual): persiste en fondo + etiqueta.
+
+        El volcado de caché y la poda de portadas corren en
+        ``MusicPersistThread``; el conjunto ``keep`` se recoge aquí
+        en memoria desde los modelos ya publicados (barato). Sin
+        pistas no se poda (comportamiento histórico), pero la caché
+        vacía sí se guarda.
+        """
+        try:
+            keep: set[str] | None = None
+            if rows:
+                keep = set()
+
+                def _collect(node: Any) -> None:
+                    if isinstance(node, dict):
+                        for _key in ("cover", "poster", "cover_path"):
+                            _val = node.get(_key)
+                            if isinstance(_val, str) and _val:
+                                keep.add(_val)
+                        for _val in node.values():
+                            _collect(_val)
+                    elif isinstance(node, (list, tuple)):
+                        for _val in node:
+                            _collect(_val)
+
+                _collect(rows)
+                _collect(getattr(self, "_music_groups", None) or [])
+                _collect(getattr(self, "_music_artists", None) or [])
+            from core.music_manager import MusicPersistThread
+
+            thread = MusicPersistThread(rows, folder, keep, parent=self)
+            if self._track_worker(thread):
+                self._music_persist_thread = thread
+                try:
+                    thread.persist_completed.connect(
+                        self._on_music_persist_completed)
+                except RuntimeError:
+                    pass
+                thread.start()
+            else:
+                try:
+                    thread.setParent(None)
+                    thread.deleteLater()
+                except RuntimeError:
+                    pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: la UI ya está aplicada
+            logger.debug(
+                "ui/ocio_scan.py:_after_scan_build persist fallo "
+                "ignorado: %r", exc)
+        try:
+            base = (self.scan_label.text() or "").strip()
+            if rows:
+                extra = f"🎵 {len(rows)} canciones"
+                if "🎵" not in base:
+                    self.scan_label.setText(f"{base} · {extra}" if base else extra)
+                    self.scan_label.setToolTip(extra)
+        except RuntimeError:
+            pass
+        self._emit_scan_state()
+
+    def _on_music_persist_completed(self) -> None:
+        thread = getattr(self, "_music_persist_thread", None)
+        self._music_persist_thread = None
+        try:
+            if thread is not None:
+                thread.finished.connect(thread.deleteLater)
+        except Exception:  # noqa: BLE001 - nunca lanza: sin borrar si falla
+            pass
 
     def _republish_music_collections(self, folder: str) -> None:
         """Relee solo las playlists del disco y refresca Colecciones.
@@ -652,58 +836,153 @@ class OcioScanMixin:
         Tras guardar/renombrar/borrar una lista: no se re-escanea la
         biblioteca (las pistas ya están en memoria); se sustituyen
         las tarjetas ``musicplaylist`` por las recién leídas y se
-        re-publica la página Música con los modelos vigentes.
+        re-publica la página Música con los modelos vigentes. La
+        relectura (``rglob``) corre en fondo (F3).
         """
         try:
-            from core.music_manager import load_music_playlists
-
             rows = list(getattr(self, "_music_items", None) or [])
-            fresh = load_music_playlists(folder, rows)
-            kept = [
-                dict(c) for c in (getattr(self, "_music_collections", None) or [])
-                if isinstance(c, dict)
-                and str(c.get("kind") or "") != "musicplaylist"
-            ]
-            self._music_collections = kept + fresh
+            from core.music_manager import MusicPlaylistsThread
+
+            thread = MusicPlaylistsThread(folder, rows, parent=self)
+            if not self._track_worker(thread):
+                try:
+                    thread.setParent(None)
+                    thread.deleteLater()
+                except RuntimeError:
+                    pass
+                from core.music_manager import load_music_playlists
+
+                self._apply_republished_playlists(
+                    folder, load_music_playlists(folder, rows))
+                return
+            self._music_playlists_thread = thread
             try:
-                _stack = getattr(self, "_home_stack", None)
-                _mp = getattr(_stack, "music_page", None) if _stack is not None else None
-                if _mp is not None:
-                    _mp.set_library(
-                        artists=list(getattr(self, "_music_artists", None) or []),
-                        albums=list(getattr(self, "_music_groups", None) or []),
-                        tracks=rows,
-                        collections=self._music_collections)
-            except Exception as exc:  # noqa: BLE001 - sin refresco visual si falla
-                logger.debug(
-                    "ui/ocio_scan.py:_republish_music_collections página "
-                    "fallo ignorado: %r", exc)
+                thread.playlists_loaded.connect(
+                    self._on_music_playlists_reloaded)
+            except RuntimeError:
+                pass
+            thread.start()
         except Exception as exc:  # noqa: BLE001 - nunca lanza: la lista ya está en disco
             logger.debug(
                 "ui/ocio_scan.py:_republish_music_collections fallo "
                 "ignorado: %r", exc)
 
+    def _apply_republished_playlists(self, folder: str, fresh: Any) -> None:
+        """Fusiona las playlists releídas y re-publica la página."""
+        rows = list(getattr(self, "_music_items", None) or [])
+        kept = [
+            dict(c) for c in (getattr(self, "_music_collections", None) or [])
+            if isinstance(c, dict)
+            and str(c.get("kind") or "") != "musicplaylist"
+        ]
+        self._music_collections = kept + [
+            dict(c) for c in (fresh or []) if isinstance(c, dict)
+        ]
+        try:
+            _stack = getattr(self, "_home_stack", None)
+            _mp = getattr(_stack, "music_page", None) if _stack is not None else None
+            if _mp is not None:
+                _mp.set_library(
+                    artists=list(getattr(self, "_music_artists", None) or []),
+                    albums=list(getattr(self, "_music_groups", None) or []),
+                    tracks=rows,
+                    collections=self._music_collections)
+        except Exception as exc:  # noqa: BLE001 - sin refresco visual si falla
+            logger.debug(
+                "ui/ocio_scan.py:_apply_republished_playlists página "
+                "fallo ignorado: %r", exc)
+
+    def _on_music_playlists_reloaded(self) -> None:
+        thread = getattr(self, "_music_playlists_thread", None)
+        if thread is None:
+            return
+        self._music_playlists_thread = None
+        results = getattr(thread, "results", None) or []
+        folder = str(getattr(thread, "_folder", "") or "")
+        try:
+            thread.finished.connect(thread.deleteLater)
+        except Exception:  # noqa: BLE001 - nunca lanza: sin borrar si falla
+            pass
+        if self._is_closing():
+            return
+        # La carpeta cambió durante la relectura: descartar.
+        current = self._music_current_folder()
+        if folder and current and folder != current:
+            return
+        self._apply_republished_playlists(folder, results)
+
     def load_cached_music(self) -> bool:
-        """Carga el índice musical persistido (arranque, sin escanear)."""
+        """Carga el índice musical persistido (arranque, sin escanear).
+
+        Asíncrono (Fase 3): leer+parsear el JSON (hasta 128 MB) en
+        el hilo GUI congelaba el arranque con bibliotecas grandes;
+        el hilo carga y ``_on_music_cache_loaded`` aplica, como el
+        escaneo manual. Devuelve True si la carga ARRANCÓ.
+        """
         try:
             media = self.config.get("media") if isinstance(self.config, dict) else None
             folder = str((media or {}).get("music_folder", "") or "").strip()
             if not folder:
                 return False
-            from core.music_cache import load_music_library
+            old = getattr(self, "_music_cache_thread", None)
+            try:
+                if old is not None and old.isRunning():
+                    return True  # ya cargando: no duplicar
+            except RuntimeError:
+                self._music_cache_thread = None
+            from core.music_manager import MusicCacheLoadThread
 
-            tracks = load_music_library(folder)
-            if tracks is None:
+            thread = MusicCacheLoadThread(folder, parent=self)
+            if not self._track_worker(thread):
+                try:
+                    thread.setParent(None)
+                    thread.deleteLater()
+                except RuntimeError:
+                    pass
                 return False
-            self._scan_current_music_folder = folder
-            self._apply_music_tracks(tracks, folder)
-            logger.info(
-                "ui/ocio_scan.py:biblioteca musical cargada desde caché (%d canciones)",
-                len(tracks))
+            self._music_cache_thread = thread
+            try:
+                thread.load_completed.connect(self._on_music_cache_loaded)
+            except RuntimeError:
+                pass
+            try:
+                thread.start()
+            except RuntimeError:
+                self._music_cache_thread = None
+                return False
             return True
         except Exception as exc:  # noqa: BLE001 - nunca lanza: sin caché si falla
             logger.debug("ui/ocio_scan.py:load_cached_music fallo ignorado: %r", exc)
             return False
+
+    def _on_music_cache_loaded(self, error: str | None) -> None:
+        thread = getattr(self, "_music_cache_thread", None)
+        results = getattr(thread, "results", None) if thread is not None else None
+        folder = str(getattr(thread, "_folder", "") or "") if thread is not None else ""
+        self._music_cache_thread = None
+        try:
+            if thread is not None:
+                # finished llega al salir de run(): borrar ahí es
+                # seguro (aquí solo limpiamos la referencia).
+                thread.finished.connect(thread.deleteLater)
+        except Exception:  # noqa: BLE001 - nunca lanza: sin borrar si falla
+            pass
+        if self._is_closing() or error or results is None:
+            return
+        # La carpeta cambió durante la carga: descartar (misma
+        # guarda que el escaneo manual en _on_music_completed).
+        try:
+            media = self.config.get("media") if isinstance(
+                getattr(self, "config", None), dict) else None
+            current = str((media or {}).get("music_folder", "") or "").strip()
+        except Exception:  # noqa: BLE001 - sin contraste si la config falla
+            current = folder
+        if folder and current and folder != current:
+            return
+        self._scan_current_music_folder = folder
+        # Construcción en fondo (F3): publicar al terminar el hilo
+        # (el log de carga vive en _on_music_build_completed).
+        self._start_music_build(results, folder, mode="cache")
 
     def start_music_scan(self) -> bool:
         """Escaneo musical SOLO manual (botón de la página Música)."""

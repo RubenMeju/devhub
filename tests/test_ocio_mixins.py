@@ -310,7 +310,7 @@ class MusicMixinTests(_OcioTabFixture):
         with tempfile.TemporaryDirectory() as tmp:
             tab = self._make_tab(tmp)
             tab._music_queue = []
-            with mock.patch("ui.ocio_music.QMessageBox") as box:
+            with mock.patch("ui.music_controller.QMessageBox") as box:
                 tab._play_music_artist({"albums": []})
             box.information.assert_called_once()
             self.assertEqual(tab._music_queue, [])
@@ -365,24 +365,6 @@ class MusicMixinTests(_OcioTabFixture):
             self.assertEqual(tab._music_queue_pos, -1)
             self.assertEqual([p["path"] for p in played], [b])
             self.assertFalse(tab._advance_music_queue())
-
-    def test_close_music_dialogs_accepts_only_music_dialogs(self) -> None:
-        from PySide6.QtWidgets import QDialog, QWidget
-
-        with tempfile.TemporaryDirectory() as tmp:
-            tab = self._make_tab(tmp)
-
-            class MusicFolderDialog(QDialog):
-                pass
-
-            dlg = MusicFolderDialog(tab)
-            accepted: list = []
-            dlg.accept = lambda: accepted.append(True)  # type: ignore[misc]
-            other = QWidget(tab)
-            tab._close_music_dialogs()
-            self.assertEqual(accepted, [True])
-            self.assertFalse(other.isHidden() or dlg.isHidden() and False)
-
 
 class SendMixinTests(_OcioTabFixture):
     def _existing_file(self, tmp: str, name: str = "peli.mkv") -> Path:

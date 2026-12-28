@@ -210,62 +210,6 @@ class DockerLogsDialogTests(_QtBase):
         self.assertNotIn(fake_worker, _DETACHED_WORKERS)
 
 
-def _track(path: str, title: str = "Canción") -> dict:
-    return {"path": path, "title": title, "artist": "Artista",
-            "track_no": 3}
-
-
-class MusicDialogsTests(_QtBase):
-    def test_artist_dialog_emits_play_and_enqueue(self) -> None:
-        from ui.music_artist_dialog import MusicArtistDialog
-
-        artist = {
-            "title": "Cantante X",
-            "subtitle": "2 álbumes",
-            "albums": [{"title": "Álbum A", "album_year": 2021,
-                        "tracks": [_track("/m/a1.mp3")]}],
-            "loose_tracks": [_track("/m/suelta.mp3")],
-        }
-        dialog = MusicArtistDialog(artist, watched_paths={"/m/a1.mp3"})
-        played: list[dict] = []
-        enqueued: list[dict] = []
-        dialog.play_artist_requested.connect(played.append)
-        dialog.enqueue_requested.connect(enqueued.append)
-        dialog.btn_play_all.click()
-        dialog.btn_enqueue_all.click()
-        self.assertEqual(played[0]["title"], "Cantante X")
-        self.assertEqual(enqueued[0]["title"], "Cantante X")
-
-    def test_artist_dialog_empty(self) -> None:
-        from ui.music_artist_dialog import MusicArtistDialog
-
-        dialog = MusicArtistDialog({"title": "Vacío"})
-        labels = [w.text() for w in dialog.findChildren(
-            type(dialog.btn_play_all))]
-        self.assertTrue(labels)  # botones presentes pese a vacío
-
-    def test_folder_dialog_emits_play_and_enqueue(self) -> None:
-        from ui.music_folder_dialog import MusicFolderDialog
-
-        group = {"title": "Carpeta Y", "rel_dir": "Y",
-                 "tracks": [_track("/m/y1.mp3"), _track("/m/y2.mp3")]}
-        dialog = MusicFolderDialog(group, watched_paths={"/m/y1.mp3"})
-        played: list[dict] = []
-        enqueued: list[dict] = []
-        dialog.play_folder_requested.connect(played.append)
-        dialog.enqueue_requested.connect(enqueued.append)
-        dialog.btn_play_all.click()
-        dialog.btn_enqueue_all.click()
-        self.assertEqual(played[0]["title"], "Carpeta Y")
-        self.assertEqual(len(enqueued[0]["tracks"]), 2)
-
-    def test_folder_dialog_empty(self) -> None:
-        from ui.music_folder_dialog import MusicFolderDialog
-
-        dialog = MusicFolderDialog({"title": "Sin pistas", "tracks": []})
-        self.assertIn("Sin pistas", dialog.windowTitle())
-
-
 def _episode(path: str, season: int, number: int) -> dict:
     return {
         "path": path,

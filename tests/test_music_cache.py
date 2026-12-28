@@ -131,7 +131,12 @@ def test_manual_music_scan_populates_and_caches(make_tab):
     (music / "Tema Uno.mp3").write_bytes(b"fake-audio")
     tab = make()
     assert tab.start_music_scan() is True
-    assert _wait_until(lambda: getattr(tab, "_music_thread", None) is None)
+    # F3: tras el escaneo, construcción y persistencia corren en
+    # fondo; esperar a los tres hilos antes de asertar.
+    assert _wait_until(
+        lambda: getattr(tab, "_music_thread", None) is None
+        and getattr(tab, "_music_build_thread", None) is None
+        and getattr(tab, "_music_persist_thread", None) is None)
     assert len(tab._music_items) == 1
     assert cache_file.is_file()
 
@@ -153,7 +158,12 @@ def test_fresh_tab_loads_from_cache_without_scanning(make_tab):
     assert save_music_library(tracks, str(music), cache_file)
 
     fresh = make()
-    # __init__ ya aplicó la caché: sin hilo de escaneo en marcha.
+    # __init__ arranca la carga de caché en un hilo (arranque sin
+    # bloquear la GUI): esperar a que el slot la aplique (y a que la
+    # construcción en fondo F3 publique).
+    assert _wait_until(lambda: getattr(fresh, "_music_cache_thread", None) is None
+                       and getattr(fresh, "_music_build_thread", None) is None)
+    # Sin hilo de escaneo en marcha.
     assert getattr(fresh, "_music_thread", None) is None
     assert {t["path"] for t in fresh._music_items} == {t["path"] for t in tracks}
     assert len(fresh._music_artists) == 1

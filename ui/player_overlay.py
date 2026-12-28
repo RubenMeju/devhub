@@ -155,6 +155,27 @@ def _fade_widget(
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/player_overlay.py:<módulo> fallo ignorado: %r", exc)
                 opacity = 1.0
+            # Guarda anti-«fade quedado a medias»: visible, sin fade-out
+            # en curso, translúcido y SIN ninguna animación corriendo
+            # no se recupera solo (la animación murió fuera — p. ej.
+            # un cambio de modo la paró sin terminar). Estado estable
+            # imposible a propósito: opaco ya, sin reiniciar nada.
+            if visible and not hiding and opacity < 0.98:
+                _anim_alive = False
+                for _prop in ("_fs_anim", "_fs_hide_anim"):
+                    try:
+                        _a = widget.property(_prop)
+                        if _a is not None and _a.state() == QPropertyAnimation.State.Running:
+                            _anim_alive = True
+                            break
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("ui/player_overlay.py:<módulo> fallo ignorado: %r", exc)
+                if not _anim_alive:
+                    try:
+                        widget.setWindowOpacity(1.0)
+                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                        logger.debug("ui/player_overlay.py:<módulo> fallo ignorado: %r", exc)
+                    return
             if _is_offscreen():
                 try:
                     widget.setProperty("_fs_hiding", False)
@@ -795,21 +816,18 @@ class ControlOverlay(QWidget):
     # -- sincronización (llamadas desde PlayerWidget, sin señales) -----
     def set_playing(self, playing: bool) -> None:
         """Alterna solo el icono play/pausa (acento único, sin texto)."""
-        from ui.icons import set_button_icon
-
         try:
-            if not set_button_icon(
-                self.btn_play, "pause" if playing else "play", size_px=28
-            ):
-                self.btn_play.setText("Pausar" if playing else "Reproducir")
-            else:
-                self.btn_play.setText("")
+            from ui.icons import set_play_pause_icon
+
+            set_play_pause_icon(
+                self.btn_play,
+                bool(playing),
+                size_px=28,
+                tooltip_playing="Pausar (Espacio o clic en el vídeo)",
+                tooltip_paused="Reproducir (Espacio o clic en el vídeo)",
+            )
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_overlay.py:set_playing fallo ignorado: %r", exc)
-        if playing:
-            self.btn_play.setToolTip("Pausar (Espacio o clic en el vídeo)")
-        else:
-            self.btn_play.setToolTip("Reproducir (Espacio o clic en el vídeo)")
         try:
             self.btn_play.setStyleSheet(_play_circle_style(bool(playing), 64))
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
@@ -866,20 +884,16 @@ class ControlOverlay(QWidget):
             logger.debug("ui/player_overlay.py:set_series_next_visible fallo ignorado: %r", exc)
 
     def set_muted(self, muted: bool) -> None:
-        from ui.icons import set_button_icon
+        try:
+            from ui.icons import set_mute_icon
 
-        try:
-            if not set_button_icon(
-                self.btn_mute, "volume_muted" if muted else "volume", size_px=26
-            ):
-                self.btn_mute.setText("Silenciar" if muted else "Sonido")
-            else:
-                self.btn_mute.setText("")
-        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-            logger.debug("ui/player_overlay.py:set_muted fallo ignorado: %r", exc)
-        try:
-            self.btn_mute.setToolTip(
-                "Activar sonido (M)" if muted else "Silenciar / activar sonido (M)"
+            set_mute_icon(
+                self.btn_mute,
+                bool(muted),
+                size_px=26,
+                text_muted="Silenciar",
+                tooltip_muted="Activar sonido (M)",
+                tooltip_unmuted="Silenciar / activar sonido (M)",
             )
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_overlay.py:set_muted fallo ignorado: %r", exc)

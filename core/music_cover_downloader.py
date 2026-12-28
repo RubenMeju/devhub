@@ -18,7 +18,6 @@ import json
 import logging
 import re
 import time
-import unicodedata
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -30,9 +29,12 @@ from core.atomic_write import atomic_write_bytes
 from core.http_body import (
     deadline_after,
     host_is_allowed,
+    image_signature_ok,
     open_allowed_url,
     read_body_bounded,
 )
+from core.music_schema import is_int_no_bool
+from core.textutils import fold_ascii
 
 logger = logging.getLogger(__name__)
 
@@ -90,10 +92,10 @@ def save_music_cover(album_id: str, data: bytes, base: str | Path) -> str | None
 
 
 def _fold(text: str) -> str:
+    # Núcleo compartido con el resto de la app (textutils.fold_ascii);
+    # aquí solo se recorta además todo lo no [a-z0-9] para comparar.
     try:
-        folded = unicodedata.normalize("NFKD", str(text or ""))
-        ascii_txt = "".join(c for c in folded if not unicodedata.combining(c))
-        return re.sub(r"[^a-z0-9]+", "", ascii_txt.lower())
+        return re.sub(r"[^a-z0-9]+", "", fold_ascii(text or ""))
     except Exception:  # noqa: BLE001 - defensivo
         return ""
 
@@ -203,10 +205,6 @@ def _http_get_bytes_retry(url: str, timeout: float, attempts: int = 3) -> bytes:
     raise last
 
 
-def _looks_like_image(data: bytes) -> bool:
-    return data[:3] == b"\xff\xd8\xff" or data[:8] == b"\x89PNG\r\n\x1a\n"
-
-
 def best_album_tag(album: dict[str, Any]) -> str:
     """Álbum más frecuente en las tags de las pistas (título real).
 
@@ -242,7 +240,7 @@ def enrich_album_search_fields(album: dict[str, Any]) -> dict[str, Any]:
         enriched["search_title"] = tag or title
         year = album.get("album_year") or album.get("folder_year") or album.get("year")
         enriched["year"] = (
-            int(year) if isinstance(year, int) and not isinstance(year, bool) else None
+            int(year) if is_int_no_bool(year) else None
         )
         return enriched
     except Exception as exc:  # noqa: BLE001 - nunca lanza: copia tal cual
@@ -428,7 +426,7 @@ def search_deezer_cover(
                 if not url:
                     continue
                 data = _http_get_bytes_retry(url, timeout)
-                if _looks_like_image(data):
+                if image_signature_ok(data):
                     return data
             return None  # el elegido no trae imagen usable: no inventar
         # Rescate por año con el catálogo completo del artista (los
@@ -442,7 +440,7 @@ def search_deezer_cover(
                     if not url:
                         continue
                     data = _http_get_bytes_retry(url, timeout)
-                    if _looks_like_image(data):
+                    if image_signature_ok(data):
                         return data
         return None
     except Exception as exc:  # noqa: BLE001 - nunca lanza: sin portada
@@ -479,8 +477,9 @@ def search_itunes_cover(
         if not artwork:
             return None
         data = _http_get_bytes_retry(upgrade_artwork_url(artwork), timeout)
-        # JPEG/PNG reales empiezan con su magic; otra cosa es un error HTML.
-        return data if _looks_like_image(data) else None
+        # JPEG/PNG/GIF/WebP reales traen firma completa; otra cosa es
+        # un error HTML (validador único: core.http_body).
+        return data if image_signature_ok(data) else None
     except Exception as exc:  # noqa: BLE001 - nunca lanza: sin portada
         logger.debug("core/music_cover_downloader.py:search_itunes_cover fallo ignorado: %r", exc)
         return None
@@ -534,7 +533,7 @@ class MusicCoverDownloaderThread(QThread):
                 raw_year = album.get("year")
                 year = (
                     int(raw_year)
-                    if isinstance(raw_year, int) and not isinstance(raw_year, bool)
+                    if is_int_no_bool(raw_year)
                     else None
                 )
                 try:

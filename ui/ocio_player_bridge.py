@@ -21,14 +21,12 @@ from PySide6.QtWidgets import (
 )
 
 from core.config import update_media_preferences
+from core.music_consts import KIND_ALBUM, KIND_ARTIST, KIND_COLLECTION, KIND_PLAYLIST, KIND_TRACK
 from ui.player_helpers import has_multimedia
 
 if TYPE_CHECKING:
     from ui.player_widget import PlayerWidget
 
-from ui.ocio_workers import (
-    _DETACHED_WORKERS,  # noqa: F401 - re-export (tests: mod._DETACHED_WORKERS)
-    )
 
 
 import logging
@@ -40,21 +38,17 @@ logger = logging.getLogger("ui.ocio_tab")
 
 class OcioPlayerBridgeMixin:
     def _on_card_clicked(self, item: dict[str, Any]) -> None:
-        # Música: clic abre la página en línea (cantante/álbum); si la
-        # página no está disponible, respaldo a las fichas modales.
+        # Música: clic abre la página en línea (cantante/álbum). Las
+        # fichas modales legacy se retiraron (F2): sin página, nada.
         if isinstance(item, dict) and item.get("kind") in (
-            "musicartist", "musiccollection", "musicplaylist",
+            KIND_ARTIST, KIND_COLLECTION, KIND_PLAYLIST,
         ):
-            if self._show_music_artist_page(dict(item)):
-                return
-            self._open_music_artist_dialog(dict(item))
+            self._show_music_artist_page(dict(item))
             return
-        if isinstance(item, dict) and item.get("kind") == "musicdir":
-            if self._show_music_album_page(dict(item)):
-                return
-            self._open_music_folder_dialog(dict(item))
+        if isinstance(item, dict) and item.get("kind") == KIND_ALBUM:
+            self._show_music_album_page(dict(item))
             return
-        if isinstance(item, dict) and item.get("kind") == "music":
+        if isinstance(item, dict) and item.get("kind") == KIND_TRACK:
             self._play_music_track(dict(item))
             return
         # Estreno TMDB externo: solo ficha informativa + tráiler.
@@ -95,7 +89,6 @@ class OcioPlayerBridgeMixin:
                 )
             except (AttributeError, RuntimeError):
                 pass
-            dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
             self._open_detail_dialogs.append(dialog)
             try:
                 dialog.exec()
@@ -1176,29 +1169,43 @@ class OcioPlayerBridgeMixin:
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/ocio_player_bridge.py:_on_player_playback_state fallo ignorado: %r", exc)
 
-    def _minimize_player(self) -> None:
-        """Minimiza (solo música): vuelve a la biblioteca SONANDO.
+    def pause_video_and_save(self) -> None:
+        """Al salir de Ocio con un vídeo sonando: pausa + guarda.
 
-        Guarda el progreso en pasivo y conmuta la vista sin detener:
-        el QMediaPlayer sigue y la mini-barra global toma el control.
-        Con vídeo no hace nada (Volver sigue deteniendo, como siempre).
+        La música no se toca (sigue sonando con la mini-barra
+        global); un vídeo pausado solo guarda el progreso. Nunca
+        lanza ni muestra diálogos.
         """
         try:
             player = getattr(self, "_player_widget", None)
             if player is None:
                 return
-            item = getattr(player, "_item", None) or {}
-            if str(item.get("kind") or "") != "music":
+            item = getattr(player, "_item", None) or getattr(
+                self, "_player_item", None)
+            if not isinstance(item, dict) or not item:
                 return
+            if str(item.get("kind") or "") == "music":
+                return
+            snap: dict[str, Any] = {}
+            getter = getattr(player, "playback_snapshot", None)
+            if callable(getter):
+                try:
+                    data = getter()
+                    if isinstance(data, dict):
+                        snap = data
+                except Exception as exc:  # noqa: BLE001 - nunca lanza
+                    logger.debug(
+                        "ui/ocio_player_bridge.py:pause_video_and_save snapshot fallo ignorado: %r", exc)
+            if snap.get("playing"):
+                # Ojo: toggle con el vídeo ya pausado reanudaría.
+                toggle = getattr(player, "toggle_play", None)
+                if callable(toggle):
+                    toggle()
             save = getattr(player, "save_progress_now", None)
             if callable(save):
                 save()
-            self.view_stack.setCurrentWidget(self.library_page)
-            push = getattr(self, "_music_push_state", None)
-            if callable(push):
-                push()
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-            logger.debug("ui/ocio_player_bridge.py:_minimize_player fallo ignorado: %r", exc)
+            logger.debug("ui/ocio_player_bridge.py:pause_video_and_save fallo ignorado: %r", exc)
 
     def _expand_player(self) -> None:
         """Vuelve a la página del reproductor (desde la mini-barra)."""
@@ -1322,7 +1329,7 @@ class OcioPlayerBridgeMixin:
             player = getattr(self, "_player_widget", None)
             item = getattr(player, "_item", None) or getattr(
                 self, "_player_item", None) or {}
-            if str(item.get("kind") or "") != "music":
+            if str(item.get("kind") or "") != KIND_TRACK:
                 return
             act = str(action or "")
             if act == "toggle":
@@ -1337,8 +1344,12 @@ class OcioPlayerBridgeMixin:
     def music_stop(self) -> None:
         """Detiene (✕ de la mini-barra): guarda, cierra y oculta la barra."""
         try:
-            self._music_queue_active = False
-            self._music_queue_pos = -1
+            # Invariante en el estado (controller): sin escrituras a pelo.
+            ctrl_fn = getattr(self, "_music_ctrl", None)
+            if callable(ctrl_fn):
+                ctrl_fn().stop_queue()
+            else:
+                self._mq().deactivate()
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/ocio_player_bridge.py:music_stop fallo ignorado: %r", exc)
         try:

@@ -330,6 +330,8 @@ class TitleBar(QWidget):
     """Custom frameless title bar with drag and window controls."""
 
     settings_requested = Signal()
+    minimize_requested = Signal()
+    maximize_requested = Signal()
 
     def __init__(self, window: QWidget, parent: QWidget | None = None):
         super().__init__(parent)
@@ -370,8 +372,11 @@ class TitleBar(QWidget):
         self.btn_max.setAccessibleName("Maximizar o restaurar ventana")
         self.btn_close.setAccessibleName("Cerrar ventana")
 
-        self.btn_min.clicked.connect(self._window.showMinimized)
-        self.btn_max.clicked.connect(self._toggle_maximize)
+        # La ventana decide (MainWindow): con música activa el «—»
+        # entra al reproductor compacto; el «❐» sale de él restaurando
+        # el estado anterior (fuera de compacto, maximiza clásico).
+        self.btn_min.clicked.connect(self.minimize_requested.emit)
+        self.btn_max.clicked.connect(self.maximize_requested.emit)
         self.btn_close.clicked.connect(self._window.close)
 
         layout.addWidget(self.btn_settings)
@@ -431,5 +436,7 @@ class TitleBar(QWidget):
 
     def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802 - Qt API
         if event.button() == Qt.MouseButton.LeftButton:
-            self._toggle_maximize()
+            # Mismo gesto que «❐»: en compacto sale de él; fuera,
+            # alterna maximizado (MainWindow decide vía la señal).
+            self.maximize_requested.emit()
             event.accept()

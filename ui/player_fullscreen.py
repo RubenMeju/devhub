@@ -314,7 +314,6 @@ class PlayerFullscreenMixin:
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_fullscreen.py:_ensure_fs_window fallo ignorado: %r", exc)
             self._fs_flash_suppress_until = 0.0
-        self._fs_connected = True
         # Mismo menú contextual que en la vista integrada, sobre el
         # vídeo de pantalla completa (instalación única por widget).
         try:
@@ -581,6 +580,16 @@ class PlayerFullscreenMixin:
         if not HAS_MULTIMEDIA:
             self.error_message.emit("Reproductor integrado no disponible en este paquete.")
             return
+        # Guarda simétrica con la PiP: nunca FS y PiP a la vez (la
+        # miniatura quedaba visible con un frame congelado si se
+        # entraba en FS con ella activa).
+        if bool(getattr(self, "_is_pip", False)):
+            try:
+                _exit_pip = getattr(self, "exit_pip_video", None)
+                if callable(_exit_pip):
+                    _exit_pip()
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_fullscreen.py:_enter_fullscreen salir de PiP fallo ignorado: %r", exc)
         if not self._ensure_fs_window():
             return
         assert self._fs_window is not None and self._fs_overlay is not None
@@ -598,7 +607,6 @@ class PlayerFullscreenMixin:
             logger.debug("ui/player_fullscreen.py:_enter_fullscreen fallo ignorado: %r", exc)
             self.error_message.emit(f"No se pudo activar la pantalla completa: {exc}")
             return
-        self._is_fullscreen = True
         self._set_status_message("Pantalla completa (Esc para salir)")
         # Suprimir el flash del autoplay inicial (~1s).
         try:
@@ -631,6 +639,10 @@ class PlayerFullscreenMixin:
             self._fs_window.showFullScreen()
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_fullscreen.py:_enter_fullscreen fallo ignorado: %r", exc)
+        # El flag va DESPUÉS de mostrar: entre setVideoOutput y aquí,
+        # un evento reentrante veía _is_fullscreen=False y podía
+        # re-mostrar la OSD embebida justo al entrar en FS.
+        self._is_fullscreen = True
         # Fase 1: darle el foco a la ventana FS para que su teclado
         # (Espacio/←/→/M/↑↓) funcione nada más entrar.
         try:
@@ -1019,21 +1031,25 @@ class PlayerFullscreenMixin:
                     ov.setVisible(False)
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                     logger.debug("ui/player_fullscreen.py:_sync_emb_overlay fallo ignorado: %r", exc)
-                # Si la página está visible y no estamos en fullscreen, el
-                # ocultamiento es transitorio (diálogo modal como la ficha
-                # de película, o ventana minimizada): mantener el sondeo
-                # activo para re-mostrar la OSD en cuanto se libere.
-                # Sin esto, reproducir una película desde su ficha modal
-                # dejaba los controles ocultos para siempre (el showEvent
-                # ocurre con el modal aún abierto y nada re-sincronizaba
-                # al cerrarse; las series no fallaban porque reproducen
-                # tras cerrar su diálogo). Solo se para el timer al ocultar
-                # la página o entrar en fullscreen.
+                # Si la página está visible y no estamos en fullscreen ni
+                # en modo audio, el ocultamiento es transitorio (diálogo
+                # modal como la ficha de película, o ventana minimizada):
+                # mantener el sondeo activo para re-mostrar la OSD en
+                # cuanto se libere. Sin esto, reproducir una película
+                # desde su ficha modal dejaba los controles ocultos para
+                # siempre (el showEvent ocurre con el modal aún abierto
+                # y nada re-sincronizaba al cerrarse; las series no
+                # fallaban porque reproducen tras cerrar su diálogo).
+                # Solo se para el timer al ocultar la página, entrar en
+                # fullscreen o pasar a modo audio (la OSD de vídeo manda
+                # callada ahí: sin sondeo no-op cada 500 ms).
                 try:
                     timer = getattr(self, "_emb_follow_timer", None)
                     if timer is not None:
                         page_visible = bool(self.isVisible()) and not bool(
                             getattr(self, "_is_fullscreen", False)
+                        ) and not bool(
+                            getattr(self, "_is_audio_mode", False)
                         )
                         if page_visible:
                             if not timer.isActive():

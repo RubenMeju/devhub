@@ -26,8 +26,8 @@ from pathlib import Path
 THRESHOLDS: dict[str, float] = {
     "ui/latency_probe.py": 55.0,
     "ui/docker_logs_dialog.py": 60.0,
-    "ui/music_artist_dialog.py": 90.0,
-    "ui/music_folder_dialog.py": 85.0,
+    # music_artist/folder_dialog retirados en F2 (2026-12-27): la
+    # biblioteca vive solo en MusicPage; sin fichero ya no hay umbral.
     "ui/series_dialog.py": 52.0,
     "ui/shortcuts_help_dialog.py": 85.0,
     "ui/update_dialog.py": 42.0,
@@ -52,7 +52,9 @@ THRESHOLDS: dict[str, float] = {
     # umbrales con margen para la varianza 3.10-CI vs 3.12-local.
     "core/downloads_service.py": 60.0,
     "ui/ocio_posters.py": 40.0,
-    "ui/ocio_music.py": 40.0,
+    # F1: ocio_music es ahora adaptador fino sobre MusicController
+    # (medido 81,6 % combinado; el grueso va en music_controller).
+    "ui/ocio_music.py": 65.0,
     "ui/ocio_send.py": 40.0,
     "ui/ocio_workers.py": 58.0,
     "ui/settings_tabs_vault.py": 65.0,
@@ -72,11 +74,29 @@ THRESHOLDS: dict[str, float] = {
     # music_queue_panel 49,0. Umbrales con margen (varianza CI).
     "core/music_cache.py": 65.0,
     "ui/music_covers.py": 70.0,
-    "ui/music_mini_player.py": 62.0,
-    "core/music_cover_downloader.py": 52.0,
-    "ui/music_page.py": 48.0,
+    "ui/music_mini_player.py": 68.0,
+    "core/music_cover_downloader.py": 60.0,
+    "ui/music_page.py": 58.0,
     "core/music_tags.py": 45.0,
-    "ui/music_queue_panel.py": 38.0,
+    "ui/music_queue_panel.py": 52.0,
+    # Refactor F0-F4 (2026-12-27): registrados los módulos musicales
+    # que escapaban al informe (medido suite rápida, combinado):
+    # consts 100 / text 66,9 / parsing 67,4 / library 79,6 /
+    # playlists 76,9 / scanner 59,7 / schema 89,6 /
+    # queue_state 84,2 (suite dedicada nueva) / format 75,9 /
+    # controller 60,1 (nuevo en F1). Subidos los tocados en F0-F3:
+    # downloader 72,9 / page 70,1 / panel 66,0 / mini 80,1.
+    # Umbrales con margen ~12pt (varianza 3.10-CI vs 3.12-local).
+    "core/music_consts.py": 80.0,
+    "core/music_text.py": 55.0,
+    "core/music_parsing.py": 55.0,
+    "core/music_library.py": 65.0,
+    "core/music_playlists.py": 62.0,
+    "core/music_scanner.py": 48.0,
+    "core/music_schema.py": 75.0,
+    "ui/music_queue_state.py": 70.0,
+    "ui/music_format.py": 62.0,
+    "ui/music_controller.py": 48.0,
 }
 
 #: Ficheros exentos del mínimo (con motivo; el ratchet del 1 % tampoco

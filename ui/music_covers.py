@@ -245,6 +245,14 @@ def blank_pixmap(size: int, dpr: float = 1.0) -> QPixmap:
         return QPixmap(1, 1)
 
 
+def device_dpr(widget: Any) -> float:
+    """DPR del widget (1.0 si Qt no lo da). Boilerplate único."""
+    try:
+        return float(widget.devicePixelRatioF()) or 1.0
+    except Exception:  # noqa: BLE001 - DPR por defecto
+        return 1.0
+
+
 def cover_label(
     title: Any, path: Any, size: int, radius: int = 12,
 ) -> QLabel:
@@ -262,11 +270,7 @@ def cover_label(
         )
     except Exception:  # noqa: BLE001 - sin marco si el tema no carga
         pass
-    dpr = 1.0
-    try:
-        dpr = float(label.devicePixelRatioF()) or 1.0
-    except Exception:  # noqa: BLE001 - DPR por defecto
-        dpr = 1.0
+    dpr = device_dpr(label)
     pixmap = rounded_cover_pixmap(path, size, radius, dpr)
     if pixmap is None:
         pixmap = placeholder_pixmap(title, size, dpr)
@@ -358,4 +362,21 @@ def cover_icon(path: Any, size: int, dpr: float = 1.0, *, blank: bool = False) -
         return QIcon(pixmap) if pixmap is not None else None
     except Exception as exc:  # noqa: BLE001 - nunca lanza: sin icono
         logger.debug("ui/music_covers.py:cover_icon fallo ignorado: %r", exc)
+        return None
+
+
+def track_row_icon(widget: Any, track: Any, size: int = 32) -> QIcon | None:
+    """Icono de fila (pista/álbum): hueco reservado si no hay cover.
+
+    Único bloque para las listas de biblioteca/artista/cola
+    (antes: import perezoso + DPR + ``blank`` copiados en cada
+    superficie).
+    """
+    try:
+        path = ""
+        if isinstance(track, dict):
+            path = str(track.get("cover") or track.get("poster") or "")
+        return cover_icon(path, size, device_dpr(widget), blank=True)
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: sin icono
+        logger.debug("ui/music_covers.py:track_row_icon fallo ignorado: %r", exc)
         return None

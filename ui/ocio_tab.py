@@ -109,15 +109,12 @@ class OcioTab(
     # Estado musical para la mini-barra global (payload dict; vacío =
     # sin música activa). Lo consume MainWindow; nunca lanza al emitir.
     music_playback_changed = Signal(dict)
-    # «Vista compacta» pulsada desde el transporte Now Playing:
-    # MainWindow la consume (modo compacto de toda la app).
-    music_compact_requested = Signal()
     # Cambios estructurales de la cola (encolar/saltar/quitar/limpiar/
     # cambio de tema): (copia de pistas, posición). Lo consume el modo
     # compacto estilo Winamp de MainWindow para pintar su lista.
     music_queue_changed = Signal(list, int)
-    # «Volver» desde la miniatura PiP (vídeo o música): MainWindow
-    # muestra la ventana principal (al hacerlo sale del modo PiP).
+    # «Volver» desde la miniatura PiP de vídeo: MainWindow muestra la
+    # ventana principal (al hacerlo sale del modo PiP).
     pip_restore_requested = Signal()
 
     def __init__(
@@ -266,10 +263,7 @@ class OcioTab(
         # H5: último refresco visual del historial (el guardado persiste
         # siempre; la reconstrucción de tarjetas se limita en el tiempo).
         self._history_ui_last_ms: float | None = None
-        # Ventana PiP musical (perezosa): None hasta la primera
-        # minimización con música en reproducción (ver ocio_pip.py).
-        self._pip_music_window = None
-        # ✕ de la PiP: no reaparece hasta volver a mostrar la ventana.
+        # ✕ de la PiP de vídeo: no reaparece hasta volver a mostrar la ventana.
         self._pip_suppressed = False
 
         self._build_ui()
@@ -676,12 +670,8 @@ class OcioTab(
         self.series_grid.clicked.connect(self._on_card_clicked)
         self.library_tabs.addTab(self.series_grid, "Series")
 
-        self.music_grid = LibraryGridWidget(
-            kind_filter=None, image_service=getattr(self, "_image_service", None)
-        )
-        self.music_grid.card_double_clicked.connect(self._on_card_double_clicked)
-        self.music_grid.clicked.connect(self._on_card_clicked)
-        self.library_tabs.addTab(self.music_grid, "Música")
+        # Sin rejilla legacy de música (F2): la biblioteca musical
+        # vive solo en MusicPage (stack de Ocio).
 
         self.main_tabs.addTab(self.library_widget, "Biblioteca")
 
@@ -855,28 +845,16 @@ class OcioTab(
         # muestra con música activa (lo gobierna _music_push_state).
         self._music_transport = None
         try:
-            from ui.music_mini_player import MusicMiniPlayer
+            from ui.music_mini_player import MusicMiniPlayer, wire_music_intents
 
             transport = MusicMiniPlayer(self.player_page, variant="transport")
-            transport.play_pause_requested.connect(self.music_toggle_play)
-            transport.next_requested.connect(self.music_next_track)
-            transport.prev_requested.connect(self.music_prev_track)
-            transport.seek_requested.connect(
-                lambda v: self.music_seek(int(v)))
-            transport.seek_released_requested.connect(
-                lambda v: self.music_seek_final(int(v)))
-            transport.volume_requested.connect(
-                lambda v: self.music_set_volume(int(v)))
-            transport.mute_requested.connect(self.music_toggle_mute)
-            transport.shuffle_toggled.connect(
-                lambda on=False: self.music_set_shuffle(bool(on)))
-            transport.repeat_requested.connect(self.music_cycle_repeat)
-            transport.queue_requested.connect(
-                lambda: self.show_music_queue_panel())
-            transport.minimize_requested.connect(self._minimize_player)
-            transport.compact_requested.connect(
-                lambda: self.music_compact_requested.emit())
-            transport.stop_requested.connect(self.music_stop)
+            wire_music_intents(
+                transport,
+                # Protocolo único del controlador (tabla explícita).
+                # Sin botones de modo: al compacto solo se entra con
+                # «—» de la barra de título de la app.
+                lambda name, *a: self._music_ctrl().dispatch_intent(name, *a),
+            )
             player_page_layout.addWidget(transport)
             self._music_transport = transport
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
@@ -1538,20 +1516,10 @@ class OcioTab(
             self._home_movies = movies
             self._home_shows = shows
             try:
-                # Fuente principal: el modelo del escaneo musical. La
-                # rejilla legacy (music_grid, oculta) queda de respaldo.
+                # Fuente principal: el modelo del escaneo musical
+                # (la rejilla legacy se retiró en F2).
                 music_artists = list(getattr(self, "_music_artists", None) or [])
                 music_collections = list(getattr(self, "_music_collections", None) or [])
-                if not music_artists:
-                    legacy = [
-                        m for m in (getattr(self.music_grid, "_all_items", None) or [])
-                        if isinstance(m, dict)
-                        and m.get("kind", "musicartist") in ("musicartist", "musicdir", "music")
-                    ]
-                    music_artists = [
-                        m for m in legacy
-                        if isinstance(m, dict) and m.get("kind") == "musicartist"
-                    ] or legacy
                 if not music_artists:
                     # Compat: escaneo antiguo solo con pistas planas.
                     flat = list(getattr(self, "_music_items", None) or [])
@@ -1835,10 +1803,7 @@ class OcioTab(
     def _on_search_changed(self, term: str) -> None:
         self.movies_grid.filter(term)
         self.series_grid.filter(term)
-        try:
-            self.music_grid.filter(term)
-        except (AttributeError, RuntimeError):
-            pass
+        # Música: la búsqueda vive en MusicPage (sin rejilla legacy).
 
     # ------------------------------------------------------------------
     # Series grouping

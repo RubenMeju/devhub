@@ -52,6 +52,9 @@ version = {attr = "core.version.__version__"}
 # Auditoría 2026-12-23 (Fase 3): medido 63,2 % combinado con la suite
 # rápida sobre el árbol que incluye la biblioteca musical → el ratchet
 # sube a 60. Seguirá subiendo al mejorar módulos, nunca bajará.
+# Refactor F0-F4 (2026-12-27): medido 63,87 % en local (3.12) → se
+# mantiene en 60 hasta ver la medida en CI; ver mínimos por fichero
+# en scripts/check_file_coverage.py.
 source = ["core", "ui"]
 omit = ["tests/*", "*/__pycache__/*"]
 # Fase 1 (auditoría 2026-12): cobertura de ramas además de líneas;

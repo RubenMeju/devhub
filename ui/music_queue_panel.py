@@ -14,7 +14,7 @@ import logging
 from typing import Any
 
 from PySide6.QtCore import Qt, QSize, Signal
-from PySide6.QtGui import QFont, QIcon
+from PySide6.QtGui import QBrush, QFont, QIcon
 from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
@@ -26,6 +26,9 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from core.textutils import queue_count_text
+from ui.music_covers import track_row_icon
+from ui.music_format import format_track_line, playing_marker
 from ui.theme import ACCENT, BG
 
 logger = logging.getLogger(__name__)
@@ -65,19 +68,7 @@ class QueueListWidget(QListWidget):
     def _icon_for(self, track: dict[str, Any]) -> QIcon | None:
         # Helper único con caché acotada; hueco reservado si no hay cover
         # para que todas las filas midan lo mismo.
-        try:
-            from ui.music_covers import cover_icon
-
-            path = str(track.get("cover") or track.get("poster") or "")
-            dpr = 1.0
-            try:
-                dpr = float(self.devicePixelRatioF()) or 1.0
-            except Exception:  # noqa: BLE001 - DPR por defecto
-                dpr = 1.0
-            return cover_icon(path, 36, dpr, blank=True)
-        except Exception as exc:  # noqa: BLE001 - nunca lanza
-            logger.debug("ui/music_queue_panel.py:_icon_for fallo ignorado: %r", exc)
-            return None
+        return track_row_icon(self, track, 36)
 
     def dropEvent(self, event) -> None:  # noqa: N802 - Qt API
         try:
@@ -104,8 +95,16 @@ class QueueListWidget(QListWidget):
         except Exception:  # noqa: BLE001 - fila inexistente
             return ""
         if index == self._pos:
-            return ("▶ " if self._playing else "❚❚ ") + text
+            return playing_marker(self._playing) + text
         return text
+
+    def set_state(self, payload: Any) -> None:
+        """Contrato MusicSurface: foto completa → marcador de fila."""
+        try:
+            data = payload if isinstance(payload, dict) else {}
+            self.set_playing(bool(data.get("playing")))
+        except Exception as exc:  # noqa: BLE001 - nunca lanza
+            logger.debug("ui/music_queue_panel.py:set_state fallo ignorado: %r", exc)
 
     def set_playing(self, playing: bool) -> None:
         """Actualiza solo el marcador de la fila actual (sin rebuild)."""
@@ -138,6 +137,10 @@ class QueueListWidget(QListWidget):
         except Exception as exc:  # noqa: BLE001 - nunca lanza
             logger.debug("ui/music_queue_panel.py:_context_menu fallo ignorado: %r", exc)
 
+    def _row_label(self, track: dict[str, Any], i: int) -> str:
+        """Texto base de una fila (formato único, ver ui.music_format)."""
+        return format_track_line(track, i)
+
     def set_queue(
         self, tracks: list[dict[str, Any]], pos: int, playing: bool = False,
     ) -> None:
@@ -153,26 +156,7 @@ class QueueListWidget(QListWidget):
                 self._pos = -1
             self.clear()
             for i, track in enumerate(self._tracks):
-                try:
-                    no = track.get("track_no")
-                    num = f"{int(no):02d}" if no is not None else f"{i + 1:02d}"
-                except (TypeError, ValueError):
-                    num = f"{i + 1:02d}"
-                title = str(track.get("title") or "Sin título")
-                artist = str(
-                    track.get("artist") or track.get("display_artist") or track.get("subtitle") or "").strip()
-                text = f"{num} · {title}" + (f" — {artist}" if artist else "")
-                dur_text = ""
-                try:
-                    dur_ms = track.get("duration_ms")
-                    if isinstance(dur_ms, int) and dur_ms > 0:
-                        from ui.player_time import format_time_ms
-
-                        dur_text = format_time_ms(dur_ms)
-                except Exception:  # noqa: BLE001 - sin duración si falla
-                    dur_text = ""
-                if dur_text:
-                    text += f" · {dur_text}"
+                text = self._row_label(track, i)
                 self._item_texts.append(text)
                 item = QListWidgetItem(self._row_text(i))
                 item.setToolTip(text)
@@ -206,6 +190,66 @@ class QueueListWidget(QListWidget):
                     logger.debug("ui/music_queue_panel.py:set_queue fallo ignorado: %r", exc)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/music_queue_panel.py:set_queue fallo ignorado: %r", exc)
+
+    def remove_at(self, index: int, pos: int) -> bool:
+        """Quita la fila ``index`` sin reconstruir la lista.
+
+        ``set_queue`` recrea todos los items (y repide iconos) por
+        cada Supr: con colas grandes eso congela el hilo GUI. Aquí
+        solo se retira un item; el resto conserva su icono y se
+        repintan texto/marcador de las filas afectadas. Devuelve
+        ``False`` si la lista no cuadra con la cola (el llamante
+        hará la foto completa con ``set_queue``).
+        """
+        try:
+            idx = int(index)
+        except (TypeError, ValueError):
+            return False
+        try:
+            if not (0 <= idx < len(self._tracks)):
+                return False
+            del self._tracks[idx]
+            if 0 <= idx < len(self._item_texts):
+                del self._item_texts[idx]
+            self.takeItem(idx)
+            try:
+                self._pos = int(pos)
+            except (TypeError, ValueError):
+                self._pos = -1
+            # Las filas tras idx cambian de número si no traen
+            # track_no: recomputar solo su texto (sin iconos).
+            for row in range(idx, len(self._tracks)):
+                self._item_texts[row] = self._row_label(self._tracks[row], row)
+            for row in range(self.count()):
+                item = self.item(row)
+                if item is None:
+                    continue
+                item.setData(Qt.ItemDataRole.UserRole, row)
+                item.setText(self._row_text(row))
+                item.setToolTip(self._item_texts[row])
+                try:
+                    font = QFont(item.font())
+                    font.setBold(row == self._pos)
+                    item.setFont(font)
+                except Exception:  # noqa: BLE001 - sin negrita si falla
+                    pass
+                try:
+                    if row == self._pos:
+                        from PySide6.QtGui import QColor
+
+                        bg = QColor(ACCENT)
+                        bg.setAlpha(70)
+                        item.setBackground(bg)
+                    else:
+                        item.setBackground(QBrush())
+                except Exception:  # noqa: BLE001 - sin fondo si falla
+                    pass
+            if 0 <= self._pos < self.count():
+                self.setCurrentRow(self._pos)
+            return True
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: foto completa
+            logger.debug("ui/music_queue_panel.py:remove_at fallo ignorado: %r", exc)
+            return False
 
     def track_count(self) -> int:
         try:
@@ -325,17 +369,34 @@ class MusicQueuePanel(QDialog):
         """Reconstruye la lista (llamar tras cambios estructurales)."""
         try:
             self.list_widget.set_queue(tracks, pos, bool(playing))
+            self._sync_count_label()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/music_queue_panel.py:set_queue fallo ignorado: %r", exc)
+
+    def _sync_count_label(self) -> None:
+        """Refleja N y habilita acciones (usado tras set_queue/remove_at)."""
+        try:
             n = self.list_widget.track_count()
             self.count_label.setText(
-                "Cola vacía" if n == 0 else
-                f"Cola de reproducción · {n} "
-                f"{'canción' if n == 1 else 'canciones'}")
+                queue_count_text(n) if n == 0
+                else f"Cola de reproducción · {queue_count_text(n)}")
             has_tracks = n > 0
             self.btn_clear.setEnabled(has_tracks)
             self.btn_jump.setEnabled(has_tracks)
             self.btn_remove.setEnabled(has_tracks)
-        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-            logger.debug("ui/music_queue_panel.py:set_queue fallo ignorado: %r", exc)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: sin reflejo si falla
+            logger.debug("ui/music_queue_panel.py:_sync_count_label fallo ignorado: %r", exc)
+
+    def remove_at(self, index: int, pos: int) -> bool:
+        """Quita una pista sin reconstruir la lista (ver QueueListWidget)."""
+        try:
+            if not bool(self.list_widget.remove_at(index, pos)):
+                return False
+            self._sync_count_label()
+            return True
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: foto completa
+            logger.debug("ui/music_queue_panel.py:remove_at fallo ignorado: %r", exc)
+            return False
 
     def _emit_jump(self) -> None:
         try:

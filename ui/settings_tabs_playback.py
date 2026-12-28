@@ -236,15 +236,15 @@ class PlaybackTabMixin:
         layout.addWidget(screen_group)
 
         self.chk_player_pip = QCheckBox(
-            "Mostrar miniatura flotante al minimizar, ocultar o salir de Ocio"
+            "Mostrar miniatura flotante de vídeo al minimizar u ocultar la ventana"
         )
         self.chk_player_pip.setToolTip(
-            "Si hay un vídeo o música en reproducción, al minimizar la "
-            "ventana (o cerrarla a la bandeja) queda una miniatura "
-            "flotante siempre visible con la imagen o el reproductor "
-            "musical. Con un vídeo sonando también aparece al cambiar "
-            "a Dashboard, Actividad o Bóveda, y se retira al volver a "
-            "Ocio. Arrástrala para moverla; pulsa ⤢ para volver."
+            "Si hay un vídeo en reproducción, al minimizar la ventana "
+            "(o cerrarla a la bandeja) queda una miniatura flotante "
+            "siempre visible con la imagen. Arrástrala para moverla; "
+            "pulsa ⤢ para volver. La música no abre flotante: seguir "
+            "sonando minimizada, y su mini-vista es el modo compacto "
+            "(botón «—» con música activa)."
         )
         self.chk_player_pip.toggled.connect(self._on_player_pip_toggled)
         screen_layout.addWidget(self.chk_player_pip)
@@ -910,8 +910,8 @@ class PlaybackTabMixin:
                 media.get("music_ambient"))
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/settings_tabs_playback.py:_refresh_playback_from_config fallo ignorado: %r", exc)
-            music_mini, music_shuffle, music_repeat, music_resume, music_ambient = (
-                True, False, "off", False, True)
+            music_mini, music_shuffle, music_repeat, music_resume, music_ambient = \
+                (True, False, "off", False, True)
         try:
             self.chk_music_mini.setChecked(bool(music_mini))
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log

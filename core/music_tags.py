@@ -289,7 +289,10 @@ def read_music_tags(path: str | Path, *, cover_cache_dir: Path | None = None) ->
     try:
         try:
             audio = _MutagenFile(str(path))
-        except Exception:  # noqa: BLE001 - MP3 sin frames: probar solo ID3
+        except Exception as exc:  # noqa: BLE001 - MP3 sin frames: probar solo ID3
+            # Debug (no warning): fichero truncado/mínimo es habitual;
+            # el respaldo ID3 de abajo decide. Al menos queda rastro.
+            logger.debug("core/music_tags.py:MutagenFile fallo ignorado: %r", exc)
             audio = None
         if audio is None:
             # Respaldo: cabecera ID3 legible aunque el audio no lo sea

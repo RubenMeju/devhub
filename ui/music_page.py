@@ -20,7 +20,6 @@ para ``OcioStack`` y la cancelación de suscripciones de imágenes.
 from __future__ import annotations
 
 import logging
-import unicodedata
 from typing import Any
 
 from PySide6.QtCore import QTimer, Qt, QSize, Signal
@@ -42,33 +41,32 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ui.music_covers import placeholder_pixmap, rounded_cover_pixmap
+from core.music_consts import (
+    KIND_ALBUM,
+    KIND_ARTIST,
+    KIND_COLLECTION,
+    KIND_PLAYLIST,
+    KIND_TRACK,
+)
+from core.music_schema import is_int_no_bool, visible_artist
+from core.textutils import albums_label, fold_ascii, songs_label
+from ui.music_covers import cover_label, track_row_icon
+from ui.music_format import elide_text, format_track_line, playing_marker
 from ui.ocio_empty import OcioEmptyState
 from ui.player_time import format_time_ms
 from ui.rail_widget import VirtualCardGrid
 from ui.theme import (
-    BORDER,
     OCIO_BG,
     OCIO_HOME_QSS,
     RAIL_CARD_WIDTH,
-    SURFACE_ALT,
-    TEXT,
 )
 
 logger = logging.getLogger(__name__)
 
 
-def _initials(title: str) -> str:
-    try:
-        words = [w for w in str(title or "").replace("&", " ").split() if w]
-        return "".join(w[0] for w in words[:2]).upper() or "♪"
-    except Exception:  # noqa: BLE001 - nunca lanza
-        return "♪"
-
-
 def _fmt_duration(ms: Any) -> str:
     try:
-        if isinstance(ms, int) and not isinstance(ms, bool) and ms > 0:
+        if is_int_no_bool(ms) and ms > 0:
             return format_time_ms(ms)
     except Exception:  # noqa: BLE001 - nunca lanza
         pass
@@ -80,7 +78,7 @@ def _tracks_duration(tracks: list[dict[str, Any]]) -> int | None:
     known = 0
     for t in tracks or []:
         d = t.get("duration_ms") if isinstance(t, dict) else None
-        if isinstance(d, int) and not isinstance(d, bool) and d > 0:
+        if is_int_no_bool(d) and d > 0:
             total += d
             known += 1
     return total if known else None
@@ -88,13 +86,7 @@ def _tracks_duration(tracks: list[dict[str, Any]]) -> int | None:
 
 def _fold_search(text: str) -> str:
     """Minúsculas sin tildes para buscar («cancion» encuentra «Canción»)."""
-    try:
-        folded = unicodedata.normalize("NFKD", str(text or ""))
-        ascii_txt = "".join(
-            c for c in folded if not unicodedata.combining(c))
-        return ascii_txt.lower()
-    except Exception:  # noqa: BLE001 - nunca lanza
-        return str(text or "").lower()
+    return fold_ascii(text)
 
 
 def _recent_ts_value(raw: Any) -> tuple[float, str]:
@@ -135,41 +127,6 @@ def _recent_ts(item: dict[str, Any]) -> tuple[float, str]:
         return best
     except Exception:  # noqa: BLE001 - nunca lanza
         return (0.0, "")
-
-
-def make_cover_label(title: str, cover_path: Any, size: int) -> QLabel:
-    """Etiqueta de portada cuadrada: crop centrado + esquinas (helper único)."""
-    label = QLabel()
-    label.setFixedSize(size, size)
-    label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    label.setStyleSheet(
-        f"QLabel {{ background-color: {SURFACE_ALT}; border: 1px solid {BORDER};"
-        f" border-radius: 12px; }}"
-    )
-    dpr = 1.0
-    try:
-        dpr = float(label.devicePixelRatioF()) or 1.0
-    except Exception:  # noqa: BLE001 - DPR por defecto si Qt no lo da
-        dpr = 1.0
-    pixmap = None
-    try:
-        pixmap = rounded_cover_pixmap(cover_path, size, 12, dpr)
-        if pixmap is None:
-            pixmap = placeholder_pixmap(title, size, dpr)
-    except Exception as exc:  # noqa: BLE001 - nunca rompe la página
-        logger.debug("ui/music_page.py:make_cover_label fallo ignorado: %r", exc)
-        pixmap = None
-    if pixmap is not None and not pixmap.isNull():
-        label.setPixmap(pixmap)
-        label.setText("")
-    else:
-        label.setText(_initials(title))
-        label.setStyleSheet(
-            f"QLabel {{ background-color: {SURFACE_ALT}; color: {TEXT};"
-            f" border: 1px solid {BORDER}; border-radius: 12px;"
-            f" font-size: {max(20, size // 4)}px; font-weight: 800; }}"
-        )
-    return label
 
 
 def _accent_button(text: str, tooltip: str) -> QPushButton:
@@ -276,13 +233,13 @@ class MusicPage(QWidget):
             if not isinstance(item, dict):
                 continue
             kind = str(item.get("kind") or "")
-            if kind == "musicartist":
+            if kind == KIND_ARTIST:
                 artists.append(item)
-            elif kind == "musicdir":
+            elif kind == KIND_ALBUM:
                 albums.append(item)
-            elif kind in ("musiccollection", "musicplaylist"):
+            elif kind in (KIND_COLLECTION, KIND_PLAYLIST):
                 collections.append(item)
-            elif kind == "music":
+            elif kind == KIND_TRACK:
                 tracks.append(item)
             else:
                 artists.append(item)
@@ -320,6 +277,20 @@ class MusicPage(QWidget):
         except Exception:  # noqa: BLE001 - nunca lanza
             self._watched = set()
 
+    def set_state(self, payload: Any) -> None:
+        """Contrato MusicSurface: foto completa → marcador actual.
+
+        Extrae (ruta activa, reproduciendo) del payload del
+        controlador; equivale a ``set_now_playing`` directo.
+        """
+        try:
+            data = payload if isinstance(payload, dict) else {}
+            item = data.get("item") if isinstance(data.get("item"), dict) else {}
+            path = str(item.get("path") or "") if data.get("active") else ""
+            self.set_now_playing(path, bool(data.get("playing")))
+        except Exception:  # noqa: BLE001 - nunca lanza
+            pass
+
     def set_now_playing(self, path: Any, playing: bool) -> None:
         """Marca la pista en reproducción (▶ sonando / ❚❚ pausa)."""
         try:
@@ -353,30 +324,9 @@ class MusicPage(QWidget):
             pass
 
     def _elide_for_widget(self, widget: QListWidget, full: str) -> str:
-        try:
-            width = int(widget.width() or 0)
-            if width <= 0 or not full:
-                return full
-            avail = max(40, width - 56)
-            metrics = widget.fontMetrics()
-            if metrics.horizontalAdvance(full) <= avail:
-                return full
-            # Elidir por la derecha cortaba el último segmento (la
-            # duración " · 3:00" quedaba "3:…" con métricas anchas,
-            # p. ej. Windows): se elide la cabecera y se conserva el
-            # sufijo tras el último " · " (duración ± ✓) siempre que
-            # quepa.
-            head, sep, tail = str(full).rpartition(" · ")
-            if sep and tail:
-                suffix = sep + tail
-                suffix_w = metrics.horizontalAdvance(suffix)
-                if suffix_w < avail:
-                    return metrics.elidedText(
-                        head, Qt.TextElideMode.ElideRight, avail - suffix_w
-                    ) + suffix
-            return metrics.elidedText(full, Qt.TextElideMode.ElideRight, avail)
-        except Exception:  # noqa: BLE001 - texto completo si falla
-            return full
+        # Implementación única en ui.music_format (reserva el hueco
+        # del icono y conserva el sufijo « · duración»).
+        return elide_text(widget, full, reserve_px=56, preserve_suffix=True)
 
     def _fit_detail_labels(self) -> None:
         """Acota el alto de los títulos de detalle a su contenido.
@@ -408,6 +358,16 @@ class MusicPage(QWidget):
         except Exception:  # noqa: BLE001 - nunca lanza
             pass
         self._fit_detail_labels()
+        # La re-elisión es O(n) sobre las listas (horizontalAdvance
+        # por fila): durante un drag de ventana llega por píxel.
+        # Solo merece la pena si el ancho cambió de verdad.
+        try:
+            _w = int(self.width())
+            if _w == getattr(self, "_last_elide_w", None):
+                return
+            self._last_elide_w = _w
+        except Exception:  # noqa: BLE001 - sin throttle si falla la lectura
+            pass
         try:
             for attr in ("track_list", "_artist_loose_list", "_album_tracks_list"):
                 widget = getattr(self, attr, None)
@@ -441,8 +401,8 @@ class MusicPage(QWidget):
         total_dur = _tracks_duration(self._tracks)
         parts = [
             f"{len(self._artists)} cantantes",
-            f"{len(self._albums)} álbumes",
-            f"{len(self._tracks)} canciones",
+            albums_label(len(self._albums)),
+            songs_label(len(self._tracks)),
         ]
         if self._collections:
             parts.append(f"{len(self._collections)} colecciones")
@@ -680,7 +640,7 @@ class MusicPage(QWidget):
                     clone = dict(album)
                     artist = str(album.get("artist") or "").strip()
                     count = int(album.get("track_count") or len(album.get("tracks") or []))
-                    sub = f"🎵 {count} {'canción' if count == 1 else 'canciones'}"
+                    sub = f"🎵 {songs_label(count)}"
                     clone["subtitle"] = f"{artist} · {sub}" if artist else sub
                     items.append(clone)
                 items = self._sorted(items)
@@ -698,29 +658,16 @@ class MusicPage(QWidget):
     # Listas de canciones (compartida biblioteca/artista/álbum)
     # ------------------------------------------------------------------
     def _track_line(self, track: dict[str, Any], index: int) -> str:
-        try:
-            no = track.get("track_no")
-            num = f"{int(no):02d}" if isinstance(no, int) else f"{index + 1:02d}"
-        except Exception:  # noqa: BLE001 - nunca lanza
-            num = f"{index + 1:02d}"
-        title = str(track.get("title") or "Sin título")
-        artist = str(track.get("artist") or track.get("album_artist") or track.get("display_artist") or "").strip()
-        album = str(track.get("album") or "").strip()
+        # Formato único (ui.music_format): aquí solo el marcador
+        # «sonando» y el ✓ de escuchada, propios de la biblioteca.
         marker = ""
         try:
             _path = str(track.get("path") or "")
             if _path and _path == self._now_path:
-                marker = "▶ " if self._now_playing else "❚❚ "
+                marker = playing_marker(self._now_playing)
         except Exception:  # noqa: BLE001 - sin marcador si falla
             marker = ""
-        text = f"{marker}{num} · {title}"
-        if artist:
-            text += f"  —  {artist}"
-        if album:
-            text += f" · {album}"
-        dur = _fmt_duration(track.get("duration_ms"))
-        if dur:
-            text += f" · {dur}"
+        text = format_track_line(track, index, with_album=True, marker=marker)
         if str(track.get("path") or "") in self._watched:
             text += "  ✓"
         return text
@@ -733,30 +680,15 @@ class MusicPage(QWidget):
             widget.setIconSize(QSize(36, 36))
         except Exception:  # noqa: BLE001 - tamaño por defecto si falla
             pass
-        try:
-            from ui.music_covers import cover_icon
-        except Exception:  # noqa: BLE001 - sin iconos si el helper no carga
-            cover_icon = None  # type: ignore[assignment]
-        dpr = 1.0
-        try:
-            dpr = float(widget.devicePixelRatioF()) or 1.0
-        except Exception:  # noqa: BLE001 - DPR por defecto
-            dpr = 1.0
         for i, track in enumerate(stored):
             full = self._track_line(track, i)
             item = QListWidgetItem(self._elide_for_widget(widget, full))
             item.setData(Qt.ItemDataRole.UserRole, i)
             item.setData(Qt.ItemDataRole.UserRole + 1, full)
             item.setToolTip(full)
-            try:
-                if cover_icon is not None:
-                    icon = cover_icon(
-                        str(track.get("cover") or track.get("poster") or ""),
-                        32, dpr, blank=True)
-                    if icon is not None:
-                        item.setIcon(icon)
-            except Exception:  # noqa: BLE001 - sin icono si la portada falla
-                pass
+            icon = track_row_icon(widget, track, 32)
+            if icon is not None:
+                item.setIcon(icon)
             widget.addItem(item)
 
     def _tracks_of(self, widget: QListWidget) -> list[dict[str, Any]]:
@@ -825,8 +757,8 @@ class MusicPage(QWidget):
                         break
             if album_found is not None:
                 act_album = menu.addAction("Abrir álbum")
-            artist_name = str(
-                track.get("artist") or track.get("album_artist") or "").strip()
+            # Cascada única (music_schema): antes solo artist/album_artist.
+            artist_name = visible_artist(track)
             act_artist = None
             artist_found = None
             if artist_name:
@@ -871,11 +803,11 @@ class MusicPage(QWidget):
     def _on_card_open(self, item: dict[str, Any]) -> None:
         try:
             kind = str(item.get("kind") or "")
-            if kind in ("musicartist", "musiccollection", "musicplaylist"):
+            if kind in (KIND_ARTIST, KIND_COLLECTION, KIND_PLAYLIST):
                 self.show_artist(item)
-            elif kind == "musicdir":
+            elif kind == KIND_ALBUM:
                 self.show_album(item)
-            elif kind == "music":
+            elif kind == KIND_TRACK:
                 self.play_track_requested.emit(dict(item))
         except Exception as exc:  # noqa: BLE001 - nunca lanza
             logger.debug("ui/music_page.py:_on_card_open fallo ignorado: %r", exc)
@@ -883,13 +815,13 @@ class MusicPage(QWidget):
     def _on_card_play(self, item: dict[str, Any]) -> None:
         try:
             kind = str(item.get("kind") or "")
-            if kind in ("musicartist", "musiccollection", "musicplaylist"):
+            if kind in (KIND_ARTIST, KIND_COLLECTION, KIND_PLAYLIST):
                 full = self._find_artist(item) or item
                 self.play_artist_requested.emit(dict(full))
-            elif kind == "musicdir":
+            elif kind == KIND_ALBUM:
                 full = self._find_album(item) or item
                 self.play_album_requested.emit(dict(full))
-            elif kind == "music":
+            elif kind == KIND_TRACK:
                 self.play_track_requested.emit(dict(item))
         except Exception as exc:  # noqa: BLE001 - nunca lanza
             logger.debug("ui/music_page.py:_on_card_play fallo ignorado: %r", exc)
@@ -1027,7 +959,7 @@ class MusicPage(QWidget):
             # Portada
             self._clear_layout(self._artist_cover_slot)
             self._artist_cover_slot.addWidget(
-                make_cover_label(title, full.get("cover") or full.get("poster"), 168)
+                cover_label(title, full.get("cover") or full.get("poster"), 168)
             )
             self._artist_title.setText(title)
             sub = str(full.get("subtitle") or "")
@@ -1043,7 +975,7 @@ class MusicPage(QWidget):
             # Gestionar la playlist solo cuando la página ES una
             # (cantantes/colecciones no tienen fichero que tocar).
             _is_playlist = (
-                str(full.get("kind") or "") == "musicplaylist"
+                str(full.get("kind") or "") == KIND_PLAYLIST
                 and bool(full.get("source_path"))
             )
             for _btn in (self._btn_playlist_rename, self._btn_playlist_delete):
@@ -1064,28 +996,16 @@ class MusicPage(QWidget):
                 year = album.get("album_year")
                 count = int(album.get("track_count") or len(album.get("tracks") or []))
                 text = f"📁 {album.get('title') or 'Álbum'}"
-                if isinstance(year, int) and not isinstance(year, bool):
+                if is_int_no_bool(year):
                     text += f" · {year}"
-                text += f" · 🎵 {count} {'canción' if count == 1 else 'canciones'}"
+                text += f" · 🎵 {songs_label(count)}"
                 item = QListWidgetItem(text)
                 item.setData(Qt.ItemDataRole.UserRole, i)
                 item.setData(Qt.ItemDataRole.UserRole + 1, text)
                 item.setToolTip(text)
-                try:
-                    from ui.music_covers import cover_icon
-
-                    _dpr = 1.0
-                    try:
-                        _dpr = float(self._artist_albums_list.devicePixelRatioF()) or 1.0
-                    except Exception:  # noqa: BLE001 - DPR por defecto
-                        _dpr = 1.0
-                    _icon = cover_icon(
-                        str(album.get("cover") or album.get("poster") or ""),
-                        32, _dpr, blank=True)
-                    if _icon is not None:
-                        item.setIcon(_icon)
-                except Exception:  # noqa: BLE001 - sin icono si falla la portada
-                    pass
+                _icon = track_row_icon(self._artist_albums_list, album, 32)
+                if _icon is not None:
+                    item.setIcon(_icon)
                 self._artist_albums_list.addItem(item)
             loose = [dict(t) for t in (full.get("loose_tracks") or []) if isinstance(t, dict)]
             self._fill_track_list(self._artist_loose_list, loose)
@@ -1104,7 +1024,7 @@ class MusicPage(QWidget):
                 for a in resolved_albums)
             self._btn_artist_play.setEnabled(_total_tracks > 0)
             self._btn_artist_enqueue.setEnabled(_total_tracks > 0)
-            icon = "📁" if str(full.get("kind") or "") == "musiccollection" else "🎤"
+            icon = "📁" if str(full.get("kind") or "") == KIND_COLLECTION else "🎤"
             self.crumb_label.setText(f"Música  /  {icon} {title}")
             self._crumb_bar.setVisible(True)
             self._stack.setCurrentWidget(self._artist_page)
@@ -1200,7 +1120,7 @@ class MusicPage(QWidget):
             title = str(full.get("title") or "Álbum")
             self._clear_layout(self._album_cover_slot)
             self._album_cover_slot.addWidget(
-                make_cover_label(title, full.get("cover") or full.get("poster"), 180)
+                cover_label(title, full.get("cover") or full.get("poster"), 180)
             )
             self._album_title.setText(title)
             # Artista del álbum: el pasado, el votado en el dict o el
@@ -1230,9 +1150,9 @@ class MusicPage(QWidget):
                 year = max(set(years), key=years.count) if years else None
             dur_text = _fmt_duration(_tracks_duration(tracks))
             meta = []
-            if isinstance(year, int) and not isinstance(year, bool):
+            if is_int_no_bool(year):
                 meta.append(str(year))
-            meta.append(f"🎵 {count} {'canción' if count == 1 else 'canciones'}")
+            meta.append(f"🎵 {songs_label(count)}")
             if dur_text:
                 meta.append(dur_text)
             rel = str(full.get("rel_dir") or "")
@@ -1304,8 +1224,6 @@ class MusicPage(QWidget):
                 self.refresh()
             elif kind == "artist":
                 # Restaurar sin apilar de nuevo.
-                current_artist, current_album = self._current_artist, self._current_album
-                self._current_artist, self._current_album = current_artist, current_album
                 self._restore_artist(payload)
             elif kind == "album":
                 self._restore_album(payload)

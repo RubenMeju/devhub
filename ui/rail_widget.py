@@ -21,6 +21,8 @@ import logging
 
 from typing import Any
 
+from core.textutils import albums_label, songs_label
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QFrame,
@@ -101,11 +103,10 @@ def _bind_card(
                 n_tr = 0
             if n_alb and n_tr:
                 subtitle = (
-                    f"🎤 {n_alb} {'álbum' if n_alb == 1 else 'álbumes'} · "
-                    f"🎵 {n_tr} {'canción' if n_tr == 1 else 'canciones'}"
+                    f"🎤 {albums_label(n_alb)} · 🎵 {songs_label(n_tr)}"
                 )
             elif n_alb:
-                subtitle = f"🎤 {n_alb} {'álbum' if n_alb == 1 else 'álbumes'}"
+                subtitle = f"🎤 {albums_label(n_alb)}"
             else:
                 subtitle = "🎤 Cantante"
         elif kind == "musicdir":
@@ -114,7 +115,7 @@ def _bind_card(
                 n = int(count) if count is not None else len(item.get("tracks") or [])
             except (TypeError, ValueError):
                 n = 0
-            subtitle = f"📁 {n} {'canción' if n == 1 else 'canciones'}" if n else "📁 Carpeta"
+            subtitle = f"📁 {songs_label(n)}" if n else "📁 Carpeta"
         elif kind in ("musiccollection", "musicplaylist"):
             n_tr = item.get("track_count") or 0
             try:
@@ -124,7 +125,7 @@ def _bind_card(
             icon = "🎵" if kind == "musicplaylist" else "📁"
             label = "Lista" if kind == "musicplaylist" else "Colección"
             subtitle = (
-                f"{icon} {label} · 🎵 {n_tr} {'canción' if n_tr == 1 else 'canciones'}"
+                f"{icon} {label} · 🎵 {songs_label(n_tr)}"
                 if n_tr else f"{icon} {label}"
             )
         else:

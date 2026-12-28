@@ -141,11 +141,11 @@ def test_media_card_square_music():
 
 def test_queue_reorder_permutes_queue():
     ensure_qapp()
-    import types
-
     from ui.ocio_music import OcioMusicMixin
 
-    fake = types.SimpleNamespace()
+    # Instancia del mixin sin __init__: los atributos de cola son
+    # propiedades sobre MusicQueueState (hacen falta setters reales).
+    fake = object.__new__(OcioMusicMixin)
     fake._music_queue = [
         {"path": "/a.mp3"}, {"path": "/b.mp3"}, {"path": "/c.mp3"},
     ]

@@ -34,6 +34,8 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 
+from core.music_schema import visible_artist
+
 logger = logging.getLogger(__name__)
 
 LISTENBRAINZ_API = "https://api.listenbrainz.org/1"
@@ -60,13 +62,8 @@ def _normalize_track(track: dict[str, Any]) -> dict[str, Any] | None:
         if not isinstance(track, dict):
             return None
         title = str(track.get("title") or "").strip()
-        artist = str(
-            track.get("artist")
-            or track.get("album_artist")
-            or track.get("display_artist")
-            or track.get("subtitle")
-            or ""
-        ).strip()
+        # Cascada única (core.music_schema): misma que ve el usuario.
+        artist = visible_artist(track)
         if not title or not artist:
             return None
         return {

@@ -325,34 +325,6 @@ def test_audio_meta_labels_from_item():
     assert "2001" in fake.audio_album_label.text()
 
 
-def test_legacy_dialogs_restyled_and_disabled(tmp_path):
-    ensure_qapp()
-    from ui.music_artist_dialog import MusicArtistDialog
-    from ui.music_folder_dialog import MusicFolderDialog
-
-    cover = _png(str(tmp_path / "folder.png"))
-    group = {
-        "title": "Carpeta", "kind": "musicdir", "cover": cover,
-        "tracks": [], "rel_dir": "x",
-    }
-    dlg = MusicFolderDialog(group)
-    assert dlg.btn_play_all.objectName() == "primaryButton"
-    assert not dlg.btn_play_all.isEnabled()
-    assert not dlg.btn_enqueue_all.isEnabled()
-    names = [w.accessibleName() for w in dlg.findChildren(type(dlg.btn_play_all))]
-    assert names  # botones con nombre accesible
-
-    artist = {
-        "title": "Cantante", "kind": "musicartist", "cover": cover,
-        "albums": [], "loose_tracks": [], "subtitle": "",
-    }
-    adlg = MusicArtistDialog(artist)
-    assert adlg.btn_play_all.objectName() == "primaryButton"
-    assert not adlg.btn_play_all.isEnabled()
-    dlg.close()
-    adlg.close()
-
-
 def test_sanitize_music_ambient_defaults():
     from core.config import sanitize_music_ambient
 
@@ -440,10 +412,11 @@ def test_player_ambient_tint_toggle(tmp_path):
 
 
 def test_ocio_ambient_getter_default():
-    from types import SimpleNamespace
-
+    # F1: el estado vive en el controlador; el adaptador expone los
+    # nombres históricos. Instancia desnuda (sin __init__) basta.
     from ui.ocio_music import OcioMusicMixin
 
-    assert OcioMusicMixin._music_ambient_enabled(SimpleNamespace()) is True
-    assert OcioMusicMixin._music_ambient_enabled(
-        SimpleNamespace(_music_ambient=False)) is False
+    host = object.__new__(OcioMusicMixin)
+    assert host._music_ambient_enabled() is True
+    host._music_ambient = False
+    assert host._music_ambient_enabled() is False

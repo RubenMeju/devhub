@@ -233,3 +233,57 @@ def set_button_icon(
 def clear_icon_cache() -> None:
     """Vacía la caché (solo tests)."""
     _icon_cache.clear()
+
+
+def set_play_pause_icon(
+    btn: QPushButton,
+    playing: bool,
+    *,
+    size_px: int = 24,
+    text_playing: str = "Pausar",
+    text_paused: str = "Reproducir",
+    tooltip_playing: str | None = None,
+    tooltip_paused: str | None = None,
+) -> None:
+    """Icono play/pausa en ``btn`` (fallback de texto si no hay SVG).
+
+    Único para mini/transporte/overlay/player (antes el mismo
+    cuerpo copiado en 4 superficies con textos divergentes).
+    """
+    try:
+        name = "pause" if playing else "play"
+        if not set_button_icon(btn, name, size_px=size_px):
+            btn.setText(text_playing if playing else text_paused)
+        else:
+            btn.setText("")
+        if tooltip_playing is not None or tooltip_paused is not None:
+            btn.setToolTip(tooltip_playing if playing else tooltip_paused)
+    except Exception as exc:  # noqa: BLE001 - nunca lanza
+        logger.debug("ui/icons.py:set_play_pause_icon fallo ignorado: %r", exc)
+
+
+def set_mute_icon(
+    btn: QPushButton,
+    muted: bool,
+    *,
+    size_px: int = 20,
+    text_muted: str = "Silencio",
+    text_unmuted: str = "Sonido",
+    tooltip_muted: str | None = None,
+    tooltip_unmuted: str | None = None,
+    accessible_muted: str | None = None,
+    accessible_unmuted: str | None = None,
+) -> None:
+    """Icono de mute en ``btn`` (fallback de texto si no hay SVG)."""
+    try:
+        name = "volume_muted" if muted else "volume"
+        if not set_button_icon(btn, name, size_px=size_px):
+            btn.setText(text_muted if muted else text_unmuted)
+        else:
+            btn.setText("")
+        if tooltip_muted is not None or tooltip_unmuted is not None:
+            btn.setToolTip(tooltip_muted if muted else tooltip_unmuted)
+        if accessible_muted is not None or accessible_unmuted is not None:
+            btn.setAccessibleName(accessible_muted if muted else accessible_unmuted)
+    except Exception as exc:  # noqa: BLE001 - nunca lanza
+        logger.debug("ui/icons.py:set_mute_icon fallo ignorado: %r", exc)

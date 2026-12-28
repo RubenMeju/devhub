@@ -2,8 +2,9 @@
 
 - Fase 1: la música no abre sesiones ni suma en las estadísticas.
 - Fase 2: la música no aparece en «Continuar viendo» (Inicio/Historial).
-- Fase 3: PiP de vídeo conmuta el VideoOutput sin detener; PiP musical
-  se muestra vía OcioPipMixin; config ``media.player_pip`` por defecto ON.
+- Fase 3: PiP de vídeo conmuta el VideoOutput sin detener (solo al
+  minimizar/ocultar; la música no abre flotante); config
+  ``media.player_pip`` por defecto ON.
 - Fase 4: la fuente del «siguiente» la declara el proveedor, no el kind.
 """
 
@@ -149,7 +150,7 @@ class PlayerPipTests(unittest.TestCase):
         finally:
             teardown_player_widget(widget)
 
-    def test_no_pip_for_music_or_fullscreen(self) -> None:
+    def test_no_pip_for_music_but_exits_fullscreen_first(self) -> None:
         widget = self._video_widget()
         try:
             widget._item = {"path": "/tmp/a.mp3", "title": "Song", "kind": "music"}
@@ -157,8 +158,21 @@ class PlayerPipTests(unittest.TestCase):
             self.assertFalse(widget.enter_pip_video())
             widget._is_audio_mode = False
             widget._item = {"path": "/tmp/a.mp4", "title": "Peli", "kind": "movie"}
+            # Minimizar en FS: sale de fullscreen y entra en PiP.
             widget._is_fullscreen = True
-            self.assertFalse(widget.enter_pip_video())
+            self.assertTrue(widget.enter_pip_video())
+            self.assertFalse(widget._is_fullscreen)
+            self.assertTrue(widget.is_pip_active())
+        finally:
+            teardown_player_widget(widget)
+
+    def test_enter_fullscreen_exits_pip_first(self) -> None:
+        widget = self._video_widget()
+        try:
+            self.assertTrue(widget.enter_pip_video())
+            widget.toggle_fullscreen()
+            self.assertTrue(widget._is_fullscreen)
+            self.assertFalse(widget.is_pip_active())
         finally:
             teardown_player_widget(widget)
 
@@ -285,7 +299,6 @@ def _pip_stub(snapshot: dict, kind: str = "music"):  # noqa: ANN202 - factoría 
         def __init__(self) -> None:
             self._player_widget = _FakePlayer()
             self._player_item = None
-            self._pip_music_window = None
             self._pip_suppressed = False
             self.pushed = 0
             self.toggles = 0
@@ -310,13 +323,8 @@ def _pip_stub(snapshot: dict, kind: str = "music"):  # noqa: ANN202 - factoría 
 
 
 def _drop_stub_window(stub) -> None:  # noqa: ANN001 - helper de tests
-    win = getattr(stub, "_pip_music_window", None)
-    if win is not None:
-        try:
-            win.hide()
-            win.deleteLater()
-        except Exception:
-            pass
+    # Sin ventana flotante musical ya; se conserva por compatibilidad
+    # con los llamantes (solo bombea eventos).
     qapp().processEvents()
 
 
@@ -352,21 +360,17 @@ class PipGateTests(unittest.TestCase):
 
     def test_playing_enters_and_close_suppresses_until_restore(self) -> None:
         stub = _pip_stub({"active": True, "playing": True, "paused": False,
-                          "kind": "music", "ended": False})
+                          "kind": "movie", "ended": False}, kind="movie")
         try:
             self.assertTrue(stub.enter_pip())
-            win = stub._pip_music_window
-            self.assertIsNotNone(win)
-            self.assertTrue(win.isVisible())
+            self.assertEqual(stub._player_widget.enter_video_calls, 1)
             # ✕ de la barra: pausa (estaba sonando), oculta y suprime.
             stub._on_pip_close_requested()
             self.assertEqual(stub._player_widget.toggles, 1)
-            self.assertFalse(win.isVisible())
             self.assertFalse(stub.enter_pip())
             # Mostrar la ventana (exit_pip) limpia la supresión.
             stub.exit_pip()
             self.assertTrue(stub.enter_pip())
-            self.assertTrue(win.isVisible())
         finally:
             _drop_stub_window(stub)
 
@@ -374,7 +378,7 @@ class PipGateTests(unittest.TestCase):
         # Con el vídeo ya en pausa, el ✕ oculta/suprime pero NO pulsa
         # play (toggle_play reanudaría): cero toggles.
         stub = _pip_stub({"active": True, "playing": False, "paused": True,
-                          "kind": "music", "ended": False})
+                          "kind": "movie", "ended": False}, kind="movie")
         try:
             stub._pip_suppressed = False
             stub._on_pip_close_requested()
@@ -384,31 +388,34 @@ class PipGateTests(unittest.TestCase):
             _drop_stub_window(stub)
 
 
-class TabVideoOnlyGateTests(unittest.TestCase):
-    """Puerta de cambio de pestaña (video_only): vídeo sí, música no."""
+class EnterPipGateTests(unittest.TestCase):
+    """La PiP solo se abre al minimizar/ocultar (``enter_pip()``).
+
+    Sin puerta de pestaña: salir de Ocio con un vídeo ya no abre la
+    miniatura (se pausa y guarda vía ``pause_video_and_save``).
+    """
 
     def setUp(self) -> None:
         qapp()
 
-    def test_video_only_music_never_opens_floating(self) -> None:
+    def test_music_never_opens_floating(self) -> None:
+        # Minimizar con música: minimizado simple sonando (sin
+        # flotante; la mini-vista musical es el modo compacto).
         stub = _pip_stub({"active": True, "playing": True, "paused": False,
                           "kind": "music", "ended": False})
         try:
-            self.assertFalse(stub.enter_pip(video_only=True))
-            self.assertIsNone(stub._pip_music_window)
+            self.assertFalse(stub.enter_pip())
+            self.assertFalse(hasattr(stub, "_pip_music_window"))
             self.assertEqual(stub._player_widget.enter_video_calls, 0)
-            # La entrada clásica (minimizar/ocultar) sigue abriendo música.
-            self.assertTrue(stub.enter_pip())
         finally:
             _drop_stub_window(stub)
 
-    def test_video_only_movie_enters_video_pip(self) -> None:
+    def test_movie_enters_video_pip(self) -> None:
         stub = _pip_stub({"active": True, "playing": True, "paused": False,
                           "kind": "movie", "ended": False}, kind="movie")
         try:
-            self.assertTrue(stub.enter_pip(video_only=True))
+            self.assertTrue(stub.enter_pip())
             self.assertEqual(stub._player_widget.enter_video_calls, 1)
-            self.assertIsNone(stub._pip_music_window)
         finally:
             _drop_stub_window(stub)
 
@@ -416,154 +423,77 @@ class TabVideoOnlyGateTests(unittest.TestCase):
         stub = _pip_stub({"active": True, "playing": True, "paused": False,
                           "kind": "movie", "ended": False}, kind="movie")
         try:
-            self.assertTrue(stub.enter_pip(video_only=True))
+            self.assertTrue(stub.enter_pip())
             stub._on_pip_close_requested()
             self.assertEqual(stub._player_widget.toggles, 1)
             self.assertTrue(stub._pip_suppressed)
             self.assertGreaterEqual(stub._player_widget.exit_video_calls, 1)
-            # Suprimida: ni por pestaña vuelve a abrir hasta restaurar.
-            self.assertFalse(stub.enter_pip(video_only=True))
+            # Suprimida: no vuelve a abrir hasta restaurar la ventana.
+            self.assertFalse(stub.enter_pip())
         finally:
             _drop_stub_window(stub)
 
 
-class MusicQueueEndHidesPipTests(unittest.TestCase):
+class PauseVideoOnLeaveTests(unittest.TestCase):
+    """Salir de Ocio con vídeo: pausa + guarda; música intacta."""
+
     def setUp(self) -> None:
         qapp()
 
-    def _fake_with_pip(self, queue_active: bool):  # noqa: ANN202
-        from PySide6.QtCore import QObject, Signal
-
-        from ui.ocio_music import OcioMusicMixin
-        from ui.pip_window import PipMusicWindow
-
-        class _Sig(QObject):
-            changed = Signal(dict)
-
-        class _P:
-            _item = {"path": "/tmp/a.mp3", "title": "Song", "kind": "music",
-                     "artist": "Art", "cover": "", "album": "", "year": None}
-
-            def playback_snapshot(self):  # noqa: ANN202
-                return {"item": dict(self._item), "kind": "music",
-                        "title": "Song", "artist": "Art", "album": "",
-                        "year": None, "status": "", "cover": "",
-                        "active": False, "playing": False, "paused": False,
-                        "seeking_resume": False, "ended": True,
-                        "has_next": False}
-
-        fake = object.__new__(OcioMusicMixin)
-        fake.music_playback_changed = _Sig().changed
-        fake._player_widget = _P()
-        fake._player_item = dict(_P._item)
-        fake._music_queue = []
-        fake._music_queue_pos = -1
-        fake._music_queue_active = queue_active
-        fake._music_repeat = "off"
-        fake._music_shuffle = False
-        fake._music_ambient = True
-        fake._music_transport = None
-        win = PipMusicWindow()
-        fake._pip_music_window = win
-        return fake, win
-
-    def test_queue_end_hides_wrapper(self) -> None:
-        fake, win = self._fake_with_pip(queue_active=False)
-        try:
-            win.show()
-            qapp().processEvents()
-            fake._music_push_state()
-            self.assertFalse(win.isVisible())
-        finally:
-            try:
-                win.hide()
-                win.deleteLater()
-            except Exception:
-                pass
-            qapp().processEvents()
-
-    def test_active_queue_keeps_wrapper_during_advance(self) -> None:
-        fake, win = self._fake_with_pip(queue_active=True)
-        try:
-            win.show()
-            qapp().processEvents()
-            fake._music_push_state()
-            self.assertTrue(win.isVisible())
-        finally:
-            try:
-                win.hide()
-                win.deleteLater()
-            except Exception:
-                pass
-            qapp().processEvents()
-
-
-class MusicPipMixinTests(unittest.TestCase):
-    def setUp(self) -> None:
-        qapp()
-
-    def test_enter_pip_shows_music_window(self) -> None:
-        from ui.ocio_pip import OcioPipMixin
+    def _stub(self, kind: str, playing: bool):  # noqa: ANN202
+        from ui.ocio_player_bridge import OcioPlayerBridgeMixin
 
         class _FakePlayer:
-            _item = {"path": "/tmp/a.mp3", "title": "Song", "kind": "music"}
+            def __init__(self) -> None:
+                self._item = {"path": "/tmp/a.bin", "title": "X", "kind": kind}
+                self.toggles = 0
+                self.saves = 0
 
             def playback_snapshot(self):  # noqa: ANN202
-                return {"active": True, "playing": True, "paused": False,
-                        "kind": "music", "ended": False}
+                return {"playing": playing, "kind": kind}
 
-            def is_pip_active(self) -> bool:
-                return False
+            def toggle_play(self) -> None:
+                self.toggles += 1
 
-            def exit_pip_video(self) -> None:
-                pass
+            def save_progress_now(self) -> None:
+                self.saves += 1
 
-        class _Stub(OcioPipMixin):
+        class _Stub(OcioPlayerBridgeMixin):
             def __init__(self) -> None:
                 self._player_widget = _FakePlayer()
                 self._player_item = None
-                self._pip_music_window = None
-                self.pushed = 0
 
-            def _music_push_state(self) -> None:
-                self.pushed += 1
+        return _Stub()
 
-            # APIs reales de OcioTab que el cableado referencia:
-            def music_toggle_play(self) -> None: pass
-            def music_next_track(self) -> None: pass
-            def music_prev_track(self) -> None: pass
-            def music_seek(self, _v: int) -> None: pass
-            def music_seek_final(self, _v: int) -> None: pass
-            def music_set_volume(self, _v: int) -> None: pass
-            def music_toggle_mute(self) -> None: pass
-            def music_set_shuffle(self, _on: bool) -> None: pass
-            def music_cycle_repeat(self) -> None: pass
-            def show_music_queue_panel(self) -> None: pass
-            def music_stop(self) -> None: pass
-            def _on_pip_restore_requested(self) -> None: pass
+    def test_playing_video_pauses_and_saves(self) -> None:
+        stub = self._stub("movie", playing=True)
+        stub.pause_video_and_save()
+        self.assertEqual(stub._player_widget.toggles, 1)
+        self.assertEqual(stub._player_widget.saves, 1)
 
-        stub = _Stub()
-        try:
-            self.assertTrue(stub.enter_pip())
-            win = stub._pip_music_window
-            self.assertIsNotNone(win)
-            self.assertTrue(win.isVisible())
-            self.assertGreaterEqual(stub.pushed, 1)
-            stub.exit_pip()
-            self.assertFalse(win.isVisible())
-        finally:
-            win = getattr(stub, "_pip_music_window", None)
-            if win is not None:
-                try:
-                    win.hide()
-                    win.deleteLater()
-                except Exception:
-                    pass
-            qapp().processEvents()
+    def test_paused_video_saves_without_toggling(self) -> None:
+        # toggle con el vídeo pausado reanudaría: solo guardar.
+        stub = self._stub("movie", playing=False)
+        stub.pause_video_and_save()
+        self.assertEqual(stub._player_widget.toggles, 0)
+        self.assertEqual(stub._player_widget.saves, 1)
+
+    def test_music_untouched(self) -> None:
+        stub = self._stub("music", playing=True)
+        stub.pause_video_and_save()
+        self.assertEqual(stub._player_widget.toggles, 0)
+        self.assertEqual(stub._player_widget.saves, 0)
+
 
 
 class TabLeavePipTests(unittest.TestCase):
-    """Integración MainWindow: salir de Ocio sonando abre la PiP de vídeo."""
+    """Integración MainWindow: salir de Ocio con vídeo pausa y guarda.
+
+    La PiP flotante ya no se abre al cambiar de pestaña: es solo la
+    respuesta a minimizar/ocultar la ventana (``_enter_pip``). Al
+    salir de Ocio sonando, el vídeo se pausa y se guarda el progreso;
+    la música sigue con la mini-barra global, sin tocar.
+    """
 
     def setUp(self) -> None:
         qapp()
@@ -612,8 +542,11 @@ class TabLeavePipTests(unittest.TestCase):
         widget._item = dict(item)
         widget.playback_snapshot = lambda: dict(snap)
         saved: list[bool] = []
+        toggles: list[bool] = []
         widget._pip_test_saved = saved
+        widget._pip_test_toggles = toggles
         widget.save_progress_now = lambda: saved.append(True)
+        widget.toggle_play = lambda: toggles.append(True)
         window.ocio_tab._player_widget = widget
         window.ocio_tab._player_item = dict(item)
         return widget
@@ -641,7 +574,7 @@ class TabLeavePipTests(unittest.TestCase):
         return {"active": True, "playing": playing, "paused": not playing,
                 "kind": kind, "ended": False}
 
-    def test_leave_ocio_enters_pip_and_return_exits(self) -> None:
+    def test_leave_ocio_playing_video_pauses_and_saves(self) -> None:
         import tempfile
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -654,16 +587,14 @@ class TabLeavePipTests(unittest.TestCase):
                 self._pump()
                 self.assertFalse(widget.is_pip_active())
                 self.assertIs(widget._player.videoOutput(), widget._video)
-                # Salir a Dashboard sonando: PiP flotante, sin detener.
+                # Salir a Dashboard sonando: pausa + guarda, sin PiP.
                 window.tabs.setCurrentIndex(0)
                 self._pump()
-                self.assertTrue(widget.is_pip_active())
-                win = widget._pip_window
-                self.assertIsNotNone(win)
-                self.assertTrue(win.isVisible())
-                self.assertIs(widget._player.videoOutput(), win.video_widget)
-                self.assertTrue(widget._pip_test_saved)  # guardado pasivo previo
-                # Volver a Ocio: el vídeo regresa embebido.
+                self.assertFalse(widget.is_pip_active())
+                self.assertIs(widget._player.videoOutput(), widget._video)
+                self.assertEqual(widget._pip_test_toggles, [True])  # pausa
+                self.assertTrue(widget._pip_test_saved)  # guardado
+                # Volver a Ocio: sigue embebido, sin miniatura.
                 window.tabs.setCurrentIndex(ocio_idx)
                 self._pump()
                 self.assertFalse(widget.is_pip_active())
@@ -671,7 +602,7 @@ class TabLeavePipTests(unittest.TestCase):
             finally:
                 self._teardown(window, widget)
 
-    def test_paused_leave_does_not_enter(self) -> None:
+    def test_paused_leave_saves_without_toggling(self) -> None:
         import tempfile
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -684,10 +615,13 @@ class TabLeavePipTests(unittest.TestCase):
                 window.tabs.setCurrentIndex(0)
                 self._pump()
                 self.assertFalse(widget.is_pip_active())
+                # Ya pausado: toggle reanudaría; solo se guarda.
+                self.assertEqual(widget._pip_test_toggles, [])
+                self.assertTrue(widget._pip_test_saved)
             finally:
                 self._teardown(window, widget)
 
-    def test_pip_disabled_by_config(self) -> None:
+    def test_pip_disabled_by_config_blocks_minimize_entry(self) -> None:
         import tempfile
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -697,13 +631,12 @@ class TabLeavePipTests(unittest.TestCase):
                 widget = self._attach_player(window, self._snap(playing=True))
                 window.tabs.setCurrentIndex(window.tabs.indexOf(window.ocio_tab))
                 self._pump()
-                window.tabs.setCurrentIndex(0)
-                self._pump()
+                window._enter_pip()  # lo que dispara minimizar
                 self.assertFalse(widget.is_pip_active())
             finally:
                 self._teardown(window, widget)
 
-    def test_music_leave_no_floating_pip(self) -> None:
+    def test_music_leave_untouched(self) -> None:
         import tempfile
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -716,12 +649,14 @@ class TabLeavePipTests(unittest.TestCase):
                 self._pump()
                 window.tabs.setCurrentIndex(0)
                 self._pump()
+                # La música no se pausa ni abre flotante al salir.
+                self.assertEqual(widget._pip_test_toggles, [])
                 self.assertFalse(widget.is_pip_active())
-                self.assertIsNone(window.ocio_tab._pip_music_window)
+                self.assertFalse(hasattr(window.ocio_tab, "_pip_music_window"))
             finally:
                 self._teardown(window, widget)
 
-    def test_window_restore_keeps_tab_pip_and_restore_button_lands_in_ocio(self) -> None:
+    def test_minimize_pip_survives_dashboard_and_restore_lands_in_ocio(self) -> None:
         import tempfile
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -732,11 +667,13 @@ class TabLeavePipTests(unittest.TestCase):
                 ocio_idx = window.tabs.indexOf(window.ocio_tab)
                 window.tabs.setCurrentIndex(ocio_idx)
                 self._pump()
-                window.tabs.setCurrentIndex(0)
+                # Minimizar (simulado): la PiP se abre desde Ocio.
+                window._enter_pip()
                 self._pump()
                 self.assertTrue(widget.is_pip_active())
-                # Mostrar la ventana en Dashboard NO retira la PiP.
-                window._show_window_front()
+                # Cambiar a Dashboard NO retira la miniatura (guarda de
+                # pestaña); el vídeo se pausa al salir de Ocio.
+                window.tabs.setCurrentIndex(0)
                 self._pump()
                 self.assertTrue(widget.is_pip_active())
                 self.assertIs(window.tabs.currentWidget(), window.dashboard_tab)
@@ -763,6 +700,9 @@ class TabLeavePipTests(unittest.TestCase):
                 widget = self._attach_player(window, self._snap(playing=True))
                 window.tabs.setCurrentIndex(window.tabs.indexOf(window.ocio_tab))
                 self._pump()
+                window._enter_pip()
+                self._pump()
+                self.assertTrue(widget.is_pip_active())
                 window.tabs.setCurrentIndex(0)
                 self._pump()
                 self.assertTrue(widget.is_pip_active())
