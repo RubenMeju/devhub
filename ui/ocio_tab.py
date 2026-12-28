@@ -99,8 +99,9 @@ class OcioTab(
 
     Visible navigation is ``OcioTopBar`` + ``OcioStack`` (Inicio |
     Películas | Series | Música | Historial | Estadísticas + global
-    search). The legacy hidden ``main_tabs`` remain only as a compatible
-    data store during the strangler migration and are not user-visible.
+    search). The library/history widgets are kept as hidden data
+    stores (scan/poster/history code writes through them); they are
+    parented but never shown.
     """
 
     # (activo, texto de estado): la ventana principal lo usa para
@@ -623,18 +624,18 @@ class OcioTab(
         library_page_layout.setContentsMargins(0, 0, 0, 0)
         library_page_layout.setSpacing(0)
 
-        # Main tab widget: Biblioteca | Últimos Vistos
-        self.main_tabs = QTabWidget()
-        self.main_tabs.setDocumentMode(True)
-        library_page_layout.addWidget(self.main_tabs, 1)
-        self._build_legacy_tabs()
+        # Almacenes de datos (rejillas + historial): widgets reales
+        # parentados pero nunca mostrados; la navegacion visible es
+        # la del stack del Home. Sin contenedor de pestanas legacy.
+        self._build_library_data_stores()
         self._build_home_stack(library_page_layout)
         self.view_stack.addWidget(self.library_page)
 
 
-    def _build_legacy_tabs(self) -> None:
-        # ---- Sub-tab 1: Biblioteca ----
-        self.library_widget = QWidget()
+    def _build_library_data_stores(self) -> None:
+        # ---- Biblioteca (almacen oculto) ----
+        self.library_widget = QWidget(self.library_page)
+        self.library_widget.setVisible(False)
         library_layout = QVBoxLayout(self.library_widget)
         library_layout.setContentsMargins(0, 0, 0, 0)
         library_layout.setSpacing(10)
@@ -673,11 +674,10 @@ class OcioTab(
         # Sin rejilla legacy de música (F2): la biblioteca musical
         # vive solo en MusicPage (stack de Ocio).
 
-        self.main_tabs.addTab(self.library_widget, "Biblioteca")
-
-        # ---- Sub-tab 2: Últimos Vistos ----
+        # ---- Historial (almacen oculto) ----
         # Compact horizontal cards (poster, state, progress, next episode).
-        self.history_widget = QWidget()
+        self.history_widget = QWidget(self.library_page)
+        self.history_widget.setVisible(False)
         history_layout = QVBoxLayout(self.history_widget)
         history_layout.setContentsMargins(0, 0, 0, 0)
         history_layout.setSpacing(10)
@@ -691,7 +691,7 @@ class OcioTab(
         try:
             self.history_list.delete_requested.connect(self._on_history_delete)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-            logger.debug("ui/ocio_tab.py:_build_legacy_tabs fallo ignorado: %r", exc)
+            logger.debug("ui/ocio_tab.py:_build_library_data_stores fallo ignorado: %r", exc)
         history_layout.addWidget(self.history_list, 1)
 
         history_toolbar = QHBoxLayout()
@@ -703,13 +703,9 @@ class OcioTab(
         history_toolbar.addStretch(1)
         history_layout.addLayout(history_toolbar)
 
-        self.main_tabs.addTab(self.history_widget, "Últimos Vistos")
-
     def _build_home_stack(self, library_page_layout) -> None:
-        # Fase 1 (Home cinematográfico): la navegación clásica por pestañas
-        # queda oculta como almacén de datos compatible; la interfaz visible
-        # es la barra superior interna + el stack persistente de vistas.
-        self.main_tabs.setVisible(False)
+        # Fase 1 (Home cinematográfico): la interfaz visible es la
+        # barra superior interna + el stack persistente de vistas.
         try:
             from ui.ocio_home import OcioStack
             from ui.ocio_topbar import OcioTopBar
