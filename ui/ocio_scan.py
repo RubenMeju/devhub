@@ -508,8 +508,8 @@ class OcioScanMixin:
                 # esto, los QThread terminados se acumulaban como
                 # hijos del widget en cada escaneo.
                 thread.finished.connect(thread.deleteLater)
-        except Exception:  # noqa: BLE001 - nunca lanza: sin borrar si falla
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: sin borrar si falla
+            logger.debug("ui/ocio_scan.py: fallo ignorado %r", exc)
         if self._is_closing():
             return
         if error:
@@ -651,8 +651,8 @@ class OcioScanMixin:
         if old is not None:
             try:
                 old.requestInterruption()
-            except Exception:  # noqa: BLE001 - dibujo defensivo
-                pass
+            except Exception as exc:  # noqa: BLE001 - dibujo defensivo
+                logger.debug("ui/ocio_scan.py: fallo ignorado %r", exc)
         try:
             from core.music_manager import MusicBuildThread
 
@@ -721,8 +721,8 @@ class OcioScanMixin:
         mode = str(getattr(thread, "_mode", "scan") or "scan")
         try:
             thread.finished.connect(thread.deleteLater)
-        except Exception:  # noqa: BLE001 - nunca lanza: sin borrar si falla
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: sin borrar si falla
+            logger.debug("ui/ocio_scan.py: fallo ignorado %r", exc)
         if self._is_closing() or results is None:
             return
         groups, artists, collections = results
@@ -827,8 +827,8 @@ class OcioScanMixin:
         try:
             if thread is not None:
                 thread.finished.connect(thread.deleteLater)
-        except Exception:  # noqa: BLE001 - nunca lanza: sin borrar si falla
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: sin borrar si falla
+            logger.debug("ui/ocio_scan.py: fallo ignorado %r", exc)
 
     def _republish_music_collections(self, folder: str) -> None:
         """Relee solo las playlists del disco y refresca Colecciones.
@@ -901,8 +901,8 @@ class OcioScanMixin:
         folder = str(getattr(thread, "_folder", "") or "")
         try:
             thread.finished.connect(thread.deleteLater)
-        except Exception:  # noqa: BLE001 - nunca lanza: sin borrar si falla
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: sin borrar si falla
+            logger.debug("ui/ocio_scan.py: fallo ignorado %r", exc)
         if self._is_closing():
             return
         # La carpeta cambió durante la relectura: descartar.
@@ -965,8 +965,8 @@ class OcioScanMixin:
                 # finished llega al salir de run(): borrar ahí es
                 # seguro (aquí solo limpiamos la referencia).
                 thread.finished.connect(thread.deleteLater)
-        except Exception:  # noqa: BLE001 - nunca lanza: sin borrar si falla
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: sin borrar si falla
+            logger.debug("ui/ocio_scan.py: fallo ignorado %r", exc)
         if self._is_closing() or error or results is None:
             return
         # La carpeta cambió durante la carga: descartar (misma

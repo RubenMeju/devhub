@@ -68,8 +68,8 @@ def _fmt_duration(ms: Any) -> str:
     try:
         if is_int_no_bool(ms) and ms > 0:
             return format_time_ms(ms)
-    except Exception:  # noqa: BLE001 - nunca lanza
-        pass
+    except Exception as exc:  # noqa: BLE001 - nunca lanza
+        logger.debug("ui/music_page.py: fallo ignorado %r", exc)
     return ""
 
 
@@ -248,8 +248,8 @@ class MusicPage(QWidget):
     def refresh(self) -> None:
         try:
             self._card_grid.refresh()
-        except Exception:  # noqa: BLE001 - nunca lanza
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza
+            logger.debug("ui/music_page.py: fallo ignorado %r", exc)
 
     def set_scan_busy(self, busy: bool) -> None:
         """Refleja el escaneo musical manual en curso (botón cabecera)."""
@@ -259,8 +259,8 @@ class MusicPage(QWidget):
                 return
             btn.setEnabled(not bool(busy))
             btn.setText("Buscando música…" if busy else "🔄 Buscar música")
-        except Exception:  # noqa: BLE001 - nunca lanza
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza
+            logger.debug("ui/music_page.py: fallo ignorado %r", exc)
 
     def model_size(self) -> int:
         return self._current_count
@@ -288,8 +288,8 @@ class MusicPage(QWidget):
             item = data.get("item") if isinstance(data.get("item"), dict) else {}
             path = str(item.get("path") or "") if data.get("active") else ""
             self.set_now_playing(path, bool(data.get("playing")))
-        except Exception:  # noqa: BLE001 - nunca lanza
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza
+            logger.debug("ui/music_page.py: fallo ignorado %r", exc)
 
     def set_now_playing(self, path: Any, playing: bool) -> None:
         """Marca la pista en reproducción (▶ sonando / ❚❚ pausa)."""
@@ -301,8 +301,8 @@ class MusicPage(QWidget):
             self._now_path = new_path
             self._now_playing = new_playing
             self._refresh_now_markers()
-        except Exception:  # noqa: BLE001 - nunca lanza
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza
+            logger.debug("ui/music_page.py: fallo ignorado %r", exc)
 
     def _refresh_now_markers(self) -> None:
         """Repinta solo el texto de las listas de canciones (sin rebuild)."""
@@ -320,8 +320,8 @@ class MusicPage(QWidget):
                     item.setData(Qt.ItemDataRole.UserRole + 1, full)
                     item.setToolTip(full)
                     item.setText(self._elide_for_widget(widget, full))
-        except Exception:  # noqa: BLE001 - nunca lanza
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza
+            logger.debug("ui/music_page.py: fallo ignorado %r", exc)
 
     def _elide_for_widget(self, widget: QListWidget, full: str) -> str:
         # Implementación única en ui.music_format (reserva el hueco
@@ -349,14 +349,14 @@ class MusicPage(QWidget):
                     lbl.setMaximumHeight(max(1, hint))
                 except Exception:  # noqa: BLE001 - sin acotar si falla
                     continue
-        except Exception:  # noqa: BLE001 - nunca lanza
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza
+            logger.debug("ui/music_page.py: fallo ignorado %r", exc)
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
         try:
             super().resizeEvent(event)
-        except Exception:  # noqa: BLE001 - nunca lanza
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza
+            logger.debug("ui/music_page.py: fallo ignorado %r", exc)
         self._fit_detail_labels()
         # La re-elisión es O(n) sobre las listas (horizontalAdvance
         # por fila): durante un drag de ventana llega por píxel.
@@ -366,8 +366,8 @@ class MusicPage(QWidget):
             if _w == getattr(self, "_last_elide_w", None):
                 return
             self._last_elide_w = _w
-        except Exception:  # noqa: BLE001 - sin throttle si falla la lectura
-            pass
+        except Exception as exc:  # noqa: BLE001 - sin throttle si falla la lectura
+            logger.debug("ui/music_page.py: fallo ignorado %r", exc)
         try:
             for attr in ("track_list", "_artist_loose_list", "_album_tracks_list"):
                 widget = getattr(self, attr, None)
@@ -380,8 +380,8 @@ class MusicPage(QWidget):
                     full = str(item.data(Qt.ItemDataRole.UserRole + 1) or "")
                     if full:
                         item.setText(self._elide_for_widget(widget, full))
-        except Exception:  # noqa: BLE001 - nunca lanza
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza
+            logger.debug("ui/music_page.py: fallo ignorado %r", exc)
 
     # ------------------------------------------------------------------
     # Datos
@@ -443,8 +443,8 @@ class MusicPage(QWidget):
                     }.get(self._view, "Sin elementos en esta vista.")
                 lbl.setText(text)
             lbl.setVisible(show)
-        except Exception:  # noqa: BLE001 - nunca lanza
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza
+            logger.debug("ui/music_page.py: fallo ignorado %r", exc)
 
     # ------------------------------------------------------------------
     # Biblioteca
@@ -617,8 +617,8 @@ class MusicPage(QWidget):
                 return sorted(items, key=lambda a: (-int(a.get("album_count") or 0), str(a.get("title") or "").lower()))
             if self._sort == "recent":
                 return sorted(items, key=lambda a: _recent_ts(a), reverse=True)
-        except Exception:  # noqa: BLE001 - nunca lanza: cae a A–Z
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: cae a A–Z
+            logger.debug("ui/music_page.py: fallo ignorado %r", exc)
         return sorted(items, key=lambda a: str(a.get("title") or "").lower())
 
     def _apply_view(self) -> None:
@@ -678,8 +678,8 @@ class MusicPage(QWidget):
         widget.setProperty("musicTracks", stored)
         try:
             widget.setIconSize(QSize(36, 36))
-        except Exception:  # noqa: BLE001 - tamaño por defecto si falla
-            pass
+        except Exception as exc:  # noqa: BLE001 - tamaño por defecto si falla
+            logger.debug("ui/music_page.py: fallo ignorado %r", exc)
         for i, track in enumerate(stored):
             full = self._track_line(track, i)
             item = QListWidgetItem(self._elide_for_widget(widget, full))
@@ -720,8 +720,8 @@ class MusicPage(QWidget):
             widget.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             widget.customContextMenuRequested.connect(
                 lambda pos, w=widget: self._track_context_menu(w, pos))
-        except Exception:  # noqa: BLE001 - sin menú si Qt no lo da
-            pass
+        except Exception as exc:  # noqa: BLE001 - sin menú si Qt no lo da
+            logger.debug("ui/music_page.py: fallo ignorado %r", exc)
 
     def _track_context_menu(self, widget: QListWidget, pos: Any) -> None:
         try:
@@ -832,8 +832,8 @@ class MusicPage(QWidget):
             for cand in list(self._artists) + list(self._collections):
                 if str(cand.get("id") or "") == iid:
                     return cand
-        except Exception:  # noqa: BLE001 - nunca lanza
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza
+            logger.debug("ui/music_page.py: fallo ignorado %r", exc)
         return None
 
     def _find_album(self, item: dict[str, Any]) -> dict[str, Any] | None:
@@ -846,8 +846,8 @@ class MusicPage(QWidget):
             for cand in self._albums:
                 if str(cand.get("id") or "") == iid:
                     return cand
-        except Exception:  # noqa: BLE001 - nunca lanza
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza
+            logger.debug("ui/music_page.py: fallo ignorado %r", exc)
         return None
 
     # ------------------------------------------------------------------
@@ -981,8 +981,8 @@ class MusicPage(QWidget):
             for _btn in (self._btn_playlist_rename, self._btn_playlist_delete):
                 try:
                     _btn.setVisible(_is_playlist)
-                except Exception:  # noqa: BLE001 - nunca lanza
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza
+                    logger.debug("ui/music_page.py: fallo ignorado %r", exc)
             # Álbumes
             albums = [dict(a) for a in (full.get("albums") or []) if isinstance(a, dict)]
             # Resolver álbumes completos desde la biblioteca si faltan pistas.
@@ -1183,8 +1183,8 @@ class MusicPage(QWidget):
                 widget = item.widget()
                 if widget is not None:
                     widget.deleteLater()
-        except Exception:  # noqa: BLE001 - nunca lanza
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza
+            logger.debug("ui/music_page.py: fallo ignorado %r", exc)
 
     def _push_history(self) -> None:
         try:
@@ -1195,8 +1195,8 @@ class MusicPage(QWidget):
                 self._history.append(("artist", dict(self._current_artist)))
             elif current is self._album_page and self._current_album is not None:
                 self._history.append(("album", dict(self._current_album)))
-        except Exception:  # noqa: BLE001 - nunca lanza
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza
+            logger.debug("ui/music_page.py: fallo ignorado %r", exc)
 
     def show_library(self) -> None:
         try:
@@ -1206,8 +1206,8 @@ class MusicPage(QWidget):
             self._crumb_bar.setVisible(False)
             self._stack.setCurrentWidget(self._library_page)
             self.refresh()
-        except Exception:  # noqa: BLE001 - nunca lanza
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza
+            logger.debug("ui/music_page.py: fallo ignorado %r", exc)
 
     def go_back(self) -> None:
         """Vuelve al estado anterior (biblioteca/artista) si lo hay."""
@@ -1251,6 +1251,6 @@ class MusicPage(QWidget):
                 return "artist"
             if current is self._album_page:
                 return "album"
-        except Exception:  # noqa: BLE001 - nunca lanza
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza
+            logger.debug("ui/music_page.py: fallo ignorado %r", exc)
         return "library"

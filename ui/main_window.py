@@ -930,8 +930,8 @@ class MainWindow(QMainWindow):
                 try:
                     if ctrl_fn().dispatch_intent(name, *args):
                         return
-                except Exception:  # noqa: BLE001 - cae a getattr abajo
-                    pass
+                except Exception as exc:  # noqa: BLE001 - cae a getattr abajo
+                    logger.debug("ui/main_window.py: fallo ignorado %r", exc)
             fn = getattr(tab, name, None)
             if callable(fn):
                 fn(*args)

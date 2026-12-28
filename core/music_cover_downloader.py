@@ -561,8 +561,8 @@ class MusicCoverDownloaderThread(QThread):
                     errors.append(album_id)
                 try:
                     self.progress.emit(index + 1, total, f"{artist} — {title}".strip(" —"))
-                except Exception:  # noqa: BLE001 - nunca lanza
-                    pass
+                except Exception as exc:  # noqa: BLE001 - nunca lanza
+                    logger.debug("core/music_cover_downloader.py: fallo ignorado %r", exc)
                 time.sleep(0.35)  # cortesía: iTunes limita por ráfaga (403)
         except Exception as exc:  # noqa: BLE001 - nunca lanza
             logger.warning(

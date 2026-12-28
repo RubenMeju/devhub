@@ -268,8 +268,8 @@ def cover_label(
             f"QLabel {{ background-color: {SURFACE_ALT};"
             f" border: 1px solid {BORDER}; border-radius: {radius}px; }}"
         )
-    except Exception:  # noqa: BLE001 - sin marco si el tema no carga
-        pass
+    except Exception as exc:  # noqa: BLE001 - sin marco si el tema no carga
+        logger.debug("ui/music_covers.py: fallo ignorado %r", exc)
     dpr = device_dpr(label)
     pixmap = rounded_cover_pixmap(path, size, radius, dpr)
     if pixmap is None:

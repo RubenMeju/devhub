@@ -959,8 +959,8 @@ class MusicController(QObject):
             if _swapped:
                 try:
                     player._gapless_swapped_path = ""
-                except Exception:  # noqa: BLE001 - el flag se limpia igual abajo
-                    pass
+                except Exception as exc:  # noqa: BLE001 - el flag se limpia igual abajo
+                    logger.debug("ui/music_controller.py: fallo ignorado %r", exc)
                 _found_at = None
                 for _i, _t in enumerate(queue):
                     if isinstance(_t, dict) and str(_t.get("path") or "") == _swapped:
@@ -1088,8 +1088,8 @@ class MusicController(QObject):
                 panel.save_requested.connect(self._on_music_save_playlist)
                 try:
                     panel.reorder_requested.connect(self.music_queue_reorder)
-                except Exception:  # noqa: BLE001 - paneles antiguos sin la señal
-                    pass
+                except Exception as exc:  # noqa: BLE001 - paneles antiguos sin la señal
+                    logger.debug("ui/music_controller.py: fallo ignorado %r", exc)
                 self._host._music_queue_panel = panel
             self._refresh_music_queue_panel()
             panel.show()
@@ -1270,8 +1270,8 @@ class MusicController(QObject):
             if previous is not None:
                 try:
                     previous.requestInterruption()
-                except Exception:  # noqa: BLE001 - dibujo defensivo
-                    pass
+                except Exception as exc:  # noqa: BLE001 - dibujo defensivo
+                    logger.debug("ui/music_controller.py: fallo ignorado %r", exc)
             worker = _DropExpandThread(raw_paths, self._host)  # type: ignore[arg-type]
             self._host._drop_expand_worker = worker
             # Registro global de apagado (como el hilo de covers): sin
@@ -1360,8 +1360,8 @@ class MusicController(QObject):
                     self.queue_changed.emit(
                         [dict(t) for t in queue if isinstance(t, dict)],
                         self._music_queue_pos_int())
-                except Exception:  # noqa: BLE001 - el panel ya quedó bien
-                    pass
+                except Exception as exc:  # noqa: BLE001 - el panel ya quedó bien
+                    logger.debug("ui/music_controller.py: fallo ignorado %r", exc)
             else:
                 self._refresh_music_queue_panel()
             self._music_push_state()

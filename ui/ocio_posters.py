@@ -512,8 +512,8 @@ class OcioPostersMixin:
         )
         try:
             self.scan_label.setText(text)
-        except Exception:  # noqa: BLE001 - nunca lanza
-            pass
+        except Exception as exc:  # noqa: BLE001 - nunca lanza
+            logger.debug("ui/ocio_posters.py: fallo ignorado %r", exc)
         QMessageBox.information(self, "Descarga de portadas", text)
 
     def _is_poster_download_path(self, path: Any) -> bool:

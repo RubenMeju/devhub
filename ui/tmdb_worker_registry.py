@@ -22,6 +22,10 @@ Protocolo:
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 from PySide6.QtCore import QObject, Qt, QThread, Signal, QTimer, qWarning
 
 
@@ -147,14 +151,14 @@ class TmdbWorkerRegistry(QObject):
             if callable(cancel):
                 try:
                     cancel()
-                except Exception:  # noqa: BLE001 - cancelación best-effort en apagado
-                    pass
+                except Exception as exc:  # noqa: BLE001 - cancelación best-effort en apagado
+                    logger.debug("ui/tmdb_worker_registry.py: fallo ignorado %r", exc)
             abort = getattr(thread, "abort", None)
             if callable(abort):
                 try:
                     abort()
-                except Exception:  # noqa: BLE001 - cancelación best-effort en apagado
-                    pass
+                except Exception as exc:  # noqa: BLE001 - cancelación best-effort en apagado
+                    logger.debug("ui/tmdb_worker_registry.py: fallo ignorado %r", exc)
             if isinstance(thread, QThread):
                 try:
                     thread.requestInterruption()

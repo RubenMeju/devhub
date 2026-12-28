@@ -613,8 +613,8 @@ class PlaybackTabMixin:
         glayout.addLayout(actions)
         try:
             self.refresh_scrobble_status()
-        except Exception:  # noqa: BLE001 - el grupo se construye igual
-            pass
+        except Exception as exc:  # noqa: BLE001 - el grupo se construye igual
+            logger.debug("ui/settings_tabs_playback.py: fallo ignorado %r", exc)
         return group
 
     def refresh_scrobble_status(self) -> None:
@@ -704,8 +704,8 @@ class PlaybackTabMixin:
                 QMessageBox.warning(
                     self, "Scrobbling",
                     "No se pudo guardar el token en la bóveda.")
-            except Exception:  # noqa: BLE001 - diálogo muerto: silencio
-                pass
+            except Exception as exc:  # noqa: BLE001 - diálogo muerto: silencio
+                logger.debug("ui/settings_tabs_playback.py: fallo ignorado %r", exc)
 
     def _on_scrobble_delete(self) -> None:
         """Elimina el token de la bóveda (con confirmación)."""

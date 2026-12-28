@@ -9,6 +9,10 @@ biblioteca). Aquí vive la única versión — y también el marcador
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 from typing import Any
 
 from core.music_schema import is_int_no_bool, visible_artist
@@ -66,8 +70,8 @@ def format_track_no(track: dict[str, Any], index: int) -> str:
         no = track.get("track_no") if isinstance(track, dict) else None
         if is_int_no_bool(no):
             return f"{int(no):02d}"
-    except Exception:  # noqa: BLE001 - posición si falla
-        pass
+    except Exception as exc:  # noqa: BLE001 - posición si falla
+        logger.debug("ui/music_format.py: fallo ignorado %r", exc)
     try:
         return f"{int(index) + 1:02d}"
     except Exception:  # noqa: BLE001 - «01» si ni la posición sirve

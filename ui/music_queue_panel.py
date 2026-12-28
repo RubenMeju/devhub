@@ -50,20 +50,20 @@ class QueueListWidget(QListWidget):
         self._item_texts: list[str] = []
         try:
             self.setIconSize(QSize(36, 36))
-        except Exception:  # noqa: BLE001 - tamaño por defecto si falla
-            pass
+        except Exception as exc:  # noqa: BLE001 - tamaño por defecto si falla
+            logger.debug("ui/music_queue_panel.py: fallo ignorado %r", exc)
         # Reordenar arrastrando (como cualquier playlist); el drop
         # emite la permutación para que la cola real se reordene.
         try:
             self.setDragDropMode(QListWidget.DragDropMode.InternalMove)
-        except Exception:  # noqa: BLE001 - sin arrastre si Qt no lo da
-            pass
+        except Exception as exc:  # noqa: BLE001 - sin arrastre si Qt no lo da
+            logger.debug("ui/music_queue_panel.py: fallo ignorado %r", exc)
         self.itemDoubleClicked.connect(self._on_item_double)
         try:
             self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             self.customContextMenuRequested.connect(self._context_menu)
-        except Exception:  # noqa: BLE001 - sin menú si Qt no lo da
-            pass
+        except Exception as exc:  # noqa: BLE001 - sin menú si Qt no lo da
+            logger.debug("ui/music_queue_panel.py: fallo ignorado %r", exc)
 
     def _icon_for(self, track: dict[str, Any]) -> QIcon | None:
         # Helper único con caché acotada; hueco reservado si no hay cover
@@ -231,8 +231,8 @@ class QueueListWidget(QListWidget):
                     font = QFont(item.font())
                     font.setBold(row == self._pos)
                     item.setFont(font)
-                except Exception:  # noqa: BLE001 - sin negrita si falla
-                    pass
+                except Exception as exc:  # noqa: BLE001 - sin negrita si falla
+                    logger.debug("ui/music_queue_panel.py: fallo ignorado %r", exc)
                 try:
                     if row == self._pos:
                         from PySide6.QtGui import QColor
@@ -242,8 +242,8 @@ class QueueListWidget(QListWidget):
                         item.setBackground(bg)
                     else:
                         item.setBackground(QBrush())
-                except Exception:  # noqa: BLE001 - sin fondo si falla
-                    pass
+                except Exception as exc:  # noqa: BLE001 - sin fondo si falla
+                    logger.debug("ui/music_queue_panel.py: fallo ignorado %r", exc)
             if 0 <= self._pos < self.count():
                 self.setCurrentRow(self._pos)
             return True

@@ -21,6 +21,10 @@ usuario autorice la activación real (ver tests/test_migration.py).
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import hashlib
 import json
 import os
@@ -96,8 +100,8 @@ def _copy_verified(src: Path, dst: Path, *, no_overwrite: bool = False) -> str:
             from core.platform_utils import secure_vault_file
 
             secure_vault_file(dst)
-        except Exception:  # noqa: BLE001 - ACL best-effort (ver comentario superior)
-            pass
+        except Exception as exc:  # noqa: BLE001 - ACL best-effort (ver comentario superior)
+            logger.debug("core/migration.py: fallo ignorado %r", exc)
     src_hash = file_sha256(src)
     dst_hash = file_sha256(dst)
     if src_hash != dst_hash:

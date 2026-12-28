@@ -1405,8 +1405,8 @@ class PlayerWidget(
             if previous is not None:
                 try:
                     previous.stop()
-                except Exception:  # noqa: BLE001 - animación muerta: se ignora
-                    pass
+                except Exception as exc:  # noqa: BLE001 - animación muerta: se ignora
+                    logger.debug("ui/player_widget.py: fallo ignorado %r", exc)
             self._cover_fade_anim = anim_out
             self._cover_fade_anim_in = anim_in
             anim_out.start()
@@ -2404,24 +2404,24 @@ class PlayerWidget(
                 return
             try:
                 dst.setVolume(src.volume())
-            except Exception:  # noqa: BLE001 - el swap reintenta al sonar
-                pass
+            except Exception as exc:  # noqa: BLE001 - el swap reintenta al sonar
+                logger.debug("ui/player_widget.py: fallo ignorado %r", exc)
             try:
                 dst.setMuted(src.isMuted())
-            except Exception:  # noqa: BLE001 - idem
-                pass
+            except Exception as exc:  # noqa: BLE001 - idem
+                logger.debug("ui/player_widget.py: fallo ignorado %r", exc)
             try:
                 dst.setDevice(src.device())
-            except Exception:  # noqa: BLE001 - idem
-                pass
+            except Exception as exc:  # noqa: BLE001 - idem
+                logger.debug("ui/player_widget.py: fallo ignorado %r", exc)
             try:
                 # La tasa tambien viaja al gemelo: al intercambiarse
                 # pasa a activo sin reapertura que la reaplique.
                 _twin_player = getattr(self, "_player_twin", None)
                 if _twin_player is not None:
                     _twin_player.setPlaybackRate(self._loaded_playback_rate())
-            except Exception:  # noqa: BLE001 - el swap reintenta al sonar
-                pass
+            except Exception as exc:  # noqa: BLE001 - el swap reintenta al sonar
+                logger.debug("ui/player_widget.py: fallo ignorado %r", exc)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_widget.py:_sync_twin_audio fallo ignorado: %r", exc)
 
@@ -2439,13 +2439,13 @@ class PlayerWidget(
             self._sync_twin_audio_from_active()
             try:
                 twin.setPlaybackRate(self._loaded_playback_rate())
-            except Exception:  # noqa: BLE001 - la tasa se reaplica al sonar
-                pass
+            except Exception as exc:  # noqa: BLE001 - la tasa se reaplica al sonar
+                logger.debug("ui/player_widget.py: fallo ignorado %r", exc)
             twin.setSource(QUrl.fromLocalFile(path))
             try:
                 twin.pause()
-            except Exception:  # noqa: BLE001 - setSource ya deja el medio parado
-                pass
+            except Exception as exc:  # noqa: BLE001 - setSource ya deja el medio parado
+                logger.debug("ui/player_widget.py: fallo ignorado %r", exc)
             self._gapless_preloaded_item = dict(item)
             self._gapless_preloaded_path = path
         except Exception as exc:  # noqa: BLE001 - nunca lanza: sin precarga = flujo EOF normal
@@ -2515,8 +2515,8 @@ class PlayerWidget(
                 self.seek_slider.setValue(0)
                 self.time_total.setText(
                     format_time_ms(self._duration_ms) if self._duration_ms > 0 else "—")
-            except Exception:  # noqa: BLE001 - la UI se realinea al tick
-                pass
+            except Exception as exc:  # noqa: BLE001 - la UI se realinea al tick
+                logger.debug("ui/player_widget.py: fallo ignorado %r", exc)
             twin.play()
             # Precargar el posterior del tema que ahora suena.
             provider = getattr(self, "_gapless_next_provider", None)
@@ -2546,13 +2546,13 @@ class PlayerWidget(
             if active is not None:
                 try:
                     active.stop()
-                except Exception:  # noqa: BLE001 - el puente reabre enseguida
-                    pass
+                except Exception as exc:  # noqa: BLE001 - el puente reabre enseguida
+                    logger.debug("ui/player_widget.py: fallo ignorado %r", exc)
             if twin is not None:
                 try:
                     twin.setSource(QUrl())
-                except Exception:  # noqa: BLE001 - sin limpiar: se sobrescribe
-                    pass
+                except Exception as exc:  # noqa: BLE001 - sin limpiar: se sobrescribe
+                    logger.debug("ui/player_widget.py: fallo ignorado %r", exc)
             self._gapless_preloaded_item = None
             self._gapless_preloaded_path = ""
             self._gapless_swapped_path = ""

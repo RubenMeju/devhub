@@ -458,8 +458,8 @@ class MusicMiniPlayer(QWidget):
         try:
             self.queue_list.reorder_requested.connect(
                 lambda order: self.queue_reorder_requested.emit(list(order)))
-        except Exception:  # noqa: BLE001 - sin reordenar si la lista no lo da
-            pass
+        except Exception as exc:  # noqa: BLE001 - sin reordenar si la lista no lo da
+            logger.debug("ui/music_mini_player.py: fallo ignorado %r", exc)
         outer.addWidget(self.queue_list, 1)
 
         footer = QHBoxLayout()

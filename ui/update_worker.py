@@ -11,6 +11,10 @@ Fase 2 (auditoría 2026-12, oleada 4): movido desde
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 from datetime import datetime, timezone
 from typing import Any
 
@@ -176,8 +180,8 @@ class UpdateController(QObject):
             from core.config import update_config as _update
 
             _update(lambda c: self._stamp(c))
-        except Exception:  # noqa: BLE001 - la caché es best-effort
-            pass
+        except Exception as exc:  # noqa: BLE001 - la caché es best-effort
+            logger.debug("ui/update_worker.py: fallo ignorado %r", exc)
 
     @staticmethod
     def _stamp(config: dict[str, Any]) -> None:

@@ -47,8 +47,8 @@ def _ctrl_of(host: Any) -> MusicController:
     ctrl = MusicController(host)
     try:
         host.__dict__["_music_ctrl_obj"] = ctrl
-    except Exception:  # noqa: BLE001 - host sin __dict__ escribible: efímero
-        pass
+    except Exception as exc:  # noqa: BLE001 - host sin __dict__ escribible: efímero
+        logger.debug("ui/ocio_music.py: fallo ignorado %r", exc)
     # Reenvío como señales públicas de OcioTab (API estable para
     # MainWindow); si el host no las define, se omite.
     for src_name, dst_name in (
@@ -60,8 +60,8 @@ def _ctrl_of(host: Any) -> MusicController:
         if src is not None and dst is not None:
             try:
                 src.connect(dst)
-            except Exception:  # noqa: BLE001 - sin reenvío si falla
-                pass
+            except Exception as exc:  # noqa: BLE001 - sin reenvío si falla
+                logger.debug("ui/ocio_music.py: fallo ignorado %r", exc)
     return ctrl
 
 
