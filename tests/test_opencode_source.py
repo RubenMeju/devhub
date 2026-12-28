@@ -568,5 +568,122 @@ class SqlAllowlistTests(unittest.TestCase):
             conn.close()
 
 
+def _make_v2_db(path: Path, *, with_legacy_session: bool = False) -> None:
+    """Synthetic OpenCode V2 database: live ``session_v2`` table with the
+    same columns as V1 ``session``, plus ``session_part`` tool parts."""
+    connection = sqlite3.connect(str(path))
+    try:
+        connection.execute(
+            "CREATE TABLE project (id TEXT PRIMARY KEY, worktree TEXT,"
+            " name TEXT)"
+        )
+        connection.execute(
+            "INSERT INTO project (id, worktree, name) VALUES"
+            " ('proj-1', '/home/user/proyectos/api', 'api')"
+        )
+        connection.execute(
+            "CREATE TABLE session_v2 (id TEXT PRIMARY KEY,"
+            " project_id TEXT, directory TEXT, title TEXT, agent TEXT,"
+            " model TEXT, cost REAL, tokens_input INTEGER,"
+            " tokens_output INTEGER, tokens_reasoning INTEGER,"
+            " tokens_cache_read INTEGER, tokens_cache_write INTEGER,"
+            " time_created INTEGER, time_updated INTEGER, parent_id TEXT)"
+        )
+        connection.execute(
+            "INSERT INTO session_v2 VALUES ('ses_parent', 'proj-1',"
+            " '/home/user/proyectos/api', 'Parent V2', 'build',"
+            " '{\"id\":\"m1\",\"providerID\":\"p1\"}', 0.5,"
+            " 10, 20, 0, 0, 0, 1795076300000, 1795076400000, NULL)"
+        )
+        connection.execute(
+            "INSERT INTO session_v2 VALUES ('ses_child', 'proj-1',"
+            " '/home/user/proyectos/api', 'Child V2', 'explore', NULL,"
+            " NULL, NULL, NULL, NULL, NULL, NULL,"
+            " 1795076300000, 1795076500000, 'ses_parent')"
+        )
+        if with_legacy_session:
+            # Frozen V1 copy left by the migration: must be ignored when
+            # session_v2 exists.
+            connection.execute(
+                "CREATE TABLE session (id TEXT PRIMARY KEY,"
+                " project_id TEXT, directory TEXT, title TEXT, agent TEXT,"
+                " model TEXT, cost REAL, tokens_input INTEGER,"
+                " tokens_output INTEGER, tokens_reasoning INTEGER,"
+                " tokens_cache_read INTEGER, tokens_cache_write INTEGER,"
+                " time_created INTEGER, time_updated INTEGER, parent_id TEXT)"
+            )
+            connection.execute(
+                "INSERT INTO session VALUES ('ses_stale', 'proj-1',"
+                " '/home/user/proyectos/api', 'Stale V1', 'build', NULL,"
+                " NULL, NULL, NULL, NULL, NULL, NULL,"
+                " 1795076300000, 1795076300000, NULL)"
+            )
+        connection.execute(
+            "CREATE TABLE session_part (message_id TEXT, session_id TEXT,"
+            " ordinal INTEGER, type TEXT, call_id TEXT,"
+            " time_created INTEGER, time_updated INTEGER, data TEXT)"
+        )
+        for i, name in enumerate(("edit", "edit", "read")):
+            data = json.dumps({
+                "type": "tool",
+                "name": name,
+                "state": {"status": "completed", "input": {},
+                          "metadata": {"filepath": "src/v2_file.py"}
+                          if name == "edit" else {}},
+            })
+            connection.execute(
+                "INSERT INTO session_part VALUES"
+                " ('msg1', 'ses_parent', ?, 'tool', ?, 1, 1, ?)",
+                (i, f"call{i}", data),
+            )
+        connection.commit()
+    finally:
+        connection.close()
+
+
+class V2SchemaTests(unittest.TestCase):
+    """OpenCode V2 live tables: session_v2 preferred, V1 session fallback."""
+
+    def setUp(self) -> None:
+        self._temporary = tempfile.TemporaryDirectory()
+        self.directory = Path(self._temporary.name)
+
+    def tearDown(self) -> None:
+        self._temporary.cleanup()
+
+    def test_session_v2_preferred_over_stale_v1(self) -> None:
+        db_path = self.directory / "v2.db"
+        _make_v2_db(db_path, with_legacy_session=True)
+        rows = src.read_sessions_sqlite(db_path)
+        self.assertEqual(
+            sorted(r["id"] for r in rows), ["ses_child", "ses_parent"])
+        sessions, complete = src.sqlite_inventory(db_path, limit=100)
+        self.assertTrue(complete)
+        self.assertEqual(len(sessions), 2)
+
+    def test_session_v2_only_detail_and_tool_usage(self) -> None:
+        db_path = self.directory / "v2.db"
+        _make_v2_db(db_path)
+        detail = src.get_session_detail(db_path, "ses_child")
+        self.assertEqual(detail["session"]["id"], "ses_child")
+        self.assertEqual(detail["parent"]["id"], "ses_parent")
+        self.assertEqual(detail["parent"]["title"], "Parent V2")
+        parent_detail = src.get_session_detail(db_path, "ses_parent")
+        self.assertEqual(
+            [c["id"] for c in parent_detail["children"]], ["ses_child"])
+        tools = {t["tool"]: t["count"] for t in parent_detail["tools"]}
+        self.assertEqual(tools, {"edit": 2, "read": 1})
+        self.assertEqual(parent_detail["tool_ops"], 3)
+        files = parent_detail["files"]
+        self.assertTrue(files["available"])
+        self.assertIn("src/v2_file.py", [f["path"] for f in files["files"]])
+
+    def test_v1_session_fallback_without_session_v2(self) -> None:
+        db_path = self.directory / "v1.db"
+        _make_test_db(db_path)
+        rows = src.read_sessions_sqlite(db_path)
+        self.assertIn("ses_abc123", {r["id"] for r in rows})
+
+
 if __name__ == "__main__":
     unittest.main()

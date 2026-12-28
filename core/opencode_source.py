@@ -2,12 +2,18 @@
 
 Reads metadata (never transcripts, prompts or credentials) from:
 
-1. The official CLI: ``opencode session list --format json``.
-   Provides id, title, projectId, directory and timestamps, but no
-   token/cost/model details in 1.18.35.
+1. The official CLI: ``opencode session list --format json``
+   (same metadata shape in V2). Provides id, title, projectId,
+   directory and timestamps, but no token/cost/model details.
 2. The local SQLite database in strictly read-only mode, to complete
    the token breakdown (input/output/reasoning/cache_read/cache_write),
-   estimated cost, model/provider and agent per session.
+   estimated cost, model/provider and agent per session. Since
+   OpenCode 2.x the live session table is ``session_v2`` (same columns
+   as V1 ``session``); the V1 table is a frozen legacy copy left behind
+   by the V1->V2 migration, so ``session_v2`` is read when present and
+   ``session`` is only a fallback for pre-V2 databases. V2 tool parts
+   live in ``session_part`` (tool names under ``$.name`` instead of
+   ``$.tool``); legacy ``part`` rows are still counted when present.
 
 Deliberately NOT used in this phase: ``opencode stats`` tabular output
 (no ``--json`` in the installed version), network endpoints, quota APIs,
@@ -62,7 +68,13 @@ _SESSION_OPTIONAL_COLUMNS = (
 #: schema-derived strings without passing through these sets.
 _SESSION_SELECTABLE_COLUMNS = frozenset({"id", *_SESSION_OPTIONAL_COLUMNS})
 _SESSION_ORDER_COLUMNS = frozenset({"id", "time_updated"})
-_SQLITE_TABLES = frozenset({"session", "project", "part", "todo"})
+_SQLITE_TABLES = frozenset(
+    {"session", "session_v2", "project", "part", "session_part", "todo"})
+
+#: Session tables in preference order: V2 live table first, V1 legacy
+#: fallback second. Both share the column names in
+#: :data:`_SESSION_OPTIONAL_COLUMNS`.
+_SESSION_TABLES = ("session_v2", "session")
 
 #: Hard bounds so the (potentially huge) database is never scanned fully.
 _MAX_SESSIONS_CLI = 500
@@ -191,27 +203,48 @@ def default_db_path() -> Path:
     return Path(base) / "opencode" / "opencode.db"
 
 
+def _cli_stdout(exe: Path, args: list[str], timeout: int) -> str | None:
+    """Read-only CLI invocation returning stdout, or ``None`` on any
+    failure (missing exe, non-zero exit, timeout). Never raises."""
+    try:
+        completed = subprocess.run(
+            [str(exe), *args],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if completed.returncode != 0:
+        return None
+    return completed.stdout or None
+
+
 def resolve_db_path(executable: Path | str | None = None,
                     timeout: int = 15) -> Path | None:
-    """Resolve the database path via ``opencode db path`` (read-only query).
+    """Resolve the database path via the CLI (read-only queries).
 
-    Falls back to :func:`default_db_path`. Returns ``None`` when neither
-    yields an existing file. Never creates files.
+    OpenCode V2 removed ``opencode db path``; ``opencode debug paths``
+    prints ``db  /path/to/opencode.db`` lines instead. The V1 command is
+    still tried as a fallback for older installs. Falls back to
+    :func:`default_db_path`. Returns ``None`` when neither yields an
+    existing file. Never creates files.
     """
     exe = Path(executable) if executable else find_executable()
     if exe is not None:
-        try:
-            completed = subprocess.run(
-                [str(exe), "db", "path"],
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-                check=False,
-            )
-        except (OSError, subprocess.SubprocessError):
-            completed = None
-        if completed is not None and completed.returncode == 0:
-            candidate = completed.stdout.strip().splitlines()
+        out = _cli_stdout(exe, ["debug", "paths"], timeout)
+        if out:
+            for line in out.splitlines():
+                parts = line.split(None, 1)
+                if len(parts) == 2 and parts[0] == "db":
+                    path = Path(parts[1].strip()).expanduser()
+                    if path.is_file():
+                        return path
+                    break
+        out = _cli_stdout(exe, ["db", "path"], timeout)
+        if out:
+            candidate = out.strip().splitlines()
             if candidate:
                 path = Path(candidate[0].strip()).expanduser()
                 if path.is_file():
@@ -438,6 +471,17 @@ def _sqlite_column_names(connection: sqlite3.Connection,
     return {str(row[1]) for row in rows if len(row) > 1}
 
 
+def _session_table(connection: sqlite3.Connection) -> str | None:
+    """Live session table: ``session_v2`` (V2) preferred, ``session``
+    (V1) fallback. Returns ``None`` when neither exists with an ``id``
+    column. The returned name always comes from :data:`_SESSION_TABLES`,
+    so interpolating it into SQL stays allowlisted."""
+    for table in _SESSION_TABLES:
+        if "id" in _sqlite_column_names(connection, table):
+            return table
+    return None
+
+
 def read_sessions_sqlite(db_path: Path | str,
                          limit: int = _MAX_SESSIONS_SQLITE,
                          since_ms: int | None = None) -> list[dict[str, Any]]:
@@ -462,13 +506,15 @@ def read_sessions_sqlite(db_path: Path | str,
             connection.execute("PRAGMA query_only=ON")
         except sqlite3.Error:
             pass
-        columns = _sqlite_column_names(connection, "session")
-        if "id" not in columns:
+        table = _session_table(connection)
+        if table is None:
             raise OpencodeSchemaError(
-                "Tabla «session» ausente o sin columna «id».")
+                "Tablas «session_v2»/«session» ausentes o sin columna «id».")
+        columns = _sqlite_column_names(connection, table)
         selected = ["id"] + [c for c in _SESSION_OPTIONAL_COLUMNS
                              if c in columns]
-        query = (f"SELECT {', '.join(selected)} FROM session")  # noqa: S608
+        # `table` comes from the _SESSION_TABLES allowlist only.
+        query = f"SELECT {', '.join(selected)} FROM {table}"  # noqa: S608
         params: list[Any] = []
         if since_ms is not None and "time_updated" in columns:
             query += " WHERE time_updated > ?"
@@ -568,10 +614,11 @@ def sqlite_inventory(db_path: Path | str,
             connection.execute("PRAGMA query_only=ON")
         except sqlite3.Error:
             pass
-        columns = _sqlite_column_names(connection, "session")
-        if "id" not in columns:
+        table = _session_table(connection)
+        if table is None:
             raise OpencodeSchemaError(
-                "Tabla «session» ausente o sin columna «id».")
+                "Tablas «session_v2»/«session» ausentes o sin columna «id».")
+        columns = _sqlite_column_names(connection, table)
         selected = ["id"] + [c for c in _SESSION_OPTIONAL_COLUMNS
                              if c in columns]
         order = "time_updated" if "time_updated" in columns else "id"
@@ -579,13 +626,14 @@ def sqlite_inventory(db_path: Path | str,
             raise OpencodeSchemaError(
                 "Selección de columnas no permitida.")
         try:
+            # `table` comes from the _SESSION_TABLES allowlist only.
             cursor = connection.execute(
-                f"SELECT {', '.join(selected)} FROM session "  # noqa: S608
+                f"SELECT {', '.join(selected)} FROM {table} "  # noqa: S608
                 f"ORDER BY {order} DESC LIMIT ?", (count,))  # noqa: S608
             rows = cursor.fetchall()
             names = [d[0] for d in cursor.description or []]
             total_row = connection.execute(
-                "SELECT COUNT(*) FROM session").fetchone()
+                f"SELECT COUNT(*) FROM {table}").fetchone()  # noqa: S608
         except sqlite3.Error as exc:
             raise OpencodeSchemaError(
                 f"Consulta de sesiones falló: {exc}") from exc
@@ -827,12 +875,11 @@ def get_session_detail(db_path: Path | str,
             connection.execute("PRAGMA query_only=ON")
         except sqlite3.Error:
             pass
-        if not _table_exists(connection, "session"):
-            raise OpencodeSchemaError("Tabla «session» ausente.")
-        columns = _sqlite_column_names(connection, "session")
-        if "id" not in columns:
+        table = _session_table(connection)
+        if table is None:
             raise OpencodeSchemaError(
-                "Tabla «session» sin columna «id».")
+                "Tablas «session_v2»/«session» ausentes o sin columna «id».")
+        columns = _sqlite_column_names(connection, table)
         wanted = ["id", "project_id", "directory", "title", "agent",
                   "model", "cost", "tokens_input", "tokens_output",
                   "tokens_reasoning", "tokens_cache_read",
@@ -840,8 +887,9 @@ def get_session_detail(db_path: Path | str,
                   "parent_id"]
         selected = [c for c in wanted if c in columns]
         try:
+            # `table` comes from the _SESSION_TABLES allowlist only.
             cursor = connection.execute(
-                f"SELECT {', '.join(selected)} FROM session "  # noqa: S608
+                f"SELECT {', '.join(selected)} FROM {table} "  # noqa: S608
                 f"WHERE id=? LIMIT 1", (key,))  # noqa: S608
             row = cursor.fetchone()
             names = [d[0] for d in cursor.description or []]
@@ -854,8 +902,10 @@ def get_session_detail(db_path: Path | str,
         session = normalize_session(raw)
         if session is None:  # pragma: no cover - id was just read
             raise OpencodeNotFound(f"Sesión no encontrada: {key}")
-        parent = _read_parent(connection, columns, session["parent_id"])
-        children = _read_children(connection, columns, key)
+        parent = _read_parent(connection, columns, session["parent_id"],
+                              session_table=table)
+        children = _read_children(connection, columns, key,
+                                  session_table=table)
         tools, tool_ops = _read_tool_usage(connection, key)
         todos = _read_todo_counts(connection, key)
         files = _read_affected_files(
@@ -877,8 +927,9 @@ def get_session_detail(db_path: Path | str,
 
 
 def _read_parent(connection: sqlite3.Connection, columns: set[str],
-                 parent_id: str | None) -> dict[str, Any] | None:
-    if not parent_id:
+                 parent_id: str | None,
+                 session_table: str = "session") -> dict[str, Any] | None:
+    if not parent_id or session_table not in _SESSION_TABLES:
         return None
     selected = ["id"] + [c for c in ("title", "time_updated")
                          if c in columns]
@@ -886,7 +937,7 @@ def _read_parent(connection: sqlite3.Connection, columns: set[str],
         if not _is_safe_select(selected):
             return None
         cursor = connection.execute(
-            f"SELECT {', '.join(selected)} FROM session "  # noqa: S608
+            f"SELECT {', '.join(selected)} FROM {session_table} "  # noqa: S608
             f"WHERE id=? LIMIT 1", (parent_id,))  # noqa: S608
         row = cursor.fetchone()
         names = [d[0] for d in cursor.description or []]
@@ -903,8 +954,9 @@ def _read_parent(connection: sqlite3.Connection, columns: set[str],
 
 
 def _read_children(connection: sqlite3.Connection, columns: set[str],
-                   session_id: str) -> list[dict[str, Any]]:
-    if "parent_id" not in columns:
+                   session_id: str,
+                   session_table: str = "session") -> list[dict[str, Any]]:
+    if "parent_id" not in columns or session_table not in _SESSION_TABLES:
         return []
     selected = ["id"] + [c for c in ("title", "time_updated")
                          if c in columns]
@@ -913,7 +965,7 @@ def _read_children(connection: sqlite3.Connection, columns: set[str],
         if not _is_safe_select(selected, order):
             return []
         cursor = connection.execute(
-            f"SELECT {', '.join(selected)} FROM session "  # noqa: S608
+            f"SELECT {', '.join(selected)} FROM {session_table} "  # noqa: S608
             f"WHERE parent_id=? ORDER BY {order} DESC "  # noqa: S608
             f"LIMIT ?", (session_id, _MAX_DETAIL_CHILDREN))  # noqa: S608
         rows = cursor.fetchall()
@@ -936,32 +988,47 @@ def _read_children(connection: sqlite3.Connection, columns: set[str],
 def _read_tool_usage(connection: sqlite3.Connection,
                      session_id: str,
                      ) -> tuple[list[dict[str, Any]] | None, int | None]:
-    """Aggregate tool invocations; names and counts only, never arguments."""
-    if not _table_exists(connection, "part"):
-        return None, None
-    part_columns = _sqlite_column_names(connection, "part")
-    if not {"session_id", "data"} <= part_columns:
-        return None, None
-    try:
-        cursor = connection.execute(
-            "SELECT json_extract(data,'$.tool') AS tool, COUNT(*) AS n"
-            " FROM part WHERE session_id=?"
-            " AND json_extract(data,'$.type')='tool'"
-            " GROUP BY tool ORDER BY n DESC",
-            (session_id,),
-        )
-        rows = cursor.fetchall()
-    except sqlite3.Error:
-        return None, None
-    counts: list[tuple[str, int]] = []
-    for tool, number in rows:
-        name = _as_text(tool).strip()
-        try:
-            total = int(number)  # type: ignore[arg-type]
-        except (TypeError, ValueError):
+    """Aggregate tool invocations; names and counts only, never arguments.
+
+    V1 parts live in ``part`` (tool name at ``$.tool``); V2 parts live
+    in ``session_part`` (tool name at ``$.name``). Both sources are
+    summed when usable: a session is normally present in only one of
+    them, and a table that fails to query degrades to the other one.
+    ``(None, None)`` only when no source table is usable.
+    """
+    merged: dict[str, int] = {}
+    usable = False
+    for table, name_path in (("part", "$.tool"),
+                             ("session_part", "$.name")):
+        if not _table_exists(connection, table):
             continue
-        if name and total > 0:
-            counts.append((name, total))
+        if not {"session_id", "data"} <= _sqlite_column_names(
+                connection, table):
+            continue
+        try:
+            cursor = connection.execute(
+                f"SELECT json_extract(data,'{name_path}') AS tool,"
+                " COUNT(*) AS n"  # noqa: S608 - table/name_path literals
+                f" FROM {table} WHERE session_id=?"
+                " AND json_extract(data,'$.type')='tool'"
+                " GROUP BY tool",
+                (session_id,),
+            )
+            rows = cursor.fetchall()
+        except sqlite3.Error:
+            continue
+        usable = True
+        for tool, number in rows:
+            name = _as_text(tool).strip()
+            try:
+                total = int(number)  # type: ignore[arg-type]
+            except (TypeError, ValueError):
+                continue
+            if name and total > 0:
+                merged[name] = merged.get(name, 0) + total
+    if not usable:
+        return None, None
+    counts = sorted(merged.items(), key=lambda item: (-item[1], item[0]))
     operations = sum(count for _, count in counts)
     tools = [
         {"tool": name,
@@ -1085,33 +1152,46 @@ def _read_affected_files(connection: sqlite3.Connection,
     and contents are never selected. Malformed JSON rows are skipped
     in isolation. No global scans, no ``event`` table.
     """
-    if not _table_exists(connection, "part"):
-        return {"available": False,
-                "reason": FILES_UNAVAILABLE_NO_PART}
-    part_columns = _sqlite_column_names(connection, "part")
-    if not {"session_id", "data"} <= part_columns:
+    # V1 parts in `part`, V2 parts in `session_part`; same candidate
+    # leaves are extracted from whichever tables are usable. Table
+    # names come only from this literal tuple.
+    candidate_tables: list[str] = []
+    for table in ("part", "session_part"):
+        if _table_exists(connection, table) and (
+                {"session_id", "data"} <= _sqlite_column_names(
+                    connection, table)):
+            candidate_tables.append(table)
+    if not candidate_tables:
+        if not _table_exists(connection, "part") and (
+                not _table_exists(connection, "session_part")):
+            return {"available": False,
+                    "reason": FILES_UNAVAILABLE_NO_PART}
         return {"available": False,
                 "reason": FILES_UNAVAILABLE_METADATA}
     unique: set[str] = set()
-    offset = 0
     snapshot = _begin_read_snapshot(connection)
     try:
-        while True:
-            cursor = connection.execute(
-                _FILE_CANDIDATE_PAGE_SQL,
-                (session_id, _FILE_READ_BATCH, offset),
-            )
-            rows = cursor.fetchall()
-            if not rows:
-                break
-            for row in rows:
-                candidate = row[0] if row else None
-                display = _relative_file_path(candidate, directory)
-                if display:
-                    unique.add(display)
-            if len(rows) < _FILE_READ_BATCH:
-                break
-            offset += len(rows)
+        for table in candidate_tables:
+            page_sql = (_FILE_CANDIDATE_PAGE_SQL if table == "part"
+                        else _FILE_CANDIDATE_PAGE_SQL.replace(
+                            "FROM part", f"FROM {table}"))
+            offset = 0
+            while True:
+                cursor = connection.execute(
+                    page_sql,
+                    (session_id, _FILE_READ_BATCH, offset),
+                )
+                rows = cursor.fetchall()
+                if not rows:
+                    break
+                for row in rows:
+                    candidate = row[0] if row else None
+                    display = _relative_file_path(candidate, directory)
+                    if display:
+                        unique.add(display)
+                if len(rows) < _FILE_READ_BATCH:
+                    break
+                offset += len(rows)
     except sqlite3.Error:
         if snapshot:
             _end_read_snapshot(connection, False)
