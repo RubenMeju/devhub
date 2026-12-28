@@ -589,7 +589,8 @@ class PlayerFullscreenMixin:
                 logger.debug("ui/player_fullscreen.py:_enter_fullscreen salir de PiP fallo ignorado: %r", exc)
         if not self._ensure_fs_window():
             return
-        assert self._fs_window is not None and self._fs_overlay is not None
+        if self._fs_window is None or self._fs_overlay is None:
+            return
         # Sincronizar overlay con el estado actual antes de mostrar.
         self._sync_fs_all()
         # Garantiza el menú contextual aunque la ventana existiera de

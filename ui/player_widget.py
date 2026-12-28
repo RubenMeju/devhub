@@ -783,7 +783,8 @@ class PlayerWidget(
 
     def _build_player(self) -> None:
         """Crea QMediaPlayer + QAudioOutput con conexiones únicas."""
-        assert HAS_MULTIMEDIA and QMediaPlayer is not None
+        if not HAS_MULTIMEDIA or QMediaPlayer is None:
+            return
         self._player = QMediaPlayer(self)
         self._audio = QAudioOutput(self)
         try:

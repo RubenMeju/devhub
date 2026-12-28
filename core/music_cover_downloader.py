@@ -201,7 +201,9 @@ def _http_get_bytes_retry(url: str, timeout: float, attempts: int = 3) -> bytes:
                 time.sleep(3 * (attempt + 1))
                 continue
             raise
-    assert last is not None  # attempts>=1: o devuelve o lanza arriba
+    # attempts>=1: o devuelve, o lanza, o queda ``last`` del reintento.
+    if last is None:
+        raise RuntimeError("descarga sin intentos")
     raise last
 
 

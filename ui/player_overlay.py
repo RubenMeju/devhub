@@ -1381,8 +1381,11 @@ class FullscreenWindow(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-        assert self.video_widget is not None
-        layout.addWidget(self.video_widget, 1)
+        _video_widget = self.video_widget
+        if _video_widget is None:
+            _video_widget = QWidget(self)
+            self.video_widget = _video_widget
+        layout.addWidget(_video_widget, 1)
     def set_skip_interval_ms(self, ms: int) -> None:
         """Fija el salto ± de ←/→ en fullscreen. Nunca lanza."""
         try:
