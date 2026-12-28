@@ -45,7 +45,7 @@ class MainWindow(QMainWindow):
         if not isinstance(self.config.get("close_to_tray"), bool):
             self.config["close_to_tray"] = True
         self._shutting_down = False
-        self._tray = None
+        self._tray: Any = None
         self._tray_hint_shown = bool(self.config.get("tray_hint_shown", False))
 
         window_config = self.config.get("window")
@@ -229,7 +229,7 @@ class MainWindow(QMainWindow):
         # al salir se reanuda todo.
         self._video_hd_mode = False
         # Fase C: sonda TCP opt-in (se crea en _refresh_network).
-        self.latency_probe = None
+        self.latency_probe: Any = None
 
         # Unidades de almacenamiento: caché TTL propia, fuera del
         # ciclo de 1,5 s del monitor (ver ui/drives_worker.py).
@@ -969,10 +969,10 @@ class MainWindow(QMainWindow):
         try:
             from ui.music_mini_player import MusicMiniPlayer
 
-            self._music_mini = MusicMiniPlayer(self, variant="mini")
+            self._music_mini: Any = MusicMiniPlayer(self, variant="mini")
             self._wire_music_widget(self._music_mini)
             outer.addWidget(self._music_mini)
-            self._music_compact_panel = MusicMiniPlayer(
+            self._music_compact_panel: Any = MusicMiniPlayer(
                 self, variant="compact")
             self._wire_music_widget(self._music_compact_panel)
             self._music_compact_panel.setVisible(False)

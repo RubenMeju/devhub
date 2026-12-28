@@ -62,7 +62,7 @@ def cancel_stack_subscriptions(stack: Any, service: Any) -> int:
         try:
             if callable(cancel_many):
                 cancel_many(cleaned)
-            else:
+            elif cancel_one is not None:
                 for receiver in cleaned:
                     try:
                         cancel_one(receiver)
@@ -279,7 +279,9 @@ class OcioHomeView(QWidget):
         wanted = [row.row_id for row in rows if len(row.items) > 0]
         for row_id in list(self._rails):
             if row_id not in wanted:
-                rail = self._rails.pop(row_id)
+                rail: RailWidget | None = self._rails.pop(row_id)
+                if rail is None:
+                    continue
                 try:
                     self.rows_layout.removeWidget(rail)
                     rail.deleteLater()

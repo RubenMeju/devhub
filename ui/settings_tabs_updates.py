@@ -7,6 +7,8 @@ tests/callers siguen usando la API del dialogo sin cambios.
 
 from __future__ import annotations
 
+from ui.settings_host import SettingsHostAttrs
+
 from typing import Any
 
 from PySide6.QtWidgets import (
@@ -24,7 +26,7 @@ import logging
 
 logger = logging.getLogger("ui.settings_dialog")
 
-class UpdatesTabMixin:
+class UpdatesTabMixin(SettingsHostAttrs):
     def _build_updates_tab(self) -> None:
         self._updates_tab = QWidget()
         layout = self._scrollable_content(self._updates_tab)

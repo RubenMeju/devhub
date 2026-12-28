@@ -104,7 +104,8 @@ def _grid_subtitle(entry: dict[str, Any]) -> str:
     percent = entry_percent(entry)
     tail = f" · {percent}%" if percent else (f" · {state}" if state else "")
     if kind == "series":
-        series = entry.get("series") if isinstance(entry.get("series"), dict) else {}
+        _series = entry.get("series")
+        series: dict[str, Any] = _series if isinstance(_series, dict) else {}
         line = str(series.get("line") or "").replace("Temporada ", "T").replace(
             " · Episodio ", "E"
         )
@@ -860,7 +861,8 @@ class HistoryView(QWidget):
     def _continue_subtitle(self, entry: dict[str, Any]) -> str:
         kind = str(entry.get("kind") or "")
         if kind == "series":
-            series = entry.get("series") if isinstance(entry.get("series"), dict) else {}
+            _series = entry.get("series")
+            series: dict[str, Any] = _series if isinstance(_series, dict) else {}
             parts = []
             if series.get("line"):
                 parts.append(str(series["line"]))

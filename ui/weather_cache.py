@@ -338,9 +338,13 @@ class WeatherCache(QObject):
         snapshot = document.get("snapshot")
         if not isinstance(snapshot, dict):
             return None
+        _raw_lat = document.get("latitude")
+        _raw_lon = document.get("longitude")
+        if _raw_lat is None or _raw_lon is None:
+            return None
         try:
-            doc_lat = float(document.get("latitude"))
-            doc_lon = float(document.get("longitude"))
+            doc_lat = float(_raw_lat)
+            doc_lon = float(_raw_lon)
         except (TypeError, ValueError):
             return None
         if self.has_location and (
@@ -393,9 +397,13 @@ class WeatherCache(QObject):
         snapshot = document.get("snapshot")
         if not isinstance(snapshot, dict):
             return None
+        _raw_lat = document.get("latitude")
+        _raw_lon = document.get("longitude")
+        if _raw_lat is None or _raw_lon is None:
+            return None
         try:
-            doc_lat = float(document.get("latitude"))
-            doc_lon = float(document.get("longitude"))
+            doc_lat = float(_raw_lat)
+            doc_lon = float(_raw_lon)
         except (TypeError, ValueError):
             return None
         if self.has_location and (

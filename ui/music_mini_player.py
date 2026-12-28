@@ -236,9 +236,9 @@ class MusicMiniPlayer(QWidget):
         # Sin esto Qt no pinta el background del stylesheet en un QWidget
         # pelado y la barra quedaría con el fondo por defecto del tema.
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.queue_list = None
-        self.queue_count_label = None
-        self.btn_queue = None
+        self.queue_list: Any = None
+        self.queue_count_label: QLabel | None = None
+        self.btn_queue: QPushButton | None = None
         if self._variant == "compact":
             self._cover_size = 56
             self.setMinimumSize(340, 420)

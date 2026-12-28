@@ -7,6 +7,8 @@ tests/callers siguen usando la API del dialogo sin cambios.
 
 from __future__ import annotations
 
+from ui.settings_host import SettingsHostAttrs
+
 from pathlib import Path
 from typing import Any
 
@@ -60,7 +62,7 @@ import logging
 
 logger = logging.getLogger("ui.settings_dialog")
 
-class MediaTabMixin:
+class MediaTabMixin(SettingsHostAttrs):
     def _build_media_tab(self) -> None:
         self._media_tab = QWidget()
         layout = self._scrollable_content(self._media_tab)

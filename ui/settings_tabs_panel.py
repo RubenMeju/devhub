@@ -7,6 +7,8 @@ tests/callers siguen usando la API del dialogo sin cambios.
 
 from __future__ import annotations
 
+from ui.settings_host import SettingsHostAttrs
+
 from typing import Any
 
 from PySide6.QtCore import QThread, Signal
@@ -75,7 +77,7 @@ class _PlaceSearchThread(QThread):
             pass
 
 
-class PanelTabMixin:
+class PanelTabMixin(SettingsHostAttrs):
     def _build_panel_tab(self) -> None:
         self._panel_tab = QWidget()
         layout = self._scrollable_content(self._panel_tab)
@@ -329,16 +331,16 @@ class PanelTabMixin:
                     section["place_name"] = str(place_name)[:120]
             if minutes is not None:
                 try:
-                    value = int(minutes)
+                    minutes_value = int(minutes)
                 except (TypeError, ValueError):
                     from core.config import ConfigWriteError as _CWE2
 
                     raise _CWE2("Intervalo no válido.")
-                if not (WEATHER_MIN_MINUTES <= value <= WEATHER_MAX_MINUTES):
+                if not (WEATHER_MIN_MINUTES <= minutes_value <= WEATHER_MAX_MINUTES):
                     from core.config import ConfigWriteError as _CWE3
 
                     raise _CWE3("Intervalo fuera de rango (10-180).")
-                section["refresh_minutes"] = value
+                section["refresh_minutes"] = minutes_value
 
         try:
             fresh, _res = update_config(_mut)

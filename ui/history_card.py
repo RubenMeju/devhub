@@ -396,9 +396,10 @@ class HistoryCard(QFrame):
             if pixmap is not None:
                 label.setPixmap(pixmap)
 
-    def _on_pipeline_image(self, box, item_id, generation, pixmap, _key) -> None:
+    def _on_pipeline_image(self, box: dict[str, Any] | None, item_id: Any,
+                           generation: int, pixmap: Any, _key: Any) -> None:
         try:
-            if box is not self._image_box:
+            if box is not self._image_box or not isinstance(box, dict):
                 return
             if box.get("token") != self._image_token:
                 return
@@ -630,18 +631,23 @@ class HistoryCard(QFrame):
         outer.addLayout(right, 0)
 
     def _next_text(self, entry: dict[str, Any]) -> str:
-        series = entry.get("series") if isinstance(entry.get("series"), dict) else {}
+        _series = entry.get("series")
+        series: dict[str, Any] = _series if isinstance(_series, dict) else {}
         if series.get("next_text"):
             return str(series["next_text"])
-        rep = entry.get("display") or {}
-        rep_series = rep.get("series") if isinstance(rep.get("series"), dict) else {}
+        _rep = entry.get("display")
+        rep: dict[str, Any] = _rep if isinstance(_rep, dict) else {}
+        _rep_series = rep.get("series")
+        rep_series: dict[str, Any] = _rep_series if isinstance(_rep_series, dict) else {}
         return str(rep_series.get("next_text") or "")
 
     def _info_text(self, entry: dict[str, Any], kind: str) -> str:
         parts: list[str] = []
         if kind == "series":
-            series = entry.get("series") if isinstance(entry.get("series"), dict) else {}
-            rep = entry.get("display") or {}
+            _series = entry.get("series")
+            series: dict[str, Any] = _series if isinstance(_series, dict) else {}
+            _rep = entry.get("display")
+            rep: dict[str, Any] = _rep if isinstance(_rep, dict) else {}
             if not series.get("line") and isinstance(rep.get("series"), dict):
                 series = rep["series"]
             line = str(series.get("line") or "").strip()
@@ -689,12 +695,15 @@ class HistoryCard(QFrame):
         layout.setSpacing(8)
 
         ep_entry = _as_entry(ep_display)
-        item = ep_entry.get("item") or {}
-        series = ep_entry.get("series") if isinstance(ep_entry.get("series"), dict) else {}
+        _item = ep_entry.get("item")
+        item: dict[str, Any] = _item if isinstance(_item, dict) else {}
+        _series = ep_entry.get("series")
+        series = _series if isinstance(_series, dict) else {}
         line = str(series.get("line") or "").strip()
         ep_title = str(series.get("episode_title") or "").strip()
         label_text = f"{line} · {ep_title}" if ep_title else (line or str(ep_entry.get("title") or ""))
-        progress = ep_entry.get("progress") or {}
+        _progress = ep_entry.get("progress")
+        progress: dict[str, Any] = _progress if isinstance(_progress, dict) else {}
         percent = progress.get("percent")
         if isinstance(percent, (int, float)):
             label_text = f"{label_text} · {int(percent)}%"

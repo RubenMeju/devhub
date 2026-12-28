@@ -7,6 +7,8 @@ tests/callers siguen usando la API del dialogo sin cambios.
 
 from __future__ import annotations
 
+from ui.settings_host import SettingsHostAttrs
+
 from typing import Any
 
 from PySide6.QtWidgets import (
@@ -38,7 +40,7 @@ _TRACK_LANGUAGE_ITEMS = (
 )
 
 
-class PlaybackTabMixin:
+class PlaybackTabMixin(SettingsHostAttrs):
     def _build_playback_tab(self) -> None:
         self._playback_tab = QWidget()
         layout = self._scrollable_content(self._playback_tab)
@@ -625,7 +627,7 @@ class PlaybackTabMixin:
             has = False
             if not locked:
                 try:
-                    has = bool(store.has_token())
+                    has = bool(store is not None and store.has_token())
                 except Exception:  # noqa: BLE001 - bloqueada a mitad de lectura
                     locked = True
             user = str(getattr(self, "_scrobble_user", "") or "")

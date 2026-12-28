@@ -7,6 +7,8 @@ tests/callers siguen usando la API del dialogo sin cambios.
 
 from __future__ import annotations
 
+from ui.settings_host import SettingsHostAttrs
+
 from pathlib import Path
 from typing import Any
 
@@ -57,7 +59,7 @@ class _StorageInfoThread(QThread):
             pass
 
 
-class MaintenanceTabMixin:
+class MaintenanceTabMixin(SettingsHostAttrs):
     def _build_maintenance_tab(self) -> None:
         self._maintenance_tab = QWidget()
         layout = QVBoxLayout(self._maintenance_tab)
