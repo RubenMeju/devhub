@@ -41,7 +41,7 @@ class DockerLogsDialog(QDialog):
         self._name = str(name)
         self._tail = tail
         self._known: set[str] | None = None
-        self._worker = None
+        self._worker: Any = None
         self.setWindowTitle(f"Logs · {self._name}")
         self.setMinimumSize(640, 420)
         self.resize(720, 480)

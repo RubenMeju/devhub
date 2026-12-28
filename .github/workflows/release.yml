@@ -117,6 +117,11 @@ jobs:
       - name: MyPy (gate bloqueante en core; ui informativo aparte)
         run: python -m mypy core --ignore-missing-imports
 
+      - name: MyPy ui por fichero (gate bloqueante, lista en Makefile)
+        run: >-
+          python -m mypy ui/media_card.py ui/music_queue_state.py ui/player_pip.py ui/docker_logs_dialog.py ui/series_dialog.py ui/player_helpers.py ui/music_controller.py ui/player_time.py ui/pip_window.py ui/seek_slider.py ui/ocio_empty.py
+          --ignore-missing-imports --follow-imports=skip
+
       - name: MyPy ui (informativo)
         continue-on-error: true
         run: python -m mypy ui --ignore-missing-imports

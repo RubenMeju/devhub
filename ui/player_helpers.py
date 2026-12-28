@@ -348,7 +348,7 @@ def build_dropped_item(path: str) -> dict[str, Any]:
             title = Path(name).stem or name
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_helpers.py:build_dropped_item fallo ignorado: %r", exc)
-    item: dict[str, Any] = {"path": str(path), "title": str(title), "kind": "movie"}
+    item = {"path": str(path), "title": str(title), "kind": "movie"}
     if year is not None:
         item["year"] = year
     # Si parece un episodio, marcarlo como serie para que el historial

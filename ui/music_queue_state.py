@@ -143,7 +143,7 @@ class MusicQueueState:
             return []
         if not shuffle_enabled:
             return list(range(n))
-        order = self.shuffle_order
+        order: list[int] = list(self.shuffle_order or [])
         valid = (
             isinstance(order, list)
             and len(order) == n

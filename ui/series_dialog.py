@@ -478,8 +478,9 @@ class SeriesDetailDialog(QDialog):
         initial: int | None = None
         try:
             resume = self._first_unwatched()
-            if resume is not None and resume.get("season") in self._seasons_sorted:
-                initial = int(resume.get("season"))
+            _season = resume.get("season") if resume is not None else None
+            if _season is not None and _season in self._seasons_sorted:
+                initial = int(_season)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/series_dialog.py:_build_ui fallo ignorado: %r", exc)
             initial = None

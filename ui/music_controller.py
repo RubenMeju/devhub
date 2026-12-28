@@ -768,7 +768,7 @@ class MusicController(QObject):
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/music_controller.py:_music_state_payload fallo ignorado: %r", exc)
             try:
-                item = payload.get("item") if isinstance(payload.get("item"), dict) else None
+                item = payload.get("item") if isinstance(payload.get("item"), dict) else None  # type: ignore[assignment]
                 if item is None:
                     item = getattr(self._host, "_player_item", None)
                 if not isinstance(item, dict):
@@ -958,7 +958,8 @@ class MusicController(QObject):
             )
             if _swapped:
                 try:
-                    player._gapless_swapped_path = ""
+                    if player is not None:
+                        player._gapless_swapped_path = ""
                 except Exception as exc:  # noqa: BLE001 - el flag se limpia igual abajo
                     logger.debug("ui/music_controller.py: fallo ignorado %r", exc)
                 _found_at = None

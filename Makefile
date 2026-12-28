@@ -11,10 +11,10 @@
 PYTHON ?= $(shell if [ -x venv/bin/python ]; then echo venv/bin/python; else echo python3; fi)
 PYTEST ?= $(PYTHON) -m pytest
 
-.PHONY: help test-fast test-slow lint lint-s lint-s-clean typecheck env-check metrics audit check
+.PHONY: help test-fast test-slow lint lint-s lint-s-clean typecheck typecheck-ui env-check metrics audit check
 
 help:
-	@echo "Targets: test-fast, test-slow, lint, lint-s, lint-s-clean, typecheck, env-check, metrics, audit, check"
+	@echo "Targets: test-fast, test-slow, lint, lint-s, lint-s-clean, typecheck, typecheck-ui, env-check, metrics, audit, check"
 
 test-fast:
 	$(PYTEST) tests -m "not slow" -n 4 -q -p no:cacheprovider
@@ -37,6 +37,12 @@ lint-s-clean:
 typecheck:
 	$(PYTHON) -m mypy core --ignore-missing-imports
 
+# Gate por fichero en ui/: modulos ya limpios con follow-imports=skip
+# (el resto de ui/ sigue informativo; subir ficheros a esta lista al
+# dejarlos en verde, nunca bajarla).
+typecheck-ui:
+	$(PYTHON) -m mypy ui/media_card.py ui/music_queue_state.py ui/player_pip.py ui/docker_logs_dialog.py ui/series_dialog.py ui/player_helpers.py ui/music_controller.py ui/player_time.py ui/pip_window.py ui/seek_slider.py ui/ocio_empty.py --ignore-missing-imports --follow-imports=skip
+
 env-check:
 	$(PYTHON) scripts/check_env_sync.py
 
@@ -48,4 +54,4 @@ audit:
 	$(PYTHON) -m pip_audit -r requirements.txt --no-deps --disable-pip
 	$(PYTHON) -m pip_audit -r requirements-dev.txt --no-deps --disable-pip
 
-check: env-check lint lint-s-clean typecheck test-fast
+check: env-check lint lint-s-clean typecheck typecheck-ui test-fast

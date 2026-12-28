@@ -350,7 +350,7 @@ class MediaCard(QFrame):
             if alive:
                 return
             self._image_token = None
-            self._image_box = None
+            self._image_box: dict[str, Any] | None = None
         old_path = self._poster_path
         # Asignación incondicional: None limpia, no conserva.
         self._poster_path = new_path
@@ -359,7 +359,7 @@ class MediaCard(QFrame):
         self._bound_item_id = item_id
         self._item_id = item_id
         box: dict[str, Any] = {"token": None}
-        self._image_box: dict[str, Any] | None = box
+        self._image_box = box
         service = self._image_service
         if service is None or not self._poster_path:
             # Sin imagen que cargar: placeholder acorde al contenido

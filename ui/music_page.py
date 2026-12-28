@@ -285,7 +285,8 @@ class MusicPage(QWidget):
         """
         try:
             data = payload if isinstance(payload, dict) else {}
-            item = data.get("item") if isinstance(data.get("item"), dict) else {}
+            _raw_item = data.get("item")
+            item = _raw_item if isinstance(_raw_item, dict) else {}
             path = str(item.get("path") or "") if data.get("active") else ""
             self.set_now_playing(path, bool(data.get("playing")))
         except Exception as exc:  # noqa: BLE001 - nunca lanza

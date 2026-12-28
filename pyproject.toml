@@ -114,8 +114,11 @@ pytest_add_cli_args_test_selection = [
 [tool.mypy]
 # Gate bloqueante en CI sobre core (sin --strict): core quedó en 0
 # errores el 2026-12-23 (auditoría Fase 3; eran 70 en 19 ficheros, 66
-# documentados antes). ui/ sigue informativo (~700 errores): subirlo a
-# gate por módulo limpio cuando baje, como se hizo con core.
+# documentados antes). ui/ sigue informativo en conjunto (~700
+# errores, sobre todo attr-defined de los mixins), con gate bloqueante
+# por fichero limpio (--follow-imports=skip, lista en el Makefile,
+# target typecheck-ui): al dejar un módulo en verde, subirlo a la
+# lista; nunca bajarla.
 python_version = "3.12"
 ignore_missing_imports = true
 warn_unused_ignores = false

@@ -160,7 +160,7 @@ class PlayerPipMixin:
                     logger.debug("ui/player_pip.py:_cleanup_pip destruir fallo ignorado: %r", exc)
         except Exception as exc:  # noqa: BLE001 - nunca lanza
             logger.debug("ui/player_pip.py:_cleanup_pip fallo ignorado: %r", exc)
-        self._pip_window = None
+        self._pip_window: Any = None
         self._is_pip = False
 
     # -- construcción perezosa -------------------------------------------
