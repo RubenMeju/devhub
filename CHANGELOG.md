@@ -5,6 +5,23 @@ La versión actual vive en `core/version.py`.
 
 ## [No publicado]
 
+- **Música (gapless): la cabecera Now Playing ya cambia con la canción.**
+  Al intercambiar el reproductor gemelo no se refrescaban título,
+  artista, álbum ni carátula (seguía la canción anterior hasta
+  redimensionar la ventana) y la velocidad elegida no viajaba al tema
+  precargado. Ahora el swap refresca cabecera, pistas y botones, y la
+  tasa se sincroniza al gemelo. La velocidad de reproducción además
+  deja QSettings y se persiste en `media.playback_rate` (con lectura
+  legacy de migración); si hay subtítulos laterales `.srt/.ass` junto
+  al vídeo, el menú de pistas avisa de que no se cargan en vez de
+  parecer que no existen.
+- **Interno (auditoría 2026-12, sin cambio visible):** el refactor de
+  música y el soporte OpenCode V2 quedan commiteados por capas; los
+  `except: pass` silenciosos de Ocio/player/música ahora loguean (S110:
+  61 → 2, solo el CLI temprano); gate de mypy por fichero en `ui/`
+  (11 módulos limpios, bloqueante en CI); retirada del contenedor
+  legacy `main_tabs` de Ocio y de los re-export `pw.*` del reproductor.
+
 - **Música (mini-barra duplicada al volver a Ocio): corregido.** Al
   cambiar de pestaña escuchando música, la mini-barra global no debe
   verse junto al transporte Now Playing al regresar a Ocio (quedaba
