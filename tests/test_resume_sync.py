@@ -522,6 +522,81 @@ class RealBackendCycleTests(_IsolatedEnv):
             _teardown_tab(tab)
 
 
+
+class RealBackendGaplessFsTests(_IsolatedEnv):
+    """Gapless y fullscreen con el backend real (clips ffmpeg sintetizados)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        if not _clips_available():
+            self.skipTest("Qt Multimedia unavailable or test clip could not be synthesized (needs ffmpeg)")
+
+    def _tone(self, name: str, freq: int, seconds: int = 2) -> Path:
+        ffmpeg = shutil.which("ffmpeg")
+        self.assertIsNotNone(ffmpeg)
+        target = self.root / name
+        subprocess.run(
+            [ffmpeg, "-y", "-f", "lavfi", "-i",
+             f"sine=frequency={freq}:duration={seconds}", str(target)],
+            check=True, timeout=60,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        self.assertTrue(target.is_file())
+        return target
+
+    def test_gapless_real_swap_changes_item_and_header(self) -> None:
+        path_a = self._tone("tone_a.wav", 440)
+        path_b = self._tone("tone_b.wav", 660, seconds=3)
+        item_a = {"path": str(path_a), "title": "Tone A", "kind": "music",
+                  "artist": "Artist A"}
+        item_b = {"path": str(path_b), "title": "Tone B", "kind": "music",
+                  "artist": "Artist B"}
+        widget = PlayerWidget()
+        self.addCleanup(_teardown_player_widget, widget)
+        widget._gapless_next_provider = (
+            lambda it: dict(item_b) if str(it.get("path")) == str(path_a) else None
+        )
+        self.assertTrue(
+            widget.open_item(item_a, next_item=item_b, next_source="music"))
+        self.assertTrue(
+            _wait_for(lambda: getattr(widget, "_gapless_preloaded_path", "") == str(path_b),
+                      timeout_ms=20000),
+            "gapless debe precargar el tema siguiente en el gemelo",
+        )
+        first_active = widget._player_active
+        self.assertTrue(
+            _wait_for(lambda: str((widget._item or {}).get("path") or "") == str(path_b),
+                      timeout_ms=25000),
+            "el EOF debe intercambiar el reproductor por el precargado",
+        )
+        self.assertIsNot(widget._player_active, first_active)
+        self.assertTrue(bool(widget._is_audio_mode))
+        self.assertEqual(widget.audio_title_label.text(), "Tone B")
+        self.assertEqual(widget.audio_artist_label.text(), "Artist B")
+
+    def test_fullscreen_real_enter_exit_restores_output(self) -> None:
+        clip = str(CLIP_DIR / "clip_mp4.mp4")
+        widget = PlayerWidget()
+        self.addCleanup(_teardown_player_widget, widget)
+        self.assertTrue(widget.open_item(
+            {"path": clip, "title": "Clip", "kind": "movie"}))
+        self.assertTrue(
+            _wait_for(lambda: widget._duration_ms > 0, timeout_ms=15000),
+            "backend must report duration",
+        )
+        widget.toggle_fullscreen()
+        self.assertTrue(
+            _wait_for(lambda: bool(widget._is_fullscreen), timeout_ms=10000),
+            "debe entrar en fullscreen real",
+        )
+        self.assertIsNotNone(widget._fs_window)
+        self.assertTrue(widget._fs_window.isVisible())
+        self.assertIs(widget._player.videoOutput(), widget._fs_window.video_widget)
+        widget.exit_fullscreen()
+        self.assertFalse(bool(widget._is_fullscreen))
+        self.assertIs(widget._player.videoOutput(), widget._video)
+
+
 def _make_long_clip(target: Path, seconds: int = 30) -> bool:
     """Synthetic clip with audio, long enough for a realistic 02:00 resume."""
     ffmpeg = shutil.which("ffmpeg")

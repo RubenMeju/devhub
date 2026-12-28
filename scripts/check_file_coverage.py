@@ -37,9 +37,9 @@ THRESHOLDS: dict[str, float] = {
     # appearance 60,0 (la varianza 3.10-CI vs 3.12-local es grande
     # en idle/next: local daba ~71/~71); umbrales con ~10pt de margen
     # bajo lo medido en CI, como el resto.
-    "ui/player_sessions.py": 55.0,
-    "ui/player_next.py": 42.0,
-    "ui/player_idle.py": 36.0,
+    "ui/player_sessions.py": 58.0,
+    "ui/player_next.py": 60.0,
+    "ui/player_idle.py": 62.0,
     "ui/settings_tabs_playback.py": 47.0,
     "ui/settings_tabs_appearance.py": 48.0,
     # Fase 3 (2026-12): SingleInstanceTests en la suite rápida con
@@ -63,6 +63,17 @@ THRESHOLDS: dict[str, float] = {
     # Medido combinado: tracks 59,3 / maintenance 66,9 / general 78,1 /
     # updates 81,6 / about 55,7 (vía smoke + atribución en rápida).
     "ui/player_tracks.py": 45.0,
+    # Auditoría 2026-12 (medido con --cov local): widget 54,6 /
+    # overlay 43,9 / fullscreen 49,4 / pip 53,4 / bridge 41,5 /
+    # ocio_tab 51,5 / scan 60,1 / history 65,9; umbral = medido - 10.
+    "ui/player_widget.py": 44.0,
+    "ui/player_overlay.py": 33.0,
+    "ui/player_fullscreen.py": 39.0,
+    "ui/player_pip.py": 43.0,
+    "ui/ocio_tab.py": 41.0,
+    "ui/ocio_player_bridge.py": 31.0,
+    "ui/ocio_scan.py": 50.0,
+    "ui/ocio_history.py": 55.0,
     "ui/settings_tabs_maintenance.py": 52.0,
     "ui/settings_tabs_general.py": 62.0,
     "ui/settings_tabs_updates.py": 65.0,
@@ -76,7 +87,7 @@ THRESHOLDS: dict[str, float] = {
     "ui/music_covers.py": 70.0,
     "ui/music_mini_player.py": 68.0,
     "core/music_cover_downloader.py": 60.0,
-    "ui/music_page.py": 58.0,
+    "ui/music_page.py": 59.0,
     "core/music_tags.py": 45.0,
     "ui/music_queue_panel.py": 52.0,
     # Refactor F0-F4 (2026-12-27): registrados los módulos musicales
@@ -96,7 +107,7 @@ THRESHOLDS: dict[str, float] = {
     "core/music_schema.py": 75.0,
     "ui/music_queue_state.py": 70.0,
     "ui/music_format.py": 62.0,
-    "ui/music_controller.py": 48.0,
+    "ui/music_controller.py": 49.0,
 }
 
 #: Ficheros exentos del mínimo (con motivo; el ratchet del 1 % tampoco
