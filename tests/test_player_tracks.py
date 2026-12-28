@@ -172,6 +172,51 @@ class PlayerTracksTests(unittest.TestCase):
             [(0, "Audio 1 · 1"), (1, "Audio 1 · 2"), (2, "Otro")])
         self.assertEqual(unique([]), [])
 
+    def test_find_sidecar_subtitle_variants(self) -> None:
+        import tempfile
+
+        from ui.player_helpers import find_sidecar_subtitle
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            video = root / "Pelicula.MKV"
+            video.write_bytes(b"x")
+            self.assertIsNone(find_sidecar_subtitle(str(video)))
+            (root / "pelicula.es.SRT").write_text("x", encoding="utf-8")
+            (root / "otra.srt").write_text("x", encoding="utf-8")
+            found = find_sidecar_subtitle(str(video))
+            self.assertIsNotNone(found)
+            self.assertTrue(str(found).lower().endswith("pelicula.es.srt"))
+            self.assertIsNone(find_sidecar_subtitle(""))
+            self.assertIsNone(find_sidecar_subtitle(str(root / "nope.mkv")))
+
+    def test_track_menu_warns_sidecar_subtitle(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            video = root / "peli.mkv"
+            video.write_bytes(b"x")
+            (root / "peli.srt").write_text("x", encoding="utf-8")
+            player = self._make_player()
+            player._player = FakePlayer(subs=[], active_subs=-1)
+            player._item = {"path": str(video), "kind": "movie", "title": "Peli"}
+            menu = player._build_track_menu()
+            try:
+                subs_menu = None
+                for act in menu.actions():
+                    if act.text() == "Subtítulos" and act.menu() is not None:
+                        subs_menu = act.menu()
+                        break
+                self.assertIsNotNone(subs_menu)
+                texts = [a.text() for a in subs_menu.actions()]
+                warn = [a for a in subs_menu.actions()
+                        if "no cargado" in a.text() and "peli.srt" in a.text()]
+                self.assertEqual(len(warn), 1, texts)
+                self.assertFalse(warn[0].isEnabled())
+            finally:
+                menu.deleteLater()
+
     # -- lectura de pistas del backend ---------------------------------
     def test_current_track_data_with_fake_player(self) -> None:
         player = self._make_player()

@@ -36,6 +36,7 @@ from ui.player_helpers import (  # noqa: F401
     build_dropped_item,
     extract_dropped_media_path,  # noqa: F401 - re-export
     extract_dropped_video_path,
+    find_sidecar_subtitle,
     format_fs_title,
     has_multimedia,  # noqa: F401 - re-export (pw.has_multimedia)
     is_supported_audio_path,  # noqa: F401 - re-export
@@ -893,6 +894,24 @@ class PlayerTracksMixin:
                     )
                     subs_group.addAction(act)
                     subs_menu.addAction(act)
+            # Subtitulo lateral (.srt/.ass/...) junto al video: el
+            # backend no lo expone como pista y Qt Multimedia no
+            # permite cargarlo; se avisa en vez de parecer que no hay.
+            try:
+                _item = self._item if isinstance(self._item, dict) else {}
+                _sidecar = find_sidecar_subtitle(str(_item.get("path") or "")) if _item else None
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: sin aviso si falla
+                logger.debug("ui/player_tracks.py:_build_track_menu lateral fallo ignorado: %r", exc)
+                _sidecar = None
+            if _sidecar:
+                _name = str(_sidecar).replace("\\", "/").rsplit("/", 1)[-1]
+                try:
+                    subs_menu.addSeparator()
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/player_tracks.py:_build_track_menu fallo ignorado: %r", exc)
+                _act = QAction(f"Externo junto al archivo (no cargado): {_name}", menu)
+                _act.setEnabled(False)
+                subs_menu.addAction(_act)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_tracks.py:_build_track_menu fallo ignorado: %r", exc)
         return menu

@@ -214,6 +214,43 @@ def is_supported_media_path(path: str) -> bool:
         return False
 
 
+SUBTITLE_SIDECAR_EXTENSIONS = (".srt", ".ass", ".ssa", ".vtt", ".sub")
+
+
+def find_sidecar_subtitle(media_path: str) -> str | None:
+    """Subtítulo lateral junto a ``media_path`` (mismo stem), o ``None``.
+
+    Acepta ``pelicula.srt`` y variantes con idioma (``pelicula.es.srt``),
+    insensible a mayúsculas. El reproductor no carga aún subtítulos
+    externos (Qt Multimedia no lo expone): se detectan para poder
+    avisar de su existencia en el menú de pistas. Nunca lanza.
+    """
+    try:
+        media = Path(str(media_path or ""))
+        stem = media.stem.lower()
+        if not stem or not media.parent.is_dir():
+            return None
+        prefix = stem + "."
+        candidates: list[str] = []
+        for child in media.parent.iterdir():
+            try:
+                if not child.is_file():
+                    continue
+                low = child.name.lower()
+                if low.startswith(prefix) and child.suffix.lower() in SUBTITLE_SIDECAR_EXTENSIONS:
+                    candidates.append(child.name)
+            except OSError:
+                continue
+        if not candidates:
+            return None
+        base = stem + SUBTITLE_SIDECAR_EXTENSIONS[0]
+        candidates.sort(key=lambda n: (n.lower() != base, n.lower()))
+        return str(media.parent / candidates[0])
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: sin lateral si falla
+        logger.debug("ui/player_helpers.py:find_sidecar_subtitle fallo ignorado: %r", exc)
+        return None
+
+
 def local_paths_from_mime(mime_data) -> list[str]:
     """Rutas locales de un ``QMimeData`` con URLs (todas, en orden).
 

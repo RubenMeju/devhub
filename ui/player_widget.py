@@ -131,6 +131,7 @@ class PlayerWidget(
     file_dropped = Signal(str)  # Archivo de vídeo arrastrado al reproductor
     audio_output_changed = Signal(str)  # Nueva salida de audio elegida
     volume_changed = Signal(int)  # Volumen elegido por el usuario (0-100)
+    playback_rate_changed = Signal(float)  # Velocidad elegida (persistir en media.*)
     track_finished = Signal(dict)  # EndOfMedia (autoplay musical lo consume OcioTab)
     prev_requested = Signal()  # «Anterior» (solo música; decide OcioTab)
 
@@ -427,6 +428,11 @@ class PlayerWidget(
         btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         if tooltip:
             btn.setToolTip(tooltip)
+            # Boton solo-icono: el tooltip es su nombre accesible
+            # para lectores de pantalla y navegacion por teclado.
+            btn.setAccessibleName(tooltip)
+        elif text:
+            btn.setAccessibleName(text)
         return btn
 
     def _icon_btn(
@@ -2284,26 +2290,44 @@ class PlayerWidget(
 
     # -- Velocidad de reproducción -------------------------------------
     # Escala cerrada (core.config.PLAYBACK_RATES), persistida en
-    # QSettings (media/playback_rate): el botón de la barra cicla y
-    # [ / ] bajan/suben. Se reaplica en cada open_item (el backend
-    # reinicia la tasa al cambiar la fuente).
+    # ``media.playback_rate`` de core.config via la senal
+    # ``playback_rate_changed`` (el bridge persiste, como el volumen).
+    # El boton de la barra cicla y [ / ] bajan/suben. Se reaplica en
+    # cada open_item (el backend reinicia la tasa al cambiar la fuente).
 
     def _loaded_playback_rate(self) -> float:
         rate = getattr(self, "_playback_rate", None)
         if rate is None:
             try:
-                from core.config import sanitize_playback_rate
+                from core.config import load_config, sanitize_playback_rate
 
-                from PySide6.QtCore import QSettings
+                _cfg = load_config()
+                _media = _cfg.get("media") if isinstance(_cfg, dict) else None
+                raw = _media.get("playback_rate") if isinstance(_media, dict) else None
+                if raw is None:
+                    # Migracion: la tasa vivia en QSettings
+                    # (media/playback_rate) antes de pasar a config.
+                    from PySide6.QtCore import QSettings
 
-                raw = QSettings("DevHub", "DevHub").value(
-                    "media/playback_rate")
+                    raw = QSettings("DevHub", "DevHub").value("media/playback_rate")
                 rate = sanitize_playback_rate(raw)
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/player_widget.py:_loaded_playback_rate fallo ignorado: %r", exc)
                 rate = 1.0
             self._playback_rate = rate
         return float(rate)
+
+    def set_playback_rate(self, rate: float) -> None:
+        """Fija la tasa sin persistir (la reaplica el bridge al abrir)."""
+        try:
+            from core.config import sanitize_playback_rate
+
+            rate = sanitize_playback_rate(rate)
+        except Exception:  # noqa: BLE001 - nunca lanza: normal por defecto
+            rate = 1.0
+        self._playback_rate = rate
+        self._apply_playback_rate()
+        self._sync_rate_buttons()
 
     def _set_playback_rate(self, rate: float) -> None:
         try:
@@ -2315,22 +2339,24 @@ class PlayerWidget(
             rate = 1.0
         self._playback_rate = rate
         self._apply_playback_rate()
-        try:
-            from PySide6.QtCore import QSettings
-
-            QSettings("DevHub", "DevHub").setValue(
-                "media/playback_rate", rate)
-        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-            logger.debug("ui/player_widget.py:_set_playback_rate fallo ignorado: %r", exc)
         self._sync_rate_buttons()
+        try:
+            self.playback_rate_changed.emit(float(rate))
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: sin persistir si falla
+            logger.debug("ui/player_widget.py:_set_playback_rate fallo ignorado: %r", exc)
 
     def _apply_playback_rate(self) -> None:
-        try:
-            player = getattr(self, "_player", None)
-            if player is not None:
-                player.setPlaybackRate(self._loaded_playback_rate())
-        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-            logger.debug("ui/player_widget.py:_apply_playback_rate fallo ignorado: %r", exc)
+        # Activo y gemelo: el precargado debe sonar a la tasa elegida
+        # cuando el intercambio lo convierta en activo.
+        for player in (
+            getattr(self, "_player", None),
+            getattr(self, "_player_twin", None),
+        ):
+            try:
+                if player is not None:
+                    player.setPlaybackRate(self._loaded_playback_rate())
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/player_widget.py:_apply_playback_rate fallo ignorado: %r", exc)
 
     def _cycle_playback_rate(self, direction: int = 1) -> None:
         try:
@@ -2387,6 +2413,14 @@ class PlayerWidget(
             try:
                 dst.setDevice(src.device())
             except Exception:  # noqa: BLE001 - idem
+                pass
+            try:
+                # La tasa tambien viaja al gemelo: al intercambiarse
+                # pasa a activo sin reapertura que la reaplique.
+                _twin_player = getattr(self, "_player_twin", None)
+                if _twin_player is not None:
+                    _twin_player.setPlaybackRate(self._loaded_playback_rate())
+            except Exception:  # noqa: BLE001 - el swap reintenta al sonar
                 pass
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_widget.py:_sync_twin_audio fallo ignorado: %r", exc)
@@ -2457,12 +2491,30 @@ class PlayerWidget(
             self._next_item = None
             self._ended = False
             self._position_ms = 0
+            # Medio precargado y listo: las pistas del tema nuevo ya
+            # existen, aunque su LoadedMedia se emitió como libre.
+            self._media_loaded = True
+            try:
+                self._reset_track_combos()
+                self._refresh_track_combos()
+            except Exception as exc:  # noqa: BLE001 - sin pistas si falla
+                logger.debug("ui/player_widget.py:_gapless_try_swap pistas fallo ignorado: %r", exc)
+            # Cabecera Now Playing (titulo/artista/album y caratula):
+            # sin reapertura, nadie la refresca salvo este intercambio.
+            try:
+                self._apply_audio_mode()
+            except Exception as exc:  # noqa: BLE001 - cosmetico si falla
+                logger.debug("ui/player_widget.py:_gapless_try_swap cabecera fallo ignorado: %r", exc)
             try:
                 self._duration_ms = int(twin.duration() or 0)
             except Exception:  # noqa: BLE001 - durationChanged lo pondrá
                 self._duration_ms = 0
             try:
                 self.time_current.setText(format_time_ms(0))
+                self.seek_slider.setRange(0, max(0, int(self._duration_ms or 0)))
+                self.seek_slider.setValue(0)
+                self.time_total.setText(
+                    format_time_ms(self._duration_ms) if self._duration_ms > 0 else "—")
             except Exception:  # noqa: BLE001 - la UI se realinea al tick
                 pass
             twin.play()
@@ -2476,6 +2528,10 @@ class PlayerWidget(
                 if isinstance(following, dict) and following.get("path"):
                     self._next_item = dict(following)
                     self._preload_gapless(following)
+            try:
+                self._refresh_series_buttons()
+            except Exception as exc:  # noqa: BLE001 - cosmetico si falla
+                logger.debug("ui/player_widget.py:_gapless_try_swap botones fallo ignorado: %r", exc)
             return True
         except Exception as exc:  # noqa: BLE001 - nunca lanza: flujo EOF normal
             logger.debug("ui/player_widget.py:_gapless_try_swap fallo ignorado: %r", exc)

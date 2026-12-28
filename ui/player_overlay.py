@@ -602,6 +602,7 @@ class ControlOverlay(QWidget):
         self.seek_slider.setSingleStep(1000)
         self.seek_slider.setPageStep(10000)
         self.seek_slider.setToolTip("Clic para saltar a esa posición")
+        self.seek_slider.setAccessibleName("Posición de reproducción")
         self.seek_slider.setStyleSheet(_seek_slider_style())
         self.seek_slider.sliderMoved.connect(self.seek_requested.emit)
         self.seek_slider.sliderPressed.connect(self._on_slider_pressed)
@@ -697,6 +698,7 @@ class ControlOverlay(QWidget):
             QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
         )
         self.volume_slider.setToolTip("Volumen (↑/↓)")
+        self.volume_slider.setAccessibleName("Volumen")
         self.volume_slider.setStyleSheet(_volume_slider_style())
         self.volume_slider.valueChanged.connect(self.volume_changed.emit)
         self.volume_slider.sliderPressed.connect(self._on_slider_pressed)

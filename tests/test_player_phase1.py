@@ -259,12 +259,10 @@ class EmbeddedKeysTests(unittest.TestCase):
 
         if not _pw.has_multimedia():
             self.skipTest("Qt Multimedia unavailable")
-        from PySide6.QtCore import QSettings
-
-        settings = QSettings("DevHub", "DevHub")
-        previous = settings.value("media/playback_rate")
         w = PlayerWidget()
         try:
+            rates: list[float] = []
+            w.playback_rate_changed.connect(rates.append)
             w._playback_rate = 1.0
             w._player = mock.Mock()
             w._cycle_playback_rate(1)
@@ -276,14 +274,12 @@ class EmbeddedKeysTests(unittest.TestCase):
             self.assertEqual(w._playback_rate, 0.5)
             w._cycle_playback_rate(-1)  # y de vuelta al máximo
             self.assertEqual(w._playback_rate, 2.0)
-            raw = QSettings("DevHub", "DevHub").value("media/playback_rate")
-            self.assertEqual(float(raw), 2.0)
+            # La persistencia vive ahora en core.config via senal
+            # (el bridge la guarda en media.playback_rate).
+            self.assertEqual(rates[0], 1.25)
+            self.assertEqual(rates[-1], 2.0)
         finally:
             _teardown(w)
-            if previous is None:
-                settings.remove("media/playback_rate")
-            else:
-                settings.setValue("media/playback_rate", previous)
 
 
 class FullscreenStatusTests(unittest.TestCase):

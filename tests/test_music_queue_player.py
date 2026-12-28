@@ -198,6 +198,49 @@ class GaplessSwapTests(_TabFixture):
         w._gapless_preloaded_path = ""
         self.assertFalse(w._gapless_try_swap())
 
+    def test_swap_refreshes_now_playing_header_and_rate(self) -> None:
+        from ui import player_widget as pw
+        from ui.player_widget import PlayerWidget
+
+        if not pw.has_multimedia():
+            self.skipTest("Qt Multimedia unavailable")
+        w = PlayerWidget()
+        self.addCleanup(lambda: (w.shutdown(), w.deleteLater(), self._pump()))
+        w._playback_rate = 1.25
+        old_active, twin = mock.Mock(), mock.Mock()
+        w._player_active = old_active
+        w._player_twin = twin
+        w._audio_active = mock.Mock()
+        w._audio_active.volume.return_value = 0.7
+        w._audio_active.isMuted.return_value = False
+        w._audio_twin = mock.Mock()
+        w._next_source = "music"
+        w._is_audio_mode = True
+        w._item = {
+            "path": "/m/a.mp3", "kind": "music", "title": "a",
+            "artist": "artist a", "album": "album a",
+        }
+        w.audio_title_label.setText("a")
+        w.audio_artist_label.setText("artist a")
+        nxt = {
+            "path": "/m/b.mp3", "kind": "music", "title": "b",
+            "artist": "artist b", "album": "album b",
+        }
+        w._gapless_preloaded_item = dict(nxt)
+        w._gapless_preloaded_path = "/m/b.mp3"
+        w._gapless_next_provider = lambda it: None  # noqa: E731 sin siguiente
+
+        self.assertTrue(w._gapless_try_swap())
+
+        self.assertIs(w._player_active, twin)
+        # La cabecera Now Playing visible debe ser la del tema nuevo,
+        # no la del anterior (solo se refrescaba en open_item/resize).
+        self.assertEqual(w.audio_title_label.text(), "b")
+        self.assertEqual(w.audio_artist_label.text(), "artist b")
+        self.assertEqual(w.audio_album_label.text(), "album b")
+        # La tasa elegida se copia al gemelo al precargar/intercambiar.
+        self.assertIn(mock.call(1.25), twin.setPlaybackRate.call_args_list)
+
     def test_bridge_consume_syncs_pos_without_reopen(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tab = self._make_tab(tmp)

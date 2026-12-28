@@ -229,6 +229,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # cambiarlo desde los controles del reproductor; el silencio
         # (mute) es transitorio y no se guarda.
         "volume": 70,
+        # Velocidad del reproductor (escala PLAYBACK_RATES). Antes
+        # vivia en QSettings; el bridge la persiste via senal igual
+        # que el volumen y la reaplica al abrir.
+        "playback_rate": 1.0,
         # Cola musical (Ocio): modo repeat ("off"|"all"|"one"), shuffle
         # y si las canciones reanudan a mitad (False = siempre desde 0,
         # comportamiento habitual en reproductores de música).
@@ -964,6 +968,7 @@ def update_media_preferences(
     player_pip: Any = _KEEP,
     audio_output: Any = _KEEP,
     volume: Any = _KEEP,
+    playback_rate: Any = _KEEP,
     music_repeat: Any = _KEEP,
     music_shuffle: Any = _KEEP,
     music_resume: Any = _KEEP,
@@ -1026,6 +1031,8 @@ def update_media_preferences(
             except (TypeError, ValueError, OverflowError):
                 raise ConfigWriteError("Volumen no válido.")
             media["volume"] = max(0, min(100, vol))
+        if playback_rate is not _KEEP:
+            media["playback_rate"] = sanitize_playback_rate(playback_rate)
         if music_repeat is not _KEEP:
             media["music_repeat"] = sanitize_music_repeat(music_repeat)
         if music_shuffle is not _KEEP:
