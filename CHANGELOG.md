@@ -25,9 +25,11 @@ La versión actual vive en `core/version.py`.
 - **Interno (auditoría 2026-12, sin cambio visible):** el refactor de
   música y el soporte OpenCode V2 quedan commiteados por capas; los
   `except: pass` silenciosos de Ocio/player/música ahora loguean (S110:
-  61 → 2, solo el CLI temprano); gate de mypy por fichero en `ui/`
-  (11 módulos limpios, bloqueante en CI); retirada del contenedor
-  legacy `main_tabs` de Ocio y de los re-export `pw.*` del reproductor.
+  61 → 2, solo el CLI temprano); ruff S bloqueante en `core`+`ui` y
+  mypy en verde en todo `ui/` (contratos de host para los mixins);
+  retirada del contenedor legacy `main_tabs` de Ocio y de los
+  re-export `pw.*` del reproductor; la migración de la velocidad
+  legacy (QSettings) ya se aplica de verdad.
 
 - **Música (mini-barra duplicada al volver a Ocio): corregido.** Al
   cambiar de pestaña escuchando música, la mini-barra global no debe

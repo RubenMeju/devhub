@@ -79,7 +79,7 @@ class SanitizerPropertyTests(unittest.TestCase):
     def test_player_volume_in_range(self, raw: object) -> None:
         out = cfg.sanitize_player_volume(raw)
         assert isinstance(out, int) and not isinstance(out, bool)
-        assert 0 <= out <= 100
+        assert 0 <= out <= 200  # 200: ganancia >100 en Linux/PipeWire
 
     @given(_any_value)
     @_SETTINGS

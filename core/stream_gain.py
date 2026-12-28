@@ -34,7 +34,9 @@ RunFn = Callable[..., Any]
 
 def _default_runner(cmd: list[str]) -> Any:
     try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=5, check=False)
+        return subprocess.run(  # noqa: S603 - argv pactl construido aqui, sin shell
+            cmd, capture_output=True, text=True, timeout=5, check=False
+        )
     except Exception:  # noqa: BLE001 - sin runner si falla el spawn
         return None
 
