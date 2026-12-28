@@ -281,6 +281,47 @@ class EmbeddedKeysTests(unittest.TestCase):
             _teardown(w)
 
 
+class PlaybackRateMigrationTests(unittest.TestCase):
+    def setUp(self) -> None:
+        _app()
+
+    def test_legacy_qsettings_rate_migrates_once_via_signal(self) -> None:
+        from ui.player_helpers import has_multimedia
+
+        if not has_multimedia():
+            self.skipTest("Qt Multimedia unavailable")
+        from PySide6.QtCore import QSettings
+
+        import core.config as cfg_mod
+
+        settings = QSettings("DevHub", "DevHub")
+        previous = settings.value("media/playback_rate")
+        w = PlayerWidget()
+        try:
+            rates: list[float] = []
+            w.playback_rate_changed.connect(rates.append)
+            w._playback_rate = None
+            settings.setValue("media/playback_rate", 1.5)
+            settings.sync()
+            with tempfile.TemporaryDirectory() as tmp:
+                # Sin clave persistida (fichero temporal inexistente):
+                # debe ganar el legacy de QSettings y migrarlo una vez.
+                fake_cfg = Path(tmp) / "config.json"
+                with mock.patch.object(cfg_mod, "CONFIG_FILE", fake_cfg):
+                    self.assertEqual(w._loaded_playback_rate(), 1.5)
+            self.assertEqual(rates, [1.5])
+            # Cacheado: la segunda lectura no reemite la migracion.
+            self.assertEqual(w._loaded_playback_rate(), 1.5)
+            self.assertEqual(rates, [1.5])
+        finally:
+            _teardown(w)
+            if previous is None:
+                settings.remove("media/playback_rate")
+            else:
+                settings.setValue("media/playback_rate", previous)
+            settings.sync()
+
+
 class FullscreenStatusTests(unittest.TestCase):
     def setUp(self) -> None:
         _app()

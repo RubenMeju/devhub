@@ -659,16 +659,18 @@ class OcioPlayerBridgeMixin:
                 setter(sanitize_player_volume(raw_vol))
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/ocio_player_bridge.py:_open_in_player fallo ignorado: %r", exc)
-        # Velocidad recordada (media.playback_rate). Sin clave en la
-        # config en memoria, el player resuelve su fallback legacy.
+        # Velocidad recordada (media.playback_rate): solo si esta
+        # ESCRITA en disco (la config fusionada siempre trae el
+        # default 1.0 y pisaria la migracion legacy de QSettings,
+        # que el player resuelve emitiendo playback_rate_changed).
         try:
-            media = self.config.get("media")
-            if isinstance(media, dict) and "playback_rate" in media:
-                from core.config import sanitize_playback_rate
+            from core.config import read_persisted_media_value, sanitize_playback_rate
 
+            raw_rate = read_persisted_media_value("playback_rate")
+            if raw_rate is not None:
                 setter = getattr(player, "set_playback_rate", None)
                 if callable(setter):
-                    setter(sanitize_playback_rate(media.get("playback_rate")))
+                    setter(sanitize_playback_rate(raw_rate))
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/ocio_player_bridge.py:_open_in_player fallo ignorado: %r", exc)
         # Cuenta atrás del siguiente episodio (media.autoplay_countdown_seconds).

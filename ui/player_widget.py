@@ -2282,23 +2282,31 @@ class PlayerWidget(
     def _loaded_playback_rate(self) -> float:
         rate = getattr(self, "_playback_rate", None)
         if rate is None:
+            _legacy = False
             try:
-                from core.config import load_config, sanitize_playback_rate
+                from core.config import read_persisted_media_value, sanitize_playback_rate
 
-                _cfg = load_config()
-                _media = _cfg.get("media") if isinstance(_cfg, dict) else None
-                raw = _media.get("playback_rate") if isinstance(_media, dict) else None
+                # Sin fusionar defaults: None = nunca escrita.
+                raw = read_persisted_media_value("playback_rate")
                 if raw is None:
                     # Migracion: la tasa vivia en QSettings
                     # (media/playback_rate) antes de pasar a config.
                     from PySide6.QtCore import QSettings
 
                     raw = QSettings("DevHub", "DevHub").value("media/playback_rate")
+                    _legacy = raw is not None
                 rate = sanitize_playback_rate(raw)
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/player_widget.py:_loaded_playback_rate fallo ignorado: %r", exc)
                 rate = 1.0
             self._playback_rate = rate
+            if _legacy:
+                # Una sola migracion: el bridge persiste la tasa en
+                # config al recibir la senal (y realinea memoria).
+                try:
+                    self.playback_rate_changed.emit(float(rate))
+                except Exception as exc:  # noqa: BLE001 - sin migrar si falla
+                    logger.debug("ui/player_widget.py:_loaded_playback_rate migracion fallo ignorado: %r", exc)
         return float(rate)
 
     def set_playback_rate(self, rate: float) -> None:

@@ -492,6 +492,30 @@ def load_config(path: Path | str | None = None) -> dict[str, Any]:
     return load_config_ex(path).config
 
 
+def read_persisted_media_value(key: str, path: Path | str | None = None) -> Any:
+    """``media[key]`` tal cual está en disco, SIN fusionar defaults.
+
+    ``None`` si la clave (o el fichero) no existe o no se puede leer.
+    Pensado para defaults conscientes: saber si la clave fue escrita
+    alguna vez, no qué valor daría la fusión con ``DEFAULT_CONFIG``.
+    Nunca lanza ni escribe.
+    """
+    cfg_path = Path(path) if path is not None else CONFIG_FILE
+    try:
+        with cfg_path.open("rb") as handle:
+            raw = handle.read(MAX_CONFIG_BYTES + 1)
+        data = json.loads(raw.decode("utf-8"))
+    except Exception as exc:  # noqa: BLE001 - sin valor si no se puede leer
+        _logger.debug("core/config.py:read_persisted_media_value fallo ignorado: %r", exc)
+        return None
+    if not isinstance(data, dict):
+        return None
+    media = data.get("media")
+    if not isinstance(media, dict):
+        return None
+    return media.get(key)
+
+
 # ----------------------------------------------------------------------
 # L1: sanitización + L2: purga + L3: escritura atómica
 # ----------------------------------------------------------------------

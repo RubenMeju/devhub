@@ -132,6 +132,26 @@ class PlaybackRateSanitizerTests(unittest.TestCase):
         for rate in PLAYBACK_RATES:
             self.assertEqual(sanitize_playback_rate(rate), rate)
 
+    def test_read_persisted_media_value(self) -> None:
+        # Sin fusionar defaults: clave ausente = None aunque el
+        # esquema tenga default (es lo que distingue "nunca escrita").
+        import json as _json
+
+        from core.config import read_persisted_media_value
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp) / "config.json"
+            self.assertIsNone(read_persisted_media_value("playback_rate", cfg))
+            cfg.write_text(_json.dumps({"media": {"volume": 55}}),
+                           encoding="utf-8")
+            self.assertIsNone(read_persisted_media_value("playback_rate", cfg))
+            self.assertEqual(read_persisted_media_value("volume", cfg), 55)
+            cfg.write_text(_json.dumps({"media": {"playback_rate": 1.5}}),
+                           encoding="utf-8")
+            self.assertEqual(read_persisted_media_value("playback_rate", cfg), 1.5)
+            cfg.write_text("{no json", encoding="utf-8")
+            self.assertIsNone(read_persisted_media_value("playback_rate", cfg))
+
 
 class SupportedVideoPathTests(unittest.TestCase):
     def test_common_containers_included(self) -> None:
