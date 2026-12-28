@@ -348,7 +348,8 @@ class MusicPage(QWidget):
                     if lbl.wordWrap() and int(lbl.width() or 0) > 0:
                         hint = max(hint, int(lbl.heightForWidth(int(lbl.width()))))
                     lbl.setMaximumHeight(max(1, hint))
-                except Exception:  # noqa: BLE001 - sin acotar si falla
+                except Exception as exc:  # noqa: BLE001 - sin acotar si falla
+                    logger.debug("ui/music_page.py:_elide_for_widget fallo ignorado %r", exc)
                     continue
         except Exception as exc:  # noqa: BLE001 - nunca lanza
             logger.debug("ui/music_page.py: fallo ignorado %r", exc)

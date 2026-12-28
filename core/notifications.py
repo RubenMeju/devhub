@@ -159,7 +159,7 @@ def send(
     try:
         if _os_name() == "nt":  # defensa: send() ya derivó arriba
             return False
-        subprocess.Popen(
+        subprocess.Popen(  # noqa: S603 - argv fijo notify-send, sin shell
             arguments,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,

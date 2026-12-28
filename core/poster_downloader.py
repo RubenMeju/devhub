@@ -61,7 +61,7 @@ def _fetch_image_bytes(
     if not is_allowed_image_url(url):
         return None
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "devhub/1.0"})
+        req = urllib.request.Request(url, headers={"User-Agent": "devhub/1.0"})  # noqa: S310 - URL validada con is_allowed_image_url
         from core.http_body import open_allowed_url
 
         with open_allowed_url(
@@ -294,7 +294,8 @@ class PosterDownloader(QObject):
 
     def _client_guard(self) -> Callable[[], None]:
         """Guarda H5 ligada a este trabajador (aborta por interrupted/locked/stale)."""
-        assert self._store is not None and self._snapshot is not None
+        if self._store is None or self._snapshot is None:
+            return lambda: None
         return make_tmdb_guard(
             self._store, self._snapshot.generation, self.is_cancelled
         )
@@ -367,7 +368,8 @@ class PosterDownloader(QObject):
         errors: list[str],
     ) -> bool:
         """Resolve one movie. Returns False to stop the whole run (H6)."""
-        assert self._store is not None and self._snapshot is not None
+        if self._store is None or self._snapshot is None:
+            return False
         generation = self._snapshot.generation
         title = item.get("title", "")
         year = item.get("year") or extract_year(item.get("path", ""))
@@ -517,7 +519,8 @@ class PosterDownloader(QObject):
         """
         from core.media_manager import show_cache_key, show_poster_path, show_search_title
 
-        assert self._store is not None and self._snapshot is not None
+        if self._store is None or self._snapshot is None:
+            return False
         generation = self._snapshot.generation
         display = str(episodes[0].get("show") or episodes[0].get("title") or show_key)
         cache_key = show_cache_key(show_key)

@@ -131,7 +131,8 @@ def resolve_tmdb_context(
     resolution = resolve_tmdb_client(store)
     if resolution.status != "ok" or resolution.snapshot is None:
         return None
-    assert store is not None
+    if store is None:
+        return None
     guard = make_tmdb_guard(store, resolution.snapshot.generation, is_interrupted)
     client = TMDBClient(resolution.snapshot.key, on_request=guard)
     return TmdbContext(

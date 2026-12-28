@@ -181,7 +181,7 @@ def get_version(executable: Path | str | None = None,
     if exe is None:
         return None
     try:
-        completed = subprocess.run(
+        completed = subprocess.run(  # noqa: S603 - exe resuelto por find_executable, argv fijo
             [str(exe), "--version"],
             capture_output=True,
             text=True,
@@ -207,7 +207,7 @@ def _cli_stdout(exe: Path, args: list[str], timeout: int) -> str | None:
     """Read-only CLI invocation returning stdout, or ``None`` on any
     failure (missing exe, non-zero exit, timeout). Never raises."""
     try:
-        completed = subprocess.run(
+        completed = subprocess.run(  # noqa: S603 - exe resuelto por find_executable, argv fijo
             [str(exe), *args],
             capture_output=True,
             text=True,
@@ -274,7 +274,7 @@ def list_sessions_cli(executable: Path | str | None = None,
         raise OpencodeNotFound("Ejecutable «opencode» no encontrado.")
     count = _clamp_limit(limit, _MAX_SESSIONS_CLI)
     try:
-        completed = subprocess.run(
+        completed = subprocess.run(  # noqa: S603 - exe resuelto por find_executable, argv fijo
             [str(exe), "session", "list", "-n", str(count),
              "--format", "json"],
             capture_output=True,
@@ -1007,7 +1007,7 @@ def _read_tool_usage(connection: sqlite3.Connection,
             continue
         try:
             cursor = connection.execute(
-                f"SELECT json_extract(data,'{name_path}') AS tool,"
+                f"SELECT json_extract(data,'{name_path}') AS tool,"  # noqa: S608 - tabla/path literales internos validados arriba
                 " COUNT(*) AS n"  # noqa: S608 - table/name_path literals
                 f" FROM {table} WHERE session_id=?"
                 " AND json_extract(data,'$.type')='tool'"

@@ -106,7 +106,7 @@ class AllowlistRedirectHandler(urllib.request.HTTPRedirectHandler):
             for key, value in req.header_items()
             if keep_auth or key.lower() != "authorization"
         }
-        return urllib.request.Request(
+        return urllib.request.Request(  # noqa: S310 - destino ya validado https+allowlist en redirect_request
             newurl, headers=new_headers, method="GET"
         )
 

@@ -227,7 +227,7 @@ def _get_json(url: str, open_fn) -> tuple[object, str | None]:
     validado, igual que ``weather_client``: una respuesta enorme o con
     otro tipo se descarta sin parsear.
     """
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})  # noqa: S310 - host exacto via open_allowed_url
     if open_fn is None or open_fn is urllib.request.urlopen:
         # Producción: redirects revalidados por salto al host exacto.
         from core.http_body import host_of, open_allowed_url

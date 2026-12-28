@@ -288,7 +288,7 @@ def _read_json(
 
     else:
         open_fn = opener
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})  # noqa: S310 - host exacto via open_allowed_url
     try:
         with open_fn(request, timeout=timeout) as resp:
             try:

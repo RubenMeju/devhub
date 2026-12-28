@@ -295,8 +295,8 @@ class IdleInhibitor:
             if sys.platform.startswith("linux"):
                 # Muere con DevHub aunque sea por crash/kill -9 (Fase 1).
                 _kwargs["preexec_fn"] = _pdeathsig_preexec
-            proc = subprocess.Popen(  # noqa: S603 - argv interno fijo
-                [
+            proc = subprocess.Popen(  # noqa: S603, S607 - argv interno fijo sin shell (lista)
+                [  # noqa: S607 - argv interno fijo
                     "systemd-inhibit",
                     "--what=idle:sleep",
                     f"--who={APP_WHO}",
@@ -346,8 +346,8 @@ class IdleInhibitor:
         try:
             if shutil.which("dbus-send") is None:
                 return False
-            out = subprocess.run(  # noqa: S603 - argv interno fijo
-                [
+            out = subprocess.run(  # noqa: S603, S607 - argv interno fijo sin shell (lista)
+                [  # noqa: S607 - argv interno fijo
                     "dbus-send",
                     "--session",
                     "--print-reply",
@@ -393,8 +393,8 @@ class IdleInhibitor:
 
     def _release_dbus_send(self, cookie: int) -> None:
         try:
-            subprocess.run(  # noqa: S603 - argv interno fijo
-                [
+            subprocess.run(  # noqa: S603, S607 - argv interno fijo sin shell (lista)
+                [  # noqa: S607 - argv interno fijo
                     "dbus-send",
                     "--session",
                     "--type=method_call",
@@ -442,8 +442,8 @@ class IdleInhibitor:
         try:
             if shutil.which("dbus-send") is None:
                 return False
-            out = subprocess.run(  # noqa: S603 - argv interno fijo
-                [
+            out = subprocess.run(  # noqa: S603, S607 - argv interno fijo sin shell (lista)
+                [  # noqa: S607 - argv interno fijo
                     "dbus-send",
                     "--session",
                     "--print-reply",
@@ -491,8 +491,8 @@ class IdleInhibitor:
 
     def _release_gnome_send(self, cookie: int) -> None:
         try:
-            subprocess.run(  # noqa: S603 - argv interno fijo
-                [
+            subprocess.run(  # noqa: S603, S607 - argv interno fijo sin shell (lista)
+                [  # noqa: S607 - argv interno fijo
                     "dbus-send",
                     "--session",
                     "--type=method_call",

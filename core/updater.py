@@ -231,7 +231,7 @@ def fetch_text(
 ) -> str:
     """GET de texto pequeño (SHA256.txt / .sig). Lanza OSError en fallo."""
     validate_download_url(url)
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})  # noqa: S310 - validate_download_url antes de construir
     with _open_validated(request, timeout) as response:
         from core.http_body import read_body_bounded
 
@@ -267,7 +267,7 @@ def download_asset(
         prefix=f"{dest.name}.", suffix=".part", dir=str(dest.parent)
     )
     tmp = Path(tmp_name)
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})  # noqa: S310 - validate_download_url antes de construir
     deadline = time.monotonic() + max_seconds
     try:
         # Deadline ya vencido de entrada (p. ej. max_seconds=0): abortar

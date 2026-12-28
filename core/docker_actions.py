@@ -85,7 +85,7 @@ def _friendly_start_error(stderr: str) -> str:
 def _run_docker(args: list[str], timeout_s: int) -> ActionResult:
     """Ejecuta ``docker ...``. Nunca lanza; clasifica el fallo."""
     try:
-        proc = subprocess.run(
+        proc = subprocess.run(  # noqa: S603 - argv lista construida aqui, sin shell
             args,
             capture_output=True,
             text=True,
@@ -179,7 +179,7 @@ def _run_docker_bounded(args: list[str], timeout_s: int) -> ActionResult:
     import threading
 
     try:
-        proc = subprocess.Popen(
+        proc = subprocess.Popen(  # noqa: S603 - argv lista construida aqui, sin shell
             args,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

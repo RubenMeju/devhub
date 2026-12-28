@@ -273,8 +273,8 @@ def acquire_config_lock(
         try:
             yield
         finally:
-            assert retry_fd is not None
-            _release_interprocess(retry_fd)
+            if retry_fd is not None:
+                _release_interprocess(retry_fd)
     finally:
         if hold_thread:
             try:

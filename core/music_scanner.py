@@ -64,9 +64,9 @@ def find_folder_cover(folder: Path) -> str | None:
 
 def _stable_id(path: Path) -> str:
     try:
-        return hashlib.sha1(str(path.resolve()).encode("utf-8")).hexdigest()[:16]
+        return hashlib.sha1(str(path.resolve()).encode("utf-8")).hexdigest()[:16]  # noqa: S324 - SHA1 solo para IDs estables truncados, no seguridad
     except OSError:
-        return hashlib.sha1(str(path).encode("utf-8")).hexdigest()[:16]
+        return hashlib.sha1(str(path).encode("utf-8")).hexdigest()[:16]  # noqa: S324 - SHA1 solo para IDs estables truncados, no seguridad
 
 
 def _scan_public_name(root: Path) -> str:

@@ -102,7 +102,7 @@ def _http_send(token: str, payload: dict[str, Any], *, timeout: float = 10.0) ->
     """POST a ListenBrainz. True si aceptó (2xx); False ante cualquier fallo."""
     try:
         body = json.dumps(payload).encode("utf-8")
-        request = urllib.request.Request(
+        request = urllib.request.Request(  # noqa: S310 - URL constante HTTPS de ListenBrainz
             _SUBMIT_URL,
             data=body,
             method="POST",
@@ -111,7 +111,7 @@ def _http_send(token: str, payload: dict[str, Any], *, timeout: float = 10.0) ->
                 "Content-Type": "application/json",
             },
         )
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - URL constante HTTPS de ListenBrainz
             return 200 <= int(getattr(response, "status", 0)) < 300
     except Exception as exc:  # noqa: BLE001 - red caída = False, reintento luego
         logger.debug("core/scrobbler.py:_http_send fallo ignorado: %r", exc)
@@ -131,7 +131,7 @@ def validate_listenbrainz_token(
         return False, "Token vacío."
     url = f"{_VALIDATE_URL}?token={urllib.parse.quote(cleaned)}"
     try:
-        open_fn = opener or (lambda u: urllib.request.urlopen(u, timeout=timeout))
+        open_fn = opener or (lambda u: urllib.request.urlopen(u, timeout=timeout))  # noqa: S310 - URL constante HTTPS de ListenBrainz
         with open_fn(url) as response:
             data = json.loads(response.read().decode("utf-8", errors="ignore"))
         if isinstance(data, dict) and data.get("valid"):

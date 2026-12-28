@@ -483,7 +483,8 @@ class WeatherCache(QObject):
     def _start_fetch(self) -> None:
         if self._fetching or not self.has_location:
             return
-        assert self._lat is not None and self._lon is not None
+        if self._lat is None or self._lon is None:
+            return
         generation = self._generation
         thread = WeatherFetchThread(
             self._lat, self._lon, self._place, opener=self._opener, parent=self

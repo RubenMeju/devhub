@@ -157,7 +157,7 @@ class TMDBClient:
     def _request(self, url: str) -> dict[str, Any]:
         if self._on_request is not None:
             self._on_request()
-        req = urllib.request.Request(
+        req = urllib.request.Request(  # noqa: S310 - BASE_URL constante; clave solo en header
             url,
             headers={
                 "User-Agent": "devhub/1.0",
@@ -518,7 +518,7 @@ def download_image(url: str, dest_path: Path, timeout: float = 15.0) -> bool:
         return False
     _MAX_IMAGE_BYTES = 10 * 1024 * 1024
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "devhub/1.0"})
+        req = urllib.request.Request(url, headers={"User-Agent": "devhub/1.0"})  # noqa: S310 - URL validada con is_allowed_image_url
         from core.http_body import open_allowed_url
 
         with open_allowed_url(

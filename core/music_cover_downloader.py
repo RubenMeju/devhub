@@ -56,7 +56,7 @@ _ALLOWED_COVER_HOSTS = (
 
 def music_cover_filename(album_id: str) -> str:
     """Nombre de fichero seguro para la portada de un grupo musical."""
-    digest = hashlib.sha1(str(album_id or "").encode("utf-8", "ignore")).hexdigest()[:20]
+    digest = hashlib.sha1(str(album_id or "").encode("utf-8", "ignore")).hexdigest()[:20]  # noqa: S324 - SHA1 solo para IDs estables truncados, no seguridad
     return f"music_{digest}.jpg"
 
 
@@ -173,7 +173,7 @@ def _http_get_bytes(url: str, timeout: float, deadline: float | None = None) -> 
     if deadline is not None and time.monotonic() >= deadline:
         raise TimeoutError("descarga de carátula fuera de plazo")
     effective_deadline = deadline if deadline is not None else deadline_after(timeout * 2)
-    request = urllib.request.Request(checked, headers={"User-Agent": _USER_AGENT})
+    request = urllib.request.Request(checked, headers={"User-Agent": _USER_AGENT})  # noqa: S310 - URL validada con _check_cover_url (allowlist)
     with open_allowed_url(request, timeout=timeout, allowed_hosts=_ALLOWED_COVER_HOSTS) as response:
         data = read_body_bounded(response, _MAX_BYTES, deadline=effective_deadline)
     if len(data) > _MAX_BYTES:

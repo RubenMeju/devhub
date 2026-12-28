@@ -1380,7 +1380,7 @@ def _stable_id_str(path_str: str) -> str:
     caliente (acotada a 8192; un reinicio recalcula todo).
     """
     abspath = str(Path(path_str).resolve()).lower()
-    return hashlib.sha1(abspath.encode("utf-8")).hexdigest()[:ID_LENGTH]
+    return hashlib.sha1(abspath.encode("utf-8")).hexdigest()[:ID_LENGTH]  # noqa: S324 - SHA1 solo para IDs estables truncados, no seguridad
 
 
 def _stable_id(video_path: Path) -> str:
@@ -1422,7 +1422,7 @@ def show_cache_key(show_key: str) -> str:
 
 def show_poster_path(show_key: str, base: str | Path | None = None) -> Path:
     """Deterministic poster file for a series, shared by its episodes."""
-    digest = hashlib.sha1(f"show:{show_key}".encode("utf-8")).hexdigest()[:ID_LENGTH]
+    digest = hashlib.sha1(f"show:{show_key}".encode("utf-8")).hexdigest()[:ID_LENGTH]  # noqa: S324 - SHA1 solo para IDs estables truncados, no seguridad
     root = Path(base).expanduser() if base else Path(MEDIA_POSTERS_DIR)
     return root / f"show_{digest}.jpg"
 
@@ -2153,7 +2153,7 @@ class MediaManager:
                         _resolved_path = str(
                             Path(_resolved_dir_cache[_dir_key]) / name
                         )
-                        item_id = hashlib.sha1(
+                        item_id = hashlib.sha1(  # noqa: S324 - SHA1 solo para IDs estables truncados, no seguridad
                             _resolved_path.lower().encode("utf-8")
                         ).hexdigest()[:ID_LENGTH]
                     if poster is None:

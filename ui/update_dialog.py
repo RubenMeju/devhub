@@ -132,30 +132,30 @@ class UpdateDialog(QDialog):
                 self._update_btn = buttons.addButton(
                     "Actualizar ahora", QDialogButtonBox.ButtonRole.ActionRole
                 )
-                assert self._update_btn is not None
-                self._update_btn.clicked.connect(self._start_auto_update)
+                if self._update_btn is not None:
+                    self._update_btn.clicked.connect(self._start_auto_update)
             else:
                 self._download_btn = buttons.addButton(
                     "Descargar actualización", QDialogButtonBox.ButtonRole.ActionRole
                 )
-                assert self._download_btn is not None
-                self._download_btn.clicked.connect(self._open_download)
+                if self._download_btn is not None:
+                    self._download_btn.clicked.connect(self._open_download)
             self._news_btn = buttons.addButton(
                 "Ver novedades", QDialogButtonBox.ButtonRole.ActionRole
             )
             self._skip_btn = buttons.addButton(
                 "Omitir esta versión", QDialogButtonBox.ButtonRole.ActionRole
             )
-            assert self._news_btn is not None
-            assert self._skip_btn is not None
-            self._news_btn.clicked.connect(self._open_news)
-            self._skip_btn.clicked.connect(self._skip_version)
+            if self._news_btn is not None:
+                self._news_btn.clicked.connect(self._open_news)
+            if self._skip_btn is not None:
+                self._skip_btn.clicked.connect(self._skip_version)
         elif info.url and (info.error or info.prerelease_only):
             self._news_btn = buttons.addButton(
                 "Ver releases", QDialogButtonBox.ButtonRole.ActionRole
             )
-            assert self._news_btn is not None
-            self._news_btn.clicked.connect(self._open_news)
+            if self._news_btn is not None:
+                self._news_btn.clicked.connect(self._open_news)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 

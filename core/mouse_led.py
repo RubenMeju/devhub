@@ -35,6 +35,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
@@ -44,7 +45,7 @@ APP_WHO = "DevHub"
 ENV_DISABLE = "DEVHUB_NO_MOUSE_LED"
 ENV_OPENRGB_EXE = "DEVHUB_OPENRGB_EXE"
 ENV_DEBUG = "DEVHUB_MOUSE_LED_DEBUG"
-DEBUG_LOG = "/tmp/devhub-mouse-led.log"
+DEBUG_LOG = os.path.join(tempfile.gettempdir(), "devhub-mouse-led.log")
 
 OFF_PROFILE = "devhub-off"
 ON_PROFILE = "devhub-on"

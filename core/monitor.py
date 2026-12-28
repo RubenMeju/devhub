@@ -153,7 +153,7 @@ class MetricsCollector:
     @staticmethod
     def _run_command(args: list[str], timeout: float = 4.0) -> subprocess.CompletedProcess | None:
         try:
-            return subprocess.run(
+            return subprocess.run(  # noqa: S603 - argv interno fijo, sin shell
                 args, capture_output=True, text=True, timeout=timeout, check=False
             )
         except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
@@ -500,8 +500,8 @@ class MetricsCollector:
             '{{.Label "com.docker.compose.project"}}'
         )
         try:
-            proc = subprocess.run(
-                ["docker", "ps", "-a", "--format", fmt],
+            proc = subprocess.run(  # noqa: S603 - argv interno fijo, sin shell
+                ["docker", "ps", "-a", "--format", fmt],  # noqa: S607 - binario fijo del sistema
                 capture_output=True,
                 text=True,
                 timeout=5,

@@ -25,14 +25,15 @@ test-slow:
 lint:
 	$(PYTHON) -m ruff check core ui main.py tests
 
+# Gate bloqueante S sobre core+ui (0 errores; los noqa llevan motivo
+# en el sitio). main.py queda fuera a proposito: los 2 S110 del CLI
+# temprano (--help/--version sin logger a proposito).
 lint-s:
-	$(PYTHON) -m ruff check --select S core ui main.py
+	$(PYTHON) -m ruff check --select S core ui
 
-# Gate bloqueante: solo los módulos core que ya están limpios de S
-# (espejo del paso en .github/workflows/release.yml). Al limpiar un
-# módulo nuevo, añadirlo aquí y al workflow.
+# Alias historico del gate completo (espejo en release.yml).
 lint-s-clean:
-	$(PYTHON) -m ruff check --select S core/atomic_write.py core/autostart.py core/config.py core/downloads_service.py core/drives_info.py core/filelock.py core/history_progress.py core/image_pipeline.py core/mouse_led_hid.py core/music_cache.py core/netstats.py core/opencode_cache.py core/opencode_usage.py core/platform_utils.py core/singleinstance.py core/stats.py core/storage_info.py core/task_manager.py core/tmdb_key_store.py core/tmdb_legacy_migration.py core/tmdb_novedades.py core/vault_backup.py core/vault_envelope.py core/version.py core/watch_sessions.py
+	$(PYTHON) -m ruff check --select S core ui
 
 typecheck:
 	$(PYTHON) -m mypy core --ignore-missing-imports

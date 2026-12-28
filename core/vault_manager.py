@@ -374,7 +374,8 @@ class VaultManager:
         en ese caso. Nunca crea ni repara archivos.
         """
         self._require_unlocked()
-        assert self._fernet is not None
+        if self._fernet is None:
+            raise VaultLockedError("La bóveda está bloqueada.")
         salt, iterations, token = self._read_envelope()
         try:
             plaintext = self._fernet.decrypt(token)
@@ -499,7 +500,8 @@ class VaultManager:
 
     def _save(self) -> None:
         self._require_unlocked()
-        assert self._fernet is not None and self._salt is not None
+        if self._fernet is None or self._salt is None:
+            raise VaultLockedError("La bóveda está bloqueada.")
 
         # El payload conserva ``credentials`` intacto y añade ``app_data``
         # solo cuando está presente: las bóvedas sin datos privados

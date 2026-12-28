@@ -188,7 +188,8 @@ def _cover_bytes(audio: Any) -> tuple[bytes, str] | None:
                 continue
             try:
                 vals = tags[key]
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001 - clave ilegible: saltar
+                logger.debug("core/music_tags.py: clave %r ignorada: %r", key, exc)
                 continue
             if not isinstance(vals, (list, tuple)):
                 vals = [vals]
@@ -210,7 +211,7 @@ def _store_cover(data: bytes, mime: str, cache_dir: Path) -> str | None:
         if len(data) > _MAX_EMBEDDED_COVER_BYTES or not image_signature_ok(data):
             return None
         ext = ".png" if "png" in mime.lower() else ".jpg"
-        name = hashlib.sha1(data).hexdigest()[:20] + ext
+        name = hashlib.sha1(data).hexdigest()[:20] + ext  # noqa: S324 - SHA1 solo para IDs estables truncados, no seguridad
         dest = cache_dir / name
         # Escritura atómica canónica: un corte a mitad nunca deja un
         # destino truncado que luego se daría por bueno (existencia).
@@ -327,7 +328,8 @@ def read_music_tags(path: str | Path, *, cover_cache_dir: Path | None = None) ->
                     continue  # primer valor gana; ya rellenado -> saltar
                 try:
                     raw = tags[key]
-                except Exception:  # noqa: BLE001
+                except Exception as exc:  # noqa: BLE001 - clave ilegible: saltar
+                    logger.debug("core/music_tags.py: clave %r ignorada: %r", key, exc)
                     continue
                 if field == "year":
                     result["year"] = _parse_year(raw)

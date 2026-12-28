@@ -151,7 +151,7 @@ class MediaDetailFetchThread(QThread):
         try:
             if on_request is not None:
                 on_request()
-            req = urllib.request.Request(url, headers={"User-Agent": "devhub/1.0"})
+            req = urllib.request.Request(url, headers={"User-Agent": "devhub/1.0"})  # noqa: S310 - URL validada con is_allowed_image_url
             from core.http_body import (
                 deadline_after,
                 host_of,

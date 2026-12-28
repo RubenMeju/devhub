@@ -265,7 +265,7 @@ def _run_headsetcontrol_json(
     exe = shutil.which("headsetcontrol")
     if not exe:
         return None
-    runner = run_fn or (lambda *a, **k: subprocess.run(*a, **k))  # noqa: E731
+    runner = run_fn or (lambda *a, **k: subprocess.run(*a, **k))  # noqa: E731, S603 - argv fijo headsetcontrol
     for args in (["headsetcontrol", "-o", "json"], ["headsetcontrol", "--output", "json"]):
         try:
             proc = runner(args, capture_output=True, text=True, timeout=timeout, check=False)
@@ -292,7 +292,7 @@ def _run_headsetcontrol_plain(
     exe = shutil.which("headsetcontrol")
     if not exe:
         return None
-    runner = run_fn or (lambda *a, **k: subprocess.run(*a, **k))  # noqa: E731
+    runner = run_fn or (lambda *a, **k: subprocess.run(*a, **k))  # noqa: E731, S603 - argv fijo headsetcontrol
     try:
         proc = runner(["headsetcontrol", "-b"], capture_output=True, text=True, timeout=timeout, check=False)
     except FileNotFoundError:
