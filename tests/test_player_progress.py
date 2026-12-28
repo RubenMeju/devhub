@@ -16,63 +16,67 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from core.config import sanitize_audio_output, sanitize_player_volume  # noqa: E402
 from ui import player_widget as pw  # noqa: E402
-from ui.player_widget import (  # noqa: E402
+from ui.player_helpers import (  # noqa: E402
     AUDIO_OUTPUT_DEFAULT,
+    SAVE_INTERVAL_MS,
     audio_device_id_str,
     audio_device_label,
     format_fs_title,
+    has_multimedia,
+    should_throttled_save,
 )
+from ui.player_time import format_time_ms  # noqa: E402
 
 
 class FormatTimeTests(unittest.TestCase):
     def test_none_is_unknown(self) -> None:
-        self.assertEqual(pw.format_time_ms(None), "—")
+        self.assertEqual(format_time_ms(None), "—")
 
     def test_zero(self) -> None:
-        self.assertEqual(pw.format_time_ms(0), "0:00")
+        self.assertEqual(format_time_ms(0), "0:00")
 
     def test_seconds(self) -> None:
-        self.assertEqual(pw.format_time_ms(5000), "0:05")
-        self.assertEqual(pw.format_time_ms(65000), "1:05")
+        self.assertEqual(format_time_ms(5000), "0:05")
+        self.assertEqual(format_time_ms(65000), "1:05")
 
     def test_hours(self) -> None:
-        self.assertEqual(pw.format_time_ms(3600000), "1:00:00")
-        self.assertEqual(pw.format_time_ms(3723000), "1:02:03")
+        self.assertEqual(format_time_ms(3600000), "1:00:00")
+        self.assertEqual(format_time_ms(3723000), "1:02:03")
 
     def test_invalid_is_unknown(self) -> None:
-        self.assertEqual(pw.format_time_ms("abc"), "—")  # type: ignore[arg-type]
-        self.assertEqual(pw.format_time_ms(-5000), "0:00")
+        self.assertEqual(format_time_ms("abc"), "—")  # type: ignore[arg-type]
+        self.assertEqual(format_time_ms(-5000), "0:00")
 
 
 class ThrottledSaveTests(unittest.TestCase):
     def test_first_save_always(self) -> None:
-        self.assertTrue(pw.should_throttled_save(100000.0, None))
+        self.assertTrue(should_throttled_save(100000.0, None))
 
     def test_interval_bounds(self) -> None:
-        self.assertGreaterEqual(pw.SAVE_INTERVAL_MS, 5000)
-        self.assertLessEqual(pw.SAVE_INTERVAL_MS, 10000)
+        self.assertGreaterEqual(SAVE_INTERVAL_MS, 5000)
+        self.assertLessEqual(SAVE_INTERVAL_MS, 10000)
 
     def test_inside_interval_suppressed(self) -> None:
         now = 100000.0
-        self.assertFalse(pw.should_throttled_save(now, now - 1000.0))
+        self.assertFalse(should_throttled_save(now, now - 1000.0))
 
     def test_beyond_interval_allowed(self) -> None:
         now = 100000.0
-        self.assertTrue(pw.should_throttled_save(now, now - pw.SAVE_INTERVAL_MS - 1))
+        self.assertTrue(should_throttled_save(now, now - SAVE_INTERVAL_MS - 1))
 
     def test_invalid_last_save_allows(self) -> None:
-        self.assertTrue(pw.should_throttled_save(1.0, "bad"))  # type: ignore[arg-type]
+        self.assertTrue(should_throttled_save(1.0, "bad"))  # type: ignore[arg-type]
 
 
 class OptionalImportTests(unittest.TestCase):
     def test_has_multimedia_is_bool(self) -> None:
-        self.assertIsInstance(pw.has_multimedia(), bool)
+        self.assertIsInstance(has_multimedia(), bool)
 
     def test_module_survives_without_multimedia(self) -> None:
         # The module must degrade gracefully: with the flag off and no
         # backend objects, helpers still work and HAS_MULTIMEDIA is a bool.
         self.assertIsInstance(bool(pw.HAS_MULTIMEDIA), bool)
-        self.assertEqual(pw.format_time_ms(61000), "1:01")
+        self.assertEqual(format_time_ms(61000), "1:01")
 
 
 # --- Rescatados en la poda Fase 0 (lógica pura, sin GUI) ---

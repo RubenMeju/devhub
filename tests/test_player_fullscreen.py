@@ -25,7 +25,7 @@ if str(_TESTS_DIR) not in sys.path:
 
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from ui import player_widget as pw  # noqa: E402
+from ui.player_helpers import has_multimedia  # noqa: E402
 from ui.player_widget import PlayerWidget  # noqa: E402
 
 
@@ -60,7 +60,7 @@ class FullscreenWindowTests(unittest.TestCase):
         _app().processEvents()
 
     def test_ensure_fs_window_idempotent(self) -> None:
-        if not pw.has_multimedia():
+        if not has_multimedia():
             self.skipTest("Qt Multimedia unavailable")
         w = PlayerWidget()
         try:
@@ -79,7 +79,7 @@ class FullscreenWindowTests(unittest.TestCase):
             _teardown(w)
 
     def test_exit_fullscreen_without_fs_is_noop(self) -> None:
-        if not pw.has_multimedia():
+        if not has_multimedia():
             self.skipTest("Qt Multimedia unavailable")
         w = PlayerWidget()
         try:
@@ -93,7 +93,7 @@ class FullscreenWindowTests(unittest.TestCase):
         # _sync_fs_all usa _next_eligible(): la fuente declarada
         # manda. Con fuente «music» el botón FS no aparece aunque el
         # item sea de serie; con «series» sí (y si se descarta, no).
-        if not pw.has_multimedia():
+        if not has_multimedia():
             self.skipTest("Qt Multimedia unavailable")
         w = PlayerWidget()
         try:

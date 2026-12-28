@@ -4,9 +4,8 @@ Extraído de ``ui.player_widget`` en la Fase 2 (auditoría 2026-12) para
 romper el ciclo ``player_widget <-> player_overlay``: overlay y
 seek_slider importaban ``format_time_ms`` de forma diferida desde
 player_widget, que a su vez los importa en top-level. Aquí no hay
-dependencias de UI: cualquiera puede importar en top-level.
-``player_widget`` lo reimporta, así que ``pw.format_time_ms`` sigue
-funcionando para callers/tests existentes.
+dependencias de UI: cualquiera puede importar en top-level
+(player_widget, overlay, tests importan desde aquí).
 """
 
 from __future__ import annotations

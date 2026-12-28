@@ -30,9 +30,9 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from ui import player_widget as pw  # noqa: E402
+from ui.player_helpers import SKIP_MS, has_multimedia  # noqa: E402
 from ui.player_overlay import ControlOverlay  # noqa: E402
-from ui.player_widget import SKIP_MS, PlayerWidget  # noqa: E402
+from ui.player_widget import PlayerWidget  # noqa: E402
 
 
 def _app() -> QApplication:
@@ -151,7 +151,7 @@ class _Base(unittest.TestCase):
 class SkipConstantTests(_Base):
     def test_skip_ms_is_20000(self) -> None:
         self.assertEqual(SKIP_MS, 20000)
-        self.assertEqual(pw.SKIP_MS, 20000)
+        self.assertEqual(SKIP_MS, 20000)
 
 
 class SkipMathTests(_Base):
@@ -267,7 +267,7 @@ class OverlaySkipTests(_Base):
         self.assertEqual(seen, [-20000, 20000])
 
     def test_overlay_skip_drives_player_once(self) -> None:
-        if not pw.has_multimedia():
+        if not has_multimedia():
             self.skipTest("Qt Multimedia no disponible")
         w = self._widget(pos=60000, dur=300000)
         self.assertTrue(w._ensure_fs_window())
@@ -285,7 +285,7 @@ class OverlaySkipTests(_Base):
             w._cleanup_fs()
 
     def test_fs_skip_syncs_overlay_position(self) -> None:
-        if not pw.has_multimedia():
+        if not has_multimedia():
             self.skipTest("Qt Multimedia no disponible")
         w = self._widget(pos=60000, dur=300000)
         self.assertTrue(w._ensure_fs_window())

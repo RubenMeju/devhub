@@ -22,6 +22,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from ui.player_helpers import has_multimedia  # noqa: E402
 
 
 class _TabFixture(unittest.TestCase):
@@ -144,10 +145,9 @@ class QueueNavigationTests(_TabFixture):
 
 class GaplessSwapTests(_TabFixture):
     def test_widget_swap_plays_preloaded_and_preloads_following(self) -> None:
-        from ui import player_widget as pw
         from ui.player_widget import PlayerWidget
 
-        if not pw.has_multimedia():
+        if not has_multimedia():
             self.skipTest("Qt Multimedia unavailable")
         w = PlayerWidget()
         self.addCleanup(lambda: (w.shutdown(), w.deleteLater(), self._pump()))
@@ -185,10 +185,9 @@ class GaplessSwapTests(_TabFixture):
         self.assertEqual(w._gapless_preloaded_path, "/m/c.mp3")
 
     def test_swap_without_preload_returns_false(self) -> None:
-        from ui import player_widget as pw
         from ui.player_widget import PlayerWidget
 
-        if not pw.has_multimedia():
+        if not has_multimedia():
             self.skipTest("Qt Multimedia unavailable")
         w = PlayerWidget()
         self.addCleanup(lambda: (w.shutdown(), w.deleteLater(), self._pump()))
@@ -199,10 +198,9 @@ class GaplessSwapTests(_TabFixture):
         self.assertFalse(w._gapless_try_swap())
 
     def test_swap_refreshes_now_playing_header_and_rate(self) -> None:
-        from ui import player_widget as pw
         from ui.player_widget import PlayerWidget
 
-        if not pw.has_multimedia():
+        if not has_multimedia():
             self.skipTest("Qt Multimedia unavailable")
         w = PlayerWidget()
         self.addCleanup(lambda: (w.shutdown(), w.deleteLater(), self._pump()))
@@ -871,7 +869,7 @@ class MiniPlayerWidgetTests(_TabFixture):
 
 class MediaKeyTests(_TabFixture):
     def _make_player(self):
-        from ui.player_widget import PlayerWidget, has_multimedia
+        from ui.player_widget import PlayerWidget
 
         if not has_multimedia():
             self.skipTest("Qt Multimedia unavailable")

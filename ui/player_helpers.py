@@ -1,10 +1,9 @@
 """Helpers puros del reproductor (constantes, rutas, drops, audio).
 
 Extraídos de ``ui.player_widget`` en la Fase 2 (auditoría 2026-12):
-sin estado de widget; ``PlayerWidget`` los importa de vuelta y los
-re-exporta (``pw.has_multimedia``, ``pw.SAVE_INTERVAL_MS``… siguen
-funcionando para callers/tests). Otros consumidores (ocio_tab,
-settings_dialog) importan ya desde aquí.
+sin estado de widget; ``PlayerWidget`` y sus mixins importan de
+aquí lo que usan, sin re-exportar (los callers importan desde este
+módulo: ocio_tab, settings_dialog, tests).
 """
 
 from __future__ import annotations

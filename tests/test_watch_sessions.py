@@ -23,7 +23,7 @@ if str(_TESTS_DIR) not in sys.path:
 
 from core import watch_sessions as ws  # noqa: E402
 from helpers import qapp as _app  # noqa: E402
-from ui import player_widget as pw  # noqa: E402
+from ui.player_helpers import has_multimedia  # noqa: E402
 from ui.player_widget import PlayerWidget  # noqa: E402
 
 
@@ -189,7 +189,7 @@ class PlayerHookTests(unittest.TestCase):
         teardown_player_widget(w)
 
     def test_save_progress_payload_unchanged(self) -> None:
-        if not pw.has_multimedia():
+        if not has_multimedia():
             self.skipTest("Qt Multimedia unavailable")
         w = self._widget()
         try:
@@ -269,7 +269,7 @@ class PlayerHookTests(unittest.TestCase):
         # Regresión: open_item validaba el archivo DESPUÉS de mutar el
         # estado: cerraba la sesión anterior, abría una para el item
         # inexistente y cambiaba _item/títulos aunque nada sonara.
-        if not pw.has_multimedia():
+        if not has_multimedia():
             self.skipTest("Qt Multimedia unavailable")
         w = self._widget()
         try:
@@ -291,7 +291,7 @@ class PlayerHookTests(unittest.TestCase):
             self._teardown(w)
 
     def test_write_failure_never_breaks_playback(self) -> None:
-        if not pw.has_multimedia():
+        if not has_multimedia():
             self.skipTest("Qt Multimedia unavailable")
         w = self._widget()
         w._session_file = self.tmp  # directorio: append fallará

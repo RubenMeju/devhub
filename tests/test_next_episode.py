@@ -20,7 +20,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-import ui.player_widget as pw  # noqa: E402
+from ui.player_helpers import has_multimedia  # noqa: E402
 from ui.next_episode_card import COUNTDOWN_SECONDS, NextEpisodeCard  # noqa: E402
 from ui.player_widget import PlayerWidget  # noqa: E402
 
@@ -92,7 +92,7 @@ class SuggestionTests(unittest.TestCase):
             _teardown(widget)
 
     def test_unknown_duration_only_at_end(self) -> None:
-        if not pw.has_multimedia():
+        if not has_multimedia():
             self.skipTest("Qt Multimedia unavailable")
         from PySide6.QtMultimedia import QMediaPlayer as _P
 
@@ -119,7 +119,7 @@ class SuggestionTests(unittest.TestCase):
             widget._item = {"path": "/tmp/m.mp4", "title": "Peli", "kind": "movie"}
             widget._next_item = {"path": "/tmp/n.mp4", "title": "X", "kind": "movie"}
             widget._on_next_dismissed()  # flags coherentes aunque no elegible
-            if pw.has_multimedia():
+            if has_multimedia():
                 from PySide6.QtMultimedia import QMediaPlayer as _P
 
                 widget._on_media_status(_P.MediaStatus.EndOfMedia)
@@ -145,7 +145,7 @@ class SuggestionTests(unittest.TestCase):
     def test_seek_back_hides_big_next_button(self) -> None:
         # Regresión: tras EndOfMedia el botón grande "Reproducir
         # siguiente" quedaba visible aunque el usuario buscara atrás.
-        if not pw.has_multimedia():
+        if not has_multimedia():
             self.skipTest("Qt Multimedia unavailable")
         from types import SimpleNamespace
 
@@ -179,7 +179,7 @@ class CountdownTests(unittest.TestCase):
         widget._on_media_status(_P.MediaStatus.EndOfMedia)
 
     def test_autoplay_on_counts_down_and_fires_once(self) -> None:
-        if not pw.has_multimedia():
+        if not has_multimedia():
             self.skipTest("Qt Multimedia unavailable")
         widget = _series_widget(autoplay=True)
         widget.show()
@@ -210,7 +210,7 @@ class CountdownTests(unittest.TestCase):
             card.deleteLater()
 
     def test_cancel_does_not_fire(self) -> None:
-        if not pw.has_multimedia():
+        if not has_multimedia():
             self.skipTest("Qt Multimedia unavailable")
         widget = _series_widget(autoplay=True)
         widget.show()
@@ -230,7 +230,7 @@ class CountdownTests(unittest.TestCase):
             _teardown(widget)
 
     def test_autoplay_off_manual_without_countdown(self) -> None:
-        if not pw.has_multimedia():
+        if not has_multimedia():
             self.skipTest("Qt Multimedia unavailable")
         widget = _series_widget(autoplay=False)
         widget.show()
@@ -248,7 +248,7 @@ class CountdownTests(unittest.TestCase):
             _teardown(widget)
 
     def test_seek_back_cancels_and_no_rearm(self) -> None:
-        if not pw.has_multimedia():
+        if not has_multimedia():
             self.skipTest("Qt Multimedia unavailable")
         widget = _series_widget(autoplay=True)
         widget.show()
@@ -269,7 +269,7 @@ class CountdownTests(unittest.TestCase):
             _teardown(widget)
 
     def test_stop_back_shutdown_cancel(self) -> None:
-        if not pw.has_multimedia():
+        if not has_multimedia():
             self.skipTest("Qt Multimedia unavailable")
         for closer in ("stop", "back", "shutdown"):
             widget = _series_widget(autoplay=True)
@@ -294,7 +294,7 @@ class CountdownTests(unittest.TestCase):
                 _teardown(widget)
 
     def test_fs_enter_exit_keeps_remaining(self) -> None:
-        if not pw.has_multimedia():
+        if not has_multimedia():
             self.skipTest("Qt Multimedia unavailable")
         widget = _series_widget(autoplay=True)
         widget.show()

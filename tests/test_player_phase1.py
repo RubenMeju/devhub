@@ -41,6 +41,7 @@ from core.media_manager import MediaManager  # noqa: E402
 from ui import ocio_tab as ocio_mod  # noqa: E402
 from ui.player_overlay import ControlOverlay  # noqa: E402
 from ui.player_widget import PlayerWidget  # noqa: E402
+from ui.player_helpers import has_multimedia  # noqa: E402
 from ui.seek_slider import ClickSeekSlider  # noqa: E402
 
 
@@ -234,9 +235,8 @@ class EmbeddedKeysTests(unittest.TestCase):
     def test_stop_button_and_media_stop_key_reach_stop(self) -> None:
         # Regresión: PlayerWidget.stop() era inalcanzable desde la UI
         # (sin botón ni tecla); la maquinaria restart quedaba muerta.
-        from ui import player_widget as _pw
 
-        if not _pw.has_multimedia():
+        if not has_multimedia():
             self.skipTest("Qt Multimedia unavailable")
         w = PlayerWidget()
         try:
@@ -255,9 +255,8 @@ class EmbeddedKeysTests(unittest.TestCase):
             _teardown(w)
 
     def test_playback_rate_cycle_apply_and_persist(self) -> None:
-        from ui import player_widget as _pw
 
-        if not _pw.has_multimedia():
+        if not has_multimedia():
             self.skipTest("Qt Multimedia unavailable")
         w = PlayerWidget()
         try:
@@ -392,9 +391,8 @@ class ResumeAbandonedTests(unittest.TestCase):
             _teardown(w)
 
     def test_seek_back_clears_ended_and_new_session_on_play(self) -> None:
-        from ui import player_widget as pw
 
-        if not pw.has_multimedia():
+        if not has_multimedia():
             self.skipTest("Qt Multimedia unavailable")
         w = PlayerWidget()
         try:
@@ -513,9 +511,8 @@ class VideoClickToggleTests(unittest.TestCase):
         _app()
 
     def _shown_widget(self, clip: str) -> PlayerWidget:
-        from ui import player_widget as pw
 
-        if not pw.has_multimedia():
+        if not has_multimedia():
             self.skipTest("Qt Multimedia unavailable")
         w = PlayerWidget()
         _fake_item(w, clip)

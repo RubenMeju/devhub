@@ -24,12 +24,10 @@ from ui.player_helpers import (  # noqa: F401
     RESUME_CONFIRM_RATIO,
     RESUME_CONFIRM_TOLERANCE_MS,
     RESUME_TIMEOUT_MS,
-    SAVE_INTERVAL_MS,  # noqa: F401 - re-export (pw.SAVE_INTERVAL_MS)
     SESSION_HEARTBEAT_MS,
     SKIP_MS,
     _PLAYER_KEY_ACTIONS,
     _action_style,
-    _ghost_style,  # noqa: F401 - re-export (pw._ghost_style)
     audio_device_id_str,
     audio_device_label,
     build_dropped_item,
@@ -43,7 +41,6 @@ from ui.player_helpers import (  # noqa: F401
     player_button_qss,  # noqa: F401 - re-export
     should_throttled_save,
 )
-from ui.player_time import format_time_ms  # noqa: F401 - re-export (pw.format_time_ms)
 
 logger = logging.getLogger("ui.player_widget")  # namespace histórico (Fase C)
 

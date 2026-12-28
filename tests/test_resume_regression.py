@@ -38,7 +38,7 @@ from PySide6.QtWidgets import QApplication, QStackedWidget, QWidget  # noqa: E40
 from core.history_progress import movie_progress  # noqa: E402
 from core.media_manager import MediaManager  # noqa: E402
 from ui import ocio_tab as ocio_mod  # noqa: E402
-from ui import player_widget as pw  # noqa: E402
+from ui.player_helpers import has_multimedia  # noqa: E402
 from ui.player_widget import PlayerWidget  # noqa: E402
 
 
@@ -542,7 +542,7 @@ class FinishedVideoTests(_IsolatedEnv):
             _teardown_tab(tab)
 
     def test_end_of_media_clamps_to_duration(self) -> None:
-        if not pw.has_multimedia():
+        if not has_multimedia():
             self.skipTest("Qt Multimedia unavailable")
         from PySide6.QtMultimedia import QMediaPlayer as _P
 

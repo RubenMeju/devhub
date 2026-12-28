@@ -24,21 +24,19 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import Qt, QTimer, Signal, QUrl
-from PySide6.QtGui import QAction, QActionGroup, QPixmap  # noqa: F401 - re-export (namespace histórico)
+from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
-    QMenu,  # noqa: F401 - re-export (namespace histórico)
     QPushButton,
     QVBoxLayout,
     QWidget,
 )
 
-from ui.player_overlay import HIDE_DELAY_MS, POLL_INTERVAL_MS, TRACKED_PROP  # noqa: F401 - re-export
+from ui.player_overlay import HIDE_DELAY_MS, POLL_INTERVAL_MS
 from ui.player_helpers import (
     AUDIO_OUTPUT_DEFAULT,
     FS_FLASH_SUPPRESS_S,
-    FS_WATCHDOG_RETRY_MS,  # noqa: F401 - re-export (subsistemas movidos)
     INHIBIT_RELEASE_GRACE_MS,
     ITEM_EXISTS_CACHE_MS,
     MANUAL_SEEK_THROTTLE_MS,
@@ -49,31 +47,16 @@ from ui.player_helpers import (
     RESUME_CONFIRM_RATIO,
     RESUME_CONFIRM_TOLERANCE_MS,
     RESUME_TIMEOUT_MS,
-    SAVE_INTERVAL_MS,  # noqa: F401 - re-export (pw.SAVE_INTERVAL_MS)
-    SESSION_HEARTBEAT_MS,  # noqa: F401 - re-export (subsistemas movidos)
     SKIP_MS,
     _PLAYER_KEY_ACTIONS,
     _action_style,
-    _ghost_style,  # noqa: F401 - re-export (pw._ghost_style)
-    audio_device_id_str,  # noqa: F401 - re-export (tests)
-    audio_device_label,  # noqa: F401 - re-export (tests)
     build_dropped_item,
-    extract_dropped_media_path,  # noqa: F401 - re-export
     extract_dropped_video_path,
-    format_fs_title,  # noqa: F401 - re-export (subsistemas movidos)
-    has_multimedia,  # noqa: F401 - re-export (pw.has_multimedia)
-    is_supported_audio_path,  # noqa: F401 - re-export
-    is_supported_media_path,  # noqa: F401 - re-export
-    is_supported_video_path,  # noqa: F401 - re-export
-    player_button_qss,  # noqa: F401 - re-export
     should_throttled_save,
 )
-from ui.player_time import format_time_ms  # noqa: F401 - re-export (pw.format_time_ms)
+from ui.player_time import format_time_ms
 from ui.theme import (
     BG,
-    BORDER,  # noqa: F401 - re-export (namespace histórico)
-    SURFACE,  # noqa: F401 - re-export (namespace histórico)
-    SURFACE_ALT,  # noqa: F401 - re-export (namespace histórico)
     TEXT,
     TEXT_MUTED,
     player_icon_button_qss,

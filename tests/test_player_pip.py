@@ -17,6 +17,7 @@ from datetime import date
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from ui.player_helpers import has_multimedia  # noqa: E402
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
@@ -65,7 +66,7 @@ class MusicStatsExclusionTests(unittest.TestCase):
         qapp()
         import ui.player_widget as pw
 
-        if not pw.has_multimedia():
+        if not has_multimedia():
             self.skipTest("Qt Multimedia unavailable")
         widget = pw.PlayerWidget()
         try:
@@ -127,7 +128,7 @@ class PlayerPipTests(unittest.TestCase):
     def _video_widget(self):  # noqa: ANN202 - helper local
         import ui.player_widget as pw
 
-        if not pw.has_multimedia():
+        if not has_multimedia():
             self.skipTest("Qt Multimedia unavailable")
         widget = pw.PlayerWidget()
         widget._item = {"path": "/tmp/a.mp4", "title": "Peli", "kind": "movie"}
@@ -203,9 +204,8 @@ class PlayerPipTests(unittest.TestCase):
             teardown_player_widget(widget)
 
     def test_end_of_media_exits_pip_and_cancels_autoplay(self) -> None:
-        import ui.player_widget as pw
 
-        if not pw.has_multimedia():
+        if not has_multimedia():
             self.skipTest("Qt Multimedia unavailable")
         from PySide6.QtMultimedia import QMediaPlayer as _P
 
@@ -535,7 +535,7 @@ class TabLeavePipTests(unittest.TestCase):
     def _attach_player(self, window, snap: dict, *, kind: str = "movie"):  # noqa: ANN001, ANN202
         import ui.player_widget as pw
 
-        if not pw.has_multimedia():
+        if not has_multimedia():
             self.skipTest("Qt Multimedia unavailable")
         widget = pw.PlayerWidget()
         item = {"path": "/tmp/a.mp4", "title": "Peli", "kind": kind}

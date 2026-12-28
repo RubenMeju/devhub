@@ -80,7 +80,8 @@ class LazyPlayerWidgetTests(unittest.TestCase):
                 self._teardown(tab)
 
     def test_ensure_builds_once_and_installs_in_page(self) -> None:
-        from ui.player_widget import PlayerWidget, has_multimedia
+        from ui.player_helpers import has_multimedia
+        from ui.player_widget import PlayerWidget
 
         if not has_multimedia():
             self.skipTest("Qt Multimedia unavailable")
@@ -108,7 +109,8 @@ class LazyPlayerWidgetTests(unittest.TestCase):
                 self._teardown(tab)
 
     def test_ensure_respects_injected_widget(self) -> None:
-        from ui.player_widget import PlayerWidget, has_multimedia
+        from ui.player_helpers import has_multimedia
+        from ui.player_widget import PlayerWidget
 
         if not has_multimedia():
             self.skipTest("Qt Multimedia unavailable")
@@ -126,7 +128,7 @@ class LazyPlayerWidgetTests(unittest.TestCase):
                 self._teardown(tab)
 
     def test_open_in_player_builds_signals_and_switches_page(self) -> None:
-        from ui.player_widget import has_multimedia
+        from ui.player_helpers import has_multimedia
 
         if not has_multimedia():
             self.skipTest("Qt Multimedia unavailable")

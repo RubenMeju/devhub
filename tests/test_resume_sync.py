@@ -35,7 +35,7 @@ from PySide6.QtWidgets import QApplication, QStackedWidget, QWidget  # noqa: E40
 
 from core.media_manager import MediaManager  # noqa: E402
 from ui import ocio_tab as ocio_mod  # noqa: E402
-from ui import player_widget as pw  # noqa: E402
+from ui.player_helpers import has_multimedia  # noqa: E402
 from ui.player_widget import PlayerWidget  # noqa: E402
 
 CLIP_DIR = Path("/tmp/devhub-player-test")
@@ -249,7 +249,7 @@ def _clips_available() -> bool:
     genera con lavfi (35 s) si ffmpeg está; sin ffmpeg sigue el skip,
     pero con la razón correcta ("could not synthesize").
     """
-    if not pw.has_multimedia():
+    if not has_multimedia():
         return False
     clip = CLIP_DIR / "clip_mp4.mp4"
     if clip.is_file():
@@ -334,7 +334,7 @@ class ResumeSyncSimulatedTests(_IsolatedEnv):
         widget._player = mock.Mock()
 
     def test_transient_echoes_never_degrade_and_converge(self) -> None:
-        if not pw.has_multimedia():
+        if not has_multimedia():
             self.skipTest("Qt Multimedia unavailable")
         from PySide6.QtMultimedia import QMediaPlayer as _P
 
