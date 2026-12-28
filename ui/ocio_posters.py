@@ -7,6 +7,8 @@ contratos; ``OcioTab`` compone este mixin y la API publica
 
 from __future__ import annotations
 
+from ui.ocio_host import OcioHostAttrs
+
 import os
 from pathlib import Path
 from typing import Any
@@ -29,7 +31,7 @@ import logging
 
 logger = logging.getLogger("ui.ocio_tab")
 
-class OcioPostersMixin:
+class OcioPostersMixin(OcioHostAttrs):
     def _invalidate_home_posters(self, paths: list[Any]) -> None:
         service = getattr(self, "_image_service", None)
         if service is None:
@@ -302,8 +304,8 @@ class OcioPostersMixin:
             QMessageBox.warning(self, "Descarga de portadas", "Selecciona al menos una categoría (Películas, Series, Descargadas o Música).")
             return
 
-        folders = []
-        kinds = []
+        folders: list[Path] = []
+        kinds: list[str | None] = []
         exclude: list[bool] = []
         if selections["movies"] and movies_folder:
             folders.append(Path(movies_folder))
@@ -554,23 +556,23 @@ class OcioPostersMixin:
         self._set_scan_spinning(False)
         try:
             last = getattr(self, "_last_scan", None) or {}
-            movies = int(last.get("movies", 0) or 0)
-            series = int(last.get("series", 0) or 0)
+            movies_n = int(last.get("movies", 0) or 0)
+            series_n = int(last.get("series", 0) or 0)
             episodes = int(last.get("episodes", 0) or 0)
             if not episodes:
                 # Compatibilidad con cachés antiguos sin "episodes".
                 episodes = len(getattr(self, "_series_episodes", None) or [])
-            if movies or series:
+            if movies_n or series_n:
                 try:
                     downloads_total = len(getattr(self, "_downloads_items", None) or [])
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                     logger.debug("ui/ocio_posters.py:_on_poster_completed fallo ignorado: %r", exc)
                     downloads_total = 0
-                text = self._scan_summary_text(movies, series)
+                text = self._scan_summary_text(movies_n, series_n)
                 if downloads_total:
                     text += f" · {downloads_total} descargada{'s' if downloads_total != 1 else ''}"
                 self.scan_label.setText(text)
-                self.scan_label.setToolTip(self._series_tooltip(series, episodes))
+                self.scan_label.setToolTip(self._series_tooltip(series_n, episodes))
         except (RuntimeError, TypeError, ValueError):
             pass
         self.btn_posters.setEnabled(True)

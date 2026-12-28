@@ -38,11 +38,10 @@ lint-s-clean:
 typecheck:
 	$(PYTHON) -m mypy core --ignore-missing-imports
 
-# Gate por fichero en ui/: modulos ya limpios con follow-imports=skip
-# (el resto de ui/ sigue informativo; subir ficheros a esta lista al
-# dejarlos en verde, nunca bajarla).
+# Gate bloqueante sobre todo ui/ (0 errores desde que los mixins
+# declaran su contrato de host en ui/*_host.py).
 typecheck-ui:
-	$(PYTHON) -m mypy ui/__init__.py ui/about.py ui/dashboard_tab.py ui/docker_logs_dialog.py ui/docker_worker.py ui/drives_widget.py ui/drives_worker.py ui/icons.py ui/latency_probe.py ui/media_card.py ui/media_detail_dialog.py ui/music_controller.py ui/music_covers.py ui/music_queue_panel.py ui/music_queue_state.py ui/next_episode_card.py ui/ocio_empty.py ui/ocio_music.py ui/ocio_pip.py ui/ocio_topbar.py ui/ocio_widgets.py ui/ocio_workers.py ui/opencode_tab.py ui/pip_window.py ui/player_helpers.py ui/player_overlay.py ui/player_pip.py ui/player_time.py ui/poster_dialog.py ui/rail_widget.py ui/seek_slider.py ui/series_dialog.py ui/settings_nav.py ui/shortcuts.py ui/shortcuts_help_dialog.py ui/stats_view.py ui/tasks_components.py ui/tasks_tab.py ui/theme.py ui/tmdb_worker_registry.py ui/tray.py ui/update_dialog.py ui/update_worker.py ui/vault_dialogs.py ui/vault_tab.py ui/weather_widget.py ui/widgets.py ui/worker_detach.py --ignore-missing-imports --follow-imports=skip
+	$(PYTHON) -m mypy ui --ignore-missing-imports
 
 env-check:
 	$(PYTHON) scripts/check_env_sync.py

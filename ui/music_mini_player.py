@@ -132,7 +132,7 @@ def _local_paths_from_mime(mime: Any) -> list[str]:
 
 def wire_music_intents(
     widget: Any,
-    dispatch: Callable[..., None],
+    dispatch: Callable[..., Any],
     *,
     expand: Callable[[], None] | None = None,
 ) -> None:

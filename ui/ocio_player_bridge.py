@@ -7,6 +7,8 @@ contratos; ``OcioTab`` compone este mixin y la API publica
 
 from __future__ import annotations
 
+from ui.ocio_host import OcioHostAttrs
+
 import os
 import time
 from pathlib import Path
@@ -36,7 +38,7 @@ _VOLUME_PERSIST_DEBOUNCE_MS = 500
 
 logger = logging.getLogger("ui.ocio_tab")
 
-class OcioPlayerBridgeMixin:
+class OcioPlayerBridgeMixin(OcioHostAttrs):
     def _on_card_clicked(self, item: dict[str, Any]) -> None:
         # Música: clic abre la página en línea (cantante/álbum). Las
         # fichas modales legacy se retiraron (F2): sin página, nada.
@@ -326,7 +328,7 @@ class OcioPlayerBridgeMixin:
                 from core.platform_utils import is_windows, launch_detached
 
                 if is_windows():
-                    os.startfile(str(file_path))  # noqa: S606
+                    os.startfile(str(file_path))  # noqa: S606  # type: ignore[attr-defined]
                 else:
                     launch_detached(["xdg-open", str(file_path)])
                 opened = True

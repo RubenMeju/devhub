@@ -23,7 +23,7 @@ import re
 import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any, Iterable, Mapping, Sequence
 
 logger = logging.getLogger(__name__)
 COMPLETION_THRESHOLD = 0.95
@@ -194,7 +194,7 @@ def _episode_order_key(ep: Mapping[str, Any]) -> tuple[int, int, str]:
 
 def find_next_episode(
     current: Mapping[str, Any],
-    episodes: list[Mapping[str, Any]],
+    episodes: Sequence[Mapping[str, Any]],
 ) -> dict[str, Any] | None:
     """Return the episode following ``current`` in real numeric order.
 

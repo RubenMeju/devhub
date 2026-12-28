@@ -7,6 +7,8 @@ contratos; ``OcioTab`` compone este mixin y la API publica
 
 from __future__ import annotations
 
+from ui.ocio_host import OcioHostAttrs
+
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -31,7 +33,7 @@ import logging
 
 logger = logging.getLogger("ui.ocio_tab")
 
-class OcioScanMixin:
+class OcioScanMixin(OcioHostAttrs):
     def _restore_folders(self) -> None:
         from core.config import sanitize_download_folders
 

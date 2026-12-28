@@ -532,8 +532,8 @@ def _is_within(path: str, roots: list[str]) -> bool:
 
 
 def delete_copied_sources(
-    src_paths: list[str],
-    roots: list[str | Path],
+    src_paths: Sequence[str],
+    roots: Sequence[str | Path],
     remove_empty_parents: bool = False,
 ) -> dict:
     """Borra originales ya copiados. Solo dentro de ``roots`` (seguro).

@@ -7,6 +7,8 @@ contratos; ``OcioTab`` compone este mixin y la API publica
 
 from __future__ import annotations
 
+from ui.ocio_host import OcioHostAttrs
+
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +27,7 @@ import logging
 
 logger = logging.getLogger("ui.ocio_tab")
 
-class OcioSendMixin:
+class OcioSendMixin(OcioHostAttrs):
     def _on_send_download(self, item: dict[str, Any], kind: str) -> None:
         """Copiar un archivo de Descargadas a Películas/Series (hilo + re-escaneo).
 
@@ -293,7 +295,7 @@ class OcioSendMixin:
         if self._is_closing():
             return
         try:
-            data = dict(payload or {})  # type: ignore[arg-type]
+            data = dict(payload or {})  # type: ignore[call-overload]
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/ocio_send.py:_on_send_show_done fallo ignorado: %r", exc)
             data = {}

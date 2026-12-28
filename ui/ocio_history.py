@@ -7,6 +7,8 @@ contratos; ``OcioTab`` compone este mixin y la API publica
 
 from __future__ import annotations
 
+from ui.ocio_host import OcioHostAttrs
+
 from pathlib import Path
 from typing import Any
 
@@ -37,7 +39,7 @@ import logging
 
 logger = logging.getLogger("ui.ocio_tab")
 
-class OcioHistoryMixin:
+class OcioHistoryMixin(OcioHostAttrs):
     def _watched_paths(self, limit: int = 5000) -> set[str]:
         # S1: solo rutas -> camino barato sin overlay TMDB ni ids.
         try:
@@ -551,7 +553,7 @@ class OcioHistoryMixin:
         # Descargadas: rellenan huecos (póster/next) sin desplazar a la
         # biblioteca: solo entran rutas y (show, temporada, episodio) nuevos.
         try:
-            known_eps = {
+            known_eps: set[tuple[str, Any, Any]] = {
                 (
                     str(ep.get("show_key") or ""),
                     ep.get("season"),
@@ -572,7 +574,7 @@ class OcioHistoryMixin:
                 by_path[path] = item
             if item.get("kind") == "series":
                 try:
-                    key = (
+                    dkey = (
                         str(item.get("show_key") or ""),
                         item.get("season"),
                         item.get("episode"),
@@ -580,8 +582,8 @@ class OcioHistoryMixin:
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                     logger.debug("ui/ocio_history.py:_rebuild_history_library_index fallo ignorado: %r", exc)
                     continue
-                if key not in known_eps:
-                    known_eps.add(key)
+                if dkey not in known_eps:
+                    known_eps.add(dkey)
                     show_key = str(item.get("show_key") or "")
                     if show_key:
                         by_show.setdefault(show_key, []).append(item)
@@ -719,7 +721,11 @@ class OcioHistoryMixin:
                 info["line"] = series_line(parsed["season"], parsed["episode"])
             if next_ep is not None:
                 try:
-                    info["next_text"] = next_label(int(next_ep.get("season")), int(next_ep.get("episode")))
+                    _season = next_ep.get("season")
+                    _episode = next_ep.get("episode")
+                    if _season is None or _episode is None:
+                        raise TypeError("sin season/episode")
+                    info["next_text"] = next_label(int(_season), int(_episode))
                 except (TypeError, ValueError):
                     info["next_text"] = None
                 display["next_item"] = next_ep
