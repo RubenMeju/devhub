@@ -7,6 +7,8 @@ señales publicas no cambian.
 
 from __future__ import annotations
 
+from ui.player_host import PlayerHostAttrs
+
 import logging
 
 
@@ -50,7 +52,7 @@ except ImportError:  # pragma: no cover - depende del entorno
     HAS_MULTIMEDIA = False
 
 
-class PlayerNextMixin:
+class PlayerNextMixin(PlayerHostAttrs):
     def set_autoplay_enabled(self, enabled: bool) -> None:
         """Activa/desactiva la cuenta atrás de autoplay. Nunca lanza."""
         try:

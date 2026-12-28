@@ -176,7 +176,7 @@ class PlayerWidget(
         # Modo audio (Now Playing musical): carátula en vez de vídeo,
         # sin pantalla completa ni OSD de vídeo (manda la de Ocio).
         self._is_audio_mode = False
-        self._cover_cache_key: tuple[str, int] | None = None
+        self._cover_cache_key: tuple[str, int, float] | None = None
         self._player: Any | None = None
         self._audio: Any | None = None
         self._video: Any | None = None
@@ -273,7 +273,7 @@ class PlayerWidget(
         self._skip_ms = SKIP_MS
         # QMediaDevices vivo (para audioOutputsChanged): se crea en
         # _build_player; None sin Multimedia.
-        self._media_devices = None
+        self._media_devices: Any = None
         # Caché ligera de pistas para tests/regresión (el menú lee el
         # backend en cada apertura; esto solo refleja el último
         # ``tracksChanged`` sin tocar reproducción ni historial).
@@ -360,7 +360,7 @@ class PlayerWidget(
         # aproveche todo el alto. Sin esto, seek+controles en el layout
         # restaban ~110px al vídeo en ventana normal.
         self._emb_overlay = None
-        self._emb_bar = None
+        self._emb_bar: Any = None
         self._emb_win_tracked = None
         self._emb_follow_timer = QTimer(self)
         self._emb_follow_timer.setInterval(500)
@@ -1521,8 +1521,9 @@ class PlayerWidget(
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_widget.py:_apply_audio_mode fallo ignorado: %r", exc)
         try:
-            if getattr(self, "_video", None) is not None:
-                self._video.setVisible(not audio)
+            _video_widget = getattr(self, "_video", None)
+            if _video_widget is not None:
+                _video_widget.setVisible(not audio)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_widget.py:_apply_audio_mode fallo ignorado: %r", exc)
         try:
@@ -1616,7 +1617,7 @@ class PlayerWidget(
                 from core.platform_utils import is_windows, launch_detached
 
                 if is_windows():
-                    _os.startfile(folder)  # noqa: S606
+                    _os.startfile(folder)  # noqa: S606  # type: ignore[attr-defined]
                 else:
                     launch_detached(["xdg-open", folder])
                 opened = True

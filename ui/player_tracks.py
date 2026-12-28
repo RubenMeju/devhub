@@ -7,6 +7,8 @@ señales publicas no cambian.
 
 from __future__ import annotations
 
+from ui.player_host import PlayerHostAttrs
+
 import logging
 from typing import Any
 
@@ -66,7 +68,7 @@ except ImportError:  # pragma: no cover - depende del entorno
     HAS_MULTIMEDIA = False
 
 
-class PlayerTracksMixin:
+class PlayerTracksMixin(PlayerHostAttrs):
     def _refresh_mute_icon(self) -> None:
         """Sincroniza el icono de mute con el estado real (solo visual)."""
         from ui.icons import set_button_icon

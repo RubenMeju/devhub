@@ -7,6 +7,8 @@ señales publicas no cambian.
 
 from __future__ import annotations
 
+from ui.player_host import PlayerHostAttrs
+
 import logging
 import time
 
@@ -51,7 +53,7 @@ except ImportError:  # pragma: no cover - depende del entorno
     HAS_MULTIMEDIA = False
 
 
-class PlayerIdleMixin:
+class PlayerIdleMixin(PlayerHostAttrs):
     def _idle_inhibitor_get(self):  # type: ignore[no-untyped-def]
         """Devuelve el inhibidor, creándolo una vez. Nunca lanza."""
         try:

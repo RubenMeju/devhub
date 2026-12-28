@@ -7,6 +7,8 @@ señales publicas no cambian.
 
 from __future__ import annotations
 
+from ui.player_host import PlayerHostAttrs
+
 import logging
 import time
 from typing import Any
@@ -53,7 +55,7 @@ except ImportError:  # pragma: no cover - depende del entorno
     HAS_MULTIMEDIA = False
 
 
-class PlayerSessionMixin:
+class PlayerSessionMixin(PlayerHostAttrs):
     def _start_session(self, item: dict[str, Any]) -> None:
         """Crea el tracker y su meta (started_at/date locales). No hace I/O.
 

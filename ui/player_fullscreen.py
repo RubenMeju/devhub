@@ -7,6 +7,8 @@ señales publicas no cambian.
 
 from __future__ import annotations
 
+from ui.player_host import PlayerHostAttrs
+
 import logging
 
 from PySide6.QtCore import Qt
@@ -56,7 +58,7 @@ except ImportError:  # pragma: no cover - depende del entorno
     HAS_MULTIMEDIA = False
 
 
-class PlayerFullscreenMixin:
+class PlayerFullscreenMixin(PlayerHostAttrs):
     def toggle_fullscreen(self) -> None:
         """Alterna la ventana dedicada de pantalla completa.
 
