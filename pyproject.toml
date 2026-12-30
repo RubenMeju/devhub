@@ -55,6 +55,9 @@ version = {attr = "core.version.__version__"}
 # Refactor F0-F4 (2026-12-27): medido 63,87 % en local (3.12) → se
 # mantiene en 60 hasta ver la medida en CI; ver mínimos por fichero
 # en scripts/check_file_coverage.py.
+# Auditoría 2026-12-30: suite rápida completa (1659 tests, Python 3.12)
+# mide 64,91 % combinado → el ratchet sube a 64. Nunca se baja; al
+# mejorar módulos se sube y se actualizan los mínimos por fichero.
 source = ["core", "ui"]
 omit = ["tests/*", "*/__pycache__/*"]
 # Fase 1 (auditoría 2026-12): cobertura de ramas además de líneas;
@@ -63,7 +66,7 @@ branch = true
 
 [tool.coverage.report]
 show_missing = true
-fail_under = 60
+fail_under = 64
 
 [tool.ruff]
 # Gate bloqueante en CI (job test-fast-linux): errores de sintaxis y

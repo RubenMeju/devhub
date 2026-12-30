@@ -31,6 +31,7 @@ import logging
 
 logger = logging.getLogger("ui.ocio_tab")
 
+
 class OcioPostersMixin(OcioHostAttrs):
     def _invalidate_home_posters(self, paths: list[Any]) -> None:
         service = getattr(self, "_image_service", None)
@@ -59,11 +60,11 @@ class OcioPostersMixin(OcioHostAttrs):
         ni escrituras. Una sola re-descarga a la vez.
         """
         tmdb, status = self._tmdb_context_or_none()
-        if tmdb is None:
-            QMessageBox.information(
-                self, "Re-descargar póster", self._tmdb_status_message(status)
-            )
+        if tmdb is None and status != "missing":
+            QMessageBox.information(self, "Re-descargar póster", self._tmdb_status_message(status))
             return
+        # Sin clave TMDB (bóveda desbloqueada) se usan fuentes públicas sin
+        # clave; con bóveda bloqueada se mantiene la puerta de seguridad.
 
         existing = getattr(self, "_redownload_thread", None)
         try:
@@ -78,7 +79,12 @@ class OcioPostersMixin(OcioHostAttrs):
             )
             return
 
-        thread = _SinglePosterThread(item, tmdb.snapshot, tmdb.store, parent=self)
+        thread = _SinglePosterThread(
+            item,
+            tmdb.snapshot if tmdb is not None else None,
+            tmdb.store if tmdb is not None else None,
+            parent=self,
+        )
         registry = getattr(self, "_worker_registry", None)
         if registry is not None:
             try:
@@ -107,9 +113,7 @@ class OcioPostersMixin(OcioHostAttrs):
             logger.debug("ui/ocio_posters.py:_on_redownload_poster fallo ignorado: %r", exc)
         thread.start()
 
-    def _on_redownload_finished(
-        self, result: Any, item: dict[str, Any] | None = None
-    ) -> None:
+    def _on_redownload_finished(self, result: Any, item: dict[str, Any] | None = None) -> None:
         """Aplica el resultado de la re-descarga (hilo GUI)."""
         if item is None:
             item = getattr(self, "_redownload_item", None) or {}
@@ -124,18 +128,16 @@ class OcioPostersMixin(OcioHostAttrs):
         try:
             self._set_scan_spinning(False)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-            logger.debug("ui/ocio_posters.py:_on_redownload_thread_finished fallo ignorado: %r", exc)
+            logger.debug(
+                "ui/ocio_posters.py:_on_redownload_thread_finished fallo ignorado: %r", exc
+            )
 
-    def _apply_redownload_result(
-        self, item: dict[str, Any], result: dict[str, Any]
-    ) -> None:
+    def _apply_redownload_result(self, item: dict[str, Any], result: dict[str, Any]) -> None:
         """Efectos de UI de una re-descarga terminada (antes inline síncrono)."""
         if "seasons" in item:
             if result.get("error"):
                 if result.get("stale"):
-                    QMessageBox.information(
-                        self, "Re-descargar póster", str(result["error"])
-                    )
+                    QMessageBox.information(self, "Re-descargar póster", str(result["error"]))
                 else:
                     QMessageBox.warning(self, "Re-descargar póster", str(result["error"]))
                 return
@@ -148,25 +150,37 @@ class OcioPostersMixin(OcioHostAttrs):
 
                         poster = downloaded_show_poster(str(item.get("show_key") or ""))
                     except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                        logger.debug("ui/ocio_posters.py:_apply_redownload_result fallo ignorado: %r", exc)
+                        logger.debug(
+                            "ui/ocio_posters.py:_apply_redownload_result fallo ignorado: %r", exc
+                        )
                         poster = None
                     if poster:
                         try:
                             current = list(getattr(self, "_downloads_items", None) or [])
                         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                            logger.debug("ui/ocio_posters.py:_apply_redownload_result fallo ignorado: %r", exc)
+                            logger.debug(
+                                "ui/ocio_posters.py:_apply_redownload_result fallo ignorado: %r",
+                                exc,
+                            )
                             current = []
                         for ep in current:
                             try:
                                 if (
                                     isinstance(ep, dict)
                                     and ep.get("kind") == "series"
-                                    and str(ep.get("show_key") or "") == str(item.get("show_key") or "")
-                                    and (not ep.get("poster") or not Path(str(ep["poster"])).is_file())
+                                    and str(ep.get("show_key") or "")
+                                    == str(item.get("show_key") or "")
+                                    and (
+                                        not ep.get("poster")
+                                        or not Path(str(ep["poster"])).is_file()
+                                    )
                                 ):
                                     ep["poster"] = poster
                             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                                logger.debug("ui/ocio_posters.py:_apply_redownload_result fallo ignorado: %r", exc)
+                                logger.debug(
+                                    "ui/ocio_posters.py:_apply_redownload_result fallo ignorado: %r",
+                                    exc,
+                                )
                                 continue
                         self._downloads_items = current
                         item["poster"] = poster
@@ -179,16 +193,18 @@ class OcioPostersMixin(OcioHostAttrs):
                     try:
                         self._active_series_dialog.accept()
                     except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                        logger.debug("ui/ocio_posters.py:_apply_redownload_result fallo ignorado: %r", exc)
+                        logger.debug(
+                            "ui/ocio_posters.py:_apply_redownload_result fallo ignorado: %r", exc
+                        )
                     self._active_series_dialog = None
-                QMessageBox.information(self, "Re-descargar póster", "Póster actualizado correctamente.")
+                QMessageBox.information(
+                    self, "Re-descargar póster", "Póster actualizado correctamente."
+                )
             return
 
         if result.get("error"):
             if result.get("stale"):
-                QMessageBox.information(
-                    self, "Re-descargar póster", str(result["error"])
-                )
+                QMessageBox.information(self, "Re-descargar póster", str(result["error"]))
             else:
                 QMessageBox.warning(self, "Re-descargar póster", str(result["error"]))
             return
@@ -198,7 +214,9 @@ class OcioPostersMixin(OcioHostAttrs):
                 try:
                     current = list(getattr(self, "_downloads_items", None) or [])
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                    logger.debug("ui/ocio_posters.py:_apply_redownload_result fallo ignorado: %r", exc)
+                    logger.debug(
+                        "ui/ocio_posters.py:_apply_redownload_result fallo ignorado: %r", exc
+                    )
                     current = []
                 replaced = False
                 for i, existing in enumerate(current):
@@ -208,7 +226,9 @@ class OcioPostersMixin(OcioHostAttrs):
                             replaced = True
                             break
                     except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                        logger.debug("ui/ocio_posters.py:_apply_redownload_result fallo ignorado: %r", exc)
+                        logger.debug(
+                            "ui/ocio_posters.py:_apply_redownload_result fallo ignorado: %r", exc
+                        )
                         continue
                 if not replaced:
                     current.append(item)
@@ -225,7 +245,9 @@ class OcioPostersMixin(OcioHostAttrs):
             # Fase 1: invalidar la entrada y regenerar el Home.
             self._invalidate_home_posters([item.get("poster")])
             self._refresh_home()
-            QMessageBox.information(self, "Re-descargar póster", "Póster actualizado correctamente.")
+            QMessageBox.information(
+                self, "Re-descargar póster", "Póster actualizado correctamente."
+            )
 
     def _download_missing_posters(self) -> None:
         """Start downloading missing posters from TMDB, with user selection.
@@ -243,11 +265,11 @@ class OcioPostersMixin(OcioHostAttrs):
             return
 
         tmdb, status = self._tmdb_context_or_none()
-        if tmdb is None:
-            QMessageBox.information(
-                self, "Descarga de portadas", self._tmdb_status_message(status)
-            )
+        if tmdb is None and status != "missing":
+            QMessageBox.information(self, "Descarga de portadas", self._tmdb_status_message(status))
             return
+        # Sin clave TMDB se descarga con fuentes públicas sin clave; la
+        # bóveda bloqueada sigue sin lanzar red (puerta de seguridad).
 
         media_config = self.config.get("media", {})
         if not isinstance(media_config, dict):
@@ -260,15 +282,15 @@ class OcioPostersMixin(OcioHostAttrs):
         try:
             from core.config import sanitize_download_folders
 
-            download_folders = sanitize_download_folders(
-                media_config.get("download_folders", [])
-            )
+            download_folders = sanitize_download_folders(media_config.get("download_folders", []))
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/ocio_posters.py:_download_missing_posters fallo ignorado: %r", exc)
             download_folders = []
 
         if (
-            not movies_folder and not series_folder and not download_folders
+            not movies_folder
+            and not series_folder
+            and not download_folders
             and not media_config.get("music_folder")
             and not getattr(self, "_music_groups", None)
         ):
@@ -281,7 +303,8 @@ class OcioPostersMixin(OcioHostAttrs):
         # Música: álbumes sin portada (ni de carpeta, ni embebida, ni
         # ya descargada — el escáner ya aplica ese respaldo).
         music_missing = [
-            g for g in (getattr(self, "_music_groups", None) or [])
+            g
+            for g in (getattr(self, "_music_groups", None) or [])
             if isinstance(g, dict) and not g.get("cover")
         ]
         music_count = len(music_missing)
@@ -292,16 +315,23 @@ class OcioPostersMixin(OcioHostAttrs):
             series_count=series_count,
             downloads_count=downloads_count,
             music_count=music_count,
+            no_key=tmdb is None,
         )
         if not dialog.exec():
             return
 
         selections = dialog.selections()
         if (
-            not selections["movies"] and not selections["series"]
-            and not selections.get("downloads") and not selections.get("music")
+            not selections["movies"]
+            and not selections["series"]
+            and not selections.get("downloads")
+            and not selections.get("music")
         ):
-            QMessageBox.warning(self, "Descarga de portadas", "Selecciona al menos una categoría (Películas, Series, Descargadas o Música).")
+            QMessageBox.warning(
+                self,
+                "Descarga de portadas",
+                "Selecciona al menos una categoría (Películas, Series, Descargadas o Música).",
+            )
             return
 
         folders: list[Path] = []
@@ -323,7 +353,9 @@ class OcioPostersMixin(OcioHostAttrs):
                 try:
                     path = Path(str(folder)).expanduser()
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                    logger.debug("ui/ocio_posters.py:_download_missing_posters fallo ignorado: %r", exc)
+                    logger.debug(
+                        "ui/ocio_posters.py:_download_missing_posters fallo ignorado: %r", exc
+                    )
                     continue
                 folders.append(path)
                 kinds.append(None)
@@ -331,7 +363,9 @@ class OcioPostersMixin(OcioHostAttrs):
                 try:
                     download_roots.append(os.path.realpath(str(path)))
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                    logger.debug("ui/ocio_posters.py:_download_missing_posters fallo ignorado: %r", exc)
+                    logger.debug(
+                        "ui/ocio_posters.py:_download_missing_posters fallo ignorado: %r", exc
+                    )
         self._poster_download_roots = download_roots
         self._poster_scopes = {
             "movies": bool(selections["movies"] and movies_folder),
@@ -348,8 +382,7 @@ class OcioPostersMixin(OcioHostAttrs):
         # queda pendiente y se lanza al terminar la música.
         if selections.get("music"):
             all_groups = [
-                g for g in (getattr(self, "_music_groups", None) or [])
-                if isinstance(g, dict)
+                g for g in (getattr(self, "_music_groups", None) or []) if isinstance(g, dict)
             ]
             if selections.get("only_missing", True):
                 music_albums = list(music_missing)
@@ -359,13 +392,11 @@ class OcioPostersMixin(OcioHostAttrs):
                 # el escaneo y no merece la pena re-buscarlas).
                 _pdir = str(poster_dir)
                 music_albums = [
-                    g for g in all_groups
-                    if not g.get("cover")
-                    or str(g.get("cover") or "").startswith(_pdir)
+                    g
+                    for g in all_groups
+                    if not g.get("cover") or str(g.get("cover") or "").startswith(_pdir)
                 ]
-            started_music = self._start_music_cover_download(
-                music_albums, poster_dir=poster_dir
-            )
+            started_music = self._start_music_cover_download(music_albums, poster_dir=poster_dir)
             if started_music:
                 self._pending_poster_job = (
                     {
@@ -387,7 +418,7 @@ class OcioPostersMixin(OcioHostAttrs):
         self._launch_poster_thread(folders, kinds, exclude, tmdb, poster_dir)
 
     def _launch_poster_thread(self, folders, kinds, exclude, tmdb, poster_dir) -> bool:
-        """Lanza el lote TMDB (películas/series/descargadas)."""
+        """Lanza el lote de portadas (TMDB o fuentes públicas sin clave)."""
         self.btn_posters.setEnabled(False)
         self.btn_posters.setText("Descargando...")
         self.progress_bar.setVisible(False)
@@ -405,8 +436,8 @@ class OcioPostersMixin(OcioHostAttrs):
         self._poster_thread = PosterDownloaderThread(
             self._media_manager,
             folders,
-            snapshot=tmdb.snapshot,
-            store=tmdb.store,
+            snapshot=tmdb.snapshot if tmdb is not None else None,
+            store=tmdb.store if tmdb is not None else None,
             poster_dir=poster_dir,
             timeout=15.0,
             kinds=kinds,
@@ -487,8 +518,7 @@ class OcioPostersMixin(OcioHostAttrs):
             tracks = list(getattr(self, "_music_items", None) or [])
             if tracks:
                 folder = str(getattr(self, "_scan_current_music_folder", "") or "")
-                self._start_music_build(
-                    tracks, folder, mode="covers", load_playlists=False)
+                self._start_music_build(tracks, folder, mode="covers", load_playlists=False)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: se conserva lo anterior
             logger.debug("ui/ocio_posters.py:_on_music_covers_completed fallo ignorado: %r", exc)
 
@@ -621,7 +651,8 @@ class OcioPostersMixin(OcioHostAttrs):
 
                 roots = list(getattr(self, "_poster_download_roots", None) or [])
                 dl_items = [
-                    item for item in dl_items
+                    item
+                    for item in dl_items
                     if not is_excluded_download(item.get("path") or "", roots)
                 ]
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log

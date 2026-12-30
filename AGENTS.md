@@ -11,12 +11,12 @@ source venv/bin/activate
 make check        # env-check + lint + lint-s-clean + typecheck (core) + tests rápidos
 make test-fast    # pytest rápido (gate de CI, ver CONTRIBUTING.md)
 make lint         # ruff
-make typecheck    # mypy core (debe dar cero errores)
+make typecheck typecheck-ui   # mypy core y ui (deben dar cero errores)
 ```
 
 ## Reglas
 
-- `ui/` todavía es informativo para mypy; `core/` debe quedar en cero errores.
+- `core/` y `ui/` deben quedar en cero errores de mypy (`make check` y CI corren ambos).
 - Dependencia nueva: pin exacto (`==`) en `requirements.txt` con hashes,
   licencia en `licenses/` y filas en `docs/DEPENDENCY-MANIFEST.md` y
   `THIRD-PARTY-NOTICES.md` (detalle en `CONTRIBUTING.md`).

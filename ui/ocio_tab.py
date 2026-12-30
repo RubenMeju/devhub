@@ -46,6 +46,7 @@ from core.media_manager import (
 )
 from core.poster_downloader import PosterDownloaderThread
 from ui.history_card import HistoryListWidget
+
 # PlayerWidget se importa perezoso en _ensure_player_widget
 # (ui/ocio_player_bridge.py): importarlo aquí arrastraba QtMultimedia
 # en cada arranque.
@@ -227,20 +228,17 @@ class OcioTab(
         _media_cfg = self.config.get("media")
         _media_cfg = _media_cfg if isinstance(_media_cfg, dict) else {}
         try:
-            self._music_repeat: str = sanitize_music_repeat(
-                _media_cfg.get("music_repeat"))
+            self._music_repeat: str = sanitize_music_repeat(_media_cfg.get("music_repeat"))
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/ocio_tab.py:__init__ fallo ignorado: %r", exc)
             self._music_repeat = "off"
         try:
-            self._music_shuffle: bool = sanitize_music_shuffle(
-                _media_cfg.get("music_shuffle"))
+            self._music_shuffle: bool = sanitize_music_shuffle(_media_cfg.get("music_shuffle"))
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/ocio_tab.py:__init__ fallo ignorado: %r", exc)
             self._music_shuffle = False
         try:
-            self._music_ambient: bool = sanitize_music_ambient(
-                _media_cfg.get("music_ambient"))
+            self._music_ambient: bool = sanitize_music_ambient(_media_cfg.get("music_ambient"))
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/ocio_tab.py:__init__ fallo ignorado: %r", exc)
             self._music_ambient = True
@@ -332,6 +330,14 @@ class OcioTab(
 
     def _notify_config_fresh(self, fresh: dict[str, Any]) -> None:
         """M-1a: propaga el objeto vigente al propietario (best-effort)."""
+        try:
+            if isinstance(fresh, dict):
+                self.config = fresh
+            sync_folders = getattr(self, "_sync_player_library_folders", None)
+            if callable(sync_folders):
+                sync_folders(fresh)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/ocio_tab.py:_notify_config_fresh sync fallo ignorado: %r", exc)
         cb = getattr(self, "_on_config_fresh", None)
         if cb is None:
             return
@@ -339,6 +345,23 @@ class OcioTab(
             cb(fresh)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/ocio_tab.py:_notify_config_fresh fallo ignorado: %r", exc)
+
+    def _sync_player_library_folders(self, fresh: dict[str, Any] | None = None) -> None:
+        """Actualiza en caliente las carpetas que conoce el reproductor."""
+        try:
+            cfg = fresh if isinstance(fresh, dict) else getattr(self, "config", {})
+            media = cfg.get("media") if isinstance(cfg, dict) else None
+            if not isinstance(media, dict):
+                media = {}
+            player = getattr(self, "_player_widget", None)
+            setter = getattr(player, "set_library_folders", None)
+            if callable(setter):
+                setter(
+                    movies_folder=str(media.get("movies_folder") or ""),
+                    series_folder=str(media.get("series_folder") or ""),
+                )
+        except Exception as exc:  # noqa: BLE001 - cosmético
+            logger.debug("ui/ocio_tab.py:_sync_player_library_folders fallo ignorado: %r", exc)
 
     def on_vault_state_changed(self, unlocked: bool) -> None:
         """Slot ante bloqueo/desbloqueo (Fase 2C).
@@ -413,10 +436,7 @@ class OcioTab(
         self._tmdb_online_available = available
         if available:
             status_text = "● TMDB online"
-            tip = (
-                "Funciones online disponibles (TMDB). "
-                "Busca en TMDB las portadas que falten."
-            )
+            tip = "Funciones online disponibles (TMDB). Busca en TMDB las portadas que falten."
         elif locked:
             status_text = "○ TMDB local · bóveda bloqueada"
             tip = (
@@ -425,10 +445,7 @@ class OcioTab(
             )
         else:
             status_text = "○ TMDB local · sin clave"
-            tip = (
-                "Sin clave TMDB en la bóveda: configúrala en Bóveda. "
-                "Ocio funciona en modo local."
-            )
+            tip = "Sin clave TMDB en la bóveda: configúrala en Bóveda. Ocio funciona en modo local."
         label = getattr(self, "tmdb_status_label", None)
         if label is not None:
             label.setText(status_text)
@@ -477,7 +494,6 @@ class OcioTab(
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/ocio_tab.py:_build_ui fallo ignorado: %r", exc)
 
-
     def _build_status_header_widgets(self) -> None:
         # Fase 2D.2-c: indicador online/local (solo lectura local).
         self.tmdb_status_label = QLabel("")
@@ -496,9 +512,7 @@ class OcioTab(
         self._scan_spinner.setObjectName("scanSpinner")
         self._scan_spinner.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
         self._scan_spinner.setFixedWidth(18)
-        self._scan_spinner.setAlignment(
-            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
-        )
+        self._scan_spinner.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         # Reservar el hueco desde el inicio (texto vacío pero visible):
         # así el primer escaneo no desplaza el conteo ni la TopBar.
         self._scan_spinner.setText("")
@@ -511,9 +525,7 @@ class OcioTab(
         self.scan_label = QLabel("")
         self.scan_label.setObjectName("muted")
         self.scan_label.setWordWrap(False)
-        self.scan_label.setAlignment(
-            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
-        )
+        self.scan_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.scan_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11px;")
 
     def _build_legacy_controls(self, outer) -> None:
@@ -538,7 +550,8 @@ class OcioTab(
         self.btn_scan = QPushButton("🔄 Escanear bibliotecas")
         self.btn_scan.setToolTip(
             "Escanea películas, series y descargas. La música se busca "
-            "desde la página Música («Buscar música nueva»).")
+            "desde la página Música («Buscar música nueva»)."
+        )
         self.btn_scan.clicked.connect(self._start_scan)
         self.btn_scan.setVisible(False)
 
@@ -588,7 +601,9 @@ class OcioTab(
         self.progress_bar.setValue(0)
         self.progress_label = QLabel("")
         self.progress_label.setWordWrap(True)
-        self.progress_label.setAlignment(Qt.AlignmentFlag.AlignCenter | Qt.AlignmentFlag.AlignVCenter)
+        self.progress_label.setAlignment(
+            Qt.AlignmentFlag.AlignCenter | Qt.AlignmentFlag.AlignVCenter
+        )
         self.progress_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
 
         status_row.addStretch(1)
@@ -630,7 +645,6 @@ class OcioTab(
         self._build_library_data_stores()
         self._build_home_stack(library_page_layout)
         self.view_stack.addWidget(self.library_page)
-
 
     def _build_library_data_stores(self) -> None:
         # ---- Biblioteca (almacen oculto) ----
@@ -738,9 +752,7 @@ class OcioTab(
                 _status_layout.addWidget(self.tmdb_status_label)
                 _status_layout.addWidget(self._scan_spinner)
                 try:
-                    self.scan_label.setSizePolicy(
-                        _SP.Policy.Expanding, _SP.Policy.Preferred
-                    )
+                    self.scan_label.setSizePolicy(_SP.Policy.Expanding, _SP.Policy.Preferred)
                 except (RuntimeError, AttributeError):
                     pass
                 _status_layout.addWidget(self.scan_label, 1)
@@ -767,15 +779,14 @@ class OcioTab(
                 self._home_stack.music_play_artist_requested.connect(self._on_music_artist_play)
                 self._home_stack.music_enqueue_requested.connect(self._on_music_enqueue)
                 self._home_stack.scan_music_requested.connect(
-                    lambda _=False: self.start_music_scan())
+                    lambda _=False: self.start_music_scan()
+                )
                 # Gestión de playlists desde su página (renombrar/borrar):
                 # señales directas de la página (no pasan por el stack).
                 try:
                     _mpage = self._home_stack.music_page
-                    _mpage.playlist_rename_requested.connect(
-                        self._on_music_playlist_rename)
-                    _mpage.playlist_delete_requested.connect(
-                        self._on_music_playlist_delete)
+                    _mpage.playlist_rename_requested.connect(self._on_music_playlist_rename)
+                    _mpage.playlist_delete_requested.connect(self._on_music_playlist_delete)
                 except (RuntimeError, AttributeError):
                     pass
             except (RuntimeError, AttributeError):
@@ -822,9 +833,7 @@ class OcioTab(
         # ---- Vista 2: Reproductor integrado ----
         self.player_page = QWidget()
         self.player_page.setObjectName("ocioPlayerPage")
-        self.player_page.setStyleSheet(
-            f"QWidget#ocioPlayerPage {{ background-color: {OCIO_BG}; }}"
-        )
+        self.player_page.setStyleSheet(f"QWidget#ocioPlayerPage {{ background-color: {OCIO_BG}; }}")
         player_page_layout = QVBoxLayout(self.player_page)
         player_page_layout.setContentsMargins(0, 0, 0, 0)
         player_page_layout.setSpacing(0)
@@ -990,7 +999,9 @@ class OcioTab(
         try:
             from PySide6.QtCore import QSettings
 
-            section = str(QSettings("DevHub", "DevHub").value("ocio/last_section", "home") or "home")
+            section = str(
+                QSettings("DevHub", "DevHub").value("ocio/last_section", "home") or "home"
+            )
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/ocio_tab.py:_restore_ocio_section fallo ignorado: %r", exc)
             section = "home"
@@ -1078,10 +1089,8 @@ class OcioTab(
             ):
                 try:
                     mus_sc = _QShortcut(seq, self)
-                    mus_sc.setContext(
-                        _Qt.ShortcutContext.WidgetWithChildrenShortcut)
-                    mus_sc.activated.connect(
-                        lambda _a=act: self._music_shortcut(_a))
+                    mus_sc.setContext(_Qt.ShortcutContext.WidgetWithChildrenShortcut)
+                    mus_sc.activated.connect(lambda _a=act: self._music_shortcut(_a))
                     self._ocio_shortcuts.append(mus_sc)
                 except (RuntimeError, TypeError, AttributeError):
                     continue
@@ -1141,9 +1150,7 @@ class OcioTab(
         except RuntimeError:
             pass
         try:
-            loader = StatsLoader(
-                getattr(self, "_media_manager", None), parent=self
-            )
+            loader = StatsLoader(getattr(self, "_media_manager", None), parent=self)
             if not self._track_worker(loader):
                 try:
                     loader.setParent(None)
@@ -1153,12 +1160,8 @@ class OcioTab(
                 return
             token = int(getattr(self, "_stats_token", 0) or 0) + 1
             self._stats_token = token
-            loader.stats_ready.connect(
-                lambda data, _t=token: self._on_stats_ready(data, _t)
-            )
-            loader.stats_failed.connect(
-                lambda _msg, _t=token: self._on_stats_failed(_t)
-            )
+            loader.stats_ready.connect(lambda data, _t=token: self._on_stats_ready(data, _t))
+            loader.stats_failed.connect(lambda _msg, _t=token: self._on_stats_failed(_t))
             loader.finished.connect(loader.deleteLater)
             self._stats_loader = loader
             loader.start()
@@ -1256,7 +1259,7 @@ class OcioTab(
             logger.debug("ui/ocio_tab.py:_on_search_escaped fallo ignorado: %r", exc)
 
     def _on_rail_more(self, row_id: str) -> None:
-        """"Ver todo" de una fila de Inicio → página completa (Fase 2)."""
+        """ "Ver todo" de una fila de Inicio → página completa (Fase 2)."""
         try:
             target = str(row_id or "")
         except (AttributeError, TypeError):
@@ -1359,18 +1362,28 @@ class OcioTab(
         music_tracks = getattr(self, "_music_items", None) or []
         novedades = getattr(self, "_home_novedades", None) or []
         downloads = (
-            getattr(self, "_home_downloads", None)
-            or getattr(self, "_downloads_items", None)
-            or []
+            getattr(self, "_home_downloads", None) or getattr(self, "_downloads_items", None) or []
         )
         matches: list[dict[str, Any]] = []
         music_collections = getattr(self, "_music_collections", None) or []
-        for item in list(movies) + list(shows) + list(music_artists) + list(music_collections) + list(novedades) + list(downloads):
+        for item in (
+            list(movies)
+            + list(shows)
+            + list(music_artists)
+            + list(music_collections)
+            + list(novedades)
+            + list(downloads)
+        ):
             try:
                 hay = term in str(item.get("title", "")).lower()
                 if not hay:
                     hay = term in str(item.get("artist", "")).lower()
-                if not hay and item.get("kind") in ("musicdir", "musicartist", "musiccollection", "musicplaylist"):
+                if not hay and item.get("kind") in (
+                    "musicdir",
+                    "musicartist",
+                    "musiccollection",
+                    "musicplaylist",
+                ):
                     hay = term in str(item.get("rel_dir", "")).lower()
                 if hay:
                     matches.append(item)
@@ -1431,7 +1444,8 @@ class OcioTab(
             from core.row_model import build_rows
 
             movies = [
-                m for m in (getattr(self.movies_grid, "_all_items", None) or [])
+                m
+                for m in (getattr(self.movies_grid, "_all_items", None) or [])
                 if isinstance(m, dict) and m.get("kind", "movie") == "movie"
             ]
             # Progreso fresco del historial sobre los modelos en memoria:
@@ -1458,9 +1472,11 @@ class OcioTab(
                                 if rec.get("watched_at"):
                                     m["watched_at"] = rec.get("watched_at")
                         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                            logger.debug("ui/ocio_tab.py:_rebuild_home_rows fallo ignorado: %r", exc)
+                            logger.debug(
+                                "ui/ocio_tab.py:_rebuild_home_rows fallo ignorado: %r", exc
+                            )
                             continue
-                    for ep in (getattr(self, "_series_episodes", None) or []):
+                    for ep in getattr(self, "_series_episodes", None) or []:
                         try:
                             if not isinstance(ep, dict):
                                 continue
@@ -1473,9 +1489,11 @@ class OcioTab(
                                 if rec.get("watched_at"):
                                     ep["watched_at"] = rec.get("watched_at")
                         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                            logger.debug("ui/ocio_tab.py:_rebuild_home_rows fallo ignorado: %r", exc)
+                            logger.debug(
+                                "ui/ocio_tab.py:_rebuild_home_rows fallo ignorado: %r", exc
+                            )
                             continue
-                    for d in (getattr(self, "_downloads_items", None) or []):
+                    for d in getattr(self, "_downloads_items", None) or []:
                         try:
                             if not isinstance(d, dict):
                                 continue
@@ -1488,7 +1506,9 @@ class OcioTab(
                                 if rec.get("watched_at"):
                                     d["watched_at"] = rec.get("watched_at")
                         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                            logger.debug("ui/ocio_tab.py:_rebuild_home_rows fallo ignorado: %r", exc)
+                            logger.debug(
+                                "ui/ocio_tab.py:_rebuild_home_rows fallo ignorado: %r", exc
+                            )
                             continue
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/ocio_tab.py:_rebuild_home_rows fallo ignorado: %r", exc)
@@ -1526,22 +1546,26 @@ class OcioTab(
                             lib = build_music_library(flat, root_name="Música")
                             music_artists = [dict(a) for a in (lib.get("artists") or [])]
                             if not music_collections:
-                                music_collections = [dict(c) for c in (lib.get("collections") or [])]
+                                music_collections = [
+                                    dict(c) for c in (lib.get("collections") or [])
+                                ]
                         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                            logger.debug("ui/ocio_tab.py:_rebuild_home_rows fallo ignorado: %r", exc)
+                            logger.debug(
+                                "ui/ocio_tab.py:_rebuild_home_rows fallo ignorado: %r", exc
+                            )
                             music_artists = []
                 self._music_collections = music_collections
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/ocio_tab.py:_rebuild_home_rows fallo ignorado: %r", exc)
                 music_artists = list(getattr(self, "_music_artists", None) or [])
             self._home_music = music_artists
-            flat_downloads = [d for d in (getattr(self, "_downloads_items", None) or []) if isinstance(d, dict)]
+            flat_downloads = [
+                d for d in (getattr(self, "_downloads_items", None) or []) if isinstance(d, dict)
+            ]
             # Descargadas: pelis sueltas + series agrupadas por show
             # (igual que la rejilla de Series de la biblioteca).
             dl_movies = [d for d in flat_downloads if d.get("kind", "movie") != "series"]
-            dl_shows = build_series_groups(
-                [d for d in flat_downloads if d.get("kind") == "series"]
-            )
+            dl_shows = build_series_groups([d for d in flat_downloads if d.get("kind") == "series"])
             downloads: list[dict[str, Any]] = list(dl_movies)
             for group in dl_shows:
                 try:
@@ -1554,9 +1578,34 @@ class OcioTab(
                 except (AttributeError, TypeError):
                     continue
             self._home_downloads = downloads
+            # Externos en progreso («Abrir con»): historial a medias
+            # fuera de biblioteca/descargadas, para «Continuar viendo».
+            externals: list[dict[str, Any]] = []
+            try:
+                from core.row_model import external_continue_items
+
+                _known_paths = [str(m.get("path") or "") for m in movies]
+                _known_paths += [
+                    str(ep.get("path") or "")
+                    for ep in (getattr(self, "_series_episodes", None) or [])
+                    if isinstance(ep, dict)
+                ]
+                _known_paths += [str(d.get("path") or "") for d in flat_downloads]
+                externals = [
+                    item
+                    for item in external_continue_items(records, _known_paths)
+                    if Path(str(item.get("path") or "")).is_file()
+                ]
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: sin externos
+                logger.debug("ui/ocio_tab.py:_rebuild_home_rows externos fallo ignorado: %r", exc)
+                externals = []
             rows = build_rows(
-                movies, shows, list(self._home_novedades), downloads,
+                movies,
+                shows,
+                list(self._home_novedades),
+                downloads,
                 music=list(music_artists),
+                externals=externals,
             )
             stack.home.set_rows(rows)
             try:
@@ -1581,9 +1630,7 @@ class OcioTab(
                     if callable(watched_fn):
                         stack.music_page.set_watched_paths(watched_fn())
                 except AttributeError:
-                    stack.music_page.set_model(
-                        list(getattr(self, "_home_music", None) or [])
-                    )
+                    stack.music_page.set_model(list(getattr(self, "_home_music", None) or []))
                 novedades_sorted = sorted(
                     list(getattr(self, "_home_novedades", None) or []),
                     key=lambda n: (
@@ -1607,7 +1654,11 @@ class OcioTab(
             # Reaplicar la búsqueda activa sobre el modelo nuevo.
             try:
                 bar = getattr(self, "_home_topbar", None)
-                if bar is not None and bar.current_section() == "search" and bar.search_text().strip():
+                if (
+                    bar is not None
+                    and bar.current_section() == "search"
+                    and bar.search_text().strip()
+                ):
                     self._apply_home_search()
             except RuntimeError:
                 pass
@@ -1651,9 +1702,7 @@ class OcioTab(
         except (RuntimeError, AttributeError):
             pass
         try:
-            worker = _NovedadesFetchThread(
-                getattr(self, "_tmdb_store", None), parent=self
-            )
+            worker = _NovedadesFetchThread(getattr(self, "_tmdb_store", None), parent=self)
         except (RuntimeError, TypeError):
             return
         if registry is not None:
@@ -1693,8 +1742,6 @@ class OcioTab(
         # Sin reprogramar el worker: la caché ya quedó actualizada.
         self._rebuild_home_rows()
 
-
-
     # ------------------------------------------------------------------
     # Ajustes globales
     # ------------------------------------------------------------------
@@ -1721,9 +1768,7 @@ class OcioTab(
                 tmdb_store=_store,
             )
             try:
-                dlg.tmdbKeyStateChanged.connect(
-                    self.on_tmdb_key_state_changed
-                )
+                dlg.tmdbKeyStateChanged.connect(self.on_tmdb_key_state_changed)
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/ocio_tab.py:_open_settings fallo ignorado: %r", exc)
             dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
@@ -1739,59 +1784,18 @@ class OcioTab(
     # Folder handling
     # ------------------------------------------------------------------
 
-
-        # Sin auto-scan aquí: el escaneo de arranque es explícito y
-        # diferido (MainWindow lo programa tras mostrar la ventana vía
-        # maybe_start_scan_on_startup), para no competir con la
-        # construcción de la ventana ni depender del orden de __init__.
-
-
-
-
-
-
+    # Sin auto-scan aquí: el escaneo de arranque es explícito y
+    # diferido (MainWindow lo programa tras mostrar la ventana vía
+    # maybe_start_scan_on_startup), para no competir con la
+    # construcción de la ventana ni depender del orden de __init__.
 
     # ------------------------------------------------------------------
     # Scanning
     # ------------------------------------------------------------------
 
-
-
-
-
-
-
-
     # ------------------------------------------------------------------
     # Música (MVP): hilo independiente en paralelo al de vídeo.
     # ------------------------------------------------------------------
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     # ------------------------------------------------------------------
     # Search
@@ -1805,7 +1809,6 @@ class OcioTab(
     # Series grouping
     # ------------------------------------------------------------------
 
-
     def _refresh_series_grid(self) -> None:
         """Rebuild the series grid: one card per show with episode counts."""
         groups = build_series_groups(self._series_episodes)
@@ -1814,8 +1817,6 @@ class OcioTab(
             seasons = group.get("season_count", 0)
             group["subtitle"] = f"📺 {count} episodios · {seasons} temp."
         self.series_grid.set_items(groups)
-
-
 
     # ------------------------------------------------------------------
     # Playback handling
@@ -1848,177 +1849,25 @@ class OcioTab(
             return None, status
         return ctx, "ok"
 
-
-
-
-
-
-
-
-
     # ------------------------------------------------------------------
     # Música por cantante/álbum: fichas + carpeta completa + cola.
     # ------------------------------------------------------------------
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     # ------------------------------------------------------------------
     # Reproducción integrada (Fase 14)
     # ------------------------------------------------------------------
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     # ------------------------------------------------------------------
     # Arrastrar y soltar: soltar una película la reproduce de inmediato.
     # ------------------------------------------------------------------
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     # ------------------------------------------------------------------
     # History
     # ------------------------------------------------------------------
 
-
-
-
-
-
-
-
-
-
-
-
     # ------------------------------------------------------------------
     # Poster downloads
     # ------------------------------------------------------------------
-
-
-
-
-
-
-
 
     # ------------------------------------------------------------------
     # Cleanup
@@ -2048,8 +1897,7 @@ class OcioTab(
         # S2: aplicar y detener la cola de guardados de historial
         # (el shutdown del reproductor pudo encolar el último progreso).
         try:
-            shutdown_saves = getattr(
-                self._media_manager, "shutdown_saves", None)
+            shutdown_saves = getattr(self._media_manager, "shutdown_saves", None)
             if callable(shutdown_saves):
                 shutdown_saves()
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
@@ -2090,6 +1938,7 @@ class OcioTab(
             "_music_thread",
             "_copy_thread",
             "_copy_series_thread",
+            "_move_thread",
             "_stats_loader",
             "_poster_thread",
             "_redownload_thread",
@@ -2165,6 +2014,7 @@ class OcioTab(
             "_music_thread",
             "_copy_thread",
             "_copy_series_thread",
+            "_move_thread",
             "_stats_loader",
             "_poster_thread",
             "_redownload_thread",
@@ -2173,6 +2023,16 @@ class OcioTab(
         ):
             try:
                 setattr(self, attr, None)
+            except (RuntimeError, AttributeError):
+                pass
+        for move_attr in (
+            "_move_src_path",
+            "_move_prev_record",
+            "_move_item_snapshot",
+            "_move_meta",
+        ):
+            try:
+                setattr(self, move_attr, None)
             except (RuntimeError, AttributeError):
                 pass
         try:

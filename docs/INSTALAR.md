@@ -12,7 +12,7 @@ instalación y sobreviven a actualizaciones y desinstalaciones.
 | Windows 10/11 | `%APPDATA%\DevHub` | `%LOCALAPPDATA%\DevHub` |
 
 Ficheros: `config.json`, `vault.enc` (bóveda cifrada Fernet), `tasks.json`,
-`media_history.json`, `media_tmdb_cache.json`, `media_posters/`,
+`media_history.json`, `media_tmdb_cache.json`, `media_poster_sources.json`, `media_posters/`,
 `migration_backup/`, `migration_report*.json`.
 
 ## Linux Mint — AppImage (recomendado)

@@ -286,6 +286,27 @@ class PlayerPipMixin:
         try:
             geo = self._pip_saved_geometry()
             if geo is not None:
+                # La pantalla de destino pudo desaparecer (monitor
+                # desconectado): recolocar dentro de las pantallas
+                # actuales en vez de abrir la PiP fuera de la vista.
+                try:
+                    from PySide6.QtGui import QGuiApplication
+
+                    from ui.player_osd_geometry import clamp_rect_to_screens
+
+                    screens = []
+                    for scr in QGuiApplication.screens() or []:
+                        try:
+                            avail = scr.availableGeometry()
+                            screens.append(
+                                (avail.x(), avail.y(),
+                                 avail.width(), avail.height()))
+                        except Exception as exc:  # noqa: BLE001 - pantalla ilegible
+                            logger.debug("ui/player_pip.py:_place_pip_window pantalla ignorada: %r", exc)
+                            continue
+                    geo = clamp_rect_to_screens(tuple(geo), screens)  # type: ignore[arg-type]
+                except Exception as exc:  # noqa: BLE001 - cosmético
+                    logger.debug("ui/player_pip.py:_place_pip_window clamp fallo ignorado: %r", exc)
                 try:
                     win.setFixedSize(geo[2], geo[3])
                 except Exception as exc:  # noqa: BLE001 - cosmético

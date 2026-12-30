@@ -75,12 +75,82 @@ class StreamGainTests(unittest.TestCase):
         sets = [c for c in runner.cmds if c[1] == "set-sink-input-volume"]
         self.assertEqual(sets, [["/usr/bin/pactl", "set-sink-input-volume", "10", "150%"]])
 
+    def test_default_runner_forces_c_locale(self) -> None:
+        from unittest import mock
+
+        import core.stream_gain as sg
+
+        captured: dict = {}
+
+        def fake_run(cmd, **kwargs):  # type: ignore[no-untyped-def]
+            captured.update(kwargs)
+            return SimpleNamespace(returncode=0, stdout="")
+
+        with mock.patch.object(sg.subprocess, "run", fake_run):
+            sg._default_runner(["pactl", "list", "sink-inputs"])
+        env = captured.get("env") or {}
+        self.assertEqual(env.get("LC_ALL"), "C")
+        self.assertEqual(env.get("LANG"), "C")
+
     def test_no_pactl_noop(self) -> None:
         from core.stream_gain import apply_stream_gain
 
         runner = _FakeRunner()
         self.assertFalse(apply_stream_gain(150, pid=4242, runner=runner, which=lambda n: None))
         self.assertEqual(runner.cmds, [])
+
+    def test_async_applies_in_background_and_coalesces(self) -> None:
+        """apply_stream_gain_async no bloquea y solo aplica el último valor."""
+        import threading
+        import time
+        from unittest import mock
+
+        import core.stream_gain as sg
+
+        started = threading.Event()
+        release = threading.Event()
+        seen: list[int] = []
+
+        def blocking_apply(percent: int) -> bool:
+            seen.append(percent)
+            if percent == 120:
+                started.set()
+                release.wait(timeout=5)
+            return True
+
+        with mock.patch.object(sg, "apply_stream_gain", side_effect=blocking_apply):
+            t0 = time.monotonic()
+            sg.apply_stream_gain_async(120)
+            self.assertLess(time.monotonic() - t0, 0.5)
+            self.assertTrue(started.wait(timeout=2))
+            # Mientras el worker está ocupado, solo queda el último pedido.
+            sg.apply_stream_gain_async(150)
+            sg.apply_stream_gain_async(200)
+            release.set()
+            deadline = time.monotonic() + 2
+            while sg._async_busy and time.monotonic() < deadline:
+                time.sleep(0.01)
+        self.assertFalse(sg._async_busy)
+        self.assertIsNone(sg._async_target)
+        self.assertEqual(seen, [120, 200])
+
+    def test_async_ignores_le_100_and_non_linux(self) -> None:
+        from unittest import mock
+
+        import core.stream_gain as sg
+
+        with mock.patch.object(sg, "apply_stream_gain") as apply_mock:
+            sg.apply_stream_gain_async(100)
+            sg.apply_stream_gain_async(0)
+        apply_mock.assert_not_called()
+        self.assertFalse(sg._async_busy)
+        with (
+            mock.patch.object(sg.sys, "platform", "win32"),
+            mock.patch.object(sg, "apply_stream_gain") as apply_mock,
+        ):
+            sg.apply_stream_gain_async(150)
+        apply_mock.assert_not_called()
+        self.assertFalse(sg._async_busy)
 
 
 if __name__ == "__main__":

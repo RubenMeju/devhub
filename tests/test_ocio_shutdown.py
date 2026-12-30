@@ -232,6 +232,7 @@ class OcioShutdownTests(unittest.TestCase):
                 "_music_thread",
                 "_copy_thread",
                 "_copy_series_thread",
+                "_move_thread",
                 "_stats_loader",
                 "_poster_thread",
                 "_redownload_thread",
@@ -239,6 +240,9 @@ class OcioShutdownTests(unittest.TestCase):
                 "_drop_expand_worker",
             )
             try:
+                tab._move_src_path = "/tmp/viejo.mkv"
+                tab._move_prev_record = {"progress_ms": 1}
+                tab._move_item_snapshot = {"path": "/tmp/viejo.mkv"}
                 for attr in attrs:
                     worker = _Worker(parent=tab)
                     setattr(tab, attr, worker)
@@ -256,6 +260,9 @@ class OcioShutdownTests(unittest.TestCase):
                     self.assertTrue(worker.cancelled.is_set())
                 for attr in attrs:
                     self.assertIsNone(getattr(tab, attr))
+                self.assertIsNone(tab._move_src_path)
+                self.assertIsNone(tab._move_prev_record)
+                self.assertIsNone(tab._move_item_snapshot)
                 self.assertEqual(getattr(tab, "_retired_scan_threads", []), [])
             finally:
                 for worker in workers:
@@ -281,8 +288,7 @@ class OcioShutdownTests(unittest.TestCase):
                     if worker is None or not worker.isRunning():
                         break
                     _pump(2)
-                self.assertEqual(
-                    [t["path"] for t in tab._music_queue], [str(clip)])
+                self.assertEqual([t["path"] for t in tab._music_queue], [str(clip)])
             finally:
                 self._close_tab(tab)
 
@@ -376,9 +382,7 @@ class OcioShutdownTests(unittest.TestCase):
             tab = self._make_tab(tmp, registry=registry)
             fake_thread = _Worker()
             try:
-                with mock.patch(
-                    "core.music_manager.MusicScanThread", return_value=fake_thread
-                ):
+                with mock.patch("core.music_manager.MusicScanThread", return_value=fake_thread):
                     self.assertTrue(tab._start_music_scan(tmp))
                 self.assertEqual(registry.active_count, 1)
                 self.assertFalse(registry.begin_drain())

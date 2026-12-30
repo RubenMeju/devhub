@@ -72,7 +72,8 @@ class PlayerFullscreenMixin(PlayerHostAttrs):
         try:
             # Música: sin pantalla completa de vídeo (Now Playing manda).
             if bool(getattr(self, "_is_audio_mode", False)) and not bool(
-                    getattr(self, "_is_fullscreen", False)):
+                getattr(self, "_is_fullscreen", False)
+            ):
                 return
             if self._is_fullscreen:
                 self.exit_fullscreen()
@@ -180,11 +181,15 @@ class PlayerFullscreenMixin(PlayerHostAttrs):
                     try:
                         self._fs_window.flash_overlay = flash
                     except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                        logger.debug("ui/player_fullscreen.py:_ensure_fs_window fallo ignorado: %r", exc)
+                        logger.debug(
+                            "ui/player_fullscreen.py:_ensure_fs_window fallo ignorado: %r", exc
+                        )
                     try:
                         self._install_fs_tracking(flash)
                     except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                        logger.debug("ui/player_fullscreen.py:_ensure_fs_window fallo ignorado: %r", exc)
+                        logger.debug(
+                            "ui/player_fullscreen.py:_ensure_fs_window fallo ignorado: %r", exc
+                        )
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/player_fullscreen.py:_ensure_fs_window fallo ignorado: %r", exc)
             # Fase 4: tarjeta FS perezosa para ventanas de versiones
@@ -198,13 +203,17 @@ class PlayerFullscreenMixin(PlayerHostAttrs):
                     try:
                         self._fs_window.card_overlay = card
                     except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                        logger.debug("ui/player_fullscreen.py:_ensure_fs_window fallo ignorado: %r", exc)
+                        logger.debug(
+                            "ui/player_fullscreen.py:_ensure_fs_window fallo ignorado: %r", exc
+                        )
                     try:
                         card.play_requested.connect(self._on_next_clicked)
                         card.cancel_requested.connect(self._on_next_cancel)
                         card.dismissed.connect(self._on_next_dismissed)
                     except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                        logger.debug("ui/player_fullscreen.py:_ensure_fs_window fallo ignorado: %r", exc)
+                        logger.debug(
+                            "ui/player_fullscreen.py:_ensure_fs_window fallo ignorado: %r", exc
+                        )
                     self._next_card_fs = card
                     self._fill_next_cards()
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
@@ -282,6 +291,12 @@ class PlayerFullscreenMixin(PlayerHostAttrs):
             logger.debug("ui/player_fullscreen.py:_ensure_fs_window fallo ignorado: %r", exc)
         self._fs_window = fs_window
         self._fs_overlay = overlay
+        # El botón «mover» de la OSD de FS sigue el estado del item actual
+        # (la barra se construyó antes de asignar self._fs_overlay).
+        try:
+            self._refresh_move_library_button()
+        except Exception as exc:  # noqa: BLE001 - cosmético
+            logger.debug("ui/player_fullscreen.py:_ensure_fs_window mover fallo ignorado: %r", exc)
         # Salto rápido vigente (media.skip_interval_seconds) para la
         # ventana recién creada (overlay FS reutilizable entre entradas).
         try:
@@ -295,8 +310,8 @@ class PlayerFullscreenMixin(PlayerHostAttrs):
                     _setter(_skip_ms)
                 except Exception as exc:  # noqa: BLE001 - nunca lanza
                     logger.debug(
-                        "ui/player_fullscreen.py:_ensure_fs_window salto "
-                        "ignorado: %r", exc)
+                        "ui/player_fullscreen.py:_ensure_fs_window salto ignorado: %r", exc
+                    )
         self._fs_title = title
         self._fs_flash = flash
         # Fase 4: guardar la tarjeta FS (contenido sync en _fill_next).
@@ -441,11 +456,7 @@ class PlayerFullscreenMixin(PlayerHostAttrs):
         # Devolver el sumidero al vídeo embebido ANTES de destruir la
         # ventana fs: nunca destruir un VideoOutput en uso por el player.
         try:
-            if (
-                self._is_fullscreen
-                and self._player is not None
-                and self._video is not None
-            ):
+            if self._is_fullscreen and self._player is not None and self._video is not None:
                 self._player.setVideoOutput(self._video)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_fullscreen.py:_cleanup_fs fallo ignorado: %r", exc)
@@ -588,7 +599,9 @@ class PlayerFullscreenMixin(PlayerHostAttrs):
                 if callable(_exit_pip):
                     _exit_pip()
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                logger.debug("ui/player_fullscreen.py:_enter_fullscreen salir de PiP fallo ignorado: %r", exc)
+                logger.debug(
+                    "ui/player_fullscreen.py:_enter_fullscreen salir de PiP fallo ignorado: %r", exc
+                )
         if not self._ensure_fs_window():
             return
         if self._fs_window is None or self._fs_overlay is None:
@@ -628,11 +641,15 @@ class PlayerFullscreenMixin(PlayerHostAttrs):
                     if callable(_set_screen):
                         _set_screen(_screen)
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                    logger.debug("ui/player_fullscreen.py:_enter_fullscreen fallo ignorado: %r", exc)
+                    logger.debug(
+                        "ui/player_fullscreen.py:_enter_fullscreen fallo ignorado: %r", exc
+                    )
                 try:
                     self._fs_window.setGeometry(_screen.geometry())
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                    logger.debug("ui/player_fullscreen.py:_enter_fullscreen fallo ignorado: %r", exc)
+                    logger.debug(
+                        "ui/player_fullscreen.py:_enter_fullscreen fallo ignorado: %r", exc
+                    )
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_fullscreen.py:_enter_fullscreen fallo ignorado: %r", exc)
         try:
@@ -702,9 +719,7 @@ class PlayerFullscreenMixin(PlayerHostAttrs):
             logger.debug("ui/player_fullscreen.py:_show_fs_controls fallo ignorado: %r", exc)
             overlay_visible = False
         try:
-            title_visible = bool(
-                self._fs_title is not None and self._fs_title.isVisible()
-            )
+            title_visible = bool(self._fs_title is not None and self._fs_title.isVisible())
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_fullscreen.py:_show_fs_controls fallo ignorado: %r", exc)
             title_visible = False
@@ -726,7 +741,9 @@ class PlayerFullscreenMixin(PlayerHostAttrs):
                 try:
                     self._fs_overlay.setVisible(True)
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                    logger.debug("ui/player_fullscreen.py:_show_fs_controls fallo ignorado: %r", exc)
+                    logger.debug(
+                        "ui/player_fullscreen.py:_show_fs_controls fallo ignorado: %r", exc
+                    )
         else:
             # Visible: asegurar opacidad completa si un fade-out quedó a
             # medias (p. ej. movimiento justo al ocultar), sin reiniciar.
@@ -752,7 +769,9 @@ class PlayerFullscreenMixin(PlayerHostAttrs):
                 try:
                     self._fs_title.setVisible(True)
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                    logger.debug("ui/player_fullscreen.py:_show_fs_controls fallo ignorado: %r", exc)
+                    logger.debug(
+                        "ui/player_fullscreen.py:_show_fs_controls fallo ignorado: %r", exc
+                    )
         try:
             if self._fs_window.cursor().shape() != Qt.CursorShape.ArrowCursor:
                 self._fs_window.setCursor(Qt.CursorShape.ArrowCursor)
@@ -763,7 +782,9 @@ class PlayerFullscreenMixin(PlayerHostAttrs):
                 try:
                     cur = self._fs_overlay.cursor().shape()
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                    logger.debug("ui/player_fullscreen.py:_show_fs_controls fallo ignorado: %r", exc)
+                    logger.debug(
+                        "ui/player_fullscreen.py:_show_fs_controls fallo ignorado: %r", exc
+                    )
                     cur = None
                 if cur != Qt.CursorShape.ArrowCursor:
                     self._fs_overlay.setCursor(Qt.CursorShape.ArrowCursor)
@@ -789,10 +810,7 @@ class PlayerFullscreenMixin(PlayerHostAttrs):
         # Fase 4: con tarjeta visible el cursor debe verse (Arrow) para
         # poder pulsar ▶/Cancelar.
         try:
-            card_visible = (
-                self._next_card_fs is not None
-                and self._next_card_fs.isVisible()
-            )
+            card_visible = self._next_card_fs is not None and self._next_card_fs.isVisible()
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_fullscreen.py:_hide_fs_controls fallo ignorado: %r", exc)
             card_visible = False
@@ -950,7 +968,9 @@ class PlayerFullscreenMixin(PlayerHostAttrs):
                 try:
                     base_x, base_y = int(geo.x()), int(geo.y())
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                    logger.debug("ui/player_fullscreen.py:_place_emb_overlay fallo ignorado: %r", exc)
+                    logger.debug(
+                        "ui/player_fullscreen.py:_place_emb_overlay fallo ignorado: %r", exc
+                    )
                     return False
             w = max(200, int(geo.width() or 0))
             try:
@@ -984,9 +1004,7 @@ class PlayerFullscreenMixin(PlayerHostAttrs):
                 return
             show = False
             try:
-                show = bool(self.isVisible()) and not bool(
-                    getattr(self, "_is_fullscreen", False)
-                )
+                show = bool(self.isVisible()) and not bool(getattr(self, "_is_fullscreen", False))
                 # Modo audio: la OSD de vídeo se oculta; manda la barra
                 # de transporte musical de Ocio en el layout.
                 if show and bool(getattr(self, "_is_audio_mode", False)):
@@ -998,7 +1016,9 @@ class PlayerFullscreenMixin(PlayerHostAttrs):
                             and self.video_container.isVisible()
                         )
                     except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                        logger.debug("ui/player_fullscreen.py:_sync_emb_overlay fallo ignorado: %r", exc)
+                        logger.debug(
+                            "ui/player_fullscreen.py:_sync_emb_overlay fallo ignorado: %r", exc
+                        )
                         show = True
                 # Con un diálogo modal abierto la OSD no debe taparlo.
                 if show:
@@ -1008,21 +1028,27 @@ class PlayerFullscreenMixin(PlayerHostAttrs):
                         if _QA.activeModalWidget() is not None:
                             show = False
                     except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                        logger.debug("ui/player_fullscreen.py:_sync_emb_overlay fallo ignorado: %r", exc)
+                        logger.debug(
+                            "ui/player_fullscreen.py:_sync_emb_overlay fallo ignorado: %r", exc
+                        )
                 # Minimizada: no mostrar (la OSD es hija y se oculta con
                 # el padre de todos modos; esto evita parpadeos).
                 if show:
                     try:
                         win = self.window()
                     except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                        logger.debug("ui/player_fullscreen.py:_sync_emb_overlay fallo ignorado: %r", exc)
+                        logger.debug(
+                            "ui/player_fullscreen.py:_sync_emb_overlay fallo ignorado: %r", exc
+                        )
                         win = None
                     if win is not None and win is not self:
                         try:
                             if bool(win.isMinimized()):
                                 show = False
                         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                            logger.debug("ui/player_fullscreen.py:_sync_emb_overlay fallo ignorado: %r", exc)
+                            logger.debug(
+                                "ui/player_fullscreen.py:_sync_emb_overlay fallo ignorado: %r", exc
+                            )
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/player_fullscreen.py:_sync_emb_overlay fallo ignorado: %r", exc)
                 show = False
@@ -1030,7 +1056,9 @@ class PlayerFullscreenMixin(PlayerHostAttrs):
                 try:
                     ov.setVisible(False)
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                    logger.debug("ui/player_fullscreen.py:_sync_emb_overlay fallo ignorado: %r", exc)
+                    logger.debug(
+                        "ui/player_fullscreen.py:_sync_emb_overlay fallo ignorado: %r", exc
+                    )
                 # Si la página está visible y no estamos en fullscreen ni
                 # en modo audio, el ocultamiento es transitorio (diálogo
                 # modal como la ficha de película, o ventana minimizada):
@@ -1046,10 +1074,10 @@ class PlayerFullscreenMixin(PlayerHostAttrs):
                 try:
                     timer = getattr(self, "_emb_follow_timer", None)
                     if timer is not None:
-                        page_visible = bool(self.isVisible()) and not bool(
-                            getattr(self, "_is_fullscreen", False)
-                        ) and not bool(
-                            getattr(self, "_is_audio_mode", False)
+                        page_visible = (
+                            bool(self.isVisible())
+                            and not bool(getattr(self, "_is_fullscreen", False))
+                            and not bool(getattr(self, "_is_audio_mode", False))
                         )
                         if page_visible:
                             if not timer.isActive():
@@ -1057,7 +1085,9 @@ class PlayerFullscreenMixin(PlayerHostAttrs):
                         else:
                             timer.stop()
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                    logger.debug("ui/player_fullscreen.py:_sync_emb_overlay fallo ignorado: %r", exc)
+                    logger.debug(
+                        "ui/player_fullscreen.py:_sync_emb_overlay fallo ignorado: %r", exc
+                    )
                 return
             try:
                 self._track_emb_window()
@@ -1144,7 +1174,9 @@ class PlayerFullscreenMixin(PlayerHostAttrs):
 
                 size = int(_FO.FLASH_SIZE)
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                logger.debug("ui/player_fullscreen.py:_place_embedded_flash fallo ignorado: %r", exc)
+                logger.debug(
+                    "ui/player_fullscreen.py:_place_embedded_flash fallo ignorado: %r", exc
+                )
                 size = 104
             x = int(top_left.x() + (w - size) // 2)
             y = int(top_left.y() + (h - size) // 2)
@@ -1225,8 +1257,7 @@ class PlayerFullscreenMixin(PlayerHostAttrs):
             logger.debug("ui/player_fullscreen.py:_on_hide_timeout fallo ignorado: %r", exc)
         # Fase 4: hover/botones de la tarjeta también cuentan.
         try:
-            if (self._next_card_fs is not None
-                    and self._next_card_fs.is_interacting()):
+            if self._next_card_fs is not None and self._next_card_fs.is_interacting():
                 self._restart_hide_timer()
                 return
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
@@ -1301,11 +1332,7 @@ class PlayerFullscreenMixin(PlayerHostAttrs):
             # geometría aún no es válida (offscreen/tests), no filtrar.
             try:
                 geo = self._fs_window.geometry()
-                if (
-                    geo.isValid()
-                    and not geo.isEmpty()
-                    and not geo.contains(pos)
-                ):
+                if geo.isValid() and not geo.isEmpty() and not geo.contains(pos):
                     return
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/player_fullscreen.py:_on_fs_poll fallo ignorado: %r", exc)
@@ -1336,7 +1363,9 @@ class PlayerFullscreenMixin(PlayerHostAttrs):
                     try:
                         self.seek_by(delta)
                     except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                        logger.debug("ui/player_fullscreen.py:_on_fs_key_action fallo ignorado: %r", exc)
+                        logger.debug(
+                            "ui/player_fullscreen.py:_on_fs_key_action fallo ignorado: %r", exc
+                        )
             elif action == "vol_delta":
                 delta = self._fs_key_value
                 if delta:
@@ -1345,7 +1374,9 @@ class PlayerFullscreenMixin(PlayerHostAttrs):
                             max(0, min(200, int(self.volume_slider.value()) + int(delta)))
                         )
                     except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                        logger.debug("ui/player_fullscreen.py:_on_fs_key_action fallo ignorado: %r", exc)
+                        logger.debug(
+                            "ui/player_fullscreen.py:_on_fs_key_action fallo ignorado: %r", exc
+                        )
             self._on_fs_activity()
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_fullscreen.py:_on_fs_key_action fallo ignorado: %r", exc)
@@ -1387,9 +1418,15 @@ class PlayerFullscreenMixin(PlayerHostAttrs):
             # sobre kind; descartado oculta): el mismo que la tarjeta.
             self._fs_overlay.set_series_next_visible(self._next_eligible())
             self._fs_overlay.set_duration(int(self._duration_ms or 0))
-            self._fs_overlay.set_position(
-                int(self._position_ms or 0), int(self._duration_ms or 0)
-            )
+            try:
+                _set_ch = getattr(self._fs_overlay, "set_chapters", None)
+                if callable(_set_ch):
+                    _set_ch(self.chapters())
+            except Exception as exc:  # noqa: BLE001 - cosmético
+                logger.debug(
+                    "ui/player_fullscreen.py:_sync_fs_all capítulos fallo ignorado: %r", exc
+                )
+            self._fs_overlay.set_position(int(self._position_ms or 0), int(self._duration_ms or 0))
             muted = False
             if self._audio is not None:
                 try:

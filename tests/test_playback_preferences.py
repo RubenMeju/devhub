@@ -111,8 +111,7 @@ class TrackLanguageMatcherTests(unittest.TestCase):
         self.assertFalse(track_language_matches("Spanish", ""))
         self.assertFalse(track_language_matches("Spanish", "xx"))
 
-        self.assertEqual(
-            pick_track_by_language(["English", "español", "Français"], "es"), 1)
+        self.assertEqual(pick_track_by_language(["English", "español", "Français"], "es"), 1)
         self.assertIsNone(pick_track_by_language(["English"], "es"))
         self.assertIsNone(pick_track_by_language([], "es"))
         self.assertIsNone(pick_track_by_language(None, "es"))
@@ -142,12 +141,10 @@ class PlaybackRateSanitizerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             cfg = Path(tmp) / "config.json"
             self.assertIsNone(read_persisted_media_value("playback_rate", cfg))
-            cfg.write_text(_json.dumps({"media": {"volume": 55}}),
-                           encoding="utf-8")
+            cfg.write_text(_json.dumps({"media": {"volume": 55}}), encoding="utf-8")
             self.assertIsNone(read_persisted_media_value("playback_rate", cfg))
             self.assertEqual(read_persisted_media_value("volume", cfg), 55)
-            cfg.write_text(_json.dumps({"media": {"playback_rate": 1.5}}),
-                           encoding="utf-8")
+            cfg.write_text(_json.dumps({"media": {"playback_rate": 1.5}}), encoding="utf-8")
             self.assertEqual(read_persisted_media_value("playback_rate", cfg), 1.5)
             cfg.write_text("{no json", encoding="utf-8")
             self.assertIsNone(read_persisted_media_value("playback_rate", cfg))
@@ -160,12 +157,24 @@ class SupportedVideoPathTests(unittest.TestCase):
         from core.media_manager import VIDEO_EXTENSIONS
         from ui.player_helpers import is_supported_video_path
 
-        for ext in (".mp4", ".mkv", ".avi", ".webm", ".mov", ".m4v",
-                    ".wmv", ".mpg", ".mpeg", ".ts", ".m2ts", ".ogv",
-                    ".3gp", ".flv"):
+        for ext in (
+            ".mp4",
+            ".mkv",
+            ".avi",
+            ".webm",
+            ".mov",
+            ".m4v",
+            ".wmv",
+            ".mpg",
+            ".mpeg",
+            ".ts",
+            ".m2ts",
+            ".ogv",
+            ".3gp",
+            ".flv",
+        ):
             self.assertIn(ext, VIDEO_EXTENSIONS)
-            self.assertTrue(
-                is_supported_video_path(f"/tmp/peli{ext}"), ext)
+            self.assertTrue(is_supported_video_path(f"/tmp/peli{ext}"), ext)
         self.assertFalse(is_supported_video_path("/tmp/nota.txt"))
 
 
@@ -270,8 +279,7 @@ class PlaybackSettingsDialogTests(unittest.TestCase):
 
         cls._app = QApplication.instance() or QApplication([])
 
-    def _make_dialog(self, tmp: str, extra: dict | None = None,
-                     sink: list | None = None):
+    def _make_dialog(self, tmp: str, extra: dict | None = None, sink: list | None = None):
         from ui.settings_dialog import SettingsDialog
 
         dlg = SettingsDialog(
@@ -295,17 +303,21 @@ class PlaybackSettingsDialogTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             sink: list = []
             dlg = self._make_dialog(tmp, sink=sink)
-            dlg.refresh({"media": {
-                "autoplay_next": False,
-                "autoplay_countdown_seconds": 0,
-                "video_resume": False,
-                "skip_interval_seconds": 30,
-                "finished_threshold_percent": 90,
-                "idle_inhibit_mode": "playing",
-                "volume": 33,
-                "audio_language": "es",
-                "subtitle_preference": "off",
-            }})
+            dlg.refresh(
+                {
+                    "media": {
+                        "autoplay_next": False,
+                        "autoplay_countdown_seconds": 0,
+                        "video_resume": False,
+                        "skip_interval_seconds": 30,
+                        "finished_threshold_percent": 90,
+                        "idle_inhibit_mode": "playing",
+                        "volume": 33,
+                        "audio_language": "es",
+                        "subtitle_preference": "off",
+                    }
+                }
+            )
             self.assertFalse(dlg.chk_video_resume.isChecked())
             self.assertEqual(dlg.spin_autoplay_countdown.value(), 0)
             self.assertFalse(dlg.spin_autoplay_countdown.isEnabled())
@@ -326,14 +338,12 @@ class PlaybackSettingsDialogTests(unittest.TestCase):
             ocio._player_widget = player
             dlg._ocio = ocio
             base = {"media": {}}
-            with mock.patch("core.config.update_config",
-                            side_effect=_fake_update_factory(base)):
+            with mock.patch("core.config.update_config", side_effect=_fake_update_factory(base)):
                 dlg._on_video_resume_toggled(False)
                 self.assertFalse(sink[-1]["media"]["video_resume"])
 
                 dlg._on_autoplay_countdown_changed(5)
-                self.assertEqual(
-                    sink[-1]["media"]["autoplay_countdown_seconds"], 5)
+                self.assertEqual(sink[-1]["media"]["autoplay_countdown_seconds"], 5)
                 player.set_autoplay_countdown.assert_called_with(5)
 
                 self._select(dlg, dlg.combo_skip_interval, 30)
@@ -343,8 +353,7 @@ class PlaybackSettingsDialogTests(unittest.TestCase):
 
                 self._select(dlg, dlg.combo_finished_threshold, 90)
                 dlg._on_finished_threshold_changed()
-                self.assertEqual(
-                    sink[-1]["media"]["finished_threshold_percent"], 90)
+                self.assertEqual(sink[-1]["media"]["finished_threshold_percent"], 90)
 
                 self._select(dlg, dlg.combo_idle_inhibit, "playing")
                 dlg._on_idle_inhibit_changed()
@@ -362,13 +371,33 @@ class PlaybackSettingsDialogTests(unittest.TestCase):
 
                 self._select(dlg, dlg.combo_subtitle_preference, "off")
                 dlg._on_subtitle_preference_changed()
-                self.assertEqual(
-                    sink[-1]["media"]["subtitle_preference"], "off")
+                self.assertEqual(sink[-1]["media"]["subtitle_preference"], "off")
                 player.set_preferred_track_languages.assert_called_with("es", "off")
 
                 dlg._on_autoplay_next_toggled(False)
                 self.assertFalse(sink[-1]["media"]["autoplay_next"])
                 self.assertFalse(dlg.spin_autoplay_countdown.isEnabled())
+
+    def test_copy_playback_diagnostics_player_and_fallback(self) -> None:
+        from PySide6.QtWidgets import QApplication
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dlg = self._make_dialog(tmp)
+            player = mock.Mock()
+            player.playback_diagnostics_text.return_value = "DIAGNÓSTICO PRUEBA"
+            dlg._ocio = mock.Mock()
+            dlg._ocio._player_widget = player
+            QApplication.clipboard().setText("")
+            dlg._on_copy_playback_diagnostics()
+            self.assertEqual(QApplication.clipboard().text(), "DIAGNÓSTICO PRUEBA")
+            self.assertIn("copiado", dlg.playback_status.text())
+
+            dlg._ocio = None
+            QApplication.clipboard().setText("")
+            dlg._on_copy_playback_diagnostics()
+            fallback = QApplication.clipboard().text()
+            self.assertIn("Diagnóstico del reproductor de DevHub", fallback)
+            self.assertIn("Copiar", dlg.btn_player_diagnostics.text())
 
 
 class TitleMinimizeTests(unittest.TestCase):
@@ -381,8 +410,7 @@ class TitleMinimizeTests(unittest.TestCase):
     """
 
     @staticmethod
-    def _window(active: bool = True, compact: bool = False,
-                panel: bool = True):
+    def _window(active: bool = True, compact: bool = False, panel: bool = True):
         from ui.main_window import MainWindow
 
         win = MainWindow.__new__(MainWindow)

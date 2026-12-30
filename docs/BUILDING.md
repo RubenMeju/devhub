@@ -139,7 +139,7 @@ El "código fuente correspondiente" es el de los proyectos originales.
   - Docs: https://doc.qt.io/qtforpython/
 - Qt 6.12.1:
   - https://code.qt.io/cgit/qt/qt5.git/ (supermódulo, etiqueta de la 6.12.1)
-  - https://download.qt.io/official_releases/qt/6.11/
+  - https://download.qt.io/official_releases/qt/6.12/
   - Licencias en Qt: https://doc.qt.io/qt-6/licensing.html
 - CPython 3.12.16 (solo bundle AppImage):
   https://github.com/astral-sh/python-build-standalone (release

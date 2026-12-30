@@ -83,8 +83,7 @@ class PostersMixinTests(_OcioTabFixture):
                     calls.append(path)
 
             tab._image_service = FakeService()  # type: ignore[misc]
-            tab._invalidate_home_posters(
-                ["/a.jpg", None, "", 123, "/bad.jpg", "/b.jpg"])
+            tab._invalidate_home_posters(["/a.jpg", None, "", 123, "/bad.jpg", "/b.jpg"])
             self.assertEqual(calls, ["/a.jpg", "/b.jpg"])
             tab._image_service = None  # type: ignore[misc]
             tab._invalidate_home_posters(["/a.jpg"])  # no-op, no lanza
@@ -96,8 +95,7 @@ class PostersMixinTests(_OcioTabFixture):
             dl.mkdir()
             tab._poster_download_roots = [os.path.realpath(str(dl))]
             self.assertTrue(tab._is_poster_download_path(str(dl / "p.mkv")))
-            self.assertFalse(
-                tab._is_poster_download_path(str(Path(tmp) / "fuera.mkv")))
+            self.assertFalse(tab._is_poster_download_path(str(Path(tmp) / "fuera.mkv")))
             self.assertFalse(tab._is_poster_download_path(None))
             self.assertFalse(tab._is_poster_download_path(""))
             tab._poster_download_roots = []
@@ -116,9 +114,10 @@ class PostersMixinTests(_OcioTabFixture):
         with tempfile.TemporaryDirectory() as tmp:
             tab = self._make_tab(tmp)
             tab._redownload_thread = None
-            with mock.patch.object(tab, "_tmdb_context_or_none",
-                                    return_value=(None, "locked")), \
-                 mock.patch("ui.ocio_posters.QMessageBox") as box:
+            with (
+                mock.patch.object(tab, "_tmdb_context_or_none", return_value=(None, "locked")),
+                mock.patch("ui.ocio_posters.QMessageBox") as box,
+            ):
                 tab._on_redownload_poster({"id": "x"})
             box.information.assert_called_once()
             self.assertIn("Bóveda bloqueada", box.information.call_args[0][2])
@@ -129,8 +128,10 @@ class PostersMixinTests(_OcioTabFixture):
             tab = self._make_tab(tmp)
             seen: list = []
             with mock.patch.object(
-                    tab, "_apply_redownload_result",
-                    side_effect=lambda item, result: seen.append((item, result))):
+                tab,
+                "_apply_redownload_result",
+                side_effect=lambda item, result: seen.append((item, result)),
+            ):
                 tab._on_redownload_finished("no-dict", {"id": "m1"})
                 tab._redownload_item = {"id": "stored"}
                 tab._on_redownload_finished({"downloaded": True})
@@ -151,8 +152,7 @@ class PostersMixinTests(_OcioTabFixture):
             tab = self._make_tab(tmp)
             item = {"id": "m1", "kind": "movie"}
             with mock.patch("ui.ocio_posters.QMessageBox") as box:
-                tab._apply_redownload_result(
-                    item, {"error": "sesión caducada", "stale": True})
+                tab._apply_redownload_result(item, {"error": "sesión caducada", "stale": True})
                 box.information.assert_called_once()
                 box.warning.assert_not_called()
             with mock.patch("ui.ocio_posters.QMessageBox") as box:
@@ -173,18 +173,23 @@ class PostersMixinTests(_OcioTabFixture):
     def test_on_poster_completed_closing_is_noop(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tab = self._make_tab(tmp)
-            with mock.patch.object(tab, "_is_closing", return_value=True), \
-                 mock.patch.object(tab, "_set_scan_spinning") as spin:
+            with (
+                mock.patch.object(tab, "_is_closing", return_value=True),
+                mock.patch.object(tab, "_set_scan_spinning") as spin,
+            ):
                 tab._on_poster_completed({"movies": []})
             spin.assert_not_called()
 
     def test_on_poster_completed_restores_ui(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tab = self._make_tab(tmp)
-            with mock.patch.object(tab, "_is_closing", return_value=False), \
-                 mock.patch("ui.ocio_posters.QMessageBox") as box:
+            with (
+                mock.patch.object(tab, "_is_closing", return_value=False),
+                mock.patch("ui.ocio_posters.QMessageBox") as box,
+            ):
                 tab._on_poster_completed(
-                    {"movies": [], "series": [], "downloaded": [], "errors": []})
+                    {"movies": [], "series": [], "downloaded": [], "errors": []}
+                )
             self.assertTrue(tab.btn_posters.isEnabled())
             box.information.assert_called_once()
 
@@ -194,9 +199,10 @@ class PostersMixinTests(_OcioTabFixture):
             tab._worker_registry = None
             tab._redownload_thread = None
             tmdb = SimpleNamespace(snapshot=object(), store=object())
-            with mock.patch.object(tab, "_tmdb_context_or_none",
-                                    return_value=(tmdb, "ok")), \
-                 mock.patch("ui.ocio_posters._SinglePosterThread") as thread_cls:
+            with (
+                mock.patch.object(tab, "_tmdb_context_or_none", return_value=(tmdb, "ok")),
+                mock.patch("ui.ocio_posters._SinglePosterThread") as thread_cls,
+            ):
                 tab._on_redownload_poster({"id": "m1"})
                 thread_cls.assert_called_once()
                 thread_cls.return_value.start.assert_called_once()
@@ -206,9 +212,11 @@ class PostersMixinTests(_OcioTabFixture):
         with tempfile.TemporaryDirectory() as tmp:
             tab = self._make_tab(tmp)
             item = {"seasons": {}, "title": "Serie", "poster": "/x.jpg"}
-            with mock.patch.object(tab, "_refresh_series_grid") as refresh, \
-                 mock.patch.object(tab, "_refresh_home") as home, \
-                 mock.patch("ui.ocio_posters.QMessageBox") as box:
+            with (
+                mock.patch.object(tab, "_refresh_series_grid") as refresh,
+                mock.patch.object(tab, "_refresh_home") as home,
+                mock.patch("ui.ocio_posters.QMessageBox") as box,
+            ):
                 tab._apply_redownload_result(item, {"downloaded": True})
             refresh.assert_called_once()
             home.assert_called_once()
@@ -231,11 +239,11 @@ class PostersMixinTests(_OcioTabFixture):
                     return {"movies": True, "series": False, "downloads": False}
 
             tmdb = SimpleNamespace(snapshot=object(), store=object())
-            with mock.patch.object(tab, "_tmdb_context_or_none",
-                                    return_value=(tmdb, "ok")), \
-                 mock.patch("ui.poster_dialog.PosterDownloadDialog",
-                            FakeDialog), \
-                 mock.patch("ui.ocio_posters.PosterDownloaderThread") as thread_cls:
+            with (
+                mock.patch.object(tab, "_tmdb_context_or_none", return_value=(tmdb, "ok")),
+                mock.patch("ui.poster_dialog.PosterDownloadDialog", FakeDialog),
+                mock.patch("ui.ocio_posters.PosterDownloaderThread") as thread_cls,
+            ):
                 tab._download_missing_posters()
                 thread_cls.assert_called_once()
                 self.assertEqual(thread_cls.call_args.kwargs["kinds"], ["movie"])
@@ -284,8 +292,7 @@ class MusicMixinTests(_OcioTabFixture):
             tab._music_queue = []
             self.assertTrue(tab._enqueue_track({"path": a}, notify=False))
             self.assertFalse(tab._enqueue_track({"path": a}, notify=False))
-            self.assertFalse(
-                tab._enqueue_track({"path": "/nope.mp3"}, notify=False))
+            self.assertFalse(tab._enqueue_track({"path": "/nope.mp3"}, notify=False))
             self.assertFalse(tab._enqueue_track({}, notify=False))
             self.assertEqual(len(tab._music_queue), 1)
 
@@ -295,14 +302,15 @@ class MusicMixinTests(_OcioTabFixture):
             a = self._audio(tmp, "a.mp3")
             b = self._audio(tmp, "b.mp3")
             tab._music_queue = []
-            tab._on_music_enqueue({
-                "kind": "musicartist",
-                "albums": [{"tracks": [{"path": a}]}],
-                "loose_tracks": [{"path": b}],
-            })
-            self.assertEqual(len(tab._music_queue), 2)
             tab._on_music_enqueue(
-                {"kind": "musicdir", "tracks": [{"path": a}, {"path": b}]})
+                {
+                    "kind": "musicartist",
+                    "albums": [{"tracks": [{"path": a}]}],
+                    "loose_tracks": [{"path": b}],
+                }
+            )
+            self.assertEqual(len(tab._music_queue), 2)
+            tab._on_music_enqueue({"kind": "musicdir", "tracks": [{"path": a}, {"path": b}]})
             # Duplicadas: no crece.
             self.assertEqual(len(tab._music_queue), 2)
 
@@ -321,12 +329,9 @@ class MusicMixinTests(_OcioTabFixture):
             a = self._audio(tmp, "a.mp3")
             b = self._audio(tmp, "b.mp3")
             played: list = []
-            with mock.patch.object(tab, "_play_item",
-                                   side_effect=lambda it: played.append(it)):
-                tab._play_music_artist({
-                    "albums": [{"tracks": [{"path": a}, {"path": b}]}]})
-            self.assertEqual(
-                [t["path"] for t in tab._music_queue], [a, b])
+            with mock.patch.object(tab, "_play_item", side_effect=lambda it: played.append(it)):
+                tab._play_music_artist({"albums": [{"tracks": [{"path": a}, {"path": b}]}]})
+            self.assertEqual([t["path"] for t in tab._music_queue], [a, b])
             self.assertTrue(tab._music_queue_active)
             self.assertEqual(tab._music_queue_pos, 0)
             self.assertEqual([p["path"] for p in played], [a])
@@ -336,11 +341,9 @@ class MusicMixinTests(_OcioTabFixture):
             tab = self._make_tab(tmp)
             a = self._audio(tmp, "a.mp3")
             b = self._audio(tmp, "b.mp3")
-            tab._music_groups = [
-                {"rel_dir": "Rock", "tracks": [{"path": a}, {"path": b}]}]
+            tab._music_groups = [{"rel_dir": "Rock", "tracks": [{"path": a}, {"path": b}]}]
             played: list = []
-            with mock.patch.object(tab, "_play_item",
-                                   side_effect=lambda it: played.append(it)):
+            with mock.patch.object(tab, "_play_item", side_effect=lambda it: played.append(it)):
                 tab._play_music_track({"path": b, "rel_dir": "Rock"})
                 self.assertEqual(len(tab._music_queue), 2)
                 self.assertEqual(tab._music_queue_pos, 1)
@@ -356,8 +359,7 @@ class MusicMixinTests(_OcioTabFixture):
             tab._music_queue = [{"path": a}, {"path": b}]
             tab._music_queue_pos = 0
             tab._music_queue_active = True
-            with mock.patch.object(tab, "_play_item",
-                                   side_effect=lambda it: played.append(it)):
+            with mock.patch.object(tab, "_play_item", side_effect=lambda it: played.append(it)):
                 self.assertTrue(tab._advance_music_queue())
                 self.assertEqual(tab._music_queue_pos, 1)
                 self.assertFalse(tab._advance_music_queue())
@@ -365,6 +367,7 @@ class MusicMixinTests(_OcioTabFixture):
             self.assertEqual(tab._music_queue_pos, -1)
             self.assertEqual([p["path"] for p in played], [b])
             self.assertFalse(tab._advance_music_queue())
+
 
 class SendMixinTests(_OcioTabFixture):
     def _existing_file(self, tmp: str, name: str = "peli.mkv") -> Path:
@@ -377,12 +380,29 @@ class SendMixinTests(_OcioTabFixture):
             tab = self._make_tab(tmp)
             tab._copy_thread = None
             tab._copy_series_thread = None
+            tab._move_thread = None
             self.assertFalse(tab._send_busy())
             running = SimpleNamespace(isRunning=lambda: True)
             tab._copy_thread = running  # type: ignore[misc]
             with mock.patch("ui.ocio_send.QMessageBox") as box:
                 self.assertTrue(tab._send_busy())
             box.information.assert_called_once()
+            tab._copy_thread = None
+            tab._move_thread = running  # type: ignore[misc]
+            with mock.patch("ui.ocio_send.QMessageBox") as box:
+                self.assertTrue(tab._send_busy())
+            box.information.assert_called_once()
+            self.assertEqual(box.information.call_args[0][1], "Mover")
+
+    def test_send_download_rejected_while_move_running(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tab = self._make_tab(tmp)
+            src = self._existing_file(tmp)
+            tab._move_thread = SimpleNamespace(isRunning=lambda: True)  # type: ignore[misc]
+            with mock.patch("ui.ocio_send.QMessageBox") as box:
+                tab._on_send_download({"path": str(src)}, "movies")
+            box.information.assert_called_once()
+            self.assertEqual(box.information.call_args[0][1], "Mover")
 
     def test_on_send_download_missing_file_informs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -398,8 +418,10 @@ class SendMixinTests(_OcioTabFixture):
         with tempfile.TemporaryDirectory() as tmp:
             tab = self._make_tab(tmp, {"movies_folder": ""})
             src = self._existing_file(tmp)
-            with mock.patch.object(tab, "_open_settings") as open_settings, \
-                 mock.patch("ui.ocio_send.QMessageBox") as box:
+            with (
+                mock.patch.object(tab, "_open_settings") as open_settings,
+                mock.patch("ui.ocio_send.QMessageBox") as box,
+            ):
                 # La comparación de producción es contra
                 # QMessageBox.StandardButton del módulo parcheado.
                 box.StandardButton.Yes = _RealBox.StandardButton.Yes
@@ -415,23 +437,26 @@ class SendMixinTests(_OcioTabFixture):
         with tempfile.TemporaryDirectory() as tmp:
             tab = self._make_tab(tmp)
             tab._copy_thread = object()  # type: ignore[misc]
-            with mock.patch.object(tab, "_is_closing", return_value=False), \
-                 mock.patch.object(tab, "_start_scan", return_value=True) as scan, \
-                 mock.patch("ui.ocio_send.QMessageBox") as box:
+            with (
+                mock.patch.object(tab, "_is_closing", return_value=False),
+                mock.patch.object(tab, "_start_scan", return_value=True) as scan,
+                mock.patch("ui.ocio_send.QMessageBox") as box,
+            ):
                 tab._on_send_download_done("/lib/Peli.mkv", "películas")
             self.assertIsNone(tab._copy_thread)
             box.information.assert_called_once()
-            self.assertIn("Copiado a películas: Peli.mkv",
-                          box.information.call_args[0][2])
+            self.assertIn("Copiado a películas: Peli.mkv", box.information.call_args[0][2])
             scan.assert_called_once()
 
     def test_on_send_download_failed_warns(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tab = self._make_tab(tmp)
             tab._copy_thread = object()  # type: ignore[misc]
-            with mock.patch.object(tab, "_is_closing", return_value=False), \
-                 mock.patch.object(tab, "_refresh_home") as refresh, \
-                 mock.patch("ui.ocio_send.QMessageBox") as box:
+            with (
+                mock.patch.object(tab, "_is_closing", return_value=False),
+                mock.patch.object(tab, "_refresh_home") as refresh,
+                mock.patch("ui.ocio_send.QMessageBox") as box,
+            ):
                 tab._on_send_download_failed("sin espacio")
             self.assertIsNone(tab._copy_thread)
             box.warning.assert_called_once()
@@ -449,17 +474,18 @@ class SendMixinTests(_OcioTabFixture):
         with tempfile.TemporaryDirectory() as tmp:
             tab = self._make_tab(tmp)
             tab._on_send_show_progress(1, 3, "EpisodioLargo" * 5)
-            self.assertTrue(
-                tab.scan_label.text().startswith("Copiando serie 1/3 · "))
+            self.assertTrue(tab.scan_label.text().startswith("Copiando serie 1/3 · "))
 
     def test_on_send_show_done_cancelled_skips_delete_prompt(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tab = self._make_tab(tmp)
             tab._copy_series_thread = object()  # type: ignore[misc]
-            with mock.patch.object(tab, "_is_closing", return_value=False), \
-                 mock.patch.object(tab, "_start_scan", return_value=True), \
-                 mock.patch.object(tab, "_ask_delete_sources") as ask, \
-                 mock.patch("ui.ocio_send.QMessageBox") as box:
+            with (
+                mock.patch.object(tab, "_is_closing", return_value=False),
+                mock.patch.object(tab, "_start_scan", return_value=True),
+                mock.patch.object(tab, "_ask_delete_sources") as ask,
+                mock.patch("ui.ocio_send.QMessageBox") as box,
+            ):
                 tab._on_send_show_done({"cancelled": True, "copied": []})
             box.information.assert_called_once()
             ask.assert_not_called()
@@ -505,8 +531,10 @@ class SendMixinTests(_OcioTabFixture):
             src = self._existing_file(tmp)
             dest = str(Path(tmp) / "pelis")
             tab._copy_thread = None
-            with mock.patch("ui.ocio_send._CopyDownloadThread") as thread_cls, \
-                 mock.patch.object(tab, "_track_worker", return_value=True):
+            with (
+                mock.patch("ui.ocio_send._CopyDownloadThread") as thread_cls,
+                mock.patch.object(tab, "_track_worker", return_value=True),
+            ):
                 tab._on_send_download({"path": str(src)}, "movies")
                 thread_cls.assert_called_once_with(str(src), dest, parent=tab)
                 thread_cls.return_value.start.assert_called_once()
@@ -518,10 +546,11 @@ class SendMixinTests(_OcioTabFixture):
             ep = self._existing_file(tmp, "S01E01.mkv")
             tab._copy_thread = None
             tab._copy_series_thread = None
-            show = {"title": "Serie X",
-                    "seasons": {1: [{"path": str(ep)}]}}
-            with mock.patch("ui.ocio_send._CopySeriesThread") as thread_cls, \
-                 mock.patch.object(tab, "_track_worker", return_value=True):
+            show = {"title": "Serie X", "seasons": {1: [{"path": str(ep)}]}}
+            with (
+                mock.patch("ui.ocio_send._CopySeriesThread") as thread_cls,
+                mock.patch.object(tab, "_track_worker", return_value=True),
+            ):
                 tab._on_send_show(show)
                 thread_cls.assert_called_once()
                 thread_cls.return_value.start.assert_called_once()
@@ -531,8 +560,10 @@ class SendMixinTests(_OcioTabFixture):
         with tempfile.TemporaryDirectory() as tmp:
             tab = self._make_tab(tmp)
             fake_box, _btns = self._fake_message_box(0)
-            with mock.patch("ui.ocio_send.QMessageBox", fake_box), \
-                 mock.patch("core.downloads_service.delete_copied_sources") as delete:
+            with (
+                mock.patch("ui.ocio_send.QMessageBox", fake_box),
+                mock.patch("core.downloads_service.delete_copied_sources") as delete,
+            ):
                 tab._ask_delete_sources("Serie", "/lib/Serie", [("/dl/e.mkv", "/lib/e.mkv")], [])
             delete.assert_not_called()
 
@@ -545,10 +576,13 @@ class SendMixinTests(_OcioTabFixture):
             ep.write_bytes(b"video")
             fake_box, _btns = self._fake_message_box(1)
             fake_box.information = mock.Mock()  # type: ignore[attr-defined]
-            with mock.patch("ui.ocio_send.QMessageBox", fake_box), \
-                 mock.patch.object(tab, "_start_scan", return_value=True) as scan:
+            with (
+                mock.patch("ui.ocio_send.QMessageBox", fake_box),
+                mock.patch.object(tab, "_start_scan", return_value=True) as scan,
+            ):
                 tab._ask_delete_sources(
-                    "Serie", "/lib/Serie", [(str(ep), "/lib/Serie/T1/e1.mkv")], [])
+                    "Serie", "/lib/Serie", [(str(ep), "/lib/Serie/T1/e1.mkv")], []
+                )
             self.assertFalse(ep.exists())
             scan.assert_called_once()
 
@@ -565,8 +599,9 @@ class WorkersTests(unittest.TestCase):
 
         results: list = []
         with mock.patch(
-                "core.poster_downloader.PosterDownloader._download_single_poster",
-                return_value={"downloaded": True}) as single:
+            "core.poster_downloader.PosterDownloader._download_single_poster",
+            return_value={"downloaded": True},
+        ) as single:
             thread = _SinglePosterThread({"id": "1"}, object(), object())
             thread.finished_result.connect(results.append)
             thread.run()
@@ -575,11 +610,12 @@ class WorkersTests(unittest.TestCase):
 
         results.clear()
         with mock.patch(
-                "core.poster_downloader.PosterDownloader._download_show_poster",
-                return_value={"downloaded": True}) as show:
+            "core.poster_downloader.PosterDownloader._download_show_poster",
+            return_value={"downloaded": True},
+        ) as show:
             thread = _SinglePosterThread(
-                {"seasons": {}, "show_key": "k", "title": "T"},
-                object(), object())
+                {"seasons": {}, "show_key": "k", "title": "T"}, object(), object()
+            )
             thread.finished_result.connect(results.append)
             thread.run()
             show.assert_called_once()
@@ -590,8 +626,9 @@ class WorkersTests(unittest.TestCase):
 
         results: list = []
         with mock.patch(
-                "core.poster_downloader.PosterDownloader._download_single_poster",
-                side_effect=RuntimeError("red caída")):
+            "core.poster_downloader.PosterDownloader._download_single_poster",
+            side_effect=RuntimeError("red caída"),
+        ):
             thread = _SinglePosterThread({"id": "1"}, object(), object())
             thread.finished_result.connect(results.append)
             thread.run()
@@ -613,12 +650,16 @@ class WorkersTests(unittest.TestCase):
         ready: list = []
         thread = _NovedadesFetchThread(object())
         thread.ready.connect(ready.append)
-        with mock.patch("core.tmdb_provider.resolve_tmdb_context",
-                        return_value=None), \
-             mock.patch("core.tmdb_novedades.refresh_novedades",
-                        side_effect=RuntimeError("sin red")), \
-             mock.patch("core.tmdb_novedades.load_cached_novedades",
-                        return_value=[{"id": 1}, "basura", {"id": 2}]):
+        with (
+            mock.patch("core.tmdb_provider.resolve_tmdb_context", return_value=None),
+            mock.patch(
+                "core.tmdb_novedades.refresh_novedades", side_effect=RuntimeError("sin red")
+            ),
+            mock.patch(
+                "core.tmdb_novedades.load_cached_novedades",
+                return_value=[{"id": 1}, "basura", {"id": 2}],
+            ),
+        ):
             thread.run()
         self.assertEqual(ready, [[{"id": 1}, {"id": 2}]])
 
@@ -676,7 +717,8 @@ class WorkersTests(unittest.TestCase):
             failed: list = []
             progress: list = []
             thread = _CopySeriesThread(
-                "Serie", [{"path": str(ep), "season": 1}], str(root / "series"))
+                "Serie", [{"path": str(ep), "season": 1}], str(root / "series")
+            )
             thread.done.connect(done.append)
             thread.failed.connect(failed.append)
             thread.progress.connect(lambda *a: progress.append(a))

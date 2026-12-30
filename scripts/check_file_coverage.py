@@ -12,7 +12,7 @@ job de CI y falla si:
 Uso: ``python scripts/check_file_coverage.py [coverage.xml]``
 (devuelve 1 si hay incumplimientos). Los umbrales son conservadores
 frente a lo medido con la suite rápida (margen para la varianza
-Python 3.10 CI vs 3.12 local): al mejorar un módulo, SUBIR su mínimo.
+entre runners/versiones de Python): al mejorar un módulo, SUBIR su mínimo.
 """
 
 from __future__ import annotations
@@ -32,9 +32,9 @@ THRESHOLDS: dict[str, float] = {
     "ui/shortcuts_help_dialog.py": 85.0,
     "ui/update_dialog.py": 42.0,
     # Fase C (troceo de dioses): mínimos para los mixins nuevos mejor
-    # cubiertos. Medido en CI (run 50795771635, Python 3.10):
+    # cubiertos. Medido en CI (run 50795771635):
     # sessions 66,4 / next 52,0 / idle 45,9 / playback 57,1 /
-    # appearance 60,0 (la varianza 3.10-CI vs 3.12-local es grande
+    # appearance 60,0 (la varianza entre runners es grande
     # en idle/next: local daba ~71/~71); umbrales con ~10pt de margen
     # bajo lo medido en CI, como el resto.
     "ui/player_sessions.py": 58.0,
@@ -49,7 +49,7 @@ THRESHOLDS: dict[str, float] = {
     # mixins de Ocio, settings_tabs_vault). Medido en suite rápida:
     # downloads 76,0 / posters 52,3 / music 53,2 / send 52,9 /
     # workers 72,0 / settings_vault 81,8 (combinado líneas+ramas);
-    # umbrales con margen para la varianza 3.10-CI vs 3.12-local.
+    # umbrales con margen para la varianza entre runners.
     "core/downloads_service.py": 60.0,
     "ui/ocio_posters.py": 40.0,
     # F1: ocio_music es ahora adaptador fino sobre MusicController
@@ -68,6 +68,17 @@ THRESHOLDS: dict[str, float] = {
     # ocio_tab 51,5 / scan 60,1 / history 65,9; umbral = medido - 10.
     "ui/player_widget.py": 44.0,
     "ui/player_overlay.py": 33.0,
+    # Reproductor fases 0–3 (auditoría 2026-12-30): módulos nuevos puros
+    # medidos con la suite rápida (combinado líneas+ramas) por encima del
+    # 75–96 %; umbral conservador con margen para la varianza de CI.
+    "core/media_chapters.py": 60.0,
+    "core/playback_diagnostics.py": 80.0,
+    "core/playback_state.py": 85.0,
+    "core/resume_policy.py": 75.0,
+    "core/library_move.py": 80.0,
+    "ui/move_library_dialog.py": 75.0,
+    "ui/player_osd_geometry.py": 85.0,
+    "ui/seek_slider.py": 45.0,
     "ui/player_fullscreen.py": 39.0,
     "ui/player_pip.py": 43.0,
     "ui/ocio_tab.py": 41.0,
@@ -97,7 +108,7 @@ THRESHOLDS: dict[str, float] = {
     # queue_state 84,2 (suite dedicada nueva) / format 75,9 /
     # controller 60,1 (nuevo en F1). Subidos los tocados en F0-F3:
     # downloader 72,9 / page 70,1 / panel 66,0 / mini 80,1.
-    # Umbrales con margen ~12pt (varianza 3.10-CI vs 3.12-local).
+    # Umbrales con margen ~12pt (varianza entre runners).
     "core/music_consts.py": 80.0,
     "core/music_text.py": 55.0,
     "core/music_parsing.py": 55.0,
@@ -161,8 +172,7 @@ def main(argv: list[str]) -> int:
         if rate is None:
             failures.append(f"{key}: ausente del informe")
         elif rate < THRESHOLDS[key]:
-            failures.append(
-                f"{key}: {rate:.1f}% < mínimo {THRESHOLDS[key]:.0f}%")
+            failures.append(f"{key}: {rate:.1f}% < mínimo {THRESHOLDS[key]:.0f}%")
     covered_basenames = {Path(k).name for k in (*THRESHOLDS, *EXEMPT)}
     for basename, rate in sorted(by_basename.items()):
         if basename in covered_basenames:

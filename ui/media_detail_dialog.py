@@ -6,6 +6,7 @@ import logging
 
 import threading
 import urllib.request
+from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import Qt, QThread, Signal, QUrl
@@ -29,7 +30,18 @@ from core.tmdb_client import (
     safe_trailer_url,
 )
 from core.tmdb_provider import TmdbContext, make_tmdb_guard
-from ui.theme import ACCENT, ACCENT_HOVER, BG, BORDER, BORDER_LIGHT, SURFACE, SURFACE_ALT, SURFACE_HOVER, TEXT, TEXT_MUTED
+from ui.theme import (
+    ACCENT,
+    ACCENT_HOVER,
+    BG,
+    BORDER,
+    BORDER_LIGHT,
+    SURFACE,
+    SURFACE_ALT,
+    SURFACE_HOVER,
+    TEXT,
+    TEXT_MUTED,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -89,9 +101,7 @@ class MediaDetailFetchThread(QThread):
             return
         # Re-armar el cliente con guarda ligada a este hilo (H1/H5): cada
         # petición HTTP comprueba interrupción, bloqueo y vigencia.
-        guard = make_tmdb_guard(
-            tmdb.store, tmdb.snapshot.generation, self.is_aborted
-        )
+        guard = make_tmdb_guard(tmdb.store, tmdb.snapshot.generation, self.is_aborted)
         client = TMDBClient(tmdb.snapshot.key, on_request=guard)
         try:
             details = client.find_details(self._kind, self._title, self._year)
@@ -159,21 +169,22 @@ class MediaDetailFetchThread(QThread):
                 read_body_bounded,
             )
 
-            with open_allowed_url(
-                req, timeout=10, allowed_hosts={host_of(url)}
-            ) as resp:
+            with open_allowed_url(req, timeout=10, allowed_hosts={host_of(url)}) as resp:
                 if resp.status != 200:
                     return None
-                data = read_body_bounded(
-                    resp, MAX_IMAGE_BYTES, deadline=deadline_after(20)
-                )
+                data = read_body_bounded(resp, MAX_IMAGE_BYTES, deadline=deadline_after(20))
             if len(data) > MAX_IMAGE_BYTES:
                 return None
             image = QImage()
             image.loadFromData(data)
             if image.isNull():
                 return None
-            return image.scaled(max_size[0], max_size[1], Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            return image.scaled(
+                max_size[0],
+                max_size[1],
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/media_detail_dialog.py:<módulo> fallo ignorado: %r", exc)
             return None
@@ -208,6 +219,7 @@ class MediaDetailDialog(QDialog):
     trailer_requested = Signal(str)  # emits the trailer YouTube URL
     send_to_movies_requested = Signal(dict)  # Descargadas -> copiar a Películas
     send_to_series_requested = Signal(dict)  # Descargadas -> copiar a Series
+    move_to_library_requested = Signal(dict)  # archivo local -> mover (elegir destino)
 
     def __init__(
         self,
@@ -226,9 +238,7 @@ class MediaDetailDialog(QDialog):
         # Ficha de un estreno TMDB externo a la biblioteca: no hay
         # reproducción ni carpeta local; solo sinopsis + tráiler.
         self._external_details = (
-            dict(external_details)
-            if isinstance(external_details, dict)
-            else None
+            dict(external_details) if isinstance(external_details, dict) else None
         )
         self._title = item.get("title", "")
         self._kind = item.get("kind", "movie")
@@ -312,7 +322,9 @@ class MediaDetailDialog(QDialog):
         # Columna izquierda: póster + backdrop
         self.left_widget = QWidget()
         self.left_widget.setFixedWidth(360)
-        self.left_widget.setStyleSheet(f"background-color: {SURFACE}; border-right: 1px solid {BORDER};")
+        self.left_widget.setStyleSheet(
+            f"background-color: {SURFACE}; border-right: 1px solid {BORDER};"
+        )
         left_layout = QVBoxLayout(self.left_widget)
         left_layout.setContentsMargins(16, 16, 16, 16)
         left_layout.setSpacing(12)
@@ -383,7 +395,9 @@ class MediaDetailDialog(QDialog):
         btn_row = QHBoxLayout()
         btn_row.setSpacing(10)
 
-        self.btn_play = QPushButton(_play_action_text(self._item if isinstance(self._item, dict) else {}))
+        self.btn_play = QPushButton(
+            _play_action_text(self._item if isinstance(self._item, dict) else {})
+        )
         self.btn_play.setObjectName("primary")
         self.btn_play.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_play.clicked.connect(self._on_play)
@@ -417,6 +431,22 @@ class MediaDetailDialog(QDialog):
         self.btn_send_series.clicked.connect(self._on_send_series)
         btn_row.addWidget(self.btn_send_series)
 
+        # Archivo local (p. ej. «Abrir con DevHub»/Continuar viendo): mover
+        # al destino elegido entre Películas y Series.
+        self.btn_move_library = QPushButton("Mover archivo a…")
+        self.btn_move_library.setToolTip(
+            "Mover este archivo a Películas o a Series (elegir destino)"
+        )
+        self.btn_move_library.setAccessibleName("Mover archivo a biblioteca")
+        self.btn_move_library.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_move_library.clicked.connect(self._on_move_to_library)
+        btn_row.addWidget(self.btn_move_library)
+        _local_path = str(self._item.get("path") or "") if isinstance(self._item, dict) else ""
+        _has_local_file = bool(
+            _local_path and self._external_details is None and Path(_local_path).is_file()
+        )
+        self.btn_move_library.setVisible(_has_local_file)
+
         is_download = isinstance(self._item, dict) and self._item.get("source") == "downloads"
         self.btn_send_movies.setVisible(bool(is_download))
         self.btn_send_series.setVisible(bool(is_download))
@@ -431,7 +461,12 @@ class MediaDetailDialog(QDialog):
         if self._local_poster:
             pix = QPixmap(self._local_poster)
             if not pix.isNull():
-                pix = pix.scaled(320, 480, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                pix = pix.scaled(
+                    320,
+                    480,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
                 self.poster_label.setPixmap(pix)
 
         # Estreno TMDB externo: los datos ya vienen resueltos (caché de
@@ -448,7 +483,8 @@ class MediaDetailDialog(QDialog):
             self.meta_label.setText(" · ".join(meta_parts))
             if self._tmdb_status == "missing":
                 self.overview_label.setText(
-                    "Sin sinopsis disponible (no hay clave TMDB en la bóveda)."
+                    "Sin sinopsis disponible (no hay clave TMDB en la bóveda). "
+                    "Puedes descargar la portada con «Re-descargar póster»."
                 )
             else:
                 self.overview_label.setText(
@@ -572,9 +608,7 @@ class MediaDetailDialog(QDialog):
         release = str(details.get("release_date") or "")
         if len(release) >= 10 and release[4] == "-" and release[7] == "-":
             try:
-                meta_parts.append(
-                    f"Estreno {release[8:10]}/{release[5:7]}/{release[0:4]}"
-                )
+                meta_parts.append(f"Estreno {release[8:10]}/{release[5:7]}/{release[0:4]}")
             except (IndexError, TypeError):
                 pass
         elif details.get("year"):
@@ -596,14 +630,14 @@ class MediaDetailDialog(QDialog):
                 continue
             chip = QLabel(str(g))
             chip.setObjectName("genre")
-            chip.setStyleSheet(f"color: {TEXT}; font-size: 12px; padding: 3px 8px; background-color: {SURFACE_ALT}; border-radius: 10px;")
+            chip.setStyleSheet(
+                f"color: {TEXT}; font-size: 12px; padding: 3px 8px; background-color: {SURFACE_ALT}; border-radius: 10px;"
+            )
             self.genres_layout.addWidget(chip)
         self.genres_layout.addStretch(1)
 
         overview = str(details.get("overview") or "").strip()
-        self.overview_label.setText(
-            overview if overview else "Sin sinopsis disponible en TMDB."
-        )
+        self.overview_label.setText(overview if overview else "Sin sinopsis disponible en TMDB.")
 
         trailer = safe_trailer_url(details.get("trailer_url"))
         if trailer:
@@ -615,26 +649,29 @@ class MediaDetailDialog(QDialog):
             self.btn_trailer.setToolTip("No hay tráiler disponible en TMDB")
 
         # Solo info + tráiler: sin reproducir, sin carpeta, sin re-descarga.
-        for btn in (self.btn_play, self.btn_folder, self.btn_redownload_poster):
+        for btn in (
+            self.btn_play,
+            self.btn_folder,
+            self.btn_redownload_poster,
+            self.btn_move_library,
+        ):
             try:
                 btn.setVisible(False)
             except RuntimeError:
                 pass
 
-    def _on_details_ready(self, details: dict[str, Any], poster: QImage | None, backdrop: QImage | None) -> None:
+    def _on_details_ready(
+        self, details: dict[str, Any], poster: QImage | None, backdrop: QImage | None
+    ) -> None:
         if details.get("error"):
             self.overview_label.setText(f"No se pudo obtener información: {details['error']}")
             return
         # QImage (worker) -> QPixmap (hilo GUI, este método).
         poster_pix = (
-            QPixmap.fromImage(poster)
-            if poster is not None and not poster.isNull()
-            else None
+            QPixmap.fromImage(poster) if poster is not None and not poster.isNull() else None
         )
         backdrop_pix = (
-            QPixmap.fromImage(backdrop)
-            if backdrop is not None and not backdrop.isNull()
-            else None
+            QPixmap.fromImage(backdrop) if backdrop is not None and not backdrop.isNull() else None
         )
 
         # Update title
@@ -665,7 +702,9 @@ class MediaDetailDialog(QDialog):
             chip = QLabel(g)
             chip.setTextFormat(Qt.TextFormat.PlainText)
             chip.setObjectName("genre")
-            chip.setStyleSheet(f"color: {TEXT}; font-size: 12px; padding: 3px 8px; background-color: {SURFACE_ALT}; border-radius: 10px;")
+            chip.setStyleSheet(
+                f"color: {TEXT}; font-size: 12px; padding: 3px 8px; background-color: {SURFACE_ALT}; border-radius: 10px;"
+            )
             self.genres_layout.addWidget(chip)
         self.genres_layout.addStretch(1)
 
@@ -715,6 +754,7 @@ class MediaDetailDialog(QDialog):
         path = self._item.get("path")
         if path:
             from pathlib import Path
+
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(path).parent)))
 
     def _on_redownload(self) -> None:
@@ -730,4 +770,6 @@ class MediaDetailDialog(QDialog):
         self.send_to_series_requested.emit(self._item)
         self.accept()
 
-
+    def _on_move_to_library(self) -> None:
+        self.move_to_library_requested.emit(self._item)
+        self.accept()

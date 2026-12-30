@@ -86,6 +86,7 @@ Lo comparto públicamente por si le resulta útil a alguien más. Eres libre de 
 - Tu biblioteca de películas, series y música, con **pósters** y búsqueda (escaneo en segundo plano).
 - Continuar viendo, historial y **Novedades** (estrenos TMDB, opcional).
 - **Reproductor integrado** (QtMultimedia + FFmpeg) con tarjeta del siguiente capítulo y autoplay cancelable (8 s, desactivable en Ajustes → Reproducción). Volumen hasta 200 % en Linux/PipeWire (ganancia por stream; Qt topa al 100 % en el resto de plataformas).
+- **Controles de audio y vídeo completos:** indicador «NN %» al mover el volumen, menú de audio (pista + dispositivo de salida), capítulos con marcas en la barra de progreso (vía ffprobe, si está), siguiente vídeo de la carpeta, temporizador de apagado, aviso de reanudación con «empezar desde el principio» y diagnóstico copiable en Ajustes → Reproducción. Los archivos abiertos con «Abrir con DevHub» aparecen en «Continuar viendo» y pueden moverse desde el reproductor a la carpeta de películas.
 - **Estadísticas** locales de visionado: horas, rachas y semana.
 
 </td>
@@ -174,7 +175,7 @@ DevHub separa estrictamente **programa** y **datos personales**: los instaladore
 - `vault.enc` (bóveda cifrada)
 - `tasks.json`
 - `media_history.json` y `watch_sessions.jsonl` (sesiones para Estadísticas; rotadas, nunca se borran)
-- `media_tmdb_cache.json` y `media_posters/`
+- `media_tmdb_cache.json`, `media_poster_sources.json` y `media_posters/`
 - `migration_backup/`, `migration_report*.json` y `vault_backups/` (copias automáticas verificadas de la bóveda)
 
 </details>
@@ -184,7 +185,7 @@ DevHub separa estrictamente **programa** y **datos personales**: los instaladore
 
 - 🔑 La contraseña maestra **nunca se guarda en disco**; solo se deriva una clave Fernet con **PBKDF2-HMAC-SHA256** (600 000 iteraciones) y sal aleatoria de 16 bytes. `vault.enc` se escribe de forma **atómica** y con permisos privados (directorios `0700`, ficheros `0600` en Linux; ACL NTFS solo-usuario en Windows, con advertencia si no puede aplicarse).
 - 🔄 La migración de rutas antiguas (`core/migration.py`) **solo copia, nunca mueve ni sobrescribe**.
-- 🌐 **Red mínima y opt-in:** las Estadísticas y las velocidades de red se calculan en local y no generan tráfico. La **latencia TCP está desactivada por defecto** (solo se activa en Ajustes → Panel). El único tráfico adicional es TMDB (pósters, si lo activas), Open-Meteo (si lo activas) y la comprobación de versiones de GitHub (solo aviso).
+- 🌐 **Red mínima y opt-in:** las Estadísticas y las velocidades de red se calculan en local y no generan tráfico. La **latencia TCP está desactivada por defecto** (solo se activa en Ajustes → Panel). El tráfico adicional es TMDB (pósters, si lo activas), las fuentes públicas de pósters sin clave (IMDb/TVmaze, solo al pulsar Descargar portadas o Re-descargar póster y si TMDB no está disponible), Open-Meteo (si lo activas), la comprobación de versiones de GitHub (solo aviso), la descarga opcional de carátulas musicales (iTunes/Deezer, solo cuando la pides) y el scrobbling opcional a ListenBrainz (solo si configuras tu token).
 
 > [!IMPORTANT]
 > **Haz copia de seguridad de tus datos antes de actualizar.** Sin la contraseña maestra, la bóveda es **irrecuperable por diseño**. No compartas tu `vault.enc` y mantén permisos `0600/0700` en tus carpetas de datos.
@@ -193,7 +194,9 @@ DevHub separa estrictamente **programa** y **datos personales**: los instaladore
 
 Los pósters se descargan de [TMDB](https://www.themoviedb.org/) **solo si tú lo activas**: consigue una API key gratuita en [TMDB API settings](https://www.themoviedb.org/settings/api) y pégala en **Ajustes → Biblioteca → Clave TMDB** (con la bóveda desbloqueada). La key se guarda **cifrada dentro de tu bóveda**, nunca en `config.json`, y solo se envía a `api.themoviedb.org`.
 
-<sub>Este producto utiliza la API de TMDB pero no está respaldado ni certificado por TMDB. Los pósters y metadatos pertenecen a sus respectivos propietarios.</sub>
+Si no configuras clave TMDB (o TMDB no encuentra la película/serie o no tiene póster), al pulsar **Descargar portadas** o **Re-descargar póster** se buscan portadas en **fuentes públicas sin clave**: el buscador público de IMDb (películas y series) y [TVmaze](https://www.tvmaze.com/api) como respaldo para series. No se consulta nada en segundo plano ni se guardan cookies ni credenciales; solo se descarga la imagen elegida. Las búsquedas se cachean en `media_poster_sources.json` para no repetir fallos.
+
+<sub>Este producto utiliza la API de TMDB pero no está respaldado ni certificado por TMDB. Los pósters y metadatos pertenecen a sus respectivos propietarios; IMDb y TVmaze son marcas/servicios de sus titulares.</sub>
 
 ---
 

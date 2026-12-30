@@ -107,10 +107,6 @@ jobs:
       - name: MyPy ui (gate bloqueante, paquete completo)
         run: python -m mypy ui --ignore-missing-imports
 
-      - name: MyPy ui (informativo)
-        continue-on-error: true
-        run: python -m mypy ui --ignore-missing-imports
-
       - name: Suite rápida Linux (paralela, cobertura con ratchet)
         run: python -m pytest tests/ -m "not slow" -n 4 -q --durations=15 -p no:cacheprovider --cov=core --cov=ui --cov-report=term --cov-report=xml -o faulthandler_timeout=180
 

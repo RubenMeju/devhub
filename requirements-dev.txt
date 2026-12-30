@@ -7,6 +7,13 @@
 #
 # Las versiones coinciden con las fijadas en .github/workflows/release.yml
 # (job test-fast-linux) para que local y CI ejecuten la misma suite.
+#
+# Pins exactos SIN --hash a propósito: estas herramientas no entran en el
+# paquete distribuido y su grafo transitivo (pytest-plugins, mypy, mutmut,
+# pip-audit...) varía por plataforma y versión de Python; fijar hashes
+# exigiría un lock completo de transitivas por SO. La cadena de suministro
+# de la distribución se protege con requirements.txt (--require-hashes) y
+# CI ejecuta pip-audit sobre ambos ficheros.
 pytest==9.2.0
 pytest-xdist==3.9.0
 pytest-cov==7.1.0

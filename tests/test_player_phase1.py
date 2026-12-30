@@ -87,6 +87,200 @@ class VolumeReleaseTests(unittest.TestCase):
             overlay.deleteLater()
 
 
+class ResumeNoticeOverlayTests(unittest.TestCase):
+    def setUp(self) -> None:
+        _app()
+
+    def test_resume_notice_button_show_hide(self) -> None:
+        overlay = ControlOverlay(embedded=True)
+        self.addCleanup(overlay.deleteLater)
+        overlay.resize(900, 160)
+        overlay.show()
+        _app().processEvents()
+        overlay.set_resume_notice("Reanudado en 1:00")
+        self.assertFalse(overlay.btn_resume_restart.isHidden())
+        self.assertEqual(overlay.status_label.text(), "Reanudado en 1:00")
+        overlay.set_resume_notice(None)
+        self.assertTrue(overlay.btn_resume_restart.isHidden())
+
+
+class VolumeValueBubbleTests(unittest.TestCase):
+    """Indicador flotante «NN %» del volumen (overlay compartido)."""
+
+    def setUp(self) -> None:
+        _app()
+
+    def _make_overlay(self):
+        overlay = ControlOverlay(embedded=True)
+        self.addCleanup(self._teardown_overlay, overlay)
+        overlay.resize(900, 160)
+        overlay.show()
+        _app().processEvents()
+        return overlay
+
+    @staticmethod
+    def _teardown_overlay(overlay) -> None:  # type: ignore[no-untyped-def]
+        overlay._hide_volume_value()
+        overlay.deleteLater()
+        _app().processEvents()
+
+    def test_user_change_shows_percent_and_auto_hides(self) -> None:
+        from ui.player_overlay import VOLUME_VALUE_HIDE_MS
+
+        overlay = self._make_overlay()
+        # Ruta del usuario: setValue sin bloquear (drag/tecla/rueda).
+        overlay.volume_slider.setValue(85)
+        label = overlay.volume_value_label
+        self.assertEqual(label.text(), "85 %")
+        self.assertTrue(label.isVisible())
+        self.assertTrue(overlay._volume_value_timer.isActive())
+        self.assertEqual(overlay._volume_value_timer.interval(), VOLUME_VALUE_HIDE_MS)
+        # Dentro de la barra y sobre el slider (flotante, sin layout).
+        self.assertGreaterEqual(label.x(), 0)
+        self.assertLessEqual(label.x() + label.width(), overlay.width())
+        self.assertLess(label.y(), overlay.volume_slider.y())
+        # Al vencer el temporizador se oculta sola.
+        overlay._volume_value_timer.timeout.emit()
+        self.assertFalse(label.isVisible())
+
+    def test_programmatic_set_volume_does_not_show_bubble(self) -> None:
+        overlay = self._make_overlay()
+        overlay.set_volume(120, False)
+        self.assertEqual(overlay.volume_slider.value(), 120)
+        self.assertFalse(overlay.volume_value_label.isVisible())
+        self.assertIn("120 %", overlay.volume_slider.toolTip())
+
+    def test_set_volume_show_value_shows_bubble(self) -> None:
+        overlay = self._make_overlay()
+        overlay.set_volume(45, False, show_value=True)
+        self.assertEqual(overlay.volume_value_label.text(), "45 %")
+        self.assertTrue(overlay.volume_value_label.isVisible())
+
+
+class SeekAccessibleTextTests(unittest.TestCase):
+    """Valor accesible de seek/volumen (lectores de pantalla)."""
+
+    def setUp(self) -> None:
+        _app()
+
+    def _make_overlay(self):
+        overlay = ControlOverlay(embedded=True)
+        self.addCleanup(overlay.deleteLater)
+        overlay.resize(900, 160)
+        overlay.show()
+        _app().processEvents()
+        return overlay
+
+    def test_seek_accessible_text_follows_position_and_duration(self) -> None:
+        overlay = self._make_overlay()
+        overlay.set_duration(2700000)
+        overlay.set_position(83000, 2700000)
+        self.assertEqual(
+            overlay.seek_slider.accessibleName(), "Posición de reproducción: 1:23 de 45:00"
+        )
+        # Drag del usuario: valueChanged sin bloquear también lo actualiza.
+        overlay.seek_slider.setValue(60000)
+        self.assertEqual(
+            overlay.seek_slider.accessibleName(), "Posición de reproducción: 1:00 de 45:00"
+        )
+
+    def test_volume_accessible_text_percent(self) -> None:
+        overlay = self._make_overlay()
+        overlay.volume_slider.setValue(85)
+        self.assertEqual(overlay.volume_slider.accessibleName(), "Volumen: 85 %")
+        overlay.set_volume(120, False)
+        self.assertEqual(overlay.volume_slider.accessibleName(), "Volumen: 120 %")
+
+    def test_click_seek_slider_accessible_text(self) -> None:
+        overlay = self._make_overlay()
+        overlay.set_duration(120000)
+        overlay.seek_slider.setValue(45000)
+        self.assertEqual(
+            overlay.seek_slider.accessibleName(), "Posición de reproducción: 0:45 de 2:00"
+        )
+
+
+class OverlayMechanicsTests(unittest.TestCase):
+    """Mecánica pura de la barra: play, estado, mute, modos, fade."""
+
+    def setUp(self) -> None:
+        _app()
+
+    def _make_overlay(self, **kwargs):  # type: ignore[no-untyped-def]
+        overlay = ControlOverlay(**kwargs)
+        self.addCleanup(overlay.deleteLater)
+        overlay.resize(900, 160)
+        overlay.show()
+        _app().processEvents()
+        return overlay
+
+    def test_set_playing_tooltips(self) -> None:
+        overlay = self._make_overlay(embedded=True)
+        overlay.set_playing(True)
+        self.assertIn("Pausar", overlay.btn_play.toolTip())
+        overlay.set_playing(False)
+        self.assertIn("Reproducir", overlay.btn_play.toolTip())
+
+    def test_set_status_visibility_fs_vs_embedded(self) -> None:
+        fs = self._make_overlay()
+        fs.set_status("")
+        self.assertFalse(fs.status_label.isVisible())
+        fs.set_status("Cargando…")
+        self.assertTrue(fs.status_label.isVisible())
+        emb = self._make_overlay(embedded=True)
+        emb.set_status("")
+        self.assertEqual(emb.status_label.text(), "")
+
+    def test_set_audio_mode_hides_video_controls(self) -> None:
+        overlay = self._make_overlay(embedded=True)
+        overlay.set_audio_mode(True)
+        for btn in (
+            overlay.btn_tracks,
+            overlay.btn_back20,
+            overlay.btn_fwd20,
+            overlay.btn_fullscreen,
+        ):
+            self.assertFalse(btn.isVisible())
+        overlay.set_audio_mode(False)
+        self.assertTrue(overlay.btn_tracks.isVisible())
+        self.assertTrue(overlay.btn_fullscreen.isVisible())
+
+    def test_series_next_and_rate_and_muted(self) -> None:
+        overlay = self._make_overlay(embedded=True)
+        overlay.set_series_next_visible(True)
+        self.assertTrue(overlay.btn_next.isVisible())
+        overlay.set_series_next_visible(False)
+        self.assertFalse(overlay.btn_next.isVisible())
+        overlay.set_playback_rate(1.5)
+        self.assertEqual(overlay.btn_rate.text(), "1.5×")
+        overlay.set_muted(True)
+        self.assertEqual(overlay.btn_mute.toolTip(), "Activar sonido (M)")
+        overlay.set_muted(False)
+        self.assertIn("Silenciar", overlay.btn_mute.toolTip())
+
+    def test_fade_in_out_visibility(self) -> None:
+        overlay = self._make_overlay(embedded=True)
+        overlay.fade_out()
+        _app().processEvents()
+        self.assertFalse(overlay.isVisible())
+        overlay.fade_in()
+        _app().processEvents()
+        self.assertTrue(overlay.isVisible())
+
+    def test_seek_released_emits_current_position(self) -> None:
+        overlay = self._make_overlay(embedded=True)
+        seeks: list[int] = []
+        overlay.seek_requested.connect(seeks.append)
+        overlay.seek_slider.blockSignals(True)
+        try:
+            overlay.seek_slider.setRange(0, 120000)
+            overlay.seek_slider.setValue(30000)
+        finally:
+            overlay.seek_slider.blockSignals(False)
+        overlay.seek_slider.sliderReleased.emit()
+        self.assertEqual(seeks, [30000])
+
+
 class VolumeOver100Tests(unittest.TestCase):
     def setUp(self) -> None:
         _app()
@@ -121,7 +315,7 @@ class ClickSeekTests(unittest.TestCase):
         _app()
 
     def test_press_emits_moved_once_while_down(self) -> None:
-        from PySide6.QtCore import QPointF, Qt
+        from PySide6.QtCore import QEvent, QPointF, Qt
         from PySide6.QtGui import QMouseEvent
 
         slider = ClickSeekSlider(Qt.Orientation.Horizontal)
@@ -131,11 +325,10 @@ class ClickSeekTests(unittest.TestCase):
             slider.show()
             _app().processEvents()
             seen: list[tuple[int, bool]] = []
-            slider.sliderMoved.connect(
-                lambda v: seen.append((int(v), bool(slider.isSliderDown())))
-            )
+            slider.sliderMoved.connect(lambda v: seen.append((int(v), bool(slider.isSliderDown()))))
             ev = QMouseEvent(
-                QMouseEvent.Type.MouseButtonPress,
+                QEvent.Type.MouseButtonPress,
+                QPointF(100, 15),
                 QPointF(100, 15),
                 Qt.MouseButton.LeftButton,
                 Qt.MouseButton.LeftButton,
@@ -201,7 +394,8 @@ class EmbeddedKeysTests(unittest.TestCase):
                 _fake_item(w, str(clip))
                 w._player = mock.Mock()
                 ev = QKeyEvent(
-                    QEvent.Type.KeyPress, Qt.Key.Key_Right,
+                    QEvent.Type.KeyPress,
+                    Qt.Key.Key_Right,
                     Qt.KeyboardModifier.NoModifier,
                 )
                 # Oculto: no consume (la tecla sigue para el widget focuseado).
@@ -252,7 +446,8 @@ class EmbeddedKeysTests(unittest.TestCase):
             fired: list[bool] = []
             win.exit_requested.connect(lambda: fired.append(True))
             ev = QKeyEvent(
-                QEvent.Type.KeyPress, Qt.Key.Key_Escape,
+                QEvent.Type.KeyPress,
+                Qt.Key.Key_Escape,
                 Qt.KeyboardModifier.NoModifier,
             )
             win.keyPressEvent(ev)
@@ -374,9 +569,7 @@ class FullscreenStatusTests(unittest.TestCase):
             w._fs_overlay = overlay
             w._set_status_message("Buffer insuficiente…")
             self.assertEqual(w.status_label.text(), "Buffer insuficiente…")
-            self.assertEqual(
-                overlay.status_label.text(), "Buffer insuficiente…"
-            )
+            self.assertEqual(overlay.status_label.text(), "Buffer insuficiente…")
         finally:
             overlay.deleteLater()
             _teardown(w)
@@ -395,9 +588,15 @@ class SessionPhase1Tests(unittest.TestCase):
 
     def _record(self, seconds: int = 90) -> dict:
         return {
-            "v": 1, "path": "/v/a.mp4", "title": "A", "kind": "movie",
-            "show": None, "season": None, "episode": None,
-            "started_at": "2026-01-01T10:00:00+01:00", "date": "2026-01-01",
+            "v": 1,
+            "path": "/v/a.mp4",
+            "title": "A",
+            "kind": "movie",
+            "show": None,
+            "season": None,
+            "episode": None,
+            "started_at": "2026-01-01T10:00:00+01:00",
+            "date": "2026-01-01",
             "seconds_played": seconds,
         }
 
@@ -515,13 +714,22 @@ class PersistentStopTests(unittest.TestCase):
         manager = self._manager()
         path = "/ficticia/peli.mkv"
         manager.mark_watched(
-            path=path, title="Peli", kind="movie",
-            progress_ms=5000, duration_ms=10000,
+            path=path,
+            title="Peli",
+            kind="movie",
+            progress_ms=5000,
+            duration_ms=10000,
         )
         tab = self._ocio_light(manager)
         tab._on_player_save(
-            {"path": path, "title": "Peli", "kind": "movie",
-             "progress_ms": 5000, "duration_ms": 10000, "restart": True}
+            {
+                "path": path,
+                "title": "Peli",
+                "kind": "movie",
+                "progress_ms": 5000,
+                "duration_ms": 10000,
+                "restart": True,
+            }
         )
         # Nueva instancia sin _restart_paths (reinicio de la app).
         tab2 = self._ocio_light(manager)
@@ -529,8 +737,13 @@ class PersistentStopTests(unittest.TestCase):
         self.assertIsNone(tab2._resume_position_ms(item))
         # Un guardado normal posterior rehabilita el resume.
         tab2._on_player_save(
-            {"path": path, "title": "Peli", "kind": "movie",
-             "progress_ms": 100, "duration_ms": 10000}
+            {
+                "path": path,
+                "title": "Peli",
+                "kind": "movie",
+                "progress_ms": 100,
+                "duration_ms": 10000,
+            }
         )
         self.assertEqual(tab2._resume_position_ms(item), 100)
 
@@ -556,8 +769,11 @@ class PersistentStopTests(unittest.TestCase):
         with mock.patch.object(mm_mod, "HISTORY_MAX_ENTRIES", 3):
             for i in range(5):
                 manager.mark_watched(
-                    path=f"/ficticia/p{i}.mkv", title=f"P{i}", kind="movie",
-                    progress_ms=1000, duration_ms=10000,
+                    path=f"/ficticia/p{i}.mkv",
+                    title=f"P{i}",
+                    kind="movie",
+                    progress_ms=1000,
+                    duration_ms=10000,
                     watched_at=f"2026-01-0{i + 1}T10:00:00+00:00",
                 )
             records = manager.get_history(limit=10)
@@ -590,6 +806,25 @@ class VideoClickToggleTests(unittest.TestCase):
         _app().processEvents()
         return w
 
+    def test_move_button_visible_embedded_and_fullscreen(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            clip = Path(tmp) / "peli.mkv"
+            clip.write_bytes(b"\x00" * 16)
+            w = self._shown_widget(str(clip))
+            try:
+                w._refresh_move_library_button()
+                self.assertFalse(w.btn_move_library.isHidden())
+                w.toggle_fullscreen()
+                _app().processEvents()
+                self.assertTrue(w._is_fullscreen)
+                self.assertIsNotNone(w._fs_overlay)
+                self.assertFalse(w._fs_overlay.btn_move_library.isHidden())
+            finally:
+                if w._is_fullscreen:
+                    w.toggle_fullscreen()
+                    _app().processEvents()
+                _teardown(w)
+
     def test_embedded_video_click_toggles_once(self) -> None:
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
@@ -601,22 +836,28 @@ class VideoClickToggleTests(unittest.TestCase):
             try:
                 with mock.patch.object(w, "toggle_play") as toggle:
                     QTest.mouseClick(
-                        w._video, Qt.MouseButton.LeftButton,
-                        Qt.KeyboardModifier.NoModifier, w._video.rect().center(),
+                        w._video,
+                        Qt.MouseButton.LeftButton,
+                        Qt.KeyboardModifier.NoModifier,
+                        w._video.rect().center(),
                     )
                     _app().processEvents()
                     toggle.assert_called_once_with()
                     QTest.mouseClick(
-                        w._video, Qt.MouseButton.LeftButton,
-                        Qt.KeyboardModifier.NoModifier, w._video.rect().center(),
+                        w._video,
+                        Qt.MouseButton.LeftButton,
+                        Qt.KeyboardModifier.NoModifier,
+                        w._video.rect().center(),
                     )
                     _app().processEvents()
                     self.assertEqual(toggle.call_count, 2)
                     # Clic derecho: menú de pistas, nunca toggle.
                     toggle.reset_mock()
                     QTest.mouseClick(
-                        w._video, Qt.MouseButton.RightButton,
-                        Qt.KeyboardModifier.NoModifier, w._video.rect().center(),
+                        w._video,
+                        Qt.MouseButton.RightButton,
+                        Qt.KeyboardModifier.NoModifier,
+                        w._video.rect().center(),
                     )
                     _app().processEvents()
                     toggle.assert_not_called()
@@ -638,16 +879,20 @@ class VideoClickToggleTests(unittest.TestCase):
                 video = w._fs_window.video_widget
                 with mock.patch.object(w, "toggle_play") as toggle:
                     QTest.mouseClick(
-                        video, Qt.MouseButton.LeftButton,
-                        Qt.KeyboardModifier.NoModifier, video.rect().center(),
+                        video,
+                        Qt.MouseButton.LeftButton,
+                        Qt.KeyboardModifier.NoModifier,
+                        video.rect().center(),
                     )
                     _app().processEvents()
                     toggle.assert_called_once_with()
                     self.assertTrue(w._is_fullscreen)
                     # Doble clic: sigue saliendo de fullscreen.
                     QTest.mouseDClick(
-                        video, Qt.MouseButton.LeftButton,
-                        Qt.KeyboardModifier.NoModifier, video.rect().center(),
+                        video,
+                        Qt.MouseButton.LeftButton,
+                        Qt.KeyboardModifier.NoModifier,
+                        video.rect().center(),
                     )
                     _app().processEvents()
                     self.assertFalse(w._is_fullscreen)
@@ -674,17 +919,73 @@ class VideoClickToggleTests(unittest.TestCase):
                 w.toggle_fullscreen()
                 _app().processEvents()
                 self.assertTrue(w._is_fullscreen)
-                self.assertEqual(
-                    w._fs_window.geometry(), primary.geometry()
-                )
-                self.assertEqual(
-                    w._fs_window.screen().geometry(), primary.geometry()
-                )
+                self.assertEqual(w._fs_window.geometry(), primary.geometry())
+                self.assertEqual(w._fs_window.screen().geometry(), primary.geometry())
             finally:
                 if w._is_fullscreen:
                     w.toggle_fullscreen()
                     _app().processEvents()
                 _teardown(w)
+
+
+class SeekChapterMarksTests(unittest.TestCase):
+    """Marcas de capítulo en ClickSeekSlider: set, pintado y rango."""
+
+    def setUp(self) -> None:
+        _app()
+
+    def test_set_chapters_filters_sorts_and_paints(self) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QPixmap
+
+        slider = ClickSeekSlider(Qt.Orientation.Horizontal)
+        try:
+            slider.setRange(0, 60000)
+            slider.resize(200, 24)
+            slider.set_chapters([(30000, "B"), "basura", (1000, "A")])
+            self.assertEqual(slider._chapters, [(1000, "A"), (30000, "B")])
+            calls: list = []
+
+            class _FakePainter:
+                def save(self) -> None:
+                    calls.append("save")
+
+                def restore(self) -> None:
+                    calls.append("restore")
+
+                def setPen(self, _pen) -> None:
+                    calls.append("pen")
+
+                def drawLine(self, *args) -> None:
+                    calls.append(args)
+
+            slider._paint_chapter_marks(_FakePainter())
+            self.assertEqual(len([c for c in calls if isinstance(c, tuple)]), 2)
+            # paintEvent real (sin burbuja y con burbuja) no lanza.
+            pm = QPixmap(200, 24)
+            slider.render(pm)
+            slider._hover_x = 100
+            slider._bubble_text = "0:30"
+            slider.render(pm)
+            # Capítulos en los bordes no se dibujan.
+            calls.clear()
+            slider.set_chapters([(0, "Inicio"), (60000, "Fin")])
+            slider._paint_chapter_marks(_FakePainter())
+            self.assertEqual([c for c in calls if isinstance(c, tuple)], [])
+        finally:
+            slider.deleteLater()
+
+    def test_chapters_garbage_never_raises(self) -> None:
+        from PySide6.QtCore import Qt
+
+        slider = ClickSeekSlider(Qt.Orientation.Horizontal)
+        try:
+            slider.set_chapters(None)  # type: ignore[arg-type]
+            self.assertEqual(slider._chapters, [])
+            slider.set_chapters([(None, None), object()])  # type: ignore[list-item]
+            self.assertEqual(slider._chapters, [])
+        finally:
+            slider.deleteLater()
 
 
 if __name__ == "__main__":

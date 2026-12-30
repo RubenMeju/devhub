@@ -115,18 +115,15 @@ class DrainRaceCase(unittest.TestCase):
         drained: list = []
         svc.drained.connect(lambda: drained.append(1))
         path = self._img("pending.jpg", 1)
-        token = svc.request(path, 200, 300, item_id="a",
-                            callback=lambda p, k: None)
+        token = svc.request(path, 200, 300, item_id="a", callback=lambda p, k: None)
         self.assertTrue(token)
         self.assertFalse(svc.begin_drain())
-        self.assertTrue(self._wait(lambda: len(drained) == 1),
-                        "drained debe emitirse al terminar la tarea")
+        self.assertTrue(
+            self._wait(lambda: len(drained) == 1), "drained debe emitirse al terminar la tarea"
+        )
         self.assertTrue(svc.is_empty)
         # Tras el drenaje se rechazan solicitudes.
-        self.assertIsNone(
-            svc.request(path, 200, 300, item_id="z",
-                        callback=lambda p, k: None)
-        )
+        self.assertIsNone(svc.request(path, 200, 300, item_id="z", callback=lambda p, k: None))
 
     def test_thread_active_after_task_finished_rechecks(self) -> None:
         """Hilo activo tras task_finished: sin drained prematuro y con
@@ -135,16 +132,14 @@ class DrainRaceCase(unittest.TestCase):
         drained: list = []
         svc.drained.connect(lambda: drained.append(1))
         path = self._img("race.jpg", 2)
-        token = svc.request(path, 200, 300, item_id="a",
-                            callback=lambda p, k: None)
+        token = svc.request(path, 200, 300, item_id="a", callback=lambda p, k: None)
         self.assertTrue(token)
         req_ids = list(svc._reqs.keys())
         self.assertEqual(len(req_ids), 1)
         self.assertFalse(svc.begin_drain())
         # Simular la carrera: el hilo sigue en el pool cuando se procesa
         # task_finished. Todo lo demás queda a cero con este slot.
-        with mock.patch.object(svc._pool, "activeThreadCount",
-                               return_value=1):
+        with mock.patch.object(svc._pool, "activeThreadCount", return_value=1):
             svc._on_task_finished(req_ids[0])
             for _ in range(10):
                 self._app.processEvents()
@@ -164,23 +159,46 @@ class DrainRaceCase(unittest.TestCase):
             self._app.processEvents()
         self.assertEqual(len(drained), 1)
 
+    def test_thread_exit_between_reads_does_not_lose_drain(self) -> None:
+        """TOCTOU: el hilo sale entre dos lecturas de activeThreadCount.
+
+        Antes ``_check_drained`` leía ``activeThreadCount`` dos veces
+        (``_has_pending_work`` + ``_only_pool_threads_pending``): con la
+        secuencia [1, 0] no emitía ni armaba recheck y el drenaje se
+        perdía para siempre. Con una sola lectura por chequeo: 1 arma el
+        recheck y el siguiente chequeo (0) emite ``drained``.
+        """
+        svc = self.service
+        drained: list = []
+        svc.drained.connect(lambda: drained.append(1))
+        svc._draining = True
+        with mock.patch.object(svc._pool, "activeThreadCount", side_effect=[1, 0, 0, 0]) as active:
+            svc._check_drained()
+            self.assertEqual(active.call_count, 1)
+            self.assertEqual(drained, [])
+            self.assertTrue(svc._drain_recheck_armed)
+            self.assertTrue(
+                self._wait(lambda: len(drained) == 1, timeout_ms=2000),
+                "el recheck debe emitir drained al ver 0 hilos",
+            )
+        self.assertEqual(len(drained), 1)
+        self.assertTrue(svc._drained_emitted)
+
     def test_last_thread_exit_drains_with_real_threads(self) -> None:
         """Último hilo que termina (hilos reales, varias rondas)."""
         for round_ in range(3):
             self._drain_service()
             from core.image_pipeline import ImagePipelineService
 
-            self.service = ImagePipelineService(
-                parent=self._app, max_threads=2)
+            self.service = ImagePipelineService(parent=self._app, max_threads=2)
             svc = self.service
             drained: list = []
             svc.drained.connect(lambda: drained.append(1))
-            paths = [self._img(f"real{round_}_{i}.jpg", 10 + i)
-                     for i in range(4)]
+            paths = [self._img(f"real{round_}_{i}.jpg", 10 + i) for i in range(4)]
             for i, path in enumerate(paths):
-                self.assertTrue(svc.request(
-                    path, 160, 240, item_id=f"r{i}",
-                    callback=lambda p, k: None))
+                self.assertTrue(
+                    svc.request(path, 160, 240, item_id=f"r{i}", callback=lambda p, k: None)
+                )
             self.assertFalse(svc.begin_drain())
             self.assertTrue(
                 self._wait(lambda: len(drained) == 1, timeout_ms=15000),
@@ -207,8 +225,7 @@ class DrainRaceCase(unittest.TestCase):
         svc.drained.connect(lambda: drained.append(1))
         path = self._img("cancel.jpg", 3)
         tokens = [
-            svc.request(path, 200, 300, item_id=f"c{i}",
-                        callback=lambda p, k: None)
+            svc.request(path, 200, 300, item_id=f"c{i}", callback=lambda p, k: None)
             for i in range(3)
         ]
         self.assertTrue(all(tokens))
@@ -223,8 +240,7 @@ class DrainRaceCase(unittest.TestCase):
         drained: list = []
         svc.drained.connect(lambda: drained.append(1))
         path = self._img("repeat.jpg", 4)
-        self.assertTrue(svc.request(path, 200, 300, item_id="a",
-                                    callback=lambda p, k: None))
+        self.assertTrue(svc.request(path, 200, 300, item_id="a", callback=lambda p, k: None))
         self.assertFalse(svc.begin_drain())
         self.assertTrue(svc.begin_drain() in (True, False))
         self.assertTrue(self._wait(lambda: len(drained) == 1))
@@ -245,8 +261,9 @@ class DrainRaceCase(unittest.TestCase):
         self.addCleanup(label.deleteLater)
         path = self._img("recv.jpg", 5)
         got: list = []
-        token = svc.request(path, 200, 300, item_id="a", receiver=label,
-                            callback=lambda p, k: got.append(1))
+        token = svc.request(
+            path, 200, 300, item_id="a", receiver=label, callback=lambda p, k: got.append(1)
+        )
         self.assertTrue(token)
         rid = id(label)
         svc._receiver_destroyed(rid)
@@ -266,14 +283,29 @@ class DrainRaceCase(unittest.TestCase):
         posters = [self._img(f"ocio{i}.jpg", 20 + i) for i in range(6)]
 
         def _items(n, tag):
-            return [{"id": f"{tag}{i:04d}", "title": f"T {i:04d}",
-                     "kind": "movie", "poster": posters[i % len(posters)],
-                     "year": 2000} for i in range(n)]
+            return [
+                {
+                    "id": f"{tag}{i:04d}",
+                    "title": f"T {i:04d}",
+                    "kind": "movie",
+                    "poster": posters[i % len(posters)],
+                    "year": 2000,
+                }
+                for i in range(n)
+            ]
 
         movies = _items(24, "m")
-        shows = [{"id": f"s{i:04d}", "title": f"S {i:04d}", "kind": "series",
-                  "poster": posters[i % len(posters)], "year": 2001,
-                  "seasons": {1: []}} for i in range(8)]
+        shows = [
+            {
+                "id": f"s{i:04d}",
+                "title": f"S {i:04d}",
+                "kind": "series",
+                "poster": posters[i % len(posters)],
+                "year": 2001,
+                "seasons": {1: []},
+            }
+            for i in range(8)
+        ]
         rows = build_rows(movies, shows, [])
         stack = OcioStack(image_service=svc)
         try:
@@ -293,8 +325,7 @@ class DrainRaceCase(unittest.TestCase):
             for _ in range(10):
                 self._app.processEvents()
             svc.begin_drain()
-            self.assertTrue(self._wait(lambda: len(drained) == 1,
-                                       timeout_ms=15000))
+            self.assertTrue(self._wait(lambda: len(drained) == 1, timeout_ms=15000))
             self.assertTrue(svc.is_empty)
         finally:
             try:
@@ -318,10 +349,8 @@ class DrainRaceCase(unittest.TestCase):
             from ui.main_window import MainWindow
 
             patches = [
-                _mock.patch.object(vault_mod.VaultTab, "_startup",
-                                   lambda self: None),
-                _mock.patch("ui.main_window.MonitorThread.start",
-                            lambda self: None),
+                _mock.patch.object(vault_mod.VaultTab, "_startup", lambda self: None),
+                _mock.patch("ui.main_window.MonitorThread.start", lambda self: None),
                 _mock.patch("ui.tasks_tab.TasksTab.start", lambda self: None),
             ]
             for p in patches:
@@ -329,9 +358,7 @@ class DrainRaceCase(unittest.TestCase):
             try:
                 vault = VaultManager(str(Path(tmp) / "vault.enc"))
                 vault.create("cerrado-ctest-drainrace")
-                window = MainWindow(config={"close_to_tray": False,
-                                            "window": {}},
-                                    vault=vault)
+                window = MainWindow(config={"close_to_tray": False, "window": {}}, vault=vault)
                 try:
                     window.show()
                     # Servicio propio de la ventana (OcioTab lo crea con
@@ -345,16 +372,14 @@ class DrainRaceCase(unittest.TestCase):
                         self._app.processEvents()
                     self.assertIs(window._image_pipeline, svc)
                     path = self._img("app.jpg", 6)
-                    self.assertTrue(svc.request(
-                        path, 200, 300, item_id="a",
-                        callback=lambda p, k: None))
+                    self.assertTrue(
+                        svc.request(path, 200, 300, item_id="a", callback=lambda p, k: None)
+                    )
                     req_ids = list(svc._reqs.keys())
                     self.assertEqual(len(req_ids), 1)
                     # Carrera simulada durante el quit diferido.
-                    with mock.patch.object(svc._pool, "activeThreadCount",
-                                           return_value=1):
-                        with _mock.patch.object(type(self._app), "quit") \
-                                as quit_spy:
+                    with mock.patch.object(svc._pool, "activeThreadCount", return_value=1):
+                        with _mock.patch.object(type(self._app), "quit") as quit_spy:
                             window.request_quit()
                             for _ in range(10):
                                 self._app.processEvents()
@@ -366,15 +391,12 @@ class DrainRaceCase(unittest.TestCase):
                                 self._app.processEvents()
                             quit_spy.assert_not_called()
                     # El último hilo sale: re-chequeo -> drained -> quit.
-                    with _mock.patch.object(type(self._app), "quit") \
-                            as quit_spy2:
+                    with _mock.patch.object(type(self._app), "quit") as quit_spy2:
                         for _ in range(30):
                             self._app.processEvents()
                         self.assertTrue(
-                            self._wait(lambda: quit_spy2.call_count > 0,
-                                       timeout_ms=8000),
-                            "el quit diferido debe completarse tras la "
-                            "carrera de drenaje",
+                            self._wait(lambda: quit_spy2.call_count > 0, timeout_ms=8000),
+                            "el quit diferido debe completarse tras la carrera de drenaje",
                         )
                 finally:
                     try:

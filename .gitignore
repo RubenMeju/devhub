@@ -57,6 +57,7 @@ config.json
 config.json.*
 media_history.json
 media_tmdb_cache.json
+media_poster_sources.json
 tmdb_novedades.json
 media_posters/
 tasks.json

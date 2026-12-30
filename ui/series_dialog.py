@@ -31,10 +31,24 @@ from PySide6.QtWidgets import (
 from core.media_manager import show_search_title
 from core.tmdb_provider import TmdbContext
 from ui.media_detail_dialog import MediaDetailFetchThread
-from ui.theme import ACCENT, ACCENT_HOVER, BG, BORDER, BORDER_LIGHT, SUCCESS, SURFACE, SURFACE_ALT, SURFACE_HOVER, TEXT, TEXT_MUTED
+from ui.theme import (
+    ACCENT,
+    ACCENT_HOVER,
+    BG,
+    BORDER,
+    BORDER_LIGHT,
+    SUCCESS,
+    SURFACE,
+    SURFACE_ALT,
+    SURFACE_HOVER,
+    TEXT,
+    TEXT_MUTED,
+)
 
 
 logger = logging.getLogger(__name__)
+
+
 def _episode_state(ep: dict[str, Any], watched_paths: set[str]) -> tuple[str, int | None]:
     """(etiqueta, percent|None) para un episodio.
 
@@ -45,9 +59,7 @@ def _episode_state(ep: dict[str, Any], watched_paths: set[str]) -> tuple[str, in
     try:
         from core.history_progress import movie_progress
 
-        info = movie_progress(
-            ep.get("progress_ms"), ep.get("duration_ms"), ep.get("watched_at")
-        )
+        info = movie_progress(ep.get("progress_ms"), ep.get("duration_ms"), ep.get("watched_at"))
         state = info.get("state")
         percent = info.get("percent")
         if state == "en_progreso" and isinstance(percent, int):
@@ -133,9 +145,9 @@ class _EpisodeCard(QFrame):
         mid = QVBoxLayout()
         mid.setContentsMargins(0, 0, 0, 0)
         mid.setSpacing(4)
-        title = str(ep.get("episode_title") or (
-            f"Episodio {number}" if number is not None else "Episodio"
-        ))
+        title = str(
+            ep.get("episode_title") or (f"Episodio {number}" if number is not None else "Episodio")
+        )
         title_label = QLabel(title)
         title_label.setObjectName("epTitle")
         title_label.setWordWrap(True)
@@ -348,7 +360,9 @@ class SeriesDetailDialog(QDialog):
         # Columna izquierda: póster + meta
         self.left_widget = QWidget()
         self.left_widget.setFixedWidth(300)
-        self.left_widget.setStyleSheet(f"background-color: {SURFACE}; border-right: 1px solid {BORDER};")
+        self.left_widget.setStyleSheet(
+            f"background-color: {SURFACE}; border-right: 1px solid {BORDER};"
+        )
         left_layout = QVBoxLayout(self.left_widget)
         left_layout.setContentsMargins(16, 16, 16, 16)
         left_layout.setSpacing(12)
@@ -608,9 +622,7 @@ class SeriesDetailDialog(QDialog):
             select_resume_episode = None  # type: ignore[assignment]
         try:
             if callable(select_resume_episode):
-                return select_resume_episode(
-                    self._ordered_episodes(), self._watched_paths
-                )
+                return select_resume_episode(self._ordered_episodes(), self._watched_paths)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/series_dialog.py:_first_unwatched fallo ignorado: %r", exc)
         for ep in self._ordered_episodes():
@@ -676,7 +688,12 @@ class SeriesDetailDialog(QDialog):
         if self._local_poster:
             pix = QPixmap(self._local_poster)
             if not pix.isNull():
-                pix = pix.scaled(264, 396, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                pix = pix.scaled(
+                    264,
+                    396,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
                 self.poster_label.setPixmap(pix)
 
         seasons: dict[int, list[dict[str, Any]]] = self._show.get("seasons") or {}
@@ -686,7 +703,8 @@ class SeriesDetailDialog(QDialog):
         if self._tmdb is None:
             if self._tmdb_status == "missing":
                 self.overview_label.setText(
-                    "Sin sinopsis disponible (no hay clave TMDB en la bóveda)."
+                    "Sin sinopsis disponible (no hay clave TMDB en la bóveda). "
+                    "Puedes descargar el póster con «🔄 Póster»."
                 )
             else:
                 self.overview_label.setText(
@@ -795,7 +813,9 @@ class SeriesDetailDialog(QDialog):
         self._abort_fetch()
         super().reject()
 
-    def _on_details_ready(self, details: dict[str, Any], poster: QImage | None, backdrop: QImage | None) -> None:
+    def _on_details_ready(
+        self, details: dict[str, Any], poster: QImage | None, backdrop: QImage | None
+    ) -> None:
         if details.get("error"):
             self.overview_label.setText(f"No se pudo obtener información: {details['error']}")
             return
@@ -803,9 +823,7 @@ class SeriesDetailDialog(QDialog):
         # backdrop no se pinta en esta ficha; se convierte igual para
         # dejar un contrato único con MediaDetailFetchThread.
         poster_pix = (
-            QPixmap.fromImage(poster)
-            if poster is not None and not poster.isNull()
-            else None
+            QPixmap.fromImage(poster) if poster is not None and not poster.isNull() else None
         )
 
         title = details.get("title", self._title)
@@ -829,7 +847,9 @@ class SeriesDetailDialog(QDialog):
         for g in details.get("genres", [])[:6]:
             chip = QLabel(g)
             chip.setObjectName("genre")
-            chip.setStyleSheet(f"color: {TEXT}; font-size: 12px; padding: 3px 8px; background-color: {SURFACE_ALT}; border-radius: 10px;")
+            chip.setStyleSheet(
+                f"color: {TEXT}; font-size: 12px; padding: 3px 8px; background-color: {SURFACE_ALT}; border-radius: 10px;"
+            )
             self.genres_layout.addWidget(chip)
         self.genres_layout.addStretch(1)
 
@@ -852,7 +872,9 @@ class SeriesDetailDialog(QDialog):
     def _on_folder(self) -> None:
         ordered = self._ordered_episodes()
         if ordered:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(str(ordered[0].get("path", ""))).parent)))
+            QDesktopServices.openUrl(
+                QUrl.fromLocalFile(str(Path(str(ordered[0].get("path", ""))).parent))
+            )
 
     def _on_redownload(self) -> None:
         self.poster_redownload_requested.emit(self._show)

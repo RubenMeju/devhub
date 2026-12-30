@@ -9,10 +9,13 @@ solo temporales ficticios.
 
 from __future__ import annotations
 
+import os
+import shutil
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
@@ -70,8 +73,7 @@ class ExclusionFilterTests(unittest.TestCase):
             for sub in ("Sample", "DLC", "Extras"):
                 folder = root / sub
                 folder.mkdir()
-                self.assertTrue(
-                    is_excluded_download(folder / "clip.mkv"), sub)
+                self.assertTrue(is_excluded_download(folder / "clip.mkv"), sub)
             ok_dir = root / "Peliculas"
             ok_dir.mkdir()
             self.assertFalse(is_excluded_download(ok_dir / "clip.mkv"))
@@ -103,15 +105,11 @@ class NamingTests(unittest.TestCase):
     def test_resolve_unique_dest_chain(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             dest = Path(tmp)
-            self.assertEqual(
-                resolve_unique_dest(dest, "video.mkv").name, "video.mkv")
+            self.assertEqual(resolve_unique_dest(dest, "video.mkv").name, "video.mkv")
             (dest / "video.mkv").write_bytes(b"x")
             (dest / "video (1).mkv").write_bytes(b"x")
-            self.assertEqual(
-                resolve_unique_dest(dest, "video.mkv").name, "video (2).mkv")
-            self.assertEqual(
-                resolve_unique_dest(dest, "sin-extension").name,
-                "sin-extension")
+            self.assertEqual(resolve_unique_dest(dest, "video.mkv").name, "video (2).mkv")
+            self.assertEqual(resolve_unique_dest(dest, "sin-extension").name, "sin-extension")
 
     def test_sanitize_folder_name(self) -> None:
         self.assertEqual(sanitize_folder_name('A/B:C"D'), "ABCD")
@@ -140,13 +138,16 @@ class PlanSeriesCopyTests(unittest.TestCase):
         show, planned = plan_series_copy("Mi: Serie?", episodes)
         self.assertEqual(show, "Mi Serie")
         rels = [rel for _src, rel in planned]
-        self.assertEqual(rels, [
-            "Mi Serie/T1/Serie S01E01.mkv",
-            "Mi Serie/T1/Serie S01E02.mkv",
-            "Mi Serie/T1/Serie S01E03.mkv",
-            "Mi Serie/T1/Serie S01E04.mkv",
-            "Mi Serie/T2/Serie S02E01.mkv",
-        ])
+        self.assertEqual(
+            rels,
+            [
+                "Mi Serie/T1/Serie S01E01.mkv",
+                "Mi Serie/T1/Serie S01E02.mkv",
+                "Mi Serie/T1/Serie S01E03.mkv",
+                "Mi Serie/T1/Serie S01E04.mkv",
+                "Mi Serie/T2/Serie S02E01.mkv",
+            ],
+        )
 
     def test_plan_empty(self) -> None:
         show, planned = plan_series_copy("Serie", [])
@@ -207,8 +208,7 @@ class CopyToLibraryErrorTests(unittest.TestCase):
             def boom(_done: int, _total: int) -> None:
                 raise RuntimeError("callback roto")
 
-            dest = copy_to_library(
-                src, root / "destino", on_progress=boom)
+            dest = copy_to_library(src, root / "destino", on_progress=boom)
             self.assertEqual(dest.read_bytes(), b"contenido")
 
 
@@ -225,8 +225,7 @@ class CopySeriesErrorTests(unittest.TestCase):
             src = Path(tmp) / "S01E01.mkv"
             src.write_bytes(b"x")
             with self.assertRaises(DownloadsError):
-                copy_series_to_library(
-                    "Serie", [{"path": str(src), "season": 1}], root_file)
+                copy_series_to_library("Serie", [{"path": str(src), "season": 1}], root_file)
 
     def test_missing_episode_raises_with_reason(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -249,8 +248,7 @@ class CopySeriesErrorTests(unittest.TestCase):
             bad.write_bytes(b"dos")
             payload = copy_series_to_library(
                 "Serie",
-                [{"path": str(good), "season": 1},
-                 {"path": str(bad), "season": 1}],
+                [{"path": str(good), "season": 1}, {"path": str(bad), "season": 1}],
                 root / "series",
             )
             self.assertEqual(len(payload["copied"]), 1)
@@ -269,8 +267,7 @@ class DeleteCopiedSourcesTests(unittest.TestCase):
             outside = root / "otro" / "video.mkv"
             outside.parent.mkdir(parents=True)
             outside.write_bytes(b"x")
-            report = delete_copied_sources(
-                [str(inside), str(outside)], [root / "dl"])
+            report = delete_copied_sources([str(inside), str(outside)], [root / "dl"])
             self.assertFalse(inside.exists())
             self.assertTrue(outside.exists())
             self.assertEqual(len(report["deleted"]), 1)
@@ -278,8 +275,7 @@ class DeleteCopiedSourcesTests(unittest.TestCase):
 
     def test_missing_source_is_skipped_silently(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            report = delete_copied_sources(
-                [str(Path(tmp) / "nope.mkv")], [tmp])
+            report = delete_copied_sources([str(Path(tmp) / "nope.mkv")], [tmp])
             self.assertEqual(report["deleted"], [])
             self.assertEqual(report["errors"], [])
 
@@ -293,8 +289,7 @@ class DeleteCopiedSourcesTests(unittest.TestCase):
             video.write_bytes(b"x")
             keep = dl / "sister.txt"
             keep.write_bytes(b"x")
-            report = delete_copied_sources(
-                [str(video)], [dl], remove_empty_parents=True)
+            report = delete_copied_sources([str(video)], [dl], remove_empty_parents=True)
             self.assertFalse(video.exists())
             self.assertFalse(deep.exists())
             self.assertFalse((dl / "a").exists())
@@ -332,6 +327,125 @@ class EdgeCaseTests(unittest.TestCase):
             with mock.patch.object(Path, "exists", return_value=True):
                 with self.assertRaises(DownloadsError):
                     resolve_unique_dest(dest, "video.mkv")
+
+
+class MoveToLibraryTests(unittest.TestCase):
+    def test_move_basic_and_collision_renames(self) -> None:
+        from core.downloads_service import move_to_library
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src_dir = root / "Descargas"
+            src_dir.mkdir()
+            dest_dir = root / "Peliculas"
+            src = src_dir / "peli.mkv"
+            src.write_bytes(b"datos")
+            final = move_to_library(src, dest_dir)
+            self.assertEqual(final, dest_dir / "peli.mkv")
+            self.assertTrue(final.is_file())
+            self.assertFalse(src.exists())
+            # Colisión: genera nombre único sin sobrescribir.
+            src2 = src_dir / "peli.mkv"
+            src2.write_bytes(b"otros")
+            final2 = move_to_library(src2, dest_dir)
+            self.assertNotEqual(final2, final)
+            self.assertTrue(final2.is_file())
+            self.assertEqual(final.read_bytes(), b"datos")
+
+    def test_move_same_folder_and_missing_raise(self) -> None:
+        from core.downloads_service import DownloadsError, move_to_library
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "peli.mkv"
+            src.write_bytes(b"x")
+            with self.assertRaises(DownloadsError):
+                move_to_library(src, root)
+            with self.assertRaises(DownloadsError):
+                move_to_library(root / "nope.mkv", root / "destino")
+            self.assertTrue(src.is_file())
+
+    def test_move_failure_cleans_partial_and_keeps_source(self) -> None:
+        import core.downloads_service as ds
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "Descargas" / "peli.mkv"
+            src.parent.mkdir()
+            src.write_bytes(b"datos originales")
+            dest_dir = root / "Peliculas"
+            dest_dir.mkdir()
+
+            def failing_stage(_source, dest, *, same_fs=False):  # type: ignore[no-untyped-def]
+                Path(dest).write_bytes(b"parcial")
+                raise OSError(28, "No space left on device")
+
+            with mock.patch.object(ds, "_stage_for_move", side_effect=failing_stage):
+                with self.assertRaises(ds.DownloadsError):
+                    ds.move_to_library(src, dest_dir)
+            self.assertTrue(src.is_file())
+            self.assertEqual(src.read_bytes(), b"datos originales")
+            self.assertEqual(list(dest_dir.iterdir()), [])
+
+    def test_move_wraps_shutil_error(self) -> None:
+        import core.downloads_service as ds
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "peli.mkv"
+            src.write_bytes(b"x")
+            dest_dir = root / "Peliculas"
+            dest_dir.mkdir()
+            with mock.patch.object(ds, "_stage_for_move", side_effect=shutil.Error("fallo raro")):
+                with self.assertRaises(ds.DownloadsError):
+                    ds.move_to_library(src, dest_dir)
+            self.assertTrue(src.is_file())
+            self.assertEqual(list(dest_dir.iterdir()), [])
+
+    def test_move_publish_failure_keeps_original_intact(self) -> None:
+        """Fallo al publicar el temporal (p. ej. cruce de FS): el origen
+        no se ha borrado y no queda nada en el destino ni temporales."""
+        import core.downloads_service as ds
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "Descargas" / "peli.mkv"
+            src.parent.mkdir()
+            src.write_bytes(b"datos originales")
+            dest_dir = root / "Peliculas"
+            dest_dir.mkdir()
+            # Simular FS sin hardlinks (cruce de FS): copy2 al temporal y
+            # publicación final fallida (link y replace fallan).
+            real_copy2 = shutil.copy2
+
+            def staged_copy(source, dest, *, same_fs=False):  # type: ignore[no-untyped-def]
+                # Forzar la rama de copia aunque el tmpdir sea el mismo FS.
+                real_copy2(str(source), str(dest))
+
+            with (
+                mock.patch.object(ds, "_stage_for_move", side_effect=staged_copy),
+                mock.patch.object(ds.os, "link", side_effect=OSError(1, "sin enlaces")),
+                mock.patch.object(ds.os, "replace", side_effect=OSError(28, "sin espacio")),
+            ):
+                with self.assertRaises(ds.DownloadsError):
+                    ds.move_to_library(src, dest_dir)
+            self.assertTrue(src.is_file())
+            self.assertEqual(src.read_bytes(), b"datos originales")
+            self.assertEqual(list(dest_dir.iterdir()), [])
+
+    def test_move_preserves_mode_on_posix(self) -> None:
+        from core.downloads_service import move_to_library
+
+        if os.name != "posix":
+            self.skipTest("permisos POSIX")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "peli.mkv"
+            src.write_bytes(b"x")
+            os.chmod(src, 0o600)
+            dest_dir = root / "Peliculas"
+            final = move_to_library(src, dest_dir)
+            self.assertEqual(final.stat().st_mode & 0o777, 0o600)
 
 
 if __name__ == "__main__":

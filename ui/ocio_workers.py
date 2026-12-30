@@ -23,6 +23,8 @@ from ui.worker_detach import detach_running_worker as _detach_running_worker  # 
 
 
 logger = logging.getLogger(__name__)
+
+
 class _SinglePosterThread(QThread):
     """Re-descarga de UN póster en segundo plano (red fuera del hilo GUI).
 
@@ -101,9 +103,7 @@ class _NovedadesFetchThread(QThread):
         if self._stop_event.is_set():
             return
         try:
-            ctx = resolve_tmdb_context(
-                self._tmdb_store, self._stop_event.is_set
-            )
+            ctx = resolve_tmdb_context(self._tmdb_store, self._stop_event.is_set)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/ocio_workers.py:run fallo ignorado: %r", exc)
             ctx = None
@@ -182,6 +182,44 @@ class _CopyDownloadThread(QThread):
         if self._stop_event.is_set():
             try:
                 self.cancelled.emit()
+            except RuntimeError:
+                pass
+            return
+        try:
+            self.done.emit(str(final))
+        except RuntimeError:
+            pass
+
+
+class _MoveLibraryThread(QThread):
+    """Mueve un archivo externo a la biblioteca sin congelar la UI.
+
+    El movimiento no es cancelable a mitad de una copia entre discos:
+    ``cleanup()`` espera de forma acotada y, si sigue vivo, lo desprende
+    sin destruirlo hasta que termine de forma natural.
+    """
+
+    done = Signal(str)
+    failed = Signal(str)
+
+    def __init__(self, src: str, dest_dir: str, parent: QObject | None = None):
+        super().__init__(parent)
+        self._src = src
+        self._dest_dir = dest_dir
+
+    def run(self) -> None:  # noqa: D401 - Qt API (hilo worker)
+        try:
+            from core.downloads_service import move_to_library
+
+            final = move_to_library(self._src, self._dest_dir)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallo documentado + log
+            logger.debug("ui/ocio_workers.py:_MoveLibraryThread fallo ignorado: %r", exc)
+            try:
+                message = str(exc) or "No se pudo mover el archivo."
+            except Exception:  # noqa: BLE001 - mensaje ilegible
+                message = "No se pudo mover el archivo."
+            try:
+                self.failed.emit(message)
             except RuntimeError:
                 pass
             return

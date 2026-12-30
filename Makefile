@@ -3,7 +3,7 @@
 # Uso:
 #   make test-fast   # suite rápida (gate de CI en Linux)
 #   make lint        # ruff bloqueante (E9/F/BLE001 según pyproject)
-#   make typecheck   # mypy informativo sobre core
+#   make typecheck   # mypy sobre core (ui: make typecheck-ui)
 #   make env-check   # falla si el venv no coincide con requirements*.txt
 #   make metrics     # baseline reproducible de la auditoría (scripts/audit_metrics.py)
 #   make audit       # ruff S + pip-audit (informativos)

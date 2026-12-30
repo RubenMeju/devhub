@@ -65,6 +65,7 @@ _PLAYER_KEY_ACTIONS = {
     Qt.Key.Key_MediaStop: "stop",
     Qt.Key.Key_BracketLeft: "rate_down",
     Qt.Key.Key_BracketRight: "rate_up",
+    Qt.Key.Key_Question: "help",
 }
 
 # Estilos del reproductor: un único acento (theme.py). Las firmas con

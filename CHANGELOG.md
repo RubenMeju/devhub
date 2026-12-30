@@ -5,6 +5,72 @@ La versión actual vive en `core/version.py`.
 
 ## [No publicado]
 
+- **Correcciones de la auditoría del 2026-12-30 (segunda pasada).**
+  `ImagePipelineService._check_drained` lee `activeThreadCount()` una
+  sola vez por chequeo (la doble lectura dejaba una ventana TOCTOU en
+  la que el último hilo salía entre ambas y `drained` no se emitía
+  nunca: parada de cierre y test intermitente); `move_to_library` ya no
+  usa `shutil.move` (que borraba el origen antes de publicar el
+  destino): prepara un temporal con enlace duro o `copy2` según el FS,
+  publica con nombre único y solo entonces borra el origen, así un
+  fallo al publicar deja el original intacto; la ganancia de stream
+  >100 % se aplica en un hilo daemon (`apply_stream_gain_async`, con
+  coalescing del último porcentaje) en vez de lanzar `pactl` en el hilo
+  de UI; la caché de pósters públicos (`media_poster_sources.json`) se
+  usa también cuando hay `on_request` (flujo con clave TMDB); se limpian
+  el import duplicado y los comentarios de volumen de `player_widget`;
+  se documentan los pins de desarrollo sin hashes; se actualizan
+  comentarios obsoletos (Python 3.10→3.12) y el ratchet de cobertura
+  global sube de 60 % a 64 % (medido 64,91 % en la suite rápida).
+- **Portadas sin clave TMDB (IMDb/TVmaze).** Si no hay clave en la
+  bóveda o TMDB no devuelve resultado/póster, «Descargar portadas» y
+  «Re-descargar póster» buscan la carátula en fuentes públicas sin API
+  key: sugerencias de IMDb para películas y series y TVmaze como
+  respaldo de series. Allowlist de hosts/CDN, HTTPS estricto, lectura
+  acotada con deadline, firma de imagen, caché positiva/negativa en
+  `media_poster_sources.json` y las mismas puertas de bóveda/cancelación
+  cuando hay sesión TMDB. Sin dependencias nuevas.
+- **Correcciones de la auditoría del 2026-12-30.** El worker de «Mover
+  a la biblioteca» entra en el apagado ordenado y en el bloqueo de
+  copias concurrentes; el diagnóstico del reproductor redacta rutas y
+  URLs; `move_to_library` usa un temporal único, limpia parciales y
+  conserva permisos; `ffprobe` de capítulos tiene timeout, cancelación
+  y ruta normalizada; se añaden umbrales de cobertura para los módulos
+  nuevos y se alinean CONTRIBUTING/AGENTS/CI/manifiesto.
+- **Mover a la biblioteca: botón siempre disponible para vídeo,
+  ficha de detalle y destino elegible.** El botón aparece en los
+  controles del reproductor (también en pantalla completa y con
+  archivos ya dentro de la biblioteca) y como «Mover archivo a…» en la
+  ficha de detalle de cualquier vídeo local (p. ej. «Continuar viendo»
+  tras abrir con DevHub); al pulsarlo pregunta Películas o Series (con
+  sus rutas configuradas), y si se elige Serie permite escoger/editar la
+  serie y la temporada, inferidas del nombre del archivo (`S01E02`,
+  `2x03`, capítulos…), mostrando la ruta final. El historial y el
+  reproductor se migran al tipo elegido.
+- **Reproductor: plan por fases 0–3 y decisión de backend (ADR-001).**
+  Indicador flotante de porcentaje al mover el volumen, menú único de
+  audio (pista + dispositivo), accesibilidad de los sliders (seek y
+  volumen anuncian su valor), máquina de estados consultiva y política
+  de reanudación en `core/` con errores visibles y diagnóstico copiable
+  sin rutas, geometría OSD pura testeada y flags por plataforma
+  (Wayland sin bypass X11), clamp de la PiP a pantallas actuales,
+  capítulos ffprobe con marcas y salto entre capítulos, siguiente vídeo
+  de la carpeta, temporizador de apagado, aviso de reanudación con
+  «empezar desde el principio» y ayuda con `?`. Suite nueva `slow` con
+  backend real y clips ffmpeg. El spike de mpv (Fase 4) funciona en X11
+  pero se decide **NO-GO por ahora** (Wayland exigiría render-context
+  API y el empaquetado crece mucho): se mantiene QtMultimedia y las
+  limitaciones quedan en `docs/adr/ADR-001-backend-reproductor.md`.
+- **«Abrir con DevHub» entra en Continuar viendo y puede moverse a la
+  biblioteca.** Los archivos abiertos desde el explorador (fuera de las
+  carpetas escaneadas) quedaban a medias sin aparecer en «Continuar
+  viendo» del Inicio: ahora sus registros en progreso del historial
+  alimentan esa fila (sin duplicar biblioteca/descargadas). Además, el
+  reproductor muestra el botón *Mover a la biblioteca* cuando el vídeo
+  en curso está fuera de las carpetas configuradas: mueve el archivo en
+  segundo plano, migra el historial conservando el progreso, reapunta
+  la reproducción sin reiniciarla y reescanea la biblioteca.
+
 - **Música (gapless): la cabecera Now Playing ya cambia con la canción.**
   Al intercambiar el reproductor gemelo no se refrescaban título,
   artista, álbum ni carátula (seguía la canción anterior hasta

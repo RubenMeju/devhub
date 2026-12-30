@@ -44,11 +44,30 @@ class ClickSeekSlider(QSlider):
         super().__init__(orientation, parent)
         self._hover_x: int | None = None
         self._bubble_text: str | None = None
+        self._chapters: list[tuple[int, str]] = []
         self.setMouseTracking(True)
+        try:
+            self.valueChanged.connect(self._sync_accessible_text)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/seek_slider.py:__init__ valueChanged fallo ignorado: %r", exc)
         try:
             self.setProperty("hovering", False)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/seek_slider.py:__init__ fallo ignorado: %r", exc)
+
+    def _sync_accessible_text(self, value: int | None = None) -> None:
+        """Valor accesible «m:ss de m:ss» (también al saltar por clic)."""
+        try:
+            current = int(self.value() if value is None else value)
+            total = int(self.maximum())
+            if total > 0:
+                text = f"{_format_time_ms(current)} de {_format_time_ms(total)}"
+            else:
+                text = _format_time_ms(current)
+            # Sin setAccessibleValueText en QWidget: valor en el nombre.
+            self.setAccessibleName(f"Posición de reproducción: {text}")
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/seek_slider.py:_sync_accessible_text fallo ignorado: %r", exc)
 
     # -- geometría ----------------------------------------------------
     def _value_for_x(self, x: float) -> int:
@@ -115,6 +134,44 @@ class ClickSeekSlider(QSlider):
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/seek_slider.py:_update_bubble fallo ignorado: %r", exc)
             self._bubble_text = None
+
+    def set_chapters(self, chapters) -> None:
+        """Fija las marcas de capítulo ``(inicio_ms, título)``. Nunca lanza."""
+        try:
+            marks: list[tuple[int, str]] = []
+            for item in chapters or []:
+                try:
+                    marks.append((int(item[0]), str(item[1])))
+                except Exception as exc:  # noqa: BLE001 - marca ilegible: se salta
+                    logger.debug("ui/seek_slider.py:set_chapters marca ignorada: %r", exc)
+                    continue
+            marks.sort(key=lambda m: m[0])
+            self._chapters = marks
+            self.update()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: sin marcas
+            logger.debug("ui/seek_slider.py:set_chapters fallo ignorado: %r", exc)
+
+    def _paint_chapter_marks(self, painter) -> None:  # type: ignore[no-untyped-def]
+        """Dibuja una raya por capítulo sobre la pista del seek."""
+        try:
+            if not self._chapters or int(self.maximum()) <= int(self.minimum()):
+                return
+            lo, hi = int(self.minimum()), int(self.maximum())
+            travel = max(0, int(self.width()) - 14)
+            cy = int(self.height()) // 2
+            painter.save()
+            try:
+                painter.setPen(QPen(QColor(255, 255, 255, 170), 2))
+                for start_ms, _title in self._chapters:
+                    if start_ms <= lo or start_ms >= hi:
+                        continue
+                    ratio = (start_ms - lo) / (hi - lo)
+                    x = 7 + int(ratio * travel)
+                    painter.drawLine(x, cy - 5, x, cy + 5)
+            finally:
+                painter.restore()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: sin marcas
+            logger.debug("ui/seek_slider.py:_paint_chapter_marks fallo ignorado: %r", exc)
 
     # -- eventos ------------------------------------------------------
     def mousePressEvent(self, event) -> None:  # noqa: N802 (firma Qt)
@@ -187,12 +244,23 @@ class ClickSeekSlider(QSlider):
     def paintEvent(self, event) -> None:  # noqa: N802 (firma Qt)
         super().paintEvent(event)
         if self._hover_x is None or self._bubble_text is None:
+            # Sin burbuja: las marcas se pintan con el propio painter del
+            # bloque inferior creando uno efímero.
+            try:
+                marks_painter = QPainter(self)
+                try:
+                    self._paint_chapter_marks(marks_painter)
+                finally:
+                    marks_painter.end()
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: sin marcas
+                logger.debug("ui/seek_slider.py:paintEvent marcas fallo ignorado: %r", exc)
             return
         try:
             if int(self.maximum()) <= int(self.minimum()):
                 return
             painter = QPainter(self)
             try:
+                self._paint_chapter_marks(painter)
                 painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
                 w = min(int(self.BUBBLE_W), max(30, int(self.width()) // 4))
                 h = int(self.BUBBLE_H)

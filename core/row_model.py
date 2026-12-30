@@ -176,6 +176,52 @@ def _shows_in_progress(
     return flagged
 
 
+def external_continue_items(
+    records: list[dict[str, Any]] | None,
+    known_paths: list[Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Historial en progreso fuera de biblioteca/descargadas, para «Continuar».
+
+    Archivos abiertos con «Abrir con DevHub» (o arrastrados) guardan
+    progreso en el historial pero no pertenecen a ninguna carpeta
+    escaneada: sin esto, su «Continuar viendo» no existe aunque el
+    Historial sí los liste. Se excluyen los que ya están en
+    ``known_paths`` (biblioteca/descargadas ya los cubren) y la música.
+    No se marca ``external`` (esa clave abre la ficha TMDB sin archivo);
+    ``history_external`` solo documenta el origen. Puro, sin E/S: la
+    existencia del fichero la filtra el llamante.
+    """
+    try:
+        known = {str(p) for p in (known_paths or []) if p}
+    except Exception:  # noqa: BLE001 - helper total: sin exclusiones
+        known = set()
+    out: list[dict[str, Any]] = []
+    for record in records or []:
+        if not isinstance(record, dict):
+            continue
+        kind = str(record.get("kind") or "movie")
+        if kind not in ("movie", "series"):
+            continue
+        path = str(record.get("path") or "")
+        if not path or path in known:
+            continue
+        if not _movie_in_progress(record):
+            continue
+        out.append({
+            "path": path,
+            "id": path,
+            "title": str(record.get("title") or "Sin título"),
+            "kind": kind,
+            "year": record.get("year"),
+            "poster": None,
+            "progress_ms": record.get("progress_ms"),
+            "duration_ms": record.get("duration_ms"),
+            "watched_at": record.get("watched_at"),
+            "history_external": True,
+        })
+    return out
+
+
 def build_rows(
     movies: list[dict[str, Any]] | None,
     shows: list[dict[str, Any]] | None,
@@ -186,6 +232,7 @@ def build_rows(
     *,
     music: list[dict[str, Any]] | None = None,
     max_music: int = 0,
+    externals: list[dict[str, Any]] | None = None,
 ) -> list[Row]:
     """Construye las filas automáticas del Inicio. Sin filas vacías.
 
@@ -235,6 +282,30 @@ def build_rows(
             continuing.append((watched_ts(movie.get("watched_at")), item_id_of(movie), movie))
         for show, ts in _shows_in_progress(dl_shows):
             continuing.append((ts, item_id_of(show), show))
+    # Externos en progreso (historial sin carpeta escaneada): entran
+    # solo en «Continuar» —nunca en la fila Descargadas— y se deduplican
+    # por identidad/path frente a biblioteca y descargas.
+    try:
+        ext_items = [d for d in (externals or []) if isinstance(d, dict)]
+    except TypeError:
+        ext_items = []
+    if ext_items:
+        seen_ids = {
+            item_id_of(item) for _ts, _id, item in continuing
+        } | {
+            str(item.get("path") or "") for _ts, _id, item in continuing
+        }
+        ext_movies = [d for d in ext_items if not isinstance(d.get("seasons"), dict)]
+        for movie in _movies_in_progress(ext_movies):
+            mid = item_id_of(movie)
+            mpath = str(movie.get("path") or "")
+            if mid in seen_ids or (mpath and mpath in seen_ids):
+                continue
+            seen_ids.add(mid)
+            if mpath:
+                seen_ids.add(mpath)
+            continuing.append(
+                (watched_ts(movie.get("watched_at")), mid, movie))
     continuing.sort(key=lambda triple: (-triple[0], triple[1]))
     continue_items = [item for _, _, item in continuing[:max_continue]]
     if continue_items:

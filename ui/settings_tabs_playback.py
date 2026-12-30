@@ -406,6 +406,22 @@ class PlaybackTabMixin(SettingsHostAttrs):
             )
         )
 
+        diag_row = QHBoxLayout()
+        diag_row.setSpacing(8)
+        diag_row.addWidget(QLabel("¿Problemas con el vídeo?"))
+        self.btn_player_diagnostics = QPushButton("Copiar diagnóstico")
+        self.btn_player_diagnostics.setAccessibleName(
+            "Copiar diagnóstico del reproductor")
+        self.btn_player_diagnostics.setToolTip(
+            "Copia backend, plataforma, salida de audio y último error "
+            "del reproductor (sin rutas) para adjuntar a un informe")
+        self.btn_player_diagnostics.clicked.connect(
+            self._on_copy_playback_diagnostics)
+        diag_row.addWidget(self.btn_player_diagnostics, 1)
+        diag_wrap = QWidget()
+        diag_wrap.setLayout(diag_row)
+        audio_layout.addWidget(diag_wrap)
+
         self.playback_status = self._make_status_label()
         layout.addWidget(self.playback_status)
         layout.addStretch(1)
@@ -423,6 +439,50 @@ class PlaybackTabMixin(SettingsHostAttrs):
             logger.debug(
                 "ui/settings_tabs_playback.py:_combo_int_value ignorado: %r", exc)
         return fallback
+
+    def _on_copy_playback_diagnostics(self) -> None:
+        """Copia el diagnóstico del reproductor al portapapeles."""
+        try:
+            text = ""
+            try:
+                player = getattr(
+                    getattr(self, "_ocio", None), "_player_widget", None)
+                getter = getattr(player, "playback_diagnostics_text", None)
+                if callable(getter):
+                    text = str(getter() or "")
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: texto genérico
+                logger.debug(
+                    "ui/settings_tabs_playback.py:_on_copy_playback_diagnostics fallo ignorado: %r", exc)
+            if not text:
+                try:
+                    from core.playback_diagnostics import build_playback_diagnostics
+                    from PySide6.QtCore import qVersion
+                    from PySide6.QtGui import QGuiApplication
+
+                    text = build_playback_diagnostics(
+                        qt_version=str(qVersion()),
+                        platform=str(QGuiApplication.platformName() or ""),
+                        backend="QtMultimedia (reproductor aún no creado)",
+                        screens=len(QGuiApplication.screens() or []),
+                    )
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: texto mínimo
+                    logger.debug(
+                        "ui/settings_tabs_playback.py:_on_copy_playback_diagnostics genérico fallo ignorado: %r", exc)
+                    text = "Diagnóstico del reproductor no disponible."
+            try:
+                from PySide6.QtWidgets import QApplication
+
+                QApplication.clipboard().setText(text)
+            except Exception as exc:  # noqa: BLE001 - sin portapapeles si falla
+                logger.debug(
+                    "ui/settings_tabs_playback.py:_on_copy_playback_diagnostics portapapeles fallo ignorado: %r", exc)
+                return
+            status = getattr(self, "playback_status", None)
+            if status is not None:
+                status.setText("Diagnóstico del reproductor copiado.")
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: el botón no rompe
+            logger.debug(
+                "ui/settings_tabs_playback.py:_on_copy_playback_diagnostics fallo ignorado: %r", exc)
 
     def _populate_audio_outputs(self, preferred: str | None = None) -> None:
         """Rellena el combo con «Sistema» + dispositivos disponibles."""

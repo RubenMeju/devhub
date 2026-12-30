@@ -1,8 +1,9 @@
 """Copiado de archivos desde Descargadas a la biblioteca (Ocio).
 
 Puro y testeable sin Qt: resuelve un destino único (``nombre (1).ext``)
-y copia con ``shutil.copy2`` conservando metadatos. Nunca mueve ni
-sobrescribe: ante colisión genera un nombre libre.
+y copia con ``shutil.copy2`` conservando metadatos (nunca sobrescribe:
+ante colisión genera un nombre libre). ``move_to_library`` mueve con la
+misma política de nombres.
 
 Además filtra lo que no es cine/series (``is_excluded_download``):
 vídeos de juegos, samples, trailers y extras sueltos que suelen
@@ -23,6 +24,8 @@ from typing import Any
 
 
 logger = logging.getLogger(__name__)
+
+
 class DownloadsError(Exception):
     """Error público de copiado (mensaje apto para mostrar al usuario)."""
 
@@ -50,34 +53,77 @@ def is_incomplete_download(name: str) -> bool:
 # ----------------------------------------------------------------------
 
 # Carpetas de material auxiliar (scene): su contenido nunca es la obra.
-_JUNK_DIR_NAMES = frozenset({
-    "sample", "samples", "trailer", "trailers", "extras",
-    "featurettes", "proof", "proofs",
-})
+_JUNK_DIR_NAMES = frozenset(
+    {
+        "sample",
+        "samples",
+        "trailer",
+        "trailers",
+        "extras",
+        "featurettes",
+        "proof",
+        "proofs",
+    }
+)
 
 # Carpetas que delatan volcado de juego (Nintendo Switch, updates, DLC):
 # su contenido nunca es cine/series.
-_GAME_DIR_NAMES = frozenset({
-    "romfs", "exefs", "updates", "update", "dlc", "dlcs",
-})
+_GAME_DIR_NAMES = frozenset(
+    {
+        "romfs",
+        "exefs",
+        "updates",
+        "update",
+        "dlc",
+        "dlcs",
+    }
+)
 
 # Marcadores sueltos de sample/trailer/extras en el nombre del archivo.
 # Solo valen como primer o último token: «Trailer Park Boys» (token
 # intermedio) debe sobrevivir.
-_JUNK_FILE_TOKENS = frozenset({
-    "sample", "samples", "trailer", "trailers", "teaser", "teasers",
-    "extra", "extras", "featurette", "featurettes", "proof",
-})
+_JUNK_FILE_TOKENS = frozenset(
+    {
+        "sample",
+        "samples",
+        "trailer",
+        "trailers",
+        "teaser",
+        "teasers",
+        "extra",
+        "extras",
+        "featurette",
+        "featurettes",
+        "proof",
+    }
+)
 
 # Grupos de scene de juegos: el nombre ya dice que no es cine.
 # Los largos y distintivos valen como token suelto en cualquier posición;
 # los cortos solo en posición de grupo (final tras separador o entre
 # corchetes/paréntesis) para no cazar títulos («Gog», «Plaza», …).
 _GAME_GROUPS_LONG = (
-    "skidrow", "codex", "reloaded", "prophet", "hoodlum", "tenoke",
-    "runez", "empress", "steampunks", "fitgirl", "elamigos", "razor1911",
-    "tinyiso", "corepack", "anadius", "masquerade", "postmortem",
-    "unleashed", "decepticon", "vitality", "0xdeadc0de",
+    "skidrow",
+    "codex",
+    "reloaded",
+    "prophet",
+    "hoodlum",
+    "tenoke",
+    "runez",
+    "empress",
+    "steampunks",
+    "fitgirl",
+    "elamigos",
+    "razor1911",
+    "tinyiso",
+    "corepack",
+    "anadius",
+    "masquerade",
+    "postmortem",
+    "unleashed",
+    "decepticon",
+    "vitality",
+    "0xdeadc0de",
 )
 _GAME_GROUPS_SHORT = ("flt", "cpy", "gog", "doge", "dodi", "kaos", "xatab", "plaza", "voksi")
 _GAME_GROUPS_LONG_RE = re.compile(
@@ -262,8 +308,7 @@ def is_excluded_download(path: str | Path, roots: Sequence[str | Path] | None = 
             for _ in range(3):
                 real_current = os.path.realpath(str(current))
                 if not any(
-                    real_current == r or real_current.startswith(r + os.sep)
-                    for r in resolved_roots
+                    real_current == r or real_current.startswith(r + os.sep) for r in resolved_roots
                 ):
                     break
                 if real_current in resolved_roots:
@@ -316,9 +361,7 @@ def sanitize_folder_name(name: str, fallback: str = "Sin título") -> str:
     return text[:120]
 
 
-def plan_series_copy(
-    show_title: str, episodes: list[dict]
-) -> tuple[str, list[tuple[str, str]]]:
+def plan_series_copy(show_title: str, episodes: list[dict]) -> tuple[str, list[tuple[str, str]]]:
     """Planifica la copia de una serie: ``(carpeta_serie, [(origen, relativo)])``.
 
     ``relativo`` tiene forma ``Serie/T1/archivo.mkv`` (temporada sin
@@ -503,8 +546,7 @@ def copy_series_to_library(
             errors.append(f"{src}: {exc}.")
     if not copied and not cancelled:
         raise DownloadsError(
-            "No se pudo copiar ningún episodio."
-            + (f" {errors[0]}" if errors else "")
+            "No se pudo copiar ningún episodio." + (f" {errors[0]}" if errors else "")
         )
     return {
         "copied": copied,
@@ -660,6 +702,10 @@ def copy_to_library(
         raise
     except OSError as exc:
         raise DownloadsError(f"No se pudo copiar el archivo: {exc.strerror or exc}.")
+    return _finish_copied(dest)
+
+
+def _finish_copied(dest: Path) -> Path:
     # copy2 puede crear el destino y fallar en metadatos en FS raros;
     # garantizar modo legible best-effort sin fallar la operación.
     try:
@@ -667,3 +713,132 @@ def copy_to_library(
     except OSError:
         pass
     return dest
+
+
+def _stage_for_move(source: Path, temp_path: Path, *, same_fs: bool) -> None:
+    """Prepara ``temp_path`` con el contenido de ``source`` sin tocarlo.
+
+    En el mismo FS un enlace duro es instantáneo y conserva inodo,
+    permisos y mtime; si el FS no admite enlaces (FAT/red) cae a
+    ``shutil.copy2``. Entre FS siempre copia. El origen NO se borra
+    aquí: solo se borra tras publicar el destino con éxito.
+    """
+    if same_fs:
+        try:
+            os.link(str(source), str(temp_path))
+            return
+        except OSError:
+            pass
+    shutil.copy2(str(source), str(temp_path))
+
+
+def move_to_library(src: str | Path, dest_dir: str | Path) -> Path:
+    """Mueve ``src`` dentro de ``dest_dir`` (nombre único si colisiona).
+
+    Equivalente a copiar y borrar el origen, con las mismas validaciones
+    públicas que :func:`copy_to_library`. El contenido se prepara en un
+    temporal oculto dentro de ``dest_dir`` (enlace duro si es el mismo
+    sistema de archivos, copia si no) y solo se publica al final con
+    nombre único (sin sobrescribir). El origen solo se borra después de
+    publicar: ante cualquier fallo de E/S el origen queda intacto, se
+    limpia el temporal/parcial y se lanza :class:`DownloadsError`.
+    Conserva los permisos del archivo original.
+    """
+    try:
+        source = Path(str(src)).expanduser()
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: error público
+        logger.debug("core/downloads_service.py:move_to_library origen fallo ignorado: %r", exc)
+        raise DownloadsError("El archivo de origen no es válido.") from exc
+    try:
+        target_dir = Path(str(dest_dir)).expanduser()
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: error público
+        logger.debug("core/downloads_service.py:move_to_library destino fallo ignorado: %r", exc)
+        raise DownloadsError("La carpeta de destino no es válida.") from exc
+    if not source.is_file():
+        raise DownloadsError("El archivo ya no existe o no es accesible.")
+    if is_incomplete_download(source.name):
+        raise DownloadsError("El archivo aún se está descargando.")
+    try:
+        target_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise DownloadsError("No se pudo crear la carpeta de destino.") from exc
+    if not target_dir.is_dir():
+        raise DownloadsError("El destino no es una carpeta válida.")
+    try:
+        if source.parent.resolve() == target_dir.resolve():
+            raise DownloadsError("El archivo ya está en esa carpeta.")
+    except DownloadsError:
+        raise
+    except OSError:
+        pass
+    try:
+        same_fs = source.stat().st_dev == target_dir.stat().st_dev
+    except OSError:
+        same_fs = False
+
+    temp_path: Path | None = None
+    consumed = False
+    try:
+        fd, temp_name = tempfile.mkstemp(
+            prefix=f".{source.name}.",
+            suffix=".part",
+            dir=str(target_dir),
+        )
+        os.close(fd)
+        # Se deja el nombre libre para que el enlace/rename al temporal
+        # use el nombre único recién elegido.
+        try:
+            os.unlink(temp_name)
+        except OSError:
+            pass
+        temp_path = Path(temp_name)
+        try:
+            _stage_for_move(source, temp_path, same_fs=same_fs)
+        except (OSError, shutil.Error) as exc:
+            reason = getattr(exc, "strerror", None) or str(exc)
+            raise DownloadsError(f"No se pudo mover el archivo: {reason}.") from exc
+
+        while True:
+            dest = resolve_unique_dest(target_dir, source.name)
+            try:
+                # Enlace duro atómico: falla con FileExistsError si otro
+                # proceso creó el destino entretanto (nunca sobrescribe).
+                os.link(str(temp_path), str(dest))
+            except FileExistsError:
+                continue
+            except OSError:
+                # FS sin hardlinks (FAT/red): rename tras revalidar libre.
+                if dest.exists():
+                    continue
+                try:
+                    os.replace(str(temp_path), str(dest))
+                except OSError as exc:
+                    reason = getattr(exc, "strerror", None) or str(exc)
+                    raise DownloadsError(
+                        f"No se pudo publicar el archivo movido: {reason}."
+                    ) from exc
+                consumed = True
+            else:
+                try:
+                    os.unlink(str(temp_path))
+                except OSError:
+                    pass
+                consumed = True
+            break
+        # Publicado con éxito: ahora sí se borra el origen. Si no se
+        # puede, el archivo ya está a salvo en la biblioteca.
+        try:
+            os.unlink(str(source))
+        except OSError as exc:
+            reason = getattr(exc, "strerror", None) or str(exc)
+            raise DownloadsError(
+                f"El archivo se copió a la biblioteca, pero no se pudo "
+                f"borrar el original: {reason}."
+            ) from exc
+        return dest
+    finally:
+        if temp_path is not None and not consumed:
+            try:
+                os.unlink(str(temp_path))
+            except OSError:
+                pass

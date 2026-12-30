@@ -19,8 +19,9 @@ nota de seguridad.
 ## Alcance
 
 - Bóveda (`vault.enc`, KDF, permisos, backups), migraciones y filelock.
-- Superficie de red (`core/tmdb_client.py`, `weather_client.py`,
-  `update_check.py`, `netstats.py`) y Docker (`core/docker_actions.py`).
+- Superficie de red (`core/tmdb_client.py`, `core/media_poster_sources.py`,
+  `weather_client.py`, `update_check.py`, `netstats.py`) y Docker
+  (`core/docker_actions.py`).
 - Empaquetado (AppImage, instalador Windows) y dependencias fijadas
   en `requirements.txt`.
 

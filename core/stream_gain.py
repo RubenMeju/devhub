@@ -15,15 +15,23 @@ Nunca lanza. El runner es inyectable para tests.
 from __future__ import annotations
 
 import logging
+import os
 import re
 import shutil
 import subprocess
 import sys
+import threading
 from typing import Any, Callable
 
 logger = logging.getLogger(__name__)
 
-# Cabeceras de bloque localizadas (es/en según el locale de pactl).
+# Estado del worker asíncrono (coalescing de peticiones).
+_async_lock = threading.Lock()
+_async_busy = False
+_async_target: int | None = None
+
+# Cabeceras de bloque: el runner fuerza LC_ALL=C (inglés); el español
+# se acepta como extra por si el servidor responde en otro locale.
 _SINK_INPUT_RE = re.compile(r"(?:Sink Input|Entrada del destino) #(\d+)")
 _CLIENT_RE = re.compile(r"(?:Client|Cliente) #(\d+)")
 _CLIENT_OF_RE = re.compile(r"(?:Client|Cliente):\s*(\d+)")
@@ -34,8 +42,11 @@ RunFn = Callable[..., Any]
 
 def _default_runner(cmd: list[str]) -> Any:
     try:
+        env = dict(os.environ)
+        env["LC_ALL"] = "C"
+        env["LANG"] = "C"
         return subprocess.run(  # noqa: S603 - argv pactl construido aqui, sin shell
-            cmd, capture_output=True, text=True, timeout=5, check=False
+            cmd, capture_output=True, text=True, timeout=5, check=False, env=env
         )
     except Exception:  # noqa: BLE001 - sin runner si falla el spawn
         return None
@@ -125,13 +136,66 @@ def apply_stream_gain(
 
 
 def _own_pid() -> int:
-    import os
-
     return os.getpid()
+
+
+def _async_loop() -> None:
+    """Hilo daemon: aplica siempre el último porcentaje pedido.
+
+    Mientras ``pactl`` responde, las peticiones nuevas solo actualizan
+    ``_async_target``; al terminar se aplica el último valor y se sale
+    cuando no queda nada pendiente. Así nunca se acumulan hilos aunque
+    el servidor de audio tarde o se cuelgue.
+    """
+    global _async_busy, _async_target
+    try:
+        while True:
+            with _async_lock:
+                target = _async_target
+                _async_target = None
+            if target is not None:
+                apply_stream_gain(target)
+            with _async_lock:
+                if _async_target is None:
+                    _async_busy = False
+                    return
+    except BaseException as exc:  # noqa: BLE001 - nunca lanza en hilo daemon
+        logger.debug("core/stream_gain.py:_async_loop fallo ignorado: %r", exc)
+        with _async_lock:
+            _async_busy = False
+
+
+def apply_stream_gain_async(percent: int) -> None:
+    """Como :func:`apply_stream_gain` pero en un hilo daemon.
+
+    No bloquea al hilo llamante (que en la app es el de UI): ``pactl``
+    corre en segundo plano. Si ya hay un worker en vuelo, solo se
+    guarda el último porcentaje y se aplica al terminar el actual.
+    Fuera de Linux, con <=100 % o sin ``pactl`` es no-op. Nunca lanza.
+    """
+    global _async_busy, _async_target
+    try:
+        pct = int(percent)
+    except (TypeError, ValueError, OverflowError):
+        return
+    if pct <= 100 or not sys.platform.startswith("linux"):
+        return
+    with _async_lock:
+        _async_target = pct
+        if _async_busy:
+            return
+        _async_busy = True
+    try:
+        threading.Thread(target=_async_loop, name="devhub-stream-gain", daemon=True).start()
+    except Exception as exc:  # noqa: BLE001 - sin hilo: no-op best-effort
+        logger.debug("core/stream_gain.py:apply_stream_gain_async fallo ignorado: %r", exc)
+        with _async_lock:
+            _async_busy = False
 
 
 __all__ = [
     "apply_stream_gain",
+    "apply_stream_gain_async",
     "parse_client_pids",
     "parse_sink_input_clients",
     "stream_ids_for_pid",

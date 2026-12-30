@@ -134,9 +134,7 @@ class _LoadTask(QRunnable):
             if service._is_req_dead(self._req_id):
                 return
             cost = int(cropped.bytesPerLine()) * int(cropped.height())
-            service._emit_result(
-                self._req_id, self._path, self._generation, cropped, cost
-            )
+            service._emit_result(self._req_id, self._path, self._generation, cropped, cost)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("core/image_pipeline.py:run fallo ignorado: %r", exc)
         finally:
@@ -312,9 +310,7 @@ class ImagePipelineService(QObject):
         self._pending_results += 1
         import weakref as _weakref
 
-        task = _LoadTask(
-            _weakref.ref(self), req_id, norm, target_w, target_h, int(file_gen)
-        )
+        task = _LoadTask(_weakref.ref(self), req_id, norm, target_w, target_h, int(file_gen))
         self._tasks[req_id] = task
         self._pool.start(task)
         return token
@@ -415,6 +411,23 @@ class ImagePipelineService(QObject):
         self._cache.clear()
         self._cache_bytes = 0
 
+    def _own_state_empty(self) -> bool:
+        """True si el estado propio del servicio no tiene trabajo pendiente."""
+        if self._reqs or self._tasks:
+            return False
+        if self._inflight > 0 or self._pending_results > 0:
+            return False
+        if self._subscriptions or self._receiver_tokens:
+            return False
+        return True
+
+    def _pool_threads_active(self) -> bool:
+        """True si el pool tiene hilos activos (una sola lectura segura)."""
+        try:
+            return self._pool.activeThreadCount() != 0
+        except RuntimeError:
+            return False
+
     def _has_pending_work(self) -> bool:
         """Predicado único de trabajo pendiente (solo hilo GUI).
 
@@ -425,18 +438,7 @@ class ImagePipelineService(QObject):
         receptor o hilos del pool en ejecución. ``activeThreadCount``
         es solo una señal adicional, nunca la condición única.
         """
-        if self._reqs or self._tasks:
-            return True
-        if self._inflight > 0 or self._pending_results > 0:
-            return True
-        if self._subscriptions or self._receiver_tokens:
-            return True
-        try:
-            if self._pool.activeThreadCount() != 0:
-                return True
-        except RuntimeError:
-            pass
-        return False
+        return (not self._own_state_empty()) or self._pool_threads_active()
 
     @property
     def is_empty(self) -> bool:
@@ -600,9 +602,7 @@ class ImagePipelineService(QObject):
     # ------------------------------------------------------------------
     # Entrega, caché y drenaje (solo hilo GUI)
     # ------------------------------------------------------------------
-    def _track_receiver_token(
-        self, receiver: QObject | None, receiver_id: int, token: str
-    ) -> None:
+    def _track_receiver_token(self, receiver: QObject | None, receiver_id: int, token: str) -> None:
         """Registra un token y garantiza una sola conexión destroyed.
 
         La conexión se guarda como handle (QMetaObject.Connection) y se
@@ -791,16 +791,7 @@ class ImagePipelineService(QObject):
         reintento, ``drained`` no se emitiría nunca.
         """
         try:
-            if self._reqs or self._tasks:
-                return False
-            if self._inflight > 0 or self._pending_results > 0:
-                return False
-            if self._subscriptions or self._receiver_tokens:
-                return False
-            try:
-                return self._pool.activeThreadCount() != 0
-            except RuntimeError:
-                return False
+            return self._own_state_empty() and self._pool_threads_active()
         except (RuntimeError, AttributeError):
             return False
 
@@ -836,13 +827,20 @@ class ImagePipelineService(QObject):
     def _check_drained(self) -> None:
         if not self._draining or self._drained_emitted:
             return
-        if not self._has_pending_work():
+        if not self._own_state_empty():
+            return
+        # Una sola lectura de activeThreadCount por chequeo: si se leyera
+        # dos veces (has_pending_work + only_pool_threads), un hilo que
+        # sale del pool entre ambas dejaría has_pending=True y
+        # only_pool=False, sin emitir drained ni armar recheck (TOCTOU).
+        # Con una sola lectura, o se ve el hilo (se arma recheck) o no se
+        # ve (se emite).
+        if not self._pool_threads_active():
             self._emit_drained()
             return
         # Solo quedan hilos en salida: reevaluar en el event loop para
         # no perder el drenaje cuando ya no llegue otra señal.
-        if self._only_pool_threads_pending():
-            self._arm_drain_recheck()
+        self._arm_drain_recheck()
 
     def _emit_drained(self) -> None:
         if self._drained_emitted:

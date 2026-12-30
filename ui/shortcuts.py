@@ -152,6 +152,12 @@ SHORTCUTS: tuple[dict[str, str], ...] = (
         "context": "reproductor",
     },
     {
+        "id": "player_help",
+        "sequence": "?",
+        "description": "Ayuda de atajos del reproductor",
+        "context": "reproductor",
+    },
+    {
         "id": "player_media_keys",
         "sequence": "Teclas multimedia",
         "description": (

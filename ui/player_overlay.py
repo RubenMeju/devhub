@@ -60,6 +60,14 @@ HIDE_DELAY_MS = 3000
 # Solo activo en fullscreen; solo MUESTRA controles, nunca los oculta.
 POLL_INTERVAL_MS = 200
 
+# Tiempo que el indicador «NN %» del volumen permanece visible tras el
+# último cambio del usuario (arrastrar, tecla o rueda).
+VOLUME_VALUE_HIDE_MS = 1200
+
+# Ancho del tirador del slider de volumen (player_volume_slider_qss):
+# solo para centrar el indicador sobre el tirador.
+_VOLUME_HANDLE_PX = 12
+
 # Propiedad dinámica que marca widgets ya rastreados (tracking + filtro).
 # Evita instalaciones duplicadas sin mantener listas con referencias.
 TRACKED_PROP = "devhubFsTracked"
@@ -76,6 +84,34 @@ OSD_WINDOW_FLAGS = (
     | Qt.WindowType.WindowDoesNotAcceptFocus
     | Qt.WindowType.X11BypassWindowManagerHint
 )
+
+
+def osd_window_flags(platform_name: str = ""):
+    """Flags OSD según la plataforma de Qt.
+
+    En Wayland no existe el bypass del gestor de ventanas de X11: se
+    omite ``X11BypassWindowManagerHint`` (la ventana sigue siendo Tool,
+    sin marco, stays-on-top y sin robar el foco; algunos compositores
+    la gestionan, con fallback = visibilidad manual). En el resto
+    (xcb/offscreen) se conservan los flags históricos completos.
+    """
+    try:
+        name = str(platform_name or "")
+    except Exception:  # noqa: BLE001 - nombre ilegible = flags históricos
+        name = ""
+    if name.lower().startswith("wayland"):
+        return OSD_WINDOW_FLAGS & ~Qt.WindowType.X11BypassWindowManagerHint
+    return OSD_WINDOW_FLAGS
+
+
+def _detected_osd_flags():
+    """Flags OSD para la plataforma actual (históricos si no se sabe)."""
+    try:
+        from PySide6.QtGui import QGuiApplication
+
+        return osd_window_flags(str(QGuiApplication.platformName() or ""))
+    except Exception:  # noqa: BLE001 - sin GUI = flags históricos
+        return OSD_WINDOW_FLAGS
 
 
 def _is_offscreen() -> bool:
@@ -451,6 +487,8 @@ class ControlOverlay(QWidget):
     stop_requested = Signal()
     rate_cycle_requested = Signal()
     folder_requested = Signal()
+    move_library_requested = Signal()
+    resume_restart_requested = Signal()
 
     def __init__(
         self,
@@ -462,7 +500,7 @@ class ControlOverlay(QWidget):
         # top_level (OSD de fullscreen) nunca es embebida.
         self._embedded = bool(embedded) and not bool(top_level)
         if top_level:
-            super().__init__(None, OSD_WINDOW_FLAGS)
+            super().__init__(None, _detected_osd_flags())
             # No activar al mostrar: el foco de teclado se queda en
             # FullscreenWindow (Esc/Espacio/flechas/M intactos).
             self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
@@ -602,7 +640,8 @@ class ControlOverlay(QWidget):
         self.seek_slider.setSingleStep(1000)
         self.seek_slider.setPageStep(10000)
         self.seek_slider.setToolTip("Clic para saltar a esa posición")
-        self.seek_slider.setAccessibleName("Posición de reproducción")
+        self.seek_slider.setAccessibleName("Posición de reproducción: 0:00 de 0:00")
+        self.seek_slider.valueChanged.connect(self._sync_seek_accessible_text)
         self.seek_slider.setStyleSheet(_seek_slider_style())
         self.seek_slider.sliderMoved.connect(self.seek_requested.emit)
         self.seek_slider.sliderPressed.connect(self._on_slider_pressed)
@@ -698,9 +737,12 @@ class ControlOverlay(QWidget):
             QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
         )
         self.volume_slider.setToolTip("Volumen (↑/↓)")
-        self.volume_slider.setAccessibleName("Volumen")
+        self.volume_slider.setAccessibleName("Volumen: 70 %")
         self.volume_slider.setStyleSheet(_volume_slider_style())
-        self.volume_slider.valueChanged.connect(self.volume_changed.emit)
+        # valueChanged pasa por el handler: muestra el indicador «NN %»
+        # y reenvía. Los setValue programáticos (set_volume, con las
+        # señales bloqueadas) no disparan el indicador.
+        self.volume_slider.valueChanged.connect(self._on_volume_slider_changed)
         self.volume_slider.sliderPressed.connect(self._on_slider_pressed)
         # OJO: soltar el VOLUMEN no debe emitir seek (antes compartía
         # _on_slider_released y cada ajuste de volumen provocaba un
@@ -709,8 +751,12 @@ class ControlOverlay(QWidget):
         self.volume_slider.setVisible(True)
         btn_row.addWidget(self.volume_slider)
 
+        # Botón de audio (ecualizador, no auriculares): abre el menú con
+        # la pista de audio (si hay varias) y el dispositivo de salida.
         self.btn_output = self._icon_btn(
-            "audio_output", "Salida de audio", fallback_text="Salida"
+            "audio_settings",
+            "Audio: pista y dispositivo de salida",
+            fallback_text="Audio",
         )
         self.btn_output.clicked.connect(self.output_requested.emit)
         btn_row.addWidget(self.btn_output)
@@ -730,6 +776,17 @@ class ControlOverlay(QWidget):
         )
         self.btn_folder.clicked.connect(self.folder_requested.emit)
         btn_row.addWidget(self.btn_folder)
+
+        # Mover a la biblioteca: solo visible si el archivo en curso
+        # está fuera de las carpetas de biblioteca (lo decide el player).
+        self.btn_move_library = self._icon_btn(
+            "move_to_library",
+            "Mover a la biblioteca de películas",
+            fallback_text="Mover",
+        )
+        self.btn_move_library.setVisible(False)
+        self.btn_move_library.clicked.connect(self.move_library_requested.emit)
+        btn_row.addWidget(self.btn_move_library)
 
         # Botón de esquina según modo. En FS conserva la semántica y el
         # nombre históricos (btn_exit → exit_requested); en embebido
@@ -753,6 +810,18 @@ class ControlOverlay(QWidget):
         self.btn_fullscreen = _toggle
         btn_row.addWidget(_toggle)
 
+        # Aviso de reanudación (Fase 3): visible solo tras confirmar un
+        # resume; ofrece empezar desde el principio. Oculto por defecto.
+        self.btn_resume_restart = _mk_button(
+            "Empezar desde el principio",
+            "Descarta la reanudación y empieza desde el principio",
+        )
+        self.btn_resume_restart.setStyleSheet(_ghost_style_fs())
+        self.btn_resume_restart.setMinimumHeight(40)
+        self.btn_resume_restart.setVisible(False)
+        self.btn_resume_restart.clicked.connect(
+            self.resume_restart_requested.emit)
+
         # Estado textual: solo embebido (en FS los mensajes van en la
         # OSD de título); el atributo existe siempre por compatibilidad.
         self.status_label = QLabel("")
@@ -767,10 +836,29 @@ class ControlOverlay(QWidget):
             # pero solo se muestra cuando hay texto (buffering/error).
             btn_row.addWidget(self.status_label)
             self.status_label.setVisible(False)
+        btn_row.addWidget(self.btn_resume_restart)
         outer.addLayout(btn_row)
 
         for w in (self.seek_slider, self.volume_slider):
             w.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+
+        # Indicador flotante «NN %» del volumen: hija de la barra (sin
+        # layout, no desplaza botones), sobre el tirador del slider.
+        # Solo aparece ante cambios del usuario; se oculta sola.
+        self.volume_value_label = QLabel("", self)
+        self.volume_value_label.setObjectName("volumeValue")
+        self.volume_value_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.volume_value_label.setFixedSize(64, 26)
+        self.volume_value_label.setStyleSheet(
+            "QLabel#volumeValue {"
+            " background-color: rgba(0, 0, 0, 175); color: #ffffff;"
+            " border-radius: 10px; font-size: 12px; font-weight: 700; }"
+        )
+        self.volume_value_label.setVisible(False)
+        self._volume_value_timer = QTimer(self)
+        self._volume_value_timer.setSingleShot(True)
+        self._volume_value_timer.setInterval(VOLUME_VALUE_HIDE_MS)
+        self._volume_value_timer.timeout.connect(self._hide_volume_value)
 
         # (El volumen es fijo y siempre visible: sin colapso en hover
         # ni eventFilter; el timer/métodos históricos se eliminaron
@@ -783,7 +871,18 @@ class ControlOverlay(QWidget):
 
     def fade_out(self) -> None:
         """Oculta con fade; en offscreen es inmediato (tests)."""
+        self._hide_volume_value()
         _fade_widget(self, show=False)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 (firma Qt)
+        """Reubica el indicador de volumen si está visible."""
+        super().resizeEvent(event)
+        try:
+            label = getattr(self, "volume_value_label", None)
+            if label is not None and label.isVisible():
+                self._position_volume_value(int(self.volume_slider.value()))
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:resizeEvent fallo ignorado: %r", exc)
 
     # -- interacción (evita auto-ocultar durante drag) -----------------
     def _on_slider_pressed(self) -> None:
@@ -805,6 +904,104 @@ class ControlOverlay(QWidget):
     def _on_volume_released(self) -> None:
         """Soltado del slider de VOLUMEN: solo fin de interacción."""
         self._interacting = False
+
+    # -- indicador «NN %» del volumen ----------------------------------
+    # Solo ante cambios del usuario (arrastrar/tecla/rueda): el handler
+    # de valueChanged lo muestra y reenvía volume_changed. Los cambios
+    # programáticos llegan con las señales bloqueadas (set_volume) y
+    # no lo disparan, salvo que PlayerWidget pida mostrarlo en la otra
+    # barra (show_value=True: atajo de teclado en fullscreen).
+    def _on_volume_slider_changed(self, value: int) -> None:
+        self._show_volume_value(int(value))
+        self.volume_changed.emit(int(value))
+
+    def _show_volume_value(self, value: int) -> None:
+        """Muestra «NN %» sobre el tirador y (re)arma la ocultación."""
+        try:
+            percent = max(0, min(200, int(value)))
+        except (TypeError, ValueError, OverflowError):
+            return
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:_show_volume_value fallo ignorado: %r", exc)
+            return
+        try:
+            label = getattr(self, "volume_value_label", None)
+            if label is None:
+                return
+            label.setText(f"{percent} %")
+            self._position_volume_value(percent)
+            label.show()
+            label.raise_()
+            self._sync_volume_tooltip(percent)
+            timer = getattr(self, "_volume_value_timer", None)
+            if timer is not None:
+                timer.start()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:_show_volume_value fallo ignorado: %r", exc)
+
+    def _position_volume_value(self, percent: int) -> None:
+        """Centra el indicador sobre el tirador, sin salirse de la barra."""
+        try:
+            label = self.volume_value_label
+            slider = self.volume_slider
+            lo, hi = int(slider.minimum()), int(slider.maximum())
+            ratio = 0.0
+            if hi > lo:
+                ratio = (max(lo, min(hi, int(percent))) - lo) / (hi - lo)
+            travel = max(0, slider.width() - _VOLUME_HANDLE_PX)
+            x = slider.x() + int(ratio * travel) + _VOLUME_HANDLE_PX // 2
+            x -= label.width() // 2
+            x = max(0, min(x, max(0, self.width() - label.width())))
+            y = max(0, slider.y() - label.height() - 8)
+            label.move(int(x), int(y))
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:_position_volume_value fallo ignorado: %r", exc)
+
+    def _hide_volume_value(self) -> None:
+        """Oculta el indicador y detiene su temporizador. Nunca lanza."""
+        try:
+            timer = getattr(self, "_volume_value_timer", None)
+            if timer is not None:
+                timer.stop()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:_hide_volume_value fallo ignorado: %r", exc)
+        try:
+            label = getattr(self, "volume_value_label", None)
+            if label is not None:
+                label.hide()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:_hide_volume_value fallo ignorado: %r", exc)
+
+    def _sync_volume_tooltip(self, percent: int) -> None:
+        """Tooltip y valor accesible del volumen con el porcentaje vigente."""
+        try:
+            self.volume_slider.setToolTip(f"Volumen: {int(percent)} % (↑/↓)")
+            # QWidget no expone setAccessibleValueText: el valor va en el
+            # nombre accesible, que es lo que anuncia el lector.
+            self.volume_slider.setAccessibleName(f"Volumen: {int(percent)} %")
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:_sync_volume_tooltip fallo ignorado: %r", exc)
+
+    def _sync_seek_accessible_text(self, value_ms: int | None = None) -> None:
+        """Valor accesible del seek: «m:ss de m:ss» para lectores de pantalla.
+
+        Se llama desde valueChanged (usuario) y desde set_position/
+        set_duration (programático, con las señales bloqueadas).
+        """
+        try:
+            value = int(self.seek_slider.value() if value_ms is None else value_ms)
+            total = int(self.seek_slider.maximum())
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:_sync_seek_accessible_text fallo ignorado: %r", exc)
+            return
+        try:
+            if total > 0:
+                text = f"{format_time_ms(value)} de {format_time_ms(total)}"
+            else:
+                text = format_time_ms(value)
+            self.seek_slider.setAccessibleName(f"Posición de reproducción: {text}")
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/player_overlay.py:_sync_seek_accessible_text fallo ignorado: %r", exc)
 
     def is_interacting(self) -> bool:
         """True mientras el usuario arrastra seek o volumen."""
@@ -834,6 +1031,18 @@ class ControlOverlay(QWidget):
             self.btn_play.setStyleSheet(_play_circle_style(bool(playing), 64))
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_overlay.py:set_playing fallo ignorado: %r", exc)
+
+    def set_resume_notice(self, text: str | None) -> None:
+        """Muestra/oculta el aviso de reanudación y su botón. Nunca lanza."""
+        try:
+            btn = getattr(self, "btn_resume_restart", None)
+            if btn is None:
+                return
+            message = str(text or "")
+            btn.setVisible(bool(message))
+            self.set_status(message)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: cosmético
+            logger.debug("ui/player_overlay.py:set_resume_notice fallo ignorado: %r", exc)
 
     def set_status(self, text: str) -> None:
         """Etiqueta de estado (embebido siempre; FS solo con texto)."""
@@ -926,6 +1135,7 @@ class ControlOverlay(QWidget):
             self.seek_slider.blockSignals(blocked_seek)
             self.volume_slider.blockSignals(blocked_vol)
         self.time_current.setText(format_time_ms(position_ms))
+        self._sync_seek_accessible_text(int(self.seek_slider.value()))
         self._update_remaining(int(position_ms or 0), int(duration_ms or 0))
 
     def set_duration(self, duration_ms: int) -> None:
@@ -949,13 +1159,32 @@ class ControlOverlay(QWidget):
                     logger.debug("ui/player_overlay.py:set_duration fallo ignorado: %r", exc)
         finally:
             self.seek_slider.blockSignals(blocked)
+        self._sync_seek_accessible_text(int(self.seek_slider.value()))
 
-    def set_volume(self, percent: int, muted: bool = False) -> None:
+    def set_chapters(self, chapters) -> None:
+        """Marcas de capítulo en el seek (lista ``(inicio_ms, título)``)."""
+        try:
+            setter = getattr(self.seek_slider, "set_chapters", None)
+            if callable(setter):
+                setter(chapters)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: sin marcas
+            logger.debug("ui/player_overlay.py:set_chapters fallo ignorado: %r", exc)
+
+    def set_volume(
+        self, percent: int, muted: bool = False, *, show_value: bool = False
+    ) -> None:
+        """Sincroniza slider/mute sin emitir. ``show_value=True`` muestra
+        además el indicador «NN %» (espejo en FS de un cambio del
+        usuario hecho con atajo sobre la barra embebida)."""
+        clamped = max(0, min(200, int(percent)))
         blocked = self.volume_slider.blockSignals(True)
         try:
-            self.volume_slider.setValue(max(0, min(200, int(percent))))
+            self.volume_slider.setValue(clamped)
         finally:
             self.volume_slider.blockSignals(blocked)
+        self._sync_volume_tooltip(clamped)
+        if show_value:
+            self._show_volume_value(clamped)
         self.set_muted(muted)
 
 
@@ -971,7 +1200,7 @@ class TitleOverlay(QWidget):
 
     def __init__(self, parent: QWidget | None = None, top_level: bool = True):
         if top_level:
-            super().__init__(None, OSD_WINDOW_FLAGS)
+            super().__init__(None, _detected_osd_flags())
             self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         else:
             super().__init__(parent)
@@ -1071,7 +1300,7 @@ class CenterFlashOverlay(QWidget):
     FADE_MS = 200
 
     def __init__(self, parent: QWidget | None = None):
-        super().__init__(None, OSD_WINDOW_FLAGS)
+        super().__init__(None, _detected_osd_flags())
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -1405,13 +1634,14 @@ class FullscreenWindow(QWidget):
     def place_overlay(self, overlay: ControlOverlay) -> None:
         """Barra inferior a ancho completo (degradado Netflix)."""
         try:
+            from ui.player_osd_geometry import bottom_bar_rect
+
             geo = self.geometry()
-            w = max(320, geo.width())
             overlay.setGeometry(
-                geo.x(),
-                geo.y() + max(0, geo.height() - self.OVERLAY_HEIGHT),
-                w,
-                self.OVERLAY_HEIGHT,
+                *bottom_bar_rect(
+                    (geo.x(), geo.y(), geo.width(), geo.height()),
+                    self.OVERLAY_HEIGHT,
+                )
             )
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_overlay.py:place_overlay fallo ignorado: %r", exc)
@@ -1419,10 +1649,15 @@ class FullscreenWindow(QWidget):
     def place_title(self, title: TitleOverlay) -> None:
         """Título superior a ancho completo (degradado)."""
         try:
+            from ui.player_osd_geometry import top_bar_rect
+
             geo = self.geometry()
-            w = max(320, geo.width())
             title.setGeometry(
-                geo.x(), geo.y() + self.TITLE_MARGIN_TOP, w, self.TITLE_HEIGHT
+                *top_bar_rect(
+                    (geo.x(), geo.y(), geo.width(), geo.height()),
+                    self.TITLE_HEIGHT,
+                    self.TITLE_MARGIN_TOP,
+                )
             )
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_overlay.py:place_title fallo ignorado: %r", exc)
@@ -1430,11 +1665,13 @@ class FullscreenWindow(QWidget):
     def place_flash(self, flash: CenterFlashOverlay) -> None:
         """Centra el flash gigante en la ventana fullscreen."""
         try:
+            from ui.player_osd_geometry import centered_rect
+
             geo = self.geometry()
             size = int(CenterFlashOverlay.FLASH_SIZE)
-            x = geo.x() + (max(320, geo.width()) - size) // 2
-            y = geo.y() + (max(200, geo.height()) - size) // 2
-            flash.setGeometry(x, y, size, size)
+            flash.setGeometry(
+                *centered_rect(
+                    (geo.x(), geo.y(), geo.width(), geo.height()), size))
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_overlay.py:place_flash fallo ignorado: %r", exc)
 
@@ -1443,7 +1680,6 @@ class FullscreenWindow(QWidget):
         try:
             geo = self.geometry()
             w = max(320, geo.width())
-            h = max(200, geo.height())
             cw = min(int(self.CARD_WIDTH), max(280, w - 2 * self.CARD_MARGIN))
             try:
                 ch = int(card.sizeHint().height())
@@ -1451,9 +1687,19 @@ class FullscreenWindow(QWidget):
                 logger.debug("ui/player_overlay.py:place_card fallo ignorado: %r", exc)
                 ch = 120
             ch = max(int(self.CARD_MIN_H), min(int(self.CARD_MAX_H), ch))
-            x = geo.x() + w - cw - self.CARD_MARGIN
-            y = geo.y() + max(0, h - self.OVERLAY_HEIGHT - ch - self.CARD_MARGIN)
-            card.setGeometry(x, y, cw, ch)
+            from ui.player_osd_geometry import card_rect
+
+            # cw ya está acotado por el ancho; card_rect lo recompone
+            # con la misma fórmula para mantener una sola fuente.
+            card.setGeometry(
+                *card_rect(
+                    (geo.x(), geo.y(), geo.width(), geo.height()),
+                    cw,
+                    ch,
+                    overlay_height=int(self.OVERLAY_HEIGHT),
+                    margin=int(self.CARD_MARGIN),
+                )
+            )
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_overlay.py:place_card fallo ignorado: %r", exc)
 
