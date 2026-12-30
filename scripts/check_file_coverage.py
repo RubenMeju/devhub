@@ -130,6 +130,14 @@ THRESHOLDS: dict[str, float] = {
     "ui/music_queue_state.py": 70.0,
     "ui/music_format.py": 62.0,
     "ui/music_controller.py": 49.0,
+    # Monitor de procesos (2026-12-30): medido con los tests directos
+    # nuevos (combinado líneas+ramas): process_actions 71 / process_model
+    # 74 / process_worker 76 / process_manager_dialog 62; umbral con
+    # margen para la varianza entre runners.
+    "core/process_actions.py": 55.0,
+    "ui/process_model.py": 58.0,
+    "ui/process_worker.py": 58.0,
+    "ui/process_manager_dialog.py": 50.0,
 }
 
 #: Ficheros exentos del mínimo (con motivo; el ratchet del 1 % tampoco

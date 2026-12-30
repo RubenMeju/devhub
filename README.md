@@ -54,7 +54,7 @@ Lo comparto públicamente por si le resulta útil a alguien más. Eres libre de 
 <img src="docs/screenshots/dashboard.png" alt="Dashboard de DevHub en vivo" width="100%" />
 
 ### 📊 Dashboard
-- **Todo tu sistema de un vistazo**, en vivo: CPU, RAM, GPU, disco y tus procesos que más consumen.
+- **Todo tu sistema de un vistazo**, en vivo: CPU (con uso por núcleo), RAM y swap, GPU, disco con E/S, red con IP local y procesos ordenables por consumo (CPU/RAM), con Administrador de procesos completo para buscar y terminar o forzar el cierre de un proceso. El muestreo se pausa solo cuando el Dashboard no está visible (salvo con el Administrador abierto).
 - **Docker sin salir de la app**: iniciar, parar, reiniciar y ver logs.
 - Discos, red local (latencia TCP solo si la activas) y **meteorología** Open-Meteo.
 

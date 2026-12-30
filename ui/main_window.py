@@ -74,8 +74,7 @@ class MainWindow(QMainWindow):
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/main_window.py:<módulo> fallo ignorado: %r", exc)
         try:
-            self.title_bar.minimize_requested.connect(
-                self._on_title_minimize_requested)
+            self.title_bar.minimize_requested.connect(self._on_title_minimize_requested)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback a clásico
             logger.debug("ui/main_window.py:<módulo> fallo ignorado: %r", exc)
             try:
@@ -85,13 +84,11 @@ class MainWindow(QMainWindow):
         try:
             # «❐»: en modo compacto sale de él restaurando el estado
             # anterior; fuera, alterna maximizado (ver handler).
-            self.title_bar.maximize_requested.connect(
-                self._on_title_maximize_requested)
+            self.title_bar.maximize_requested.connect(self._on_title_maximize_requested)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback a clásico
             logger.debug("ui/main_window.py:<módulo> fallo ignorado: %r", exc)
             try:
-                self.title_bar.btn_max.clicked.connect(
-                    self.title_bar._toggle_maximize)
+                self.title_bar.btn_max.clicked.connect(self.title_bar._toggle_maximize)
             except Exception as exc:  # noqa: BLE001 - nunca lanza
                 logger.debug("ui/main_window.py:<módulo> fallo ignorado: %r", exc)
 
@@ -116,8 +113,7 @@ class MainWindow(QMainWindow):
         if tmdb_store is not None:
             if tmdb_store.vault is not self.vault:
                 raise ValueError(
-                    "El TmdbKeyStore inyectado no está asociado "
-                    "al VaultManager compartido."
+                    "El TmdbKeyStore inyectado no está asociado al VaultManager compartido."
                 )
             self.tmdb_store = tmdb_store
         else:
@@ -157,18 +153,10 @@ class MainWindow(QMainWindow):
         # Fase 2: atajos visibles en tooltips + nombre accesible global.
         self.tabs.setAccessibleName("Secciones principales de DevHub")
         try:
-            self.tabs.setTabToolTip(
-                self.tabs.indexOf(self.dashboard_tab), "Dashboard (Ctrl+1)"
-            )
-            self.tabs.setTabToolTip(
-                self.tabs.indexOf(self.tasks_tab), "Actividad (Ctrl+2)"
-            )
-            self.tabs.setTabToolTip(
-                self.tabs.indexOf(self.vault_tab), "Bóveda (Ctrl+3)"
-            )
-            self.tabs.setTabToolTip(
-                self.tabs.indexOf(self.ocio_tab), "Ocio (Ctrl+4)"
-            )
+            self.tabs.setTabToolTip(self.tabs.indexOf(self.dashboard_tab), "Dashboard (Ctrl+1)")
+            self.tabs.setTabToolTip(self.tabs.indexOf(self.tasks_tab), "Actividad (Ctrl+2)")
+            self.tabs.setTabToolTip(self.tabs.indexOf(self.vault_tab), "Bóveda (Ctrl+3)")
+            self.tabs.setTabToolTip(self.tabs.indexOf(self.ocio_tab), "Ocio (Ctrl+4)")
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/main_window.py:<módulo> fallo ignorado: %r", exc)
         self._install_shortcuts()
@@ -201,9 +189,7 @@ class MainWindow(QMainWindow):
                 Qt.ConnectionType.UniqueConnection,
             )
         except (TypeError, RuntimeError):
-            self.vault_tab.vaultStateChanged.connect(
-                self.ocio_tab.on_vault_state_changed
-            )
+            self.vault_tab.vaultStateChanged.connect(self.ocio_tab.on_vault_state_changed)
         # Fase 2D.2-c: la clave TMDB se gestiona en Ajustes; al abrir el
         # diálogo se conecta su señal (solo bool) al refresco de Ocio.
         # La conexión vive lo que vive el diálogo (WA_DeleteOnClose).
@@ -222,6 +208,9 @@ class MainWindow(QMainWindow):
         interval = self._as_int(self.config.get("monitor_interval_ms"), 1500)
         self.monitor_thread = MonitorThread(interval_ms=interval, parent=self)
         self.dashboard_tab.set_monitor_thread(self.monitor_thread)
+        # Arranque: la ventana aún no está visible → monitor inactivo;
+        # showEvent lo reanuda al mostrarse el Dashboard.
+        self._update_monitor_activity()
         self.monitor_thread.start()
         # Modo cine (FS + reproduciendo): el reproductor avisa vía
         # set_video_hd_mode() y aquí se PAUSA el monitor (y la sonda
@@ -259,9 +248,7 @@ class MainWindow(QMainWindow):
             )
         except (RuntimeError, TypeError):
             try:
-                self.dashboard_tab.refresh_requested.connect(
-                    self._on_dashboard_refresh_requested
-                )
+                self.dashboard_tab.refresh_requested.connect(self._on_dashboard_refresh_requested)
             except RuntimeError:
                 pass
         # «Ver en Actividad» del Dashboard: cambia de pestaña.
@@ -272,9 +259,19 @@ class MainWindow(QMainWindow):
             )
         except (RuntimeError, TypeError):
             try:
-                self.dashboard_tab.activity_requested.connect(
-                    lambda: self._goto_tab("tasks")
-                )
+                self.dashboard_tab.activity_requested.connect(lambda: self._goto_tab("tasks"))
+            except RuntimeError:
+                pass
+        # Administrador de procesos mostrado/oculto: mantiene el monitor
+        # activo aunque el Dashboard no sea la pestaña actual.
+        try:
+            self.dashboard_tab.process_manager_changed.connect(
+                self._update_monitor_activity,
+                Qt.ConnectionType.UniqueConnection,
+            )
+        except (RuntimeError, TypeError):
+            try:
+                self.dashboard_tab.process_manager_changed.connect(self._update_monitor_activity)
             except RuntimeError:
                 pass
         # Meteorología: caché TTL propia (Open-Meteo, sin API key), fuera
@@ -444,9 +441,7 @@ class MainWindow(QMainWindow):
                 if sequence in FORBIDDEN_SEQUENCES:
                     continue
                 shortcut = QShortcut(QKeySequence(sequence), self)
-                shortcut.setContext(
-                    Qt.ShortcutContext.WindowShortcut
-                )
+                shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
                 shortcut.setAutoRepeat(False)
                 try:
                     shortcut.setAccessibleName(f"Atajo {sequence}")
@@ -606,9 +601,7 @@ class MainWindow(QMainWindow):
                         if active:
                             thread.set_interval_ms(5000)
                         else:
-                            base = self._as_int(
-                                self.config.get("monitor_interval_ms"), 1500
-                            )
+                            base = self._as_int(self.config.get("monitor_interval_ms"), 1500)
                             thread.set_interval_ms(base)
                     except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                         logger.debug("ui/main_window.py:set_video_hd_mode fallo ignorado: %r", exc)
@@ -629,11 +622,15 @@ class MainWindow(QMainWindow):
         try:
             self.request_drives_refresh(force=True)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-            logger.debug("ui/main_window.py:_on_dashboard_refresh_requested fallo ignorado: %r", exc)
+            logger.debug(
+                "ui/main_window.py:_on_dashboard_refresh_requested fallo ignorado: %r", exc
+            )
         try:
             self._refresh_weather(force=True)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-            logger.debug("ui/main_window.py:_on_dashboard_refresh_requested fallo ignorado: %r", exc)
+            logger.debug(
+                "ui/main_window.py:_on_dashboard_refresh_requested fallo ignorado: %r", exc
+            )
 
     # ------------------------------------------------------------------
     # Meteorología (Open-Meteo, pasiva: la tarjeta solo pinta)
@@ -899,9 +896,7 @@ class MainWindow(QMainWindow):
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/main_window.py:<módulo> fallo ignorado: %r", exc)
                 try:
-                    dlg.tmdbKeyStateChanged.connect(
-                        self.ocio_tab.on_tmdb_key_state_changed
-                    )
+                    dlg.tmdbKeyStateChanged.connect(self.ocio_tab.on_tmdb_key_state_changed)
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                     logger.debug("ui/main_window.py:<módulo> fallo ignorado: %r", exc)
             dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
@@ -937,7 +932,8 @@ class MainWindow(QMainWindow):
                 fn(*args)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logging.getLogger(__name__).debug(
-                "ui/main_window.py:_ocio_call fallo ignorado: %r", exc)
+                "ui/main_window.py:_ocio_call fallo ignorado: %r", exc
+            )
 
     def _expand_music_player(self) -> None:
         """«Abrir reproductor» desde la mini-barra: página Y pestaña Ocio.
@@ -963,7 +959,8 @@ class MainWindow(QMainWindow):
             )
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logging.getLogger(__name__).debug(
-                "ui/main_window.py:_wire_music_widget fallo ignorado: %r", exc)
+                "ui/main_window.py:_wire_music_widget fallo ignorado: %r", exc
+            )
 
     def _build_music_players(self, outer: Any) -> None:
         try:
@@ -972,8 +969,7 @@ class MainWindow(QMainWindow):
             self._music_mini: Any = MusicMiniPlayer(self, variant="mini")
             self._wire_music_widget(self._music_mini)
             outer.addWidget(self._music_mini)
-            self._music_compact_panel: Any = MusicMiniPlayer(
-                self, variant="compact")
+            self._music_compact_panel: Any = MusicMiniPlayer(self, variant="compact")
             self._wire_music_widget(self._music_compact_panel)
             self._music_compact_panel.setVisible(False)
             outer.addWidget(self._music_compact_panel)
@@ -985,8 +981,7 @@ class MainWindow(QMainWindow):
             except (TypeError, RuntimeError, AttributeError):
                 pass
             try:
-                queue_sig = getattr(
-                    self.ocio_tab, "music_queue_changed", None)
+                queue_sig = getattr(self.ocio_tab, "music_queue_changed", None)
                 if queue_sig is not None:
                     queue_sig.connect(
                         self._on_music_queue_changed,
@@ -1013,7 +1008,8 @@ class MainWindow(QMainWindow):
                 # rechaza en silencio y el cambio de pestaña no llegaría.
                 self.tabs.currentChanged.connect(
                     lambda _i: self._on_music_playback_state(
-                        dict(getattr(self, "_music_last_payload", {}) or {}))
+                        dict(getattr(self, "_music_last_payload", {}) or {})
+                    )
                 )
             except (TypeError, RuntimeError, AttributeError):
                 pass
@@ -1025,14 +1021,15 @@ class MainWindow(QMainWindow):
                 if _stack is not None:
                     _stack.currentChanged.connect(
                         lambda _i: self._on_music_playback_state(
-                            dict(getattr(
-                                self, "_music_last_payload", {}) or {}))
+                            dict(getattr(self, "_music_last_payload", {}) or {})
+                        )
                     )
             except (TypeError, RuntimeError, AttributeError):
                 pass
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logging.getLogger(__name__).debug(
-                "ui/main_window.py:_build_music_players fallo ignorado: %r", exc)
+                "ui/main_window.py:_build_music_players fallo ignorado: %r", exc
+            )
             self._music_mini = None
             self._music_compact_panel = None
 
@@ -1040,13 +1037,17 @@ class MainWindow(QMainWindow):
         try:
             from core.config import sanitize_player_pip
 
-            media = self.config.get("media") if isinstance(
-                getattr(self, "config", None), dict) else None
+            media = (
+                self.config.get("media")
+                if isinstance(getattr(self, "config", None), dict)
+                else None
+            )
             raw = media.get("player_pip") if isinstance(media, dict) else None
             return sanitize_player_pip(raw)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logging.getLogger(__name__).debug(
-                "ui/main_window.py:_pip_enabled fallo ignorado: %r", exc)
+                "ui/main_window.py:_pip_enabled fallo ignorado: %r", exc
+            )
             return True
 
     def _enter_pip(self) -> None:
@@ -1060,9 +1061,7 @@ class MainWindow(QMainWindow):
         Cambiar de pestaña NO entra aquí (un vídeo se pausa y guarda).
         """
         try:
-            if getattr(self, "_shutting_down", False) or getattr(
-                self, "_deferred_quit", False
-            ):
+            if getattr(self, "_shutting_down", False) or getattr(self, "_deferred_quit", False):
                 return
             if getattr(self, "_compact_mode", False):
                 return
@@ -1074,7 +1073,8 @@ class MainWindow(QMainWindow):
             enter()
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logging.getLogger(__name__).debug(
-                "ui/main_window.py:_enter_pip fallo ignorado: %r", exc)
+                "ui/main_window.py:_enter_pip fallo ignorado: %r", exc
+            )
 
     def _exit_pip(self, *, force: bool = False) -> None:
         """Retirar la miniatura cuando el vídeo vuelve a verse embebido.
@@ -1087,8 +1087,11 @@ class MainWindow(QMainWindow):
         ``ocio_tab.exit_pip()`` directo, no por aquí.
         """
         try:
-            if not force and not getattr(self, "_shutting_down", False) \
-                    and not getattr(self, "_deferred_quit", False):
+            if (
+                not force
+                and not getattr(self, "_shutting_down", False)
+                and not getattr(self, "_deferred_quit", False)
+            ):
                 tabs = getattr(self, "tabs", None)
                 ocio = getattr(self, "ocio_tab", None)
                 if tabs is not None and ocio is not None:
@@ -1096,14 +1099,12 @@ class MainWindow(QMainWindow):
                         if tabs.currentWidget() is not ocio:
                             return
                     except Exception as exc:  # noqa: BLE001 - sin guarda si falla
-                        logger.debug(
-                            "ui/main_window.py:_exit_pip guarda fallo ignorado: %r", exc)
+                        logger.debug("ui/main_window.py:_exit_pip guarda fallo ignorado: %r", exc)
             exit_pip = getattr(getattr(self, "ocio_tab", None), "exit_pip", None)
             if callable(exit_pip):
                 exit_pip()
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-            logging.getLogger(__name__).debug(
-                "ui/main_window.py:_exit_pip fallo ignorado: %r", exc)
+            logging.getLogger(__name__).debug("ui/main_window.py:_exit_pip fallo ignorado: %r", exc)
 
     def _on_pip_restore_requested(self) -> None:
         """⤢ de cualquier PiP: ventana al frente y aterrizaje en Ocio.
@@ -1124,7 +1125,8 @@ class MainWindow(QMainWindow):
                 was_hidden = not self.isVisible() or self.isMinimized()
             except Exception as exc:  # noqa: BLE001 - cosmético: se asume visible
                 logger.debug(
-                    "ui/main_window.py:_on_pip_restore_requested estado fallo ignorado: %r", exc)
+                    "ui/main_window.py:_on_pip_restore_requested estado fallo ignorado: %r", exc
+                )
                 was_hidden = False
             self._show_window_front()
             self._goto_tab("ocio")
@@ -1132,7 +1134,8 @@ class MainWindow(QMainWindow):
                 self.start_ocio_scan()
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logging.getLogger(__name__).debug(
-                "ui/main_window.py:_on_pip_restore_requested fallo ignorado: %r", exc)
+                "ui/main_window.py:_on_pip_restore_requested fallo ignorado: %r", exc
+            )
 
     def _on_title_minimize_requested(self) -> None:
         """«—» de la barra de título: con música activa, modo compacto.
@@ -1145,20 +1148,23 @@ class MainWindow(QMainWindow):
         clásico. Del compacto se sale con «❐» (ver abajo).
         """
         try:
-            if (not getattr(self, "_compact_mode", False)
-                    and getattr(self, "_music_compact_panel", None) is not None
-                    and bool((getattr(self, "_music_last_payload", {}) or {})
-                             .get("active"))):
+            if (
+                not getattr(self, "_compact_mode", False)
+                and getattr(self, "_music_compact_panel", None) is not None
+                and bool((getattr(self, "_music_last_payload", {}) or {}).get("active"))
+            ):
                 self.toggle_compact_mode()
                 return
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logging.getLogger(__name__).debug(
-                "ui/main_window.py:_on_title_minimize_requested compacto fallo ignorado: %r", exc)
+                "ui/main_window.py:_on_title_minimize_requested compacto fallo ignorado: %r", exc
+            )
         try:
             self.showMinimized()
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logging.getLogger(__name__).debug(
-                "ui/main_window.py:_on_title_minimize_requested minimizar fallo ignorado: %r", exc)
+                "ui/main_window.py:_on_title_minimize_requested minimizar fallo ignorado: %r", exc
+            )
 
     def _on_title_maximize_requested(self) -> None:
         """«❐» de la barra de título (o doble clic en ella).
@@ -1173,7 +1179,9 @@ class MainWindow(QMainWindow):
                 return
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logging.getLogger(__name__).debug(
-                "ui/main_window.py:_on_title_maximize_requested salir de compacto fallo ignorado: %r", exc)
+                "ui/main_window.py:_on_title_maximize_requested salir de compacto fallo ignorado: %r",
+                exc,
+            )
         try:
             if self.isMaximized():
                 self.showNormal()
@@ -1181,26 +1189,32 @@ class MainWindow(QMainWindow):
                 self.showMaximized()
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logging.getLogger(__name__).debug(
-                "ui/main_window.py:_on_title_maximize_requested fallo ignorado: %r", exc)
+                "ui/main_window.py:_on_title_maximize_requested fallo ignorado: %r", exc
+            )
         try:
             _tb = getattr(self, "title_bar", None)
             if _tb is not None:
                 _tb.sync_maximize_button()
         except Exception as exc:  # noqa: BLE001 - nunca lanza: cosmético
             logging.getLogger(__name__).debug(
-                "ui/main_window.py:_on_title_maximize_requested sync fallo ignorado: %r", exc)
+                "ui/main_window.py:_on_title_maximize_requested sync fallo ignorado: %r", exc
+            )
 
     def _music_mini_enabled(self) -> bool:
         try:
             from core.config import sanitize_music_mini_player
 
-            media = self.config.get("media") if isinstance(
-                getattr(self, "config", None), dict) else None
+            media = (
+                self.config.get("media")
+                if isinstance(getattr(self, "config", None), dict)
+                else None
+            )
             raw = media.get("music_mini_player") if isinstance(media, dict) else None
             return sanitize_music_mini_player(raw)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logging.getLogger(__name__).debug(
-                "ui/main_window.py:_music_mini_enabled fallo ignorado: %r", exc)
+                "ui/main_window.py:_music_mini_enabled fallo ignorado: %r", exc
+            )
             return True
 
     def _music_now_playing_visible(self, data: dict) -> bool:
@@ -1228,7 +1242,8 @@ class MainWindow(QMainWindow):
             return bool(stack.currentWidget() is page)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logging.getLogger(__name__).debug(
-                "ui/main_window.py:_music_now_playing_visible fallo ignorado: %r", exc)
+                "ui/main_window.py:_music_now_playing_visible fallo ignorado: %r", exc
+            )
             return bool((data or {}).get("now_playing"))
 
     def _on_music_playback_state(self, payload: dict) -> None:
@@ -1246,8 +1261,7 @@ class MainWindow(QMainWindow):
             mini = getattr(self, "_music_mini", None)
             if mini is not None:
                 _mini_was_visible = bool(mini.isVisible())
-                if self._music_mini_enabled() and not getattr(
-                        self, "_compact_mode", False):
+                if self._music_mini_enabled() and not getattr(self, "_compact_mode", False):
                     # Si Now Playing ya está en pantalla (pestaña Ocio
                     # visible y reproductor abierto), la mini-barra
                     # duplicaría portada y controles: se oculta hasta
@@ -1257,8 +1271,7 @@ class MainWindow(QMainWindow):
                     # reevalúa en vivo (stack real), no con la foto vieja.
                     hide_for_now_playing = self._music_now_playing_visible(data)
                     try:
-                        mini.set_state(
-                            data, suppress_auto_show=hide_for_now_playing)
+                        mini.set_state(data, suppress_auto_show=hide_for_now_playing)
                     except TypeError:
                         # Superficie sin el kwarg (dobles de test viejos).
                         mini.set_state(data)
@@ -1279,7 +1292,9 @@ class MainWindow(QMainWindow):
                             _cw.update()
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                     logging.getLogger(__name__).debug(
-                        "ui/main_window.py:_on_music_playback_state repintado fallo ignorado: %r", exc)
+                        "ui/main_window.py:_on_music_playback_state repintado fallo ignorado: %r",
+                        exc,
+                    )
             # Solo en modo compacto: fuera de él, set_state corría a
             # 10 Hz sobre un panel oculto (elisión/iconos/QSS) para
             # nada. toggle_compact_mode refresca foto+cola al entrar.
@@ -1288,7 +1303,8 @@ class MainWindow(QMainWindow):
                 panel.set_state(data)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logging.getLogger(__name__).debug(
-                "ui/main_window.py:_on_music_playback_state fallo ignorado: %r", exc)
+                "ui/main_window.py:_on_music_playback_state fallo ignorado: %r", exc
+            )
 
     def _on_music_queue_changed(self, tracks: Any, pos: int) -> None:
         """Pinta la lista Winamp del panel compacto (cambios estructurales)."""
@@ -1301,19 +1317,18 @@ class MainWindow(QMainWindow):
             panel = getattr(self, "_music_compact_panel", None)
             setter = getattr(panel, "set_queue", None)
             if callable(setter):
-                setter(list(tracks) if isinstance(tracks, (list, tuple)) else [],
-                       int(pos))
+                setter(list(tracks) if isinstance(tracks, (list, tuple)) else [], int(pos))
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logging.getLogger(__name__).debug(
-                "ui/main_window.py:_on_music_queue_changed fallo ignorado: %r", exc)
+                "ui/main_window.py:_on_music_queue_changed fallo ignorado: %r", exc
+            )
 
     def _compact_saved_size(self) -> Any:
         """Tamaño recordado del modo compacto (QSettings), o None."""
         try:
             from PySide6.QtCore import QSettings
 
-            raw = str(QSettings("DevHub", "DevHub").value(
-                "ocio/compact_size", "") or "")
+            raw = str(QSettings("DevHub", "DevHub").value("ocio/compact_size", "") or "")
             parts = raw.lower().split("x")
             if len(parts) != 2:
                 return None
@@ -1324,7 +1339,8 @@ class MainWindow(QMainWindow):
             return QSize(width, height)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logging.getLogger(__name__).debug(
-                "ui/main_window.py:_compact_saved_size fallo ignorado: %r", exc)
+                "ui/main_window.py:_compact_saved_size fallo ignorado: %r", exc
+            )
             return None
 
     def toggle_compact_mode(self) -> None:
@@ -1358,7 +1374,8 @@ class MainWindow(QMainWindow):
                 )
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logging.getLogger(__name__).debug(
-                    "ui/main_window.py:toggle_compact_mode fallo ignorado: %r", exc)
+                    "ui/main_window.py:toggle_compact_mode fallo ignorado: %r", exc
+                )
             panel.setVisible(True)
             # Maximizada (arranque habitual): el WM ignora el resize
             # mientras dure ese estado y la ventana quedaba maximizada
@@ -1369,7 +1386,8 @@ class MainWindow(QMainWindow):
                     self.showNormal()
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: el resize manda
                     logging.getLogger(__name__).debug(
-                        "ui/main_window.py:toggle_compact_mode showNormal fallo ignorado: %r", exc)
+                        "ui/main_window.py:toggle_compact_mode showNormal fallo ignorado: %r", exc
+                    )
             self.setMinimumSize(340, 420)
             saved_size = self._compact_saved_size()
             if saved_size is not None:
@@ -1382,10 +1400,12 @@ class MainWindow(QMainWindow):
                     _tb.sync_maximize_button()
             except Exception as exc:  # noqa: BLE001 - nunca lanza: cosmético
                 logging.getLogger(__name__).debug(
-                    "ui/main_window.py:toggle_compact_mode sync fallo ignorado: %r", exc)
+                    "ui/main_window.py:toggle_compact_mode sync fallo ignorado: %r", exc
+                )
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logging.getLogger(__name__).debug(
-                "ui/main_window.py:toggle_compact_mode fallo ignorado: %r", exc)
+                "ui/main_window.py:toggle_compact_mode fallo ignorado: %r", exc
+            )
 
     def _exit_compact_mode(self) -> None:
         try:
@@ -1400,7 +1420,8 @@ class MainWindow(QMainWindow):
                     )
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logging.getLogger(__name__).debug(
-                    "ui/main_window.py:_exit_compact_mode fallo ignorado: %r", exc)
+                    "ui/main_window.py:_exit_compact_mode fallo ignorado: %r", exc
+                )
             self._compact_mode = False
             panel = getattr(self, "_music_compact_panel", None)
             if panel is not None:
@@ -1414,7 +1435,8 @@ class MainWindow(QMainWindow):
                     self.setMinimumSize(prev_min)
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                     logging.getLogger(__name__).debug(
-                        "ui/main_window.py:_exit_compact_mode fallo ignorado: %r", exc)
+                        "ui/main_window.py:_exit_compact_mode fallo ignorado: %r", exc
+                    )
             if getattr(self, "_compact_prev_maximized", False):
                 # Venía maximizada: restaurar el ESTADO (la geometría
                 # guardada era el rect maximizado; setGeometry dejaba
@@ -1423,7 +1445,8 @@ class MainWindow(QMainWindow):
                     self.showMaximized()
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                     logging.getLogger(__name__).debug(
-                        "ui/main_window.py:_exit_compact_mode fallo ignorado: %r", exc)
+                        "ui/main_window.py:_exit_compact_mode fallo ignorado: %r", exc
+                    )
             else:
                 prev_geo = getattr(self, "_compact_prev_geometry", None)
                 if prev_geo is not None:
@@ -1431,14 +1454,16 @@ class MainWindow(QMainWindow):
                         self.setGeometry(prev_geo)
                     except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                         logging.getLogger(__name__).debug(
-                            "ui/main_window.py:_exit_compact_mode fallo ignorado: %r", exc)
+                            "ui/main_window.py:_exit_compact_mode fallo ignorado: %r", exc
+                        )
             try:
                 _tb = getattr(self, "title_bar", None)
                 if _tb is not None:
                     _tb.sync_maximize_button()
             except Exception as exc:  # noqa: BLE001 - nunca lanza: cosmético
                 logging.getLogger(__name__).debug(
-                    "ui/main_window.py:_exit_compact_mode sync fallo ignorado: %r", exc)
+                    "ui/main_window.py:_exit_compact_mode sync fallo ignorado: %r", exc
+                )
             self.tabs.setVisible(True)
             # Restaurar la mini-barra según la última foto musical, por
             # el handler (con su guarda de duplicación en vivo): un
@@ -1448,7 +1473,50 @@ class MainWindow(QMainWindow):
             self._on_music_playback_state(dict(payload))
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logging.getLogger(__name__).debug(
-                "ui/main_window.py:_exit_compact_mode fallo ignorado: %r", exc)
+                "ui/main_window.py:_exit_compact_mode fallo ignorado: %r", exc
+            )
+
+    def _update_monitor_activity(self, *_args: object) -> None:
+        """Pausa el monitor cuando el Dashboard no está visible.
+
+        Activo si la pestaña actual es Dashboard y la ventana está
+        visible y no minimizada, o si el Administrador de procesos está
+        abierto. Independiente de ``set_video_hd_mode`` (modo cine):
+        ``MonitorThread`` combina ambas banderas. Nunca lanza.
+        """
+        try:
+            thread = getattr(self, "monitor_thread", None)
+            if thread is None:
+                return
+            dashboard = getattr(self, "dashboard_tab", None)
+            dialog_open = False
+            if dashboard is not None:
+                try:
+                    checker = getattr(dashboard, "is_process_manager_open", None)
+                    if callable(checker):
+                        dialog_open = bool(checker())
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug(
+                        "ui/main_window.py:_update_monitor_activity fallo ignorado: %r", exc
+                    )
+            on_dashboard = False
+            try:
+                tabs = getattr(self, "tabs", None)
+                if tabs is not None and dashboard is not None:
+                    on_dashboard = tabs.currentWidget() is dashboard
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/main_window.py:_update_monitor_activity fallo ignorado: %r", exc)
+            window_visible = True
+            try:
+                window_visible = bool(self.isVisible()) and not bool(self.isMinimized())
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/main_window.py:_update_monitor_activity fallo ignorado: %r", exc)
+            active = dialog_open or (on_dashboard and window_visible)
+            setter = getattr(thread, "set_inactive", None)
+            if callable(setter):
+                setter(not active)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:_update_monitor_activity fallo ignorado: %r", exc)
 
     def _on_tab_changed(self, index: int) -> None:
         # Fase 3: al abandonar Ocio, guardado pasivo (la música sigue
@@ -1463,13 +1531,14 @@ class MainWindow(QMainWindow):
                     self.ocio_tab.save_player_progress()
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                     logger.debug("ui/main_window.py:_on_tab_changed fallo ignorado: %r", exc)
-                pause_fn = getattr(
-                    self.ocio_tab, "pause_video_and_save", None)
+                pause_fn = getattr(self.ocio_tab, "pause_video_and_save", None)
                 if callable(pause_fn):
                     try:
                         pause_fn()
                     except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                        logger.debug("ui/main_window.py:_on_tab_changed pausa fallo ignorado: %r", exc)
+                        logger.debug(
+                            "ui/main_window.py:_on_tab_changed pausa fallo ignorado: %r", exc
+                        )
             elif index == ocio_index:
                 # De vuelta en Ocio con la ventana a la vista: el vídeo
                 # y la música vuelven embebidos (sin PiP flotando encima).
@@ -1521,6 +1590,10 @@ class MainWindow(QMainWindow):
                 self.vault_tab.sync_vault_view()
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/main_window.py:_on_tab_changed fallo ignorado: %r", exc)
+        try:
+            self._update_monitor_activity()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:_on_tab_changed fallo ignorado: %r", exc)
 
     # ------------------------------------------------------------------
     # Bandeja / visibilidad
@@ -1558,8 +1631,7 @@ class MainWindow(QMainWindow):
         """False durante el drenaje de apagado (H-2C-03)."""
         workers = getattr(self, "tmdb_workers", None)
         return not (
-            getattr(self, "_deferred_quit", False)
-            or (workers is not None and workers.is_draining)
+            getattr(self, "_deferred_quit", False) or (workers is not None and workers.is_draining)
         )
 
     def _show_window_front(self) -> None:
@@ -1637,12 +1709,8 @@ class MainWindow(QMainWindow):
         # hilo está pausado; el intervalo nuevo aplica al reanudar).
         try:
             thread = getattr(self, "monitor_thread", None)
-            if thread is not None and not bool(
-                getattr(self, "_video_hd_mode", False)
-            ):
-                interval = self._as_int(
-                    fresh.get("monitor_interval_ms"), 1500
-                )
+            if thread is not None and not bool(getattr(self, "_video_hd_mode", False)):
+                interval = self._as_int(fresh.get("monitor_interval_ms"), 1500)
                 if interval > 0:
                     thread.set_interval_ms(interval)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
@@ -1670,9 +1738,7 @@ class MainWindow(QMainWindow):
         try:
             from core.config import update_config
 
-            _fresh, _res = update_config(
-                lambda c: c.__setitem__("start_on_boot", bool(enabled))
-            )
+            _fresh, _res = update_config(lambda c: c.__setitem__("start_on_boot", bool(enabled)))
             self._realign_config_refs(_fresh)
             return True
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
@@ -1692,9 +1758,7 @@ class MainWindow(QMainWindow):
         try:
             from core.config import update_config
 
-            _fresh, _res = update_config(
-                lambda c: c.__setitem__("tray_hint_shown", True)
-            )
+            _fresh, _res = update_config(lambda c: c.__setitem__("tray_hint_shown", True))
             self._realign_config_refs(_fresh)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/main_window.py:_maybe_tray_hint fallo ignorado: %r", exc)
@@ -1910,8 +1974,7 @@ class MainWindow(QMainWindow):
         try:
             if service is not None:
                 try:
-                    stats = service.stats() if callable(
-                        getattr(service, "stats", None)) else None
+                    stats = service.stats() if callable(getattr(service, "stats", None)) else None
                 except (RuntimeError, TypeError, ValueError):
                     stats = None
                 parts.append(
@@ -2028,6 +2091,25 @@ class MainWindow(QMainWindow):
                     self._exit_pip()
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/main_window.py:changeEvent fallo ignorado: %r", exc)
+        try:
+            if event.type() == QEvent.Type.WindowStateChange:
+                self._update_monitor_activity()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:changeEvent fallo ignorado: %r", exc)
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().showEvent(event)
+        try:
+            self._update_monitor_activity()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:showEvent fallo ignorado: %r", exc)
+
+    def hideEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().hideEvent(event)
+        try:
+            self._update_monitor_activity()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/main_window.py:hideEvent fallo ignorado: %r", exc)
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API
         if self._shutting_down or self._deferred_quit:

@@ -98,6 +98,61 @@ def collect_net_counters() -> dict[str, tuple[int, int]]:
     return counters
 
 
+def collect_net_info() -> dict[str, str]:
+    """Interfaz activa e IPv4 local: ``{interface, ipv4}``. Nunca lanza.
+
+    Recorre ``net_if_addrs`` y devuelve la primera interfaz real (filtro
+    de :func:`is_counted_interface`) levantada con IPv4 no loopback.
+    Si no hay datos devuelve cadenas vacías (la UI muestra «IP: —»).
+    """
+    empty = {"interface": "", "ipv4": ""}
+    try:
+        import psutil
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/netstats.py:collect_net_info fallo ignorado: %r", exc)
+        return dict(empty)
+    try:
+        addrs = psutil.net_if_addrs()
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/netstats.py:collect_net_info fallo ignorado: %r", exc)
+        return dict(empty)
+    if not addrs:
+        return dict(empty)
+    try:
+        stats = psutil.net_if_stats()
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/netstats.py:collect_net_info fallo ignorado: %r", exc)
+        stats = {}
+    try:
+        items = sorted(addrs.items(), key=lambda item: str(item[0]).lower())
+    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+        logger.debug("core/netstats.py:collect_net_info fallo ignorado: %r", exc)
+        return dict(empty)
+    for nic, entries in items:
+        try:
+            if not is_counted_interface(nic):
+                continue
+            info = stats.get(nic) if isinstance(stats, dict) else None
+            if getattr(info, "isup", None) is False:
+                continue
+            for entry in entries or []:
+                try:
+                    family = getattr(entry, "family", None)
+                    if family != socket.AF_INET:
+                        continue
+                    addr = str(getattr(entry, "address", "") or "").strip()
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("core/netstats.py:collect_net_info fallo ignorado: %r", exc)
+                    continue
+                if not addr or addr.startswith("127."):
+                    continue
+                return {"interface": str(nic), "ipv4": addr}
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("core/netstats.py:collect_net_info fallo ignorado: %r", exc)
+            continue
+    return dict(empty)
+
+
 class NetRateTracker:
     """Convierte contadores acumulados en B/s. Puro y testeable."""
 
@@ -157,7 +212,7 @@ def format_rate(bytes_per_s: Any) -> str:
             return f"{value / 1024.0:.1f} KB/s"
         if value < 1024.0 * 1024.0 * 1024.0:
             return f"{value / (1024.0 * 1024.0):.1f} MB/s"
-        return f"{value / (1024.0 ** 3):.1f} GB/s"
+        return f"{value / (1024.0**3):.1f} GB/s"
     except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
         logger.debug("core/netstats.py:format_rate fallo ignorado: %r", exc)
         return "-"

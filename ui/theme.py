@@ -210,7 +210,7 @@ QCheckBox:disabled {{
 }}
 
 /* ---------- Tables ---------- */
-QTableWidget {{
+QTableWidget, QTableView {{
     background-color: {SURFACE};
     alternate-background-color: {SURFACE_ALT};
     color: {TEXT};
@@ -221,11 +221,11 @@ QTableWidget {{
     selection-color: #ffffff;
     outline: none;
 }}
-QTableWidget::item {{
+QTableWidget::item, QTableView::item {{
     padding: 6px 8px;
     border: none;
 }}
-QTableWidget::item:selected {{
+QTableWidget::item:selected, QTableView::item:selected {{
     background-color: #2d4a6b;
 }}
 QHeaderView::section {{
@@ -873,12 +873,20 @@ def apply_theme(
     palette = QPalette()
     if theme == "dark-high-contrast":
         bg, surface, _border, text, muted = (
-            "#000000", "#141416", "#8e8e99", "#ffffff", "#d0d0d8",
+            "#000000",
+            "#141416",
+            "#8e8e99",
+            "#ffffff",
+            "#d0d0d8",
         )
         base, button, highlight = "#000000", "#1c1c22", "#66b3ff"
     else:
         bg, surface, _border, text, muted = (
-            BG, SURFACE, BORDER, TEXT, TEXT_MUTED,
+            BG,
+            SURFACE,
+            BORDER,
+            TEXT,
+            TEXT_MUTED,
         )
         base, button, highlight = SURFACE_ALT, SURFACE_ALT, ACCENT
     palette.setColor(QPalette.ColorRole.Window, QColor(bg))
@@ -1165,9 +1173,7 @@ def player_slider_qss(
     )
 
 
-def player_volume_slider_qss(
-    *, track_h: int = 4, handle_px: int = 12
-) -> str:
+def player_volume_slider_qss(*, track_h: int = 4, handle_px: int = 12) -> str:
     """Volumen compacto: pista fina blanca con handle pequeño."""
     margin = max(0, (handle_px - track_h) // 2)
     return (
@@ -1698,7 +1704,7 @@ QLineEdit:disabled, QSpinBox:disabled {
     color: #d0d0d8;
     background-color: #141416;
 }
-QTableWidget {
+QTableWidget, QTableView {
     background-color: #0a0a0c;
     color: #ffffff;
     border: 1px solid #8e8e99;
@@ -1799,7 +1805,7 @@ QPushButton {
 QLineEdit, QSpinBox, QComboBox {
     padding: 4px 7px;
 }
-QTableWidget::item {
+QTableWidget::item, QTableView::item {
     padding: 3px 6px;
 }
 QTableWidget#taskTable::item, QTableWidget#opencodeTable::item,
@@ -1954,8 +1960,11 @@ QPushButton#dockerActionButton:disabled {{
     color: {TEXT_FAINT};
     border-color: {BORDER};
 }}
-QTableWidget:focus {{ border: 1px solid {ACCENT}; }}
-QTableWidget#dashProcessTable::item {{ padding: 4px 8px; }}
+QTableWidget:focus, QTableView#dashProcessTable:focus, QTableView#processTable:focus {{
+    border: 1px solid {ACCENT};
+}}
+QTableView#dashProcessTable::item, QTableView#processTable::item {{ padding: 4px 8px; }}
+QLineEdit#processFilter {{ padding: 4px 8px; }}
 QPushButton#pauseButton[paused="true"] {{
     background-color: {WARNING_BG};
     color: {WARNING};
@@ -2057,10 +2066,13 @@ QGroupBox#headsetPanel {{
 # degradado y los colores de texto correspondientes.
 # Base (tamaños y geometría; sin ``condition`` para que COMPACT_QSS
 # pueda prevalecer por orden con igual especificidad).
-WEATHER_QSS = """
-QGroupBox#weatherCard {""" + f"""
+WEATHER_QSS = (
+    """
+QGroupBox#weatherCard {"""
+    + f"""
     border: 1px solid {BORDER};
-""" + """    border-radius: 14px;
+"""
+    + """    border-radius: 14px;
     margin-top: 12px;
     padding: 10px 12px 12px 12px;
     font-size: 12px;
@@ -2146,10 +2158,12 @@ QGroupBox#weatherCard[condition="wind"] {
 QGroupBox#weatherCard[condition="disabled"],
 QGroupBox#weatherCard[condition="empty"],
 QGroupBox#weatherCard[condition="idle"],
-QGroupBox#weatherCard[condition="unknown"] {""" + f"""
+QGroupBox#weatherCard[condition="unknown"] {"""
+    + f"""
     background-color: {BG};
     border: 1px solid {BORDER};
-""" + """}
+"""
+    + """}
 QLabel#weatherTemp[condition="sunny"],
 QLabel#weatherDesc[condition="sunny"],
 QLabel#weatherIcon[condition="sunny"],
@@ -2231,9 +2245,11 @@ QLabel#weatherDesc[condition="unknown"],
 QLabel#weatherIcon[condition="unknown"],
 QLabel#weatherPlace[condition="unknown"],
 QLabel#weatherDetail[condition="unknown"],
-QLabel#weatherStatus[condition="unknown"] {""" + f"""
+QLabel#weatherStatus[condition="unknown"] {"""
+    + f"""
     color: {TEXT};
-""" + """}
+"""
+    + """}
 QFrame#weatherSeparator[condition="sunny"],
 QFrame#weatherSeparator[condition="partly"],
 QFrame#weatherSeparator[condition="snow"],
@@ -2241,6 +2257,7 @@ QFrame#weatherSeparator[condition="fog"] {
     background-color: rgba(0, 0, 0, 70);
 }
 """
+)
 
 # Alto contraste: prevalece sobre los degradados meteorológicos.
 # Fondos oscuros planos + texto blanco + bordes visibles garantizan

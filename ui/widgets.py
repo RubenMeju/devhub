@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 
-from PySide6.QtCore import QPoint, Qt, Signal
+from PySide6.QtCore import QPoint, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import (
     QFrame,
@@ -17,10 +17,21 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ui.theme import ACCENT, BORDER, SURFACE, SURFACE_HOVER, TEXT
+from ui.theme import (
+    ACCENT,
+    BORDER,
+    DANGER,
+    SURFACE,
+    SURFACE_ALT,
+    SURFACE_HOVER,
+    TEXT,
+    WARNING,
+)
 
 
 logger = logging.getLogger(__name__)
+
+
 class Sparkline(QWidget):
     """Minigráfica multiserie con escala común al pico de la ventana.
 
@@ -41,16 +52,14 @@ class Sparkline(QWidget):
     ) -> None:
         super().__init__(parent)
         raw = list(colors) if colors else [ACCENT]
-        self._colors = [
-            c if isinstance(c, QColor) else QColor(str(c)) for c in raw
-        ] or [QColor(ACCENT)]
+        self._colors = [c if isinstance(c, QColor) else QColor(str(c)) for c in raw] or [
+            QColor(ACCENT)
+        ]
         self._series: list[list[float]] = [[] for _ in self._colors]
         self._max_samples = max(2, int(max_samples))
         self._filled = bool(filled)
         self.setMinimumHeight(max(8, int(minimum_height)))
-        self.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
-        )
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
     def push(self, value: float, series: int = 0) -> None:
         try:
@@ -162,6 +171,93 @@ class Sparkline(QWidget):
             logger.debug("ui/widgets.py:paintEvent fallo ignorado: %r", exc)
 
 
+class CoreBars(QWidget):
+    """Mini-barras de uso por núcleo lógico (tarjeta CPU del Dashboard)."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._values: list[float] = []
+        self.setFixedHeight(12)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setAccessibleName("Uso por núcleo de CPU")
+        self.setToolTip("Uso por núcleo de CPU")
+
+    def set_values(self, values: object) -> None:
+        """Actualiza los porcentajes (0-100 por núcleo). Nunca lanza."""
+        parsed: list[float] = []
+        if isinstance(values, (list, tuple)):
+            raw = list(values)
+        else:
+            raw = []
+        for item in raw:
+            try:
+                parsed.append(max(0.0, min(100.0, float(item))))
+            except (TypeError, ValueError):
+                parsed.append(0.0)
+        self._values = parsed
+        try:
+            if parsed:
+                shown = ", ".join(f"{int(round(v))}%" for v in parsed[:16])
+                desc = f"Uso por núcleo: {shown}"
+                if len(parsed) > 16:
+                    desc += f" (+{len(parsed) - 16} núcleos)"
+                self.setAccessibleDescription(desc)
+                self.setToolTip(desc)
+            else:
+                self.setAccessibleDescription("Uso por núcleo: sin datos")
+                self.setToolTip("Uso por núcleo de CPU")
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/widgets.py:set_values fallo ignorado: %r", exc)
+        try:
+            self.update()
+        except RuntimeError:
+            pass
+
+    def values(self) -> list[float]:
+        return list(self._values)
+
+    def paintEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().paintEvent(event)
+        values = self._values
+        if not values:
+            return
+        painter = None
+        try:
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            width = float(max(1, self.width()))
+            height = float(max(1, self.height()))
+            count = len(values)
+            gap = 2.0 if count <= 32 else 1.0
+            if gap * (count - 1) >= width:
+                gap = 0.0
+            bar_w = max(1.0, (width - gap * (count - 1)) / count)
+            track = QColor(SURFACE_ALT)
+            painter.setPen(Qt.PenStyle.NoPen)
+            for index, value in enumerate(values):
+                x = index * (bar_w + gap)
+                if value >= 90.0:
+                    color = QColor(DANGER)
+                elif value >= 75.0:
+                    color = QColor(WARNING)
+                else:
+                    color = QColor(ACCENT)
+                painter.setBrush(track)
+                painter.drawRoundedRect(QRectF(x, 0.0, bar_w, height), 2.0, 2.0)
+                fill_h = height * (value / 100.0)
+                if fill_h > 0.0:
+                    painter.setBrush(color)
+                    painter.drawRoundedRect(QRectF(x, height - fill_h, bar_w, fill_h), 2.0, 2.0)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/widgets.py:paintEvent fallo ignorado: %r", exc)
+        finally:
+            if painter is not None:
+                try:
+                    painter.end()
+                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                    logger.debug("ui/widgets.py:paintEvent fallo ignorado: %r", exc)
+
+
 class KpiCard(QFrame):
     """Tarjeta KPI del Dashboard: título, % grande, tendencia y detalle.
 
@@ -191,9 +287,7 @@ class KpiCard(QFrame):
         self._crit_at = float(crit_at)
         self._value: float | None = None
         self.setMinimumHeight(108)
-        self.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum
-        )
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 8, 12, 8)
@@ -263,9 +357,7 @@ class KpiCard(QFrame):
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/widgets.py:_repolish fallo ignorado: %r", exc)
 
-    def set_metrics(
-        self, value: float | None, detail: str, subdetail: str = ""
-    ) -> None:
+    def set_metrics(self, value: float | None, detail: str, subdetail: str = "") -> None:
         try:
             parsed = max(0.0, min(100.0, float(value)))  # type: ignore[arg-type]
         except (TypeError, ValueError):
@@ -309,9 +401,7 @@ class KpiCard(QFrame):
             logger.debug("ui/widgets.py:<módulo> fallo ignorado: %r", exc)
         state_text = {"ok": "", "warn": "aviso", "crit": "crítico"}[level]
         bits = [self._title]
-        bits.append(
-            f"{int(round(parsed))}%" if parsed is not None else "sin datos"
-        )
+        bits.append(f"{int(round(parsed))}%" if parsed is not None else "sin datos")
         if parts:
             bits.append(" · ".join(parts))
         if state_text:
@@ -416,8 +506,7 @@ class TitleBar(QWidget):
     def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt API
         if event.button() == Qt.MouseButton.LeftButton:
             self._drag_pos = (
-                event.globalPosition().toPoint()
-                - self._window.frameGeometry().topLeft()
+                event.globalPosition().toPoint() - self._window.frameGeometry().topLeft()
             )
             event.accept()
 

@@ -5,6 +5,33 @@ La versión actual vive en `core/version.py`.
 
 ## [No publicado]
 
+- **Dashboard: más métricas del sistema y pausa automática.** La
+  tarjeta RAM muestra swap; la de disco, tasas agregadas de
+  lectura/escritura (L/E MB/s); la de CPU añade barras de uso por
+  núcleo; Red muestra interfaz activa e IP local. `MetricsCollector`
+  publica `swap_*`, `cpu_per_core`, `disk.read_bps/write_bps` y
+  `net.interface/ipv4` (IP con caché de 30 s). `MonitorThread`
+  incorpora `set_inactive()`: suspende el muestreo cuando el Dashboard
+  no está visible (otra pestaña, ventana minimizada/oculta o en
+  bandeja) salvo que el Administrador de procesos esté abierto, se
+  combina con el modo cine y se reanuda al volver. Tests nuevos en
+  `tests/test_dashboard_metrics.py` y captura actualizada.
+- **Dashboard: monitor de procesos y Administrador de procesos.** El
+  panel «Procesos» sustituye al «Top 3» por una tabla compacta
+  ordenable (CPU/RAM) con filtro por nombre/PID/usuario, selección
+  múltiple, menú contextual y botón «Terminar»; «Administrador» abre una
+  ventana no modal con la lista completa (Proceso, PID, CPU %, RAM,
+  RAM %, Usuario, Estado, Hilos, GPU) que se actualiza con el mismo
+  snapshot del monitor. `MetricsCollector` hace un solo escaneo por
+  tick que alimenta `processes` (además de `top_cpu`/`top_ram`
+  compatibles) con usuario cacheado por PID, estado, hilos,
+  `create_time`, % RAM y VRAM por proceso. `core/process_actions.py`
+  ejecuta cierre ordenado (SIGTERM/terminate) y, si el proceso no
+  responde en ~3 s, ofrece «Forzar cierre» (kill) en un `QThread`;
+  bloquea DevHub, su árbol de lanzadores y PID de sistema, y valida
+  `create_time`/nombre para evitar matar otro proceso si el PID fue
+  reutilizado. Tests nuevos de acciones, modelo/proxy, panel,
+  controlador y worker; captura del Dashboard actualizada.
 - **Mejoras de la auditoría del 2026-12-30 (backlog).** Tests directos
   nuevos para `WeatherWidget`, `OpencodeTab` (puros, workers y render),
   `MediaDetailDialog`, `core.mouse_led` (parsers, discovery y governor),

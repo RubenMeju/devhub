@@ -4,24 +4,24 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from typing import Callable
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QItemSelectionModel, QPoint, Qt, Signal
 from PySide6.QtGui import QAction, QBrush, QColor, QIcon
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QButtonGroup,
     QFrame,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLineEdit,
     QMenu,
     QMessageBox,
     QPushButton,
     QProgressBar,
     QScrollArea,
     QSizePolicy,
+    QTableView,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -29,14 +29,29 @@ from PySide6.QtWidgets import (
 )
 
 from core.monitor import MonitorThread
+from core.process_actions import protected_reason
 from ui.drives_widget import DrivesWidget
+from ui.process_manager_dialog import ProcessManagerDialog
+from ui.process_model import (
+    COL_CPU,
+    COL_GPU,
+    COL_MEMORY,
+    COL_MEMORY_PCT,
+    COL_NAME,
+    COL_PID,
+    COL_STATUS,
+    COL_THREADS,
+    COL_USER,
+    ProcessFilterProxy,
+    ProcessTableModel,
+    selected_processes,
+)
+from ui.process_worker import ProcessActionController
 from ui.theme import ACCENT, SUCCESS, TEXT_MUTED, WARNING
 from ui.weather_widget import WeatherWidget
-from ui.widgets import KpiCard, Sparkline
+from ui.widgets import CoreBars, KpiCard, Sparkline
 
 logger = logging.getLogger(__name__)
-
-_PLACEHOLDER = "-"
 
 #: Umbrales de color de la batería de auriculares (%).
 _HEADSET_LOW_PCT = 20
@@ -64,6 +79,7 @@ def _format_age(seconds: object) -> str:
     if age < 172800:
         return f"hace {age // 3600} h"
     return "desactualizado"
+
 
 #: Muestras del sparkline de red (~60 s a 1,5 s/muestra).
 _NET_SPARK_SAMPLES = 40
@@ -100,6 +116,9 @@ class DashboardTab(QWidget):
     weather_refresh_requested = Signal(bool)
     # «Ver en Actividad»: el shell cambia a la pestaña de Actividad.
     activity_requested = Signal()
+    # El Administrador de procesos se mostró/ocultó: el shell decide si
+    # el monitor debe seguir muestreando aunque el Dashboard no se vea.
+    process_manager_changed = Signal(bool)
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -123,6 +142,9 @@ class DashboardTab(QWidget):
         # auriculares apagados el dongle no responde y no hay forma de
         # saber si cargan por cable; se muestra la última conocida.
         self._headset_last_known: dict | None = None
+        # Administrador de procesos (ventana no modal, se crea al abrir).
+        self._process_dialog: ProcessManagerDialog | None = None
+        self._last_metrics: dict | None = None
         self._build_ui()
 
     # ------------------------------------------------------------------
@@ -179,9 +201,7 @@ class DashboardTab(QWidget):
 
         self.btn_update = QPushButton("Actualizar ahora")
         self.btn_update.setObjectName("primaryButton")
-        self.btn_update.setToolTip(
-            "Refuerza las métricas y refresca unidades, meteo y auriculares"
-        )
+        self.btn_update.setToolTip("Refuerza las métricas y refresca unidades, meteo y auriculares")
         self.btn_update.setAccessibleName("Actualizar ahora")
         self.btn_update.setEnabled(False)
         self.btn_update.clicked.connect(self._request_update)
@@ -255,9 +275,7 @@ class DashboardTab(QWidget):
         self.cpu_gauge = KpiCard("CPU", ACCENT, warn_at=75.0, crit_at=90.0)
         self.ram_gauge = KpiCard("RAM", ACCENT, warn_at=75.0, crit_at=90.0)
         self.gpu_gauge = KpiCard("GPU", ACCENT, warn_at=75.0, crit_at=90.0)
-        self.disk_gauge = KpiCard(
-            "DISCO", ACCENT, bar=True, warn_at=85.0, crit_at=95.0
-        )
+        self.disk_gauge = KpiCard("DISCO", ACCENT, bar=True, warn_at=85.0, crit_at=95.0)
         self.cpu_gauge.setProperty("emphasis", "hero")
         self.cpu_gauge.setMinimumHeight(120)
         self.ram_gauge.setProperty("emphasis", "primary")
@@ -266,6 +284,12 @@ class DashboardTab(QWidget):
             _card.setProperty("emphasis", "compact")
             _card.setMinimumHeight(104)
         self._kpi_two_col = False
+        self.cpu_cores_bars = CoreBars()
+        _cpu_card_layout = self.cpu_gauge.layout()
+        if isinstance(_cpu_card_layout, QVBoxLayout):
+            _cpu_card_layout.addWidget(self.cpu_cores_bars)
+        else:
+            self.cpu_cores_bars.setParent(self.cpu_gauge)
         self._layout_kpi_cards(two_by_two=False)
 
         # ---- Meteorología (tarjeta pasiva; la red la posee el shell) --
@@ -276,9 +300,7 @@ class DashboardTab(QWidget):
             )
         except (RuntimeError, TypeError):
             pass
-        self.weather_widget.setSizePolicy(
-            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum
-        )
+        self.weather_widget.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         # Tira contextual: meteorología ocupa la parte amplia y los
         # auriculares una tarjeta secundaria al lado.
         bottom.addWidget(self.weather_widget, 3)
@@ -356,9 +378,7 @@ class DashboardTab(QWidget):
         self.headset_source.setObjectName("muted")
         self.headset_source.setWordWrap(True)
         headset_layout.addWidget(self.headset_source)
-        headset_group.setSizePolicy(
-            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum
-        )
+        headset_group.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         bottom.addWidget(headset_group, 2)
 
         # ---- Red (Fase C: velocidades + sparkline + latencia opt-in) --
@@ -384,17 +404,23 @@ class DashboardTab(QWidget):
         self.net_up.setObjectName("netRate")
         self.net_up.setToolTip("Tasa de subida actual")
         for widget in (
-            self.net_down_dot, self.net_down,
-            self.net_up_dot, self.net_up,
+            self.net_down_dot,
+            self.net_down,
+            self.net_up_dot,
+            self.net_up,
         ):
             rates_row.addWidget(widget)
         rates_row.addStretch(1)
+        self.net_local = QLabel("IP: —")
+        self.net_local.setObjectName("muted")
+        self.net_local.setToolTip("Interfaz de red activa e IP local")
+        self.net_local.setAccessibleName("Interfaz e IP local")
+        rates_row.addWidget(self.net_local)
         net_layout.addLayout(rates_row)
 
         self.net_chart = _NetSparkline()
         self.net_chart.setToolTip(
-            "Tráfico de los últimos ~60 s (● bajada · ● subida, "
-            "escala común al pico)"
+            "Tráfico de los últimos ~60 s (● bajada · ● subida, escala común al pico)"
         )
         net_layout.addWidget(self.net_chart)
 
@@ -410,78 +436,101 @@ class DashboardTab(QWidget):
         net_meta_row.addWidget(self.net_peak)
         net_layout.addLayout(net_meta_row)
 
-        net_group.setSizePolicy(
-            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum
-        )
+        net_group.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         left.addWidget(net_group)
 
-        # ---- Top processes: una tabla visible con selector -----------
-        # Las tres tablas se siguen creando y rellenando (contrato de
-        # tests y de apply_metrics); la UI muestra una y ahorra el
-        # alto de apilar tres tablas con cabeceras repetidas.
-        processes_group = QGroupBox("Top 3 procesos consumidores")
+        # ---- Procesos: tabla compacta + Administrador ----------------
+        processes_group = QGroupBox("Procesos")
         processes_layout = QVBoxLayout(processes_group)
-        processes_layout.setContentsMargins(12, 10, 12, 10)
-        processes_layout.setSpacing(8)
+        processes_layout.setContentsMargins(12, 8, 12, 8)
+        processes_layout.setSpacing(6)
 
-        self.cpu_table = self._make_process_table(
-            ["Proceso", "PID", "CPU %", "Relativo"]
-        )
-        self.ram_table = self._make_process_table(
-            ["Proceso", "PID", "RAM GB", "Relativo"]
-        )
-        self.gpu_table = self._make_process_table(
-            ["Proceso", "PID", "GPU GB", "Relativo"]
-        )
-        self._process_tables = {
-            "cpu": self.cpu_table,
-            "ram": self.ram_table,
-            "gpu": self.gpu_table,
-        }
+        self._process_controller = ProcessActionController(self, self._request_process_refresh)
+        self._process_controller.busy_changed.connect(self._on_process_busy_changed)
 
-        seg_row = QHBoxLayout()
-        seg_row.setContentsMargins(0, 0, 0, 0)
-        seg_row.setSpacing(6)
-        self._proc_seg_group = QButtonGroup(processes_group)
-        self._proc_seg_group.setExclusive(True)
-        self._proc_seg_buttons: dict[str, QPushButton] = {}
-        for kind, label in (("cpu", "CPU"), ("ram", "RAM"), ("gpu", "GPU")):
-            btn = QPushButton(label)
-            btn.setObjectName("segmentButton")
-            btn.setCheckable(True)
-            btn.setChecked(kind == "cpu")
-            btn.setAccessibleName(f"Ver top 3 por {label}")
-            btn.clicked.connect(
-                lambda _checked=False, k=kind: self._show_process_table(k)
-            )
-            self._proc_seg_group.addButton(btn)
-            self._proc_seg_buttons[kind] = btn
-            seg_row.addWidget(btn)
-        seg_row.addStretch(1)
-        self.btn_activity = QPushButton("Ver en Actividad")
-        self.btn_activity.setObjectName("ghostButton")
-        self.btn_activity.setToolTip(
-            "Abrir la pestaña Actividad para ver más procesos"
+        proc_toolbar = QHBoxLayout()
+        proc_toolbar.setContentsMargins(0, 0, 0, 0)
+        proc_toolbar.setSpacing(6)
+
+        self.process_filter = QLineEdit()
+        self.process_filter.setObjectName("processFilter")
+        self.process_filter.setPlaceholderText("Filtrar proceso…")
+        self.process_filter.setClearButtonEnabled(True)
+        self.process_filter.setAccessibleName("Filtrar procesos por nombre, PID o usuario")
+        self.process_filter.setMinimumWidth(110)
+        self.process_filter.textChanged.connect(self._on_process_filter_changed)
+        proc_toolbar.addWidget(self.process_filter, 1)
+
+        self.btn_terminate = QPushButton("Terminar")
+        self.btn_terminate.setObjectName("dangerButton")
+        self.btn_terminate.setAccessibleName("Terminar el proceso seleccionado")
+        self.btn_terminate.setToolTip("Selecciona un proceso para terminarlo")
+        self.btn_terminate.setEnabled(False)
+        self.btn_terminate.clicked.connect(self._on_terminate_process)
+        proc_toolbar.addWidget(self.btn_terminate)
+
+        self.btn_process_manager = QPushButton("Administrador")
+        self.btn_process_manager.setObjectName("ghostButton")
+        self.btn_process_manager.setToolTip(
+            "Abrir el Administrador de procesos (lista completa, búsqueda y acciones)"
         )
-        self.btn_activity.setAccessibleName("Ver procesos en Actividad")
+        self.btn_process_manager.setAccessibleName("Abrir Administrador de procesos")
+        self.btn_process_manager.clicked.connect(self._open_process_manager)
+        proc_toolbar.addWidget(self.btn_process_manager)
+        processes_layout.addLayout(proc_toolbar)
+
+        self.process_model = ProcessTableModel(self)
+        self.process_proxy = ProcessFilterProxy(self)
+        self.process_proxy.setSourceModel(self.process_model)
+        self.process_table = QTableView()
+        self.process_table.setObjectName("dashProcessTable")
+        self.process_table.setModel(self.process_proxy)
+        self.process_table.setSortingEnabled(True)
+        self.process_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.process_table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.process_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.process_table.setAlternatingRowColors(True)
+        self.process_table.setShowGrid(False)
+        self.process_table.verticalHeader().setVisible(False)
+        self.process_table.setAccessibleName("Procesos del sistema")
+        self.process_table.setToolTip(
+            "Clic en una cabecera para ordenar · clic derecho para terminar o forzar el cierre"
+        )
         try:
-            self.btn_activity.clicked.connect(self.activity_requested.emit)
+            vertical = self.process_table.verticalHeader()
+            vertical.setDefaultSectionSize(24)
+            vertical.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/dashboard_tab.py:_build_ui fallo ignorado: %r", exc)
-        seg_row.addWidget(self.btn_activity)
-        seg_wrap = QWidget()
-        seg_wrap.setLayout(seg_row)
-        processes_layout.addWidget(seg_wrap)
+        header = self.process_table.horizontalHeader()
+        header.setSectionResizeMode(COL_NAME, QHeaderView.ResizeMode.Stretch)
+        header.setHighlightSections(False)
+        for _column, _width in ((COL_PID, 52), (COL_CPU, 68), (COL_MEMORY, 88)):
+            header.setSectionResizeMode(_column, QHeaderView.ResizeMode.Interactive)
+            self.process_table.setColumnWidth(_column, _width)
+        for _hidden in (
+            COL_MEMORY_PCT,
+            COL_USER,
+            COL_STATUS,
+            COL_THREADS,
+            COL_GPU,
+        ):
+            self.process_table.setColumnHidden(_hidden, True)
+        self.process_table.sortByColumn(COL_CPU, Qt.SortOrder.DescendingOrder)
+        self.process_table.setMinimumHeight(128)
+        self.process_table.setMaximumHeight(136)
+        self.process_table.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.process_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.process_table.customContextMenuRequested.connect(self._on_process_context_menu)
+        try:
+            selection = self.process_table.selectionModel()
+            if selection is not None:
+                selection.selectionChanged.connect(self._on_process_selection_changed)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:_build_ui fallo ignorado: %r", exc)
+        processes_layout.addWidget(self.process_table)
 
-        processes_group.setSizePolicy(
-            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum
-        )
-        processes_layout.addWidget(self.cpu_table)
-        processes_layout.addWidget(self.ram_table)
-        processes_layout.addWidget(self.gpu_table)
-        self.ram_table.setVisible(False)
-        self.gpu_table.setVisible(False)
-        self._visible_process_kind = "cpu"
+        processes_group.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         left.addWidget(processes_group)
         left.addStretch(1)
 
@@ -504,9 +553,7 @@ class DashboardTab(QWidget):
         self.docker_table.setVisible(False)
         docker_layout.addWidget(self.docker_table)
 
-        docker_group.setSizePolicy(
-            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum
-        )
+        docker_group.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         right.addWidget(docker_group)
         right.addStretch(1)
 
@@ -522,74 +569,6 @@ class DashboardTab(QWidget):
         layout.addWidget(table)
         return section
 
-    def _make_process_table(self, headers: list[str]) -> QTableWidget:
-        table = QTableWidget()
-        table.setObjectName("dashProcessTable")
-        table.setColumnCount(4)
-        table.setHorizontalHeaderLabels(headers)
-        table.verticalHeader().setVisible(False)
-        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
-        # Fase 2 (accesibilidad): foco por teclado sin selección.
-        table.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        table.setAccessibleName("Top 3 de procesos")
-        table.setToolTip(
-            "La barra «Relativo» compara cada proceso con el mayor de "
-            "los tres (no con el total del sistema)"
-        )
-        table.setShowGrid(False)
-        table.setAlternatingRowColors(True)
-        table.setRowCount(3)
-        table.setMinimumHeight(112)
-        # QTableWidget.sizeHint() vale 192 px por defecto: sin tope el
-        # layout estira la tabla a ese alto y deja medio panel vacío.
-        table.setMaximumHeight(122)
-        table.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum
-        )
-        try:
-            vertical = table.verticalHeader()
-            vertical.setDefaultSectionSize(26)
-            vertical.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
-        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-            logger.debug("ui/dashboard_tab.py:_make_process_table fallo ignorado: %r", exc)
-
-        header = table.horizontalHeader()
-        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
-        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
-        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
-        table.setColumnWidth(1, 56)
-        table.setColumnWidth(2, 76)
-        table.setColumnWidth(3, 92)
-
-        for row in range(3):
-            for column in range(4):
-                table.setItem(row, column, self._placeholder_item())
-        # Barras «Nivel» creadas una sola vez y reutilizadas en cada
-        # refresco: recrear cell-widgets cada 1,5 s dejaba widgets
-        # fantasma pintados sobre otras celdas (visto en captura).
-        level_bars: list[QProgressBar] = []
-        for row in range(3):
-            bar = self._level_placeholder()
-            try:
-                bar.setAttribute(
-                    Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
-                )
-            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                logger.debug("ui/dashboard_tab.py:_make_process_table fallo ignorado: %r", exc)
-            level_bars.append(bar)
-            try:
-                table.setCellWidget(row, 3, bar)
-                table.takeItem(row, 3)
-            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                logger.debug("ui/dashboard_tab.py:_make_process_table fallo ignorado: %r", exc)
-        try:
-            table._level_bars = level_bars  # type: ignore[attr-defined]
-        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-            logger.debug("ui/dashboard_tab.py:_make_process_table fallo ignorado: %r", exc)
-        return table
-
     def _make_docker_table(self) -> QTableWidget:
         table = QTableWidget()
         table.setColumnCount(4)
@@ -604,9 +583,7 @@ class DashboardTab(QWidget):
         table.setAlternatingRowColors(True)
         table.setMinimumHeight(88)
         table.setMaximumHeight(220)
-        table.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum
-        )
+        table.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
         # Filas fijas de 40 px: caben los botones etiquetados de 34 px
         # + margen vertical sin que el contenido se corte. Con muchas
         # filas la tabla hace scroll interno (maxHeight) en vez de
@@ -679,9 +656,7 @@ class DashboardTab(QWidget):
         self._paused = bool(checked)
         try:
             self.btn_pause.setText("Reanudar" if self._paused else "Pausar")
-            self.btn_pause.setProperty(
-                "paused", "true" if self._paused else "false"
-            )
+            self.btn_pause.setProperty("paused", "true" if self._paused else "false")
             style = self.btn_pause.style()
             style.unpolish(self.btn_pause)
             style.polish(self.btn_pause)
@@ -750,23 +725,122 @@ class DashboardTab(QWidget):
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/dashboard_tab.py:_set_live_state fallo ignorado: %r", exc)
 
-    def _show_process_table(self, kind: str) -> None:
-        tables = getattr(self, "_process_tables", {})
-        if kind not in tables:
+    # ------------------------------------------------------------------
+    # Procesos (panel compacto + Administrador)
+    # ------------------------------------------------------------------
+    def _on_process_filter_changed(self, text: str) -> None:
+        try:
+            self.process_proxy.set_search_text(text)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:_on_process_filter_changed fallo ignorado: %r", exc)
+        self._update_process_actions()
+
+    def _on_process_selection_changed(self, *_args: object) -> None:
+        self._update_process_actions()
+
+    def _on_process_busy_changed(self, _busy: bool) -> None:
+        self._update_process_actions()
+
+    def _process_blocked_reason(self, targets: list[dict]) -> str | None:
+        if self._process_controller.busy:
+            return "Espera a que termine la acción en curso."
+        if not targets:
+            return "Selecciona un proceso."
+        for item in targets:
+            reason = protected_reason(item.get("pid"))
+            if reason is not None:
+                return reason
+        return None
+
+    def _update_process_actions(self) -> None:
+        try:
+            targets = selected_processes(self.process_table)
+            reason = self._process_blocked_reason(targets)
+            self.btn_terminate.setEnabled(reason is None)
+            if reason is None:
+                self.btn_terminate.setToolTip("Pedir el cierre ordenado del proceso seleccionado")
+            else:
+                self.btn_terminate.setToolTip(reason)
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:_update_process_actions fallo ignorado: %r", exc)
+
+    def _on_terminate_process(self, *_args: object) -> None:
+        targets = selected_processes(self.process_table)
+        if not targets:
             return
-        self._visible_process_kind = str(kind)
-        for name, table in tables.items():
-            try:
-                table.setVisible(name == kind)
-            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                logger.debug("ui/dashboard_tab.py:_show_process_table fallo ignorado: %r", exc)
-        for name, btn in getattr(
-            self, "_proc_seg_buttons", {}
-        ).items():
-            try:
-                btn.setChecked(name == kind)
-            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                logger.debug("ui/dashboard_tab.py:_show_process_table fallo ignorado: %r", exc)
+        self._process_controller.request(targets, force=False)
+
+    def _on_force_process(self, *_args: object) -> None:
+        targets = selected_processes(self.process_table)
+        if not targets:
+            return
+        self._process_controller.request(targets, force=True)
+
+    def _on_process_context_menu(self, pos: QPoint) -> None:
+        try:
+            index = self.process_table.indexAt(pos)
+            if not index.isValid():
+                return
+            selection = self.process_table.selectionModel()
+            if selection is not None and not selection.isSelected(index):
+                selection.select(
+                    index,
+                    QItemSelectionModel.SelectionFlag.ClearAndSelect
+                    | QItemSelectionModel.SelectionFlag.Rows,
+                )
+                self.process_table.setCurrentIndex(index)
+            targets = selected_processes(self.process_table)
+            if not targets:
+                return
+            blocked = self._process_blocked_reason(targets)
+            menu = QMenu(self)
+            act_terminate = menu.addAction("Terminar proceso")
+            act_terminate.triggered.connect(self._on_terminate_process)
+            act_force = menu.addAction("Forzar cierre")
+            act_force.triggered.connect(self._on_force_process)
+            act_terminate.setEnabled(blocked is None)
+            act_force.setEnabled(blocked is None)
+            if blocked is not None:
+                menu.setToolTipsVisible(True)
+                act_terminate.setToolTip(blocked)
+                act_force.setToolTip(blocked)
+            menu.exec(self.process_table.viewport().mapToGlobal(pos))
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:_on_process_context_menu fallo ignorado: %r", exc)
+
+    def _request_process_refresh(self) -> None:
+        try:
+            if self._thread is not None:
+                self._thread.request_update()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:_request_process_refresh fallo ignorado: %r", exc)
+
+    def is_process_manager_open(self) -> bool:
+        """True si el Administrador de procesos está visible."""
+        try:
+            dialog = self._process_dialog
+            return dialog is not None and bool(dialog.isVisible())
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:is_process_manager_open fallo ignorado: %r", exc)
+            return False
+
+    def _open_process_manager(self) -> None:
+        try:
+            dialog = self._process_dialog
+            if dialog is None:
+                dialog = ProcessManagerDialog(self.window())
+                dialog.refresh_requested.connect(self._request_process_refresh)
+                dialog.visibility_changed.connect(
+                    lambda visible: self.process_manager_changed.emit(bool(visible))
+                )
+                self._process_dialog = dialog
+            if self._last_metrics is not None:
+                dialog.set_metrics(self._last_metrics)
+            dialog.show()
+            dialog.raise_()
+            dialog.activateWindow()
+        except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            logger.debug("ui/dashboard_tab.py:_open_process_manager fallo ignorado: %r", exc)
 
     def _layout_kpi_cards(self, two_by_two: bool) -> None:
         """Coloca las 4 tarjetas KPI: 1×4 o 2×2 según el ancho."""
@@ -914,7 +988,9 @@ class DashboardTab(QWidget):
             logger.debug("ui/dashboard_tab.py:set_weather_loading fallo ignorado: %r", exc)
 
     def set_weather_snapshot(
-        self, snapshot: dict | None, from_cache: bool = False,
+        self,
+        snapshot: dict | None,
+        from_cache: bool = False,
         next_update_min: int | None = None,
     ) -> None:
         """Pinta un snapshot válido (o error si es inválido). Nunca lanza."""
@@ -933,9 +1009,7 @@ class DashboardTab(QWidget):
     ) -> None:
         """Visibilidad de lluvia/humedad/viento (solo presenta). Nunca lanza."""
         try:
-            self.weather_widget.set_field_visibility(
-                show_precip, show_humidity, show_wind
-            )
+            self.weather_widget.set_field_visibility(show_precip, show_humidity, show_wind)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/dashboard_tab.py:<módulo> fallo ignorado: %r", exc)
 
@@ -978,15 +1052,35 @@ class DashboardTab(QWidget):
             cpu_temp_text,
             f"{cores} núcleos lógicos" if cores else "",
         )
+        cores_bars = getattr(self, "cpu_cores_bars", None)
+        if cores_bars is not None:
+            per_core = metrics.get("cpu_per_core")
+            try:
+                cores_bars.set_values(per_core if isinstance(per_core, list) else [])
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/dashboard_tab.py:apply_metrics fallo ignorado: %r", exc)
 
-        # RAM
+        # RAM (con swap si la hay)
         ram_used = float(metrics.get("ram_used_gb") or 0.0)
         ram_total = float(metrics.get("ram_total_gb") or 0.0)
         ram_available = float(metrics.get("ram_available_gb") or 0.0)
+        ram_subdetail = f"Disponible: {ram_available:.1f} GB" if ram_available else ""
+        swap_total_raw = metrics.get("swap_total_gb")
+        if swap_total_raw is not None:
+            try:
+                swap_total_f = float(swap_total_raw or 0.0)
+                swap_used_f = float(metrics.get("swap_used_gb") or 0.0)
+            except (TypeError, ValueError):
+                swap_total_f = swap_used_f = 0.0
+            if swap_total_f > 0.0:
+                swap_text = f"Swap: {swap_used_f:.1f}/{swap_total_f:.1f} GB"
+            else:
+                swap_text = "Sin swap"
+            ram_subdetail = f"{ram_subdetail} · {swap_text}" if ram_subdetail else swap_text
         self.ram_gauge.set_metrics(
             metrics.get("ram_percent"),
             f"{ram_used:.1f} / {ram_total:.1f} GB",
-            f"Disponible: {ram_available:.1f} GB" if ram_available else "",
+            ram_subdetail,
         )
 
         # GPU
@@ -1035,29 +1129,45 @@ class DashboardTab(QWidget):
             disk_detail = "—"
         else:
             disk_detail = ""
-        if free_f:
-            disk_subdetail = f"Libre: {free_f:.1f} GB"
-            if disk_path:
-                disk_subdetail = f"{disk_path} · {disk_subdetail}"
-        elif disk_path:
-            disk_subdetail = str(disk_path)
-        else:
-            disk_subdetail = ""
+        sub_parts: list[str] = []
+        try:
+            read_bps = disk.get("read_bps")
+            write_bps = disk.get("write_bps")
+        except Exception:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+            read_bps = write_bps = None
+        if read_bps is not None and write_bps is not None:
+            try:
+                from core.netstats import format_rate
+
+                sub_parts.append(f"L {format_rate(read_bps)} · E {format_rate(write_bps)}")
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/dashboard_tab.py:apply_metrics fallo ignorado: %r", exc)
+        elif free_f:
+            # Sin tasas de E/S (snapshots antiguos): mantener el libre.
+            sub_parts.append(f"Libre: {free_f:.1f} GB")
+        if not sub_parts and disk_path:
+            sub_parts.append(str(disk_path))
+        disk_subdetail = " · ".join(sub_parts)
         try:
             self.disk_gauge.set_metrics(disk_percent, disk_detail, disk_subdetail)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/dashboard_tab.py:apply_metrics fallo ignorado: %r", exc)
 
-        # Processes
-        self._fill_process_table(
-            self.cpu_table, metrics.get("top_cpu") or [], lambda value: f"{value:.1f} %"
-        )
-        self._fill_process_table(
-            self.ram_table, metrics.get("top_ram") or [], lambda value: f"{value:.2f} GB"
-        )
-        self._fill_process_table(
-            self.gpu_table, metrics.get("top_gpu") or [], lambda value: f"{value:.2f} GB"
-        )
+        # Procesos (panel compacto + Administrador si está abierto)
+        self._last_metrics = metrics
+        processes = metrics.get("processes")
+        if isinstance(processes, list):
+            try:
+                self.process_model.set_processes(processes)
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/dashboard_tab.py:apply_metrics fallo ignorado: %r", exc)
+            self._update_process_actions()
+        dialog = self._process_dialog
+        if dialog is not None and dialog.isVisible():
+            try:
+                dialog.set_metrics(metrics)
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/dashboard_tab.py:apply_metrics fallo ignorado: %r", exc)
 
         # Docker
         docker = metrics.get("docker")
@@ -1079,6 +1189,27 @@ class DashboardTab(QWidget):
         """Pinta ↓/↑ y alimenta el sparkline. Nunca lanza."""
         from core.netstats import format_rate
 
+        def _paint_local(info: object) -> None:
+            try:
+                label = getattr(self, "net_local", None)
+                if label is None:
+                    return
+                if not isinstance(info, dict):
+                    label.setText("IP: —")
+                    return
+                interface = str(info.get("interface") or "").strip()
+                ipv4 = str(info.get("ipv4") or "").strip()
+                if interface and ipv4:
+                    label.setText(f"{interface} · {ipv4}")
+                elif ipv4:
+                    label.setText(ipv4)
+                elif interface:
+                    label.setText(interface)
+                else:
+                    label.setText("IP: —")
+            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
+                logger.debug("ui/dashboard_tab.py:_update_net fallo ignorado: %r", exc)
+
         if not isinstance(net, dict):
             self.net_down.setText("↓ —")
             self.net_up.setText("↑ —")
@@ -1086,6 +1217,7 @@ class DashboardTab(QWidget):
                 self.net_peak.setText("Pico 60 s: —")
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/dashboard_tab.py:_update_net fallo ignorado: %r", exc)
+            _paint_local(None)
             return
         try:
             down = float(net.get("down_bps") or 0.0)
@@ -1097,6 +1229,7 @@ class DashboardTab(QWidget):
             up = 0.0
         self.net_down.setText(f"↓ {format_rate(down)}")
         self.net_up.setText(f"↑ {format_rate(up)}")
+        _paint_local(net)
         try:
             self.net_chart.push_pair(down, up)
         except RuntimeError:
@@ -1210,8 +1343,10 @@ class DashboardTab(QWidget):
                 return
             # Lectura válida: color por nivel + texto de estado.
             level = (
-                "low" if percent < _HEADSET_LOW_PCT
-                else "warn" if percent < _HEADSET_WARN_PCT
+                "low"
+                if percent < _HEADSET_LOW_PCT
+                else "warn"
+                if percent < _HEADSET_WARN_PCT
                 else "ok"
             )
             try:
@@ -1328,8 +1463,10 @@ class DashboardTab(QWidget):
                 return
             origin = headset.get("source")
             origin_text = (
-                "vía HeadsetControl" if origin == "headsetcontrol"
-                else "vía kernel" if origin == "kernel"
+                "vía HeadsetControl"
+                if origin == "headsetcontrol"
+                else "vía kernel"
+                if origin == "kernel"
                 else ""
             )
             age_text = ""
@@ -1427,81 +1564,6 @@ class DashboardTab(QWidget):
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/dashboard_tab.py:<módulo> fallo ignorado: %r", exc)
 
-    def _fill_process_table(
-        self,
-        table: QTableWidget,
-        rows: list[tuple],
-        formatter: Callable[[float], str],
-    ) -> None:
-        name_alignment = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
-        right_alignment = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
-
-        values: list[float] = []
-        for entry in list(rows)[:3]:
-            try:
-                values.append(float(entry[2]))
-            except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                logger.debug("ui/dashboard_tab.py:<módulo> fallo ignorado: %r", exc)
-                values.append(0.0)
-        peak = max(values) if values else 0.0
-
-        for row in range(3):
-            if row < len(rows):
-                try:
-                    name, pid, value = rows[row]
-                except (TypeError, ValueError):
-                    name, pid, value = _PLACEHOLDER, _PLACEHOLDER, 0.0
-
-                display_name = str(name)
-                tooltip = display_name
-                if len(display_name) > 32:
-                    display_name = display_name[:29] + "..."
-
-                table.setItem(row, 0, self._item(display_name, name_alignment, tooltip=tooltip))
-                table.setItem(row, 1, self._item(str(pid), right_alignment))
-                try:
-                    numeric = float(value)
-                except (TypeError, ValueError):
-                    numeric = 0.0
-                table.setItem(row, 2, self._item(formatter(numeric), right_alignment))
-                rel = int(round(numeric / peak * 100)) if peak > 0 else 0
-                rel = max(0, min(100, rel))
-                bars = getattr(table, "_level_bars", None)
-                if bars is not None and row < len(bars):
-                    level_bar = bars[row]
-                    level_bar.setValue(rel)
-                    level_bar.setToolTip(tooltip)
-                    try:
-                        level_bar.setAccessibleName(
-                            f"Nivel relativo de {display_name}: {rel}%"
-                        )
-                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                        logger.debug("ui/dashboard_tab.py:<módulo> fallo ignorado: %r", exc)
-                else:
-                    level_bar = self._level_placeholder()
-                    level_bar.setValue(rel)
-                    level_bar.setToolTip(tooltip)
-                    try:
-                        table.setCellWidget(row, 3, level_bar)
-                        table.takeItem(row, 3)
-                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                        logger.debug("ui/dashboard_tab.py:<módulo> fallo ignorado: %r", exc)
-            else:
-                for column in range(3):
-                    table.setItem(row, column, self._placeholder_item())
-                bars = getattr(table, "_level_bars", None)
-                if bars is not None and row < len(bars):
-                    try:
-                        bars[row].setValue(0)
-                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                        logger.debug("ui/dashboard_tab.py:<módulo> fallo ignorado: %r", exc)
-                else:
-                    try:
-                        table.setCellWidget(row, 3, self._level_placeholder())
-                        table.takeItem(row, 3)
-                    except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                        logger.debug("ui/dashboard_tab.py:<módulo> fallo ignorado: %r", exc)
-
     def _update_docker(self, docker: dict) -> None:
         available = bool(docker.get("available"))
         containers = docker.get("containers")
@@ -1556,9 +1618,7 @@ class DashboardTab(QWidget):
         # Alto según filas (cabecera ~36 + 40/fila, tope 220 con scroll
         # interno): con 1 contenedor no queda un panel vacío de 220 px.
         try:
-            self.docker_table.setMaximumHeight(
-                max(88, min(220, 36 + 40 * len(containers)))
-            )
+            self.docker_table.setMaximumHeight(max(88, min(220, 36 + 40 * len(containers))))
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/dashboard_tab.py:_update_docker fallo ignorado: %r", exc)
         self.docker_table.setRowCount(len(containers))
@@ -1585,9 +1645,7 @@ class DashboardTab(QWidget):
             status_label = _state_labels.get(str(state or ""), status)
             status_item = self._item(
                 f"● {status_label}",
-                tooltip=(
-                    f"Estado Docker: {status}" if status else None
-                ),
+                tooltip=(f"Estado Docker: {status}" if status else None),
             )
 
             if state == "running":
@@ -1610,13 +1668,9 @@ class DashboardTab(QWidget):
                 existing = None
             try:
                 if existing is not None:
-                    self._make_docker_actions(
-                        name, state, existing=existing
-                    )
+                    self._make_docker_actions(name, state, existing=existing)
                 else:
-                    self.docker_table.setCellWidget(
-                        row, 3, self._make_docker_actions(name, state)
-                    )
+                    self.docker_table.setCellWidget(row, 3, self._make_docker_actions(name, state))
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/dashboard_tab.py:_update_docker fallo ignorado: %r", exc)
 
@@ -1673,18 +1727,12 @@ class DashboardTab(QWidget):
                     logger.debug("ui/dashboard_tab.py:<módulo> fallo ignorado: %r", exc)
                 primary.setEnabled(not busy)
                 menu_button.setToolTip(f"Más acciones para \u00ab{name}\u00bb")
-                menu_button.setAccessibleName(
-                    f"Más acciones para \u00ab{name}\u00bb"
-                )
+                menu_button.setAccessibleName(f"Más acciones para \u00ab{name}\u00bb")
                 menu_button.setEnabled(not busy)
                 for kind, action in existing._menu_actions.items():  # type: ignore[attr-defined]
-                    label = next(
-                        lbl for k, _, lbl, _ in specs if k == kind
-                    )
+                    label = next(lbl for k, _, lbl, _ in specs if k == kind)
                     action.setToolTip(f"{label} \u00ab{name}\u00bb")
-                    action.setEnabled(
-                        not disabled_by_kind.get(kind, False) and not busy
-                    )
+                    action.setEnabled(not disabled_by_kind.get(kind, False) and not busy)
                 return existing
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/dashboard_tab.py:<módulo> fallo ignorado: %r", exc)
@@ -1744,10 +1792,8 @@ class DashboardTab(QWidget):
                 action.setEnabled(not disabled and not busy)
                 try:
                     action.triggered.connect(
-                        lambda _checked=False, k=kind, w=wrap: (
-                            self._on_docker_action(
-                                k, getattr(w, "_docker_name", "")
-                            )
+                        lambda _checked=False, k=kind, w=wrap: self._on_docker_action(
+                            k, getattr(w, "_docker_name", "")
                         )
                     )
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
@@ -1798,8 +1844,7 @@ class DashboardTab(QWidget):
                     self._update_docker(dict(self._docker_last))
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                     logger.debug("ui/dashboard_tab.py:_on_docker_action fallo ignorado: %r", exc)
-                worker = DockerActionWorker(kind, name, known=set(self._docker_names),
-                                           parent=self)
+                worker = DockerActionWorker(kind, name, known=set(self._docker_names), parent=self)
                 worker.action_finished.connect(self._on_docker_action_finished)
                 worker.finished.connect(worker.deleteLater)
                 worker.start()
@@ -1833,11 +1878,11 @@ class DashboardTab(QWidget):
             logger.debug("ui/dashboard_tab.py:_on_docker_action_finished fallo ignorado: %r", exc)
         if not bool(data.get("ok")):
             try:
-                QMessageBox.warning(
-                    self, "Docker", str(data.get("message") or "Error.")
-                )
+                QMessageBox.warning(self, "Docker", str(data.get("message") or "Error."))
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                logger.debug("ui/dashboard_tab.py:_on_docker_action_finished fallo ignorado: %r", exc)
+                logger.debug(
+                    "ui/dashboard_tab.py:_on_docker_action_finished fallo ignorado: %r", exc
+                )
             return
         # Refresco inmediato: invalida la caché de 5 s y pide ciclo nuevo.
         try:
@@ -1867,8 +1912,7 @@ class DashboardTab(QWidget):
     @staticmethod
     def _item(
         text: str,
-        alignment: Qt.AlignmentFlag = Qt.AlignmentFlag.AlignLeft
-        | Qt.AlignmentFlag.AlignVCenter,
+        alignment: Qt.AlignmentFlag = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
         color: str | None = None,
         tooltip: str | None = None,
     ) -> QTableWidgetItem:
@@ -1879,16 +1923,3 @@ class DashboardTab(QWidget):
         if tooltip:
             item.setToolTip(tooltip)
         return item
-
-    @classmethod
-    def _placeholder_item(cls) -> QTableWidgetItem:
-        return cls._item(_PLACEHOLDER, color=TEXT_MUTED)
-
-    @staticmethod
-    def _level_placeholder() -> QProgressBar:
-        bar = QProgressBar()
-        bar.setObjectName("dashLevelBar")
-        bar.setRange(0, 100)
-        bar.setValue(0)
-        bar.setTextVisible(False)
-        return bar
