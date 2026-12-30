@@ -29,6 +29,9 @@ logger = logging.getLogger(__name__)
 _async_lock = threading.Lock()
 _async_busy = False
 _async_target: int | None = None
+# True si la última ganancia aplicada fue >100 % (hay que revertirla si
+# el usuario baja el volumen a <=100 mientras el worker estaba en vuelo).
+_async_boost_active = False
 
 # Cabeceras de bloque: el runner fuerza LC_ALL=C (inglés); el español
 # se acepta como extra por si el servidor responde en otro locale.
@@ -90,24 +93,24 @@ def stream_ids_for_pid(sink_inputs_text: str, clients_text: str, pid: int) -> li
     return [sink_id for sink_id, client_id in sorted(clients.items()) if pids.get(client_id) == pid]
 
 
-def apply_stream_gain(
+def _apply_stream_percent(
     percent: int,
     *,
     pid: int | None = None,
     runner: RunFn | None = None,
     which: Callable[[str], Any] = shutil.which,
 ) -> bool:
-    """Aplica ``percent`` (>100) a los streams de este proceso.
+    """Aplica ``percent`` (0-200) a los sink-inputs propios vía pactl.
 
-    Devuelve True si al menos un stream aceptó el cambio. Con
-    ``percent <= 100`` no toca nada (Qt ya aplica ese rango) y
-    devuelve False. Nunca lanza.
+    Uso interno: ``apply_stream_gain`` restringe a >100; el worker
+    asíncrono también lo usa para revertir una ganancia previa cuando
+    el usuario baja el volumen a <=100. Nunca lanza.
     """
     try:
         pct = int(percent)
     except (TypeError, ValueError, OverflowError):
         return False
-    if pct <= 100 or not sys.platform.startswith("linux"):
+    if pct < 0 or pct > 200 or not sys.platform.startswith("linux"):
         return False
     pactl = which("pactl")
     if not pactl:
@@ -131,8 +134,30 @@ def apply_stream_gain(
                 ok = True
         return ok
     except Exception as exc:  # noqa: BLE001 - ganancia best-effort
-        logger.debug("core/stream_gain.py:apply_stream_gain fallo ignorado: %r", exc)
+        logger.debug("core/stream_gain.py:_apply_stream_percent fallo ignorado: %r", exc)
         return False
+
+
+def apply_stream_gain(
+    percent: int,
+    *,
+    pid: int | None = None,
+    runner: RunFn | None = None,
+    which: Callable[[str], Any] = shutil.which,
+) -> bool:
+    """Aplica ``percent`` (>100) a los streams de este proceso.
+
+    Devuelve True si al menos un stream aceptó el cambio. Con
+    ``percent <= 100`` no toca nada (Qt ya aplica ese rango) y
+    devuelve False. Nunca lanza.
+    """
+    try:
+        pct = int(percent)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    if pct <= 100:
+        return False
+    return _apply_stream_percent(pct, pid=pid, runner=runner, which=which)
 
 
 def _own_pid() -> int:
@@ -145,16 +170,20 @@ def _async_loop() -> None:
     Mientras ``pactl`` responde, las peticiones nuevas solo actualizan
     ``_async_target``; al terminar se aplica el último valor y se sale
     cuando no queda nada pendiente. Así nunca se acumulan hilos aunque
-    el servidor de audio tarde o se cuelgue.
+    el servidor de audio tarde o se cuelgue. Si la última ganancia fue
+    >100 y el último pedido es <=100, se revierte el stream vía pactl
+    (evita que un 150 % en vuelo pise el 80 % que acaba de fijar Qt).
     """
-    global _async_busy, _async_target
+    global _async_busy, _async_target, _async_boost_active
     try:
         while True:
             with _async_lock:
                 target = _async_target
                 _async_target = None
             if target is not None:
-                apply_stream_gain(target)
+                _apply_stream_percent(target)
+                with _async_lock:
+                    _async_boost_active = target > 100
             with _async_lock:
                 if _async_target is None:
                     _async_busy = False
@@ -171,16 +200,20 @@ def apply_stream_gain_async(percent: int) -> None:
     No bloquea al hilo llamante (que en la app es el de UI): ``pactl``
     corre en segundo plano. Si ya hay un worker en vuelo, solo se
     guarda el último porcentaje y se aplica al terminar el actual.
-    Fuera de Linux, con <=100 % o sin ``pactl`` es no-op. Nunca lanza.
+    Con <=100 % solo hace algo si había una ganancia >100 activa o en
+    vuelo (para revertirla); si no, es no-op. Fuera de Linux, no-op.
+    Nunca lanza.
     """
     global _async_busy, _async_target
     try:
         pct = int(percent)
     except (TypeError, ValueError, OverflowError):
         return
-    if pct <= 100 or not sys.platform.startswith("linux"):
+    if pct < 0 or pct > 200 or not sys.platform.startswith("linux"):
         return
     with _async_lock:
+        if pct <= 100 and not _async_boost_active and not _async_busy:
+            return
         _async_target = pct
         if _async_busy:
             return

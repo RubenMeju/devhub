@@ -15,8 +15,9 @@ La versión actual vive en `core/version.py`.
   publica con nombre único y solo entonces borra el origen, así un
   fallo al publicar deja el original intacto; la ganancia de stream
   >100 % se aplica en un hilo daemon (`apply_stream_gain_async`, con
-  coalescing del último porcentaje) en vez de lanzar `pactl` en el hilo
-  de UI; la caché de pósters públicos (`media_poster_sources.json`) se
+  coalescing del último porcentaje y reversión a <=100 si el usuario
+  baja el volumen mientras una ganancia está en vuelo) en vez de lanzar
+  `pactl` en el hilo de UI; la caché de pósters públicos (`media_poster_sources.json`) se
   usa también cuando hay `on_request` (flujo con clave TMDB); se limpian
   el import duplicado y los comentarios de volumen de `player_widget`;
   se documentan los pins de desarrollo sin hashes; se actualizan

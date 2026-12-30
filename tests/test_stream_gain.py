@@ -50,6 +50,13 @@ class _FakeRunner:
 
 
 class StreamGainTests(unittest.TestCase):
+    def setUp(self) -> None:
+        import core.stream_gain as sg
+
+        sg._async_busy = False
+        sg._async_target = None
+        sg._async_boost_active = False
+
     def test_parse_and_match_by_pid(self) -> None:
         from core.stream_gain import (
             parse_client_pids,
@@ -118,7 +125,7 @@ class StreamGainTests(unittest.TestCase):
                 release.wait(timeout=5)
             return True
 
-        with mock.patch.object(sg, "apply_stream_gain", side_effect=blocking_apply):
+        with mock.patch.object(sg, "_apply_stream_percent", side_effect=blocking_apply):
             t0 = time.monotonic()
             sg.apply_stream_gain_async(120)
             self.assertLess(time.monotonic() - t0, 0.5)
@@ -133,20 +140,57 @@ class StreamGainTests(unittest.TestCase):
         self.assertFalse(sg._async_busy)
         self.assertIsNone(sg._async_target)
         self.assertEqual(seen, [120, 200])
+        self.assertTrue(sg._async_boost_active)
+
+    def test_async_reverts_boost_when_volume_drops_le_100(self) -> None:
+        """Un 150 % en vuelo no debe pisar el 80 % que fija Qt al bajar."""
+        import threading
+        import time
+        from unittest import mock
+
+        import core.stream_gain as sg
+
+        started = threading.Event()
+        release = threading.Event()
+        seen: list[int] = []
+
+        def blocking_apply(percent: int) -> bool:
+            seen.append(percent)
+            if percent == 150:
+                started.set()
+                release.wait(timeout=5)
+            return True
+
+        with mock.patch.object(sg, "_apply_stream_percent", side_effect=blocking_apply):
+            sg.apply_stream_gain_async(150)
+            self.assertTrue(started.wait(timeout=2))
+            # El usuario baja a 80 % mientras pactl aún aplica 150 %.
+            sg.apply_stream_gain_async(80)
+            release.set()
+            deadline = time.monotonic() + 2
+            while sg._async_busy and time.monotonic() < deadline:
+                time.sleep(0.01)
+        self.assertFalse(sg._async_busy)
+        self.assertEqual(seen, [150, 80])
+        self.assertFalse(sg._async_boost_active)
+        # Sin ganancia activa, un <=100 ya no arranca worker.
+        with mock.patch.object(sg, "_apply_stream_percent") as apply_mock:
+            sg.apply_stream_gain_async(60)
+        apply_mock.assert_not_called()
 
     def test_async_ignores_le_100_and_non_linux(self) -> None:
         from unittest import mock
 
         import core.stream_gain as sg
 
-        with mock.patch.object(sg, "apply_stream_gain") as apply_mock:
+        with mock.patch.object(sg, "_apply_stream_percent") as apply_mock:
             sg.apply_stream_gain_async(100)
             sg.apply_stream_gain_async(0)
         apply_mock.assert_not_called()
         self.assertFalse(sg._async_busy)
         with (
             mock.patch.object(sg.sys, "platform", "win32"),
-            mock.patch.object(sg, "apply_stream_gain") as apply_mock,
+            mock.patch.object(sg, "_apply_stream_percent") as apply_mock,
         ):
             sg.apply_stream_gain_async(150)
         apply_mock.assert_not_called()

@@ -1891,9 +1891,18 @@ class PlayerWidget(
         Sin servidor/herramienta es no-op. Nunca lanza.
         """
         try:
-            if int(getattr(self, "_volume_percent", 70) or 0) <= 100:
-                return
+            percent = int(getattr(self, "_volume_percent", 70) or 0)
             timer = getattr(self, "_stream_gain_timer", None)
+            if percent <= 100:
+                if timer is None:
+                    return
+                if timer.isActive():
+                    timer.stop()
+                # Avisa al worker: si había una ganancia >100 en vuelo,
+                # la revierte al valor actual en vez de dejarla pisando
+                # el volumen que Qt acaba de fijar (<=100).
+                self._apply_stream_gain_now()
+                return
             if timer is None:
                 timer = QTimer(self)
                 timer.setSingleShot(True)
