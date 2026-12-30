@@ -45,27 +45,17 @@ class CacheTests(unittest.TestCase):
     def test_recent_check_skipped(self) -> None:
         ctrl = self._controller()
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        self.assertFalse(
-            ctrl._cache_expired(
-                {"last_check_iso": now, "check_interval_hours": 24}
-            )
-        )
+        self.assertFalse(ctrl._cache_expired({"last_check_iso": now, "check_interval_hours": 24}))
 
     def test_old_check_expires(self) -> None:
         ctrl = self._controller()
-        old = (datetime.now(timezone.utc) - timedelta(hours=25)).isoformat(
-            timespec="seconds"
-        )
-        self.assertTrue(
-            ctrl._cache_expired({"last_check_iso": old, "check_interval_hours": 24})
-        )
+        old = (datetime.now(timezone.utc) - timedelta(hours=25)).isoformat(timespec="seconds")
+        self.assertTrue(ctrl._cache_expired({"last_check_iso": old, "check_interval_hours": 24}))
 
     def test_zero_interval_always_checks(self) -> None:
         ctrl = self._controller()
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        self.assertTrue(
-            ctrl._cache_expired({"last_check_iso": now, "check_interval_hours": 0})
-        )
+        self.assertTrue(ctrl._cache_expired({"last_check_iso": now, "check_interval_hours": 0}))
 
 
 class ControllerFlowTests(unittest.TestCase):
@@ -167,12 +157,123 @@ class ControllerFlowTests(unittest.TestCase):
         worker = UpdateWorker("0.1.0")
         seen = []
         worker.finished.connect(seen.append)
-        with mock.patch(
-            "ui.update_worker.check_for_updates", side_effect=ValueError("x")
-        ):
+        with mock.patch("ui.update_worker.check_for_updates", side_effect=ValueError("x")):
             worker.check()
         self.assertEqual(len(seen), 1)
         self.assertFalse(seen[0].available)
+
+
+class ControllerBranchTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        from PySide6.QtWidgets import QApplication
+
+        cls._app = QApplication.instance() or QApplication([])
+
+    def test_maybe_auto_check_respects_flags(self) -> None:
+        ctrl = UpdateController()
+        with mock.patch.object(ctrl, "_launch") as launch:
+            ctrl._active = False
+            ctrl.maybe_auto_check()
+            launch.assert_not_called()
+            ctrl._active = True
+            ctrl._checking = True
+            ctrl.maybe_auto_check()
+            launch.assert_not_called()
+            ctrl._checking = False
+            with mock.patch("core.config.load_config", side_effect=RuntimeError("x")):
+                ctrl.maybe_auto_check()
+            launch.assert_not_called()
+            with mock.patch(
+                "core.config.load_config",
+                return_value={"update_check": {"auto_check_enabled": False}},
+            ):
+                ctrl.maybe_auto_check()
+            launch.assert_not_called()
+            with mock.patch(
+                "core.config.load_config",
+                return_value={
+                    "update_check": {
+                        "auto_check_enabled": True,
+                        "last_check_iso": datetime.now(timezone.utc).isoformat(),
+                        "check_interval_hours": 24,
+                    }
+                },
+            ):
+                ctrl.maybe_auto_check()
+            launch.assert_not_called()
+            with mock.patch("core.config.load_config", return_value={}):
+                ctrl.maybe_auto_check()
+            launch.assert_called_once_with(manual=False)
+
+    def test_check_manual_guards(self) -> None:
+        ctrl = UpdateController()
+        with mock.patch.object(ctrl, "_launch") as launch:
+            ctrl._active = False
+            ctrl.check_manual()
+            launch.assert_not_called()
+            ctrl._active = True
+            ctrl._checking = True
+            ctrl.check_manual()
+            launch.assert_not_called()
+            ctrl._checking = False
+            ctrl.check_manual()
+            launch.assert_called_once_with(manual=True)
+
+    def test_stamp_mark_skipped_and_was_skipped(self) -> None:
+        ctrl = UpdateController()
+        cfg: dict = {}
+        ctrl._stamp(cfg)
+        self.assertIn("last_check_iso", cfg["update_check"])
+        with mock.patch("core.config.update_config") as update:
+            self.assertTrue(UpdateController.mark_skipped("v0.3.0"))
+            update.assert_called_once()
+        with mock.patch(
+            "core.config.load_config",
+            return_value={"update_check": {"skipped_version": "v0.3.0"}},
+        ):
+            self.assertTrue(UpdateController._was_skipped("v0.3.0"))
+            self.assertFalse(UpdateController._was_skipped("v0.4.0"))
+        with mock.patch("core.config.load_config", side_effect=RuntimeError("x")):
+            self.assertFalse(UpdateController._was_skipped("v0.3.0"))
+        with mock.patch("core.config.update_config", side_effect=RuntimeError("x")):
+            self.assertFalse(UpdateController.mark_skipped("v0.3.0"))
+
+    def test_on_finished_paths(self) -> None:
+        ctrl = UpdateController()
+        seen: list = []
+        manual: list = []
+        ctrl.update_available.connect(seen.append)
+        ctrl.manual_result.connect(manual.append)
+        info = _info()
+        with mock.patch.object(ctrl, "_persist_last_check") as persist:
+            ctrl._on_finished(info, manual=True)
+            persist.assert_called_once()
+        self.assertEqual(len(manual), 1)
+        self.assertEqual(seen, [])
+        ctrl._active = False
+        with mock.patch.object(ctrl, "_persist_last_check"):
+            ctrl._on_finished(info, manual=True)
+        self.assertEqual(len(manual), 1)
+        ctrl._active = True
+        with (
+            mock.patch.object(ctrl, "_persist_last_check"),
+            mock.patch.object(ctrl, "_was_skipped", return_value=False),
+        ):
+            ctrl._on_finished(_info(error="boom"), manual=False)
+            ctrl._on_finished(_info(available=False), manual=False)
+            ctrl._on_finished(_info(latest=None), manual=False)
+            ctrl._on_finished(info, manual=False)
+            ctrl._on_finished(info, manual=False)  # duplicado en sesión
+        self.assertEqual(len(seen), 1)
+
+    def test_start_delayed_and_persist_error(self) -> None:
+        ctrl = UpdateController(auto_delay_ms=0)
+        with mock.patch("ui.update_worker.QTimer.singleShot") as shot:
+            ctrl.start_delayed()
+            shot.assert_called_once()
+        with mock.patch("core.config.update_config", side_effect=RuntimeError("x")):
+            ctrl._persist_last_check()
 
 
 if __name__ == "__main__":

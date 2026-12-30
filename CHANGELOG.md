@@ -5,6 +5,17 @@ La versión actual vive en `core/version.py`.
 
 ## [No publicado]
 
+- **Mejoras de la auditoría del 2026-12-30 (backlog).** Tests directos
+  nuevos para `WeatherWidget`, `OpencodeTab` (puros, workers y render),
+  `MediaDetailDialog`, `core.mouse_led` (parsers, discovery y governor),
+  `UpdateController` y `core.platform_utils`: la cobertura combinada
+  sube de 64,9 % a 66,7 % (ratchet global 64→66 y mínimos por fichero
+  para esos módulos). El subsistema de capítulos de `PlayerWidget` se
+  extrae a `ui/player_chapters.py` (mixin `PlayerChaptersMixin`, mismo
+  patrón que PiP/idle/tracks): `player_widget.py` baja de ~4050 a ~3870
+  líneas sin cambiar la API. `THIRD-PARTY-NOTICES.md` detalla las
+  obligaciones de distribución de `mutagen` (GPL-2.0-or-later) en
+  binarios y que puede retirarse del bundle (opcional en runtime).
 - **Correcciones de la auditoría del 2026-12-30 (segunda pasada).**
   `ImagePipelineService._check_drained` lee `activeThreadCount()` una
   sola vez por chequeo (la doble lectura dejaba una ventana TOCTOU en

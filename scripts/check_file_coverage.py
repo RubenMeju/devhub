@@ -89,6 +89,17 @@ THRESHOLDS: dict[str, float] = {
     "ui/settings_tabs_general.py": 62.0,
     "ui/settings_tabs_updates.py": 65.0,
     "ui/about.py": 42.0,
+    # Auditoría 2026-12-30 (segunda pasada): tests directos nuevos.
+    # Medido con la suite rápida (combinado líneas+ramas): weather_widget
+    # 84 / opencode_tab 69 / media_detail_dialog 79 / mouse_led 70 /
+    # update_worker 91 / platform_utils 65; umbral = medido - ~14.
+    "ui/player_chapters.py": 40.0,
+    "ui/weather_widget.py": 70.0,
+    "ui/opencode_tab.py": 55.0,
+    "ui/media_detail_dialog.py": 65.0,
+    "core/mouse_led.py": 55.0,
+    "ui/update_worker.py": 75.0,
+    "core/platform_utils.py": 50.0,
     # Auditoría 2026-12-23 (Fase 3): módulos de la biblioteca musical,
     # medidos con la suite rápida (combinado líneas+ramas):
     # music_cache 77,1 / music_covers 80,9 / music_mini_player 74,0 /

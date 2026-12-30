@@ -58,6 +58,9 @@ version = {attr = "core.version.__version__"}
 # Auditoría 2026-12-30: suite rápida completa (1659 tests, Python 3.12)
 # mide 64,91 % combinado → el ratchet sube a 64. Nunca se baja; al
 # mejorar módulos se sube y se actualizan los mínimos por fichero.
+# Mejoras 2026-12-30 (tests directos de weather_widget, opencode_tab,
+# media_detail_dialog, mouse_led, update_worker y platform_utils):
+# 1709 tests, medido 66,69 % → el ratchet sube a 66.
 source = ["core", "ui"]
 omit = ["tests/*", "*/__pycache__/*"]
 # Fase 1 (auditoría 2026-12): cobertura de ramas además de líneas;
@@ -66,7 +69,7 @@ branch = true
 
 [tool.coverage.report]
 show_missing = true
-fail_under = 64
+fail_under = 66
 
 [tool.ruff]
 # Gate bloqueante en CI (job test-fast-linux): errores de sintaxis y

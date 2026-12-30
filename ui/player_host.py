@@ -28,6 +28,11 @@ class PlayerHostAttrs:
     _cached_active_subs: Any
     _cached_audio_entries: Any
     _cached_subs_entries: Any
+    _chapters: Any
+    _chapters_for_path: Any
+    _chapters_process: Any
+    _chapters_timer: Any
+    _emb_bar: Any
     _duration_ms: Any
     _emb_follow_timer: Any
     _emb_overlay: Any

@@ -165,6 +165,16 @@ en la documentación del binario (este fichero cumple ese requisito).
   Origen binario: `pip install mutagen==1.47.0`.
   PyPI: https://pypi.org/project/mutagen/
 
+  Nota de distribución: DevHub se publica bajo MIT (compatible con
+  GPL-2.0-or-later). Al distribuir binarios que incluyen mutagen
+  (AppImage / instalador Windows), la copia combinada debe cumplir la
+  GPL-2.0-or-later para mutagen: se incluye el texto completo de la
+  licencia (`licenses/GPL-2.0-or-later-mutagen.txt`), este aviso y la
+  oferta de código fuente correspondiente (el de mutagen en
+  https://github.com/quodlibet/mutagen y el de DevHub en su repositorio
+  público). Si no se desea esa obligación, mutagen puede retirarse del
+  bundle: el escáner musical degrada sin él (es opcional en runtime).
+
 ## 5. Dependencias transitivas incluidas en los paquetes
 
 Proceden de los wheels de `cryptography` / `cffi` y se distribuyen
