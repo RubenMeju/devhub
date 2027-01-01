@@ -29,4 +29,4 @@ hypothesis==6.177.1
 # No entra en el gate rápido.
 mutmut==3.10.0
 # Auditoría de vulnerabilidades (gate bloqueante en CI y `make audit`).
-pip-audit==2.7.3
+pip-audit==2.10.1
