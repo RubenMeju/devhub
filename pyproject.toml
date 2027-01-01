@@ -61,6 +61,8 @@ version = {attr = "core.version.__version__"}
 # Mejoras 2026-12-30 (tests directos de weather_widget, opencode_tab,
 # media_detail_dialog, mouse_led, update_worker y platform_utils):
 # 1709 tests, medido 66,69 % → el ratchet sube a 66.
+# Release 0.6.0 (2027-01-01): 1754 tests, medido 67,10 % → se
+# mantiene el ratchet en 66 hasta ver la medida en CI.
 source = ["core", "ui"]
 omit = ["tests/*", "*/__pycache__/*"]
 # Fase 1 (auditoría 2026-12): cobertura de ramas además de líneas;

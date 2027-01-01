@@ -174,7 +174,7 @@ def terminate_process(
         return ProcessActionResult(False, _PERMISSION_MESSAGE)
     except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
         _logger.debug("core/process_actions.py:terminate_process fallo ignorado: %r", exc)
-        return ProcessActionResult(False, f"No se pudo acceder al proceso: {exc}")
+        return ProcessActionResult(False, "No se pudo acceder al proceso.")
 
     problem = _identity_problem(proc, expected_name, expected_create_time)
     if problem is not None:
@@ -193,8 +193,8 @@ def terminate_process(
         return ProcessActionResult(True, "El proceso ya había terminado.")
     except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
         _logger.debug("core/process_actions.py:terminate_process fallo ignorado: %r", exc)
-        action = "forzar el cierre de" if force else "terminar"
-        return ProcessActionResult(False, f"No se pudo {action} el proceso: {exc}")
+        action = "forzar el cierre del" if force else "terminar el"
+        return ProcessActionResult(False, f"No se pudo {action} proceso.")
 
     try:
         timeout = max(0.0, float(wait_s))

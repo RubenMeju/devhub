@@ -138,6 +138,13 @@ THRESHOLDS: dict[str, float] = {
     "ui/process_model.py": 58.0,
     "ui/process_worker.py": 58.0,
     "ui/process_manager_dialog.py": 50.0,
+    # Auditoría 2026-12-30 (módulos nuevos sin umbral): medido con la
+    # suite rápida (combinado líneas+ramas): media_poster_sources 77 /
+    # scrobbler 78 / stream_gain 80 / textutils 74; umbral con margen.
+    "core/media_poster_sources.py": 62.0,
+    "core/scrobbler.py": 62.0,
+    "core/stream_gain.py": 65.0,
+    "core/textutils.py": 58.0,
 }
 
 #: Ficheros exentos del mínimo (con motivo; el ratchet del 1 % tampoco
