@@ -7,7 +7,7 @@
 > No afirmar que el instalador, la bandeja, el autostart, la instancia
 > única o las ACL NTFS funcionan hasta completar este protocolo.
 
-El instalador se publica desde la v0.1.0 (versión actual: 0.5.0) como
+El instalador se publica desde la v0.1.0 (versión actual: 0.6.0) como
 **experimental**, pero este protocolo de validación sigue pendiente.
 
 ## Pre-validación estática y en CI (2026-12-21)
@@ -29,7 +29,7 @@ desinstalación, sustitución de DLL):
 | 7. Migración | Copia sin sobrescritura (`os.link`) en `core/migration.py`, tests en CI | Escenario con datos ficticios a mano |
 | 8. Desinstalación | `CurUninstallStepChanged`: pregunta con `MB_DEFBUTTON2` (No por defecto); nunca borra si no se marca Sí | Desinstalar/reinstalar real |
 | 9. Sustitución Qt (LGPL) | onedir con DLLs separadas (sin onefile) | Sustituir una DLL y rearrancar |
-| `publish` (Release) | Inputs de download-artifact v8 y action-gh-release v3 verificados contra su `action.yml`; CI no lo ejerce (solo dispatch con tag) | Primer dispatch real con tag (crea borrador revisable) |
+| `publish` (Release) | Inputs de download-artifact v8 y action-gh-release v3 verificados contra su `action.yml`; CI no lo ejerce (solo dispatch con tag) | Primer dispatch real con tag (publica la Release directamente, sin borrador) |
 
 Requisitos del equipo de prueba: Windows 10 1809+ / 11 x64,
 usuario estándar (sin administrador), Python 3.12+ solo si se

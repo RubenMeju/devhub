@@ -1,4 +1,4 @@
-# Manifiesto de dependencias — DevHub 0.5.0
+# Manifiesto de dependencias — DevHub 0.6.0
 
 Generado: 2026-11-18 (Fase 6). Fuente de verdad de versiones:
 `requirements.txt` (pins `==`). Sin descargas para este documento:

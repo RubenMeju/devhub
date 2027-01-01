@@ -3,7 +3,7 @@
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/).
 La versión actual vive en `core/version.py`.
 
-## [No publicado]
+## [0.6.0] — 2027-01-01
 
 - **Dashboard: más métricas del sistema y pausa automática.** La
   tarjeta RAM muestra swap; la de disco, tasas agregadas de
@@ -120,6 +120,22 @@ La versión actual vive en `core/version.py`.
   legacy de migración); si hay subtítulos laterales `.srt/.ass` junto
   al vídeo, el menú de pistas avisa de que no se cargan en vez de
   parecer que no existen.
+- **Música: reproducción sin cortes (gapless) y cola contextual.**
+  Doble reproductor gemelo con precarga e intercambio sin silencio
+  entre pistas, cola contextual (reproducir álbum, artista o
+  colección), arrastre para reordenar y persistencia de la cola; la
+  cabecera Now Playing, pistas, botones y velocidad se refrescan al
+  cambiar de tema.
+- **Música: scrobbling opcional a ListenBrainz y playlists editables.**
+  El token de ListenBrainz se guarda cifrado en la bóveda; los envíos
+  (`playing_now` y escuchas) pasan por una cola persistente con
+  reintentos en un hilo daemon (la red nunca bloquea la reproducción).
+  Las listas `.m3u/.m3u8` de la biblioteca se pueden crear, renombrar
+  y borrar desde la página de Música. Ambas funciones son opt-in.
+- **Actividad: lectura de sesiones de OpenCode V2.** El origen de datos
+  reconoce el esquema nuevo (`session_v2`/`session_part`) además del
+  clásico, para seguir mostrando sesiones y tareas sin prompts ni
+  transcripciones.
 - **Volumen del reproductor hasta 200 %.** Qt limita su volumen al
   100 %, así que DevHub sonaba más bajo que VLC (que amplifica en
   software hasta 125 % por defecto). En Linux/PipeWire el exceso
@@ -780,6 +796,7 @@ Primera publicación:
 - **Wayland:** no validado en sesión real; la app elige el plugin Qt
   según la sesión.
 
+[0.6.0]: https://github.com/RubenMeju/devhub/releases/tag/v0.6.0
 [0.5.0]: https://github.com/RubenMeju/devhub/releases/tag/v0.5.0
 [0.4.0]: https://github.com/RubenMeju/devhub/releases/tag/v0.4.0
 [0.3.1]: https://github.com/RubenMeju/devhub/releases/tag/v0.3.1
