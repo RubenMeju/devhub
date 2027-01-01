@@ -7,7 +7,7 @@
 > No afirmar que el instalador, la bandeja, el autostart, la instancia
 > única o las ACL NTFS funcionan hasta completar este protocolo.
 
-El instalador se publica desde la v0.1.0 (versión actual: 0.6.0) como
+El instalador se publica desde la v0.1.0 (versión actual: 0.6.1) como
 **experimental**, pero este protocolo de validación sigue pendiente.
 
 ## Pre-validación estática y en CI (2026-12-21)

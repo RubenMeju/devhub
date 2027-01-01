@@ -3,6 +3,16 @@
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/).
 La versión actual vive en `core/version.py`.
 
+## [0.6.1] — 2027-01-01
+
+- **Corregido: botones ⤢ (volver) y ✕ (cerrar) de la miniatura PiP.**
+  `OcioHostAttrs` declaraba stubs no-op de `_on_pip_restore_requested`
+  y `_on_pip_close_requested` que sombreaban en el MRO a
+  `OcioPipMixin`; al minimizar un vídeo la pausa funcionaba, pero
+  restaurar y cerrar no hacían nada. Los stubs pasan a existir solo
+  para el chequeo estático (`TYPE_CHECKING`) y se añade test de
+  regresión en `tests/test_player_pip.py`.
+
 ## [0.6.0] — 2027-01-01
 
 - **Dashboard: más métricas del sistema y pausa automática.** La
@@ -796,6 +806,7 @@ Primera publicación:
 - **Wayland:** no validado en sesión real; la app elige el plugin Qt
   según la sesión.
 
+[0.6.1]: https://github.com/RubenMeju/devhub/releases/tag/v0.6.1
 [0.6.0]: https://github.com/RubenMeju/devhub/releases/tag/v0.6.0
 [0.5.0]: https://github.com/RubenMeju/devhub/releases/tag/v0.5.0
 [0.4.0]: https://github.com/RubenMeju/devhub/releases/tag/v0.4.0

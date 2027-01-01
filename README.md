@@ -263,7 +263,7 @@ python -m unittest discover -s tests -v     # alternativa con unittest
 ## 📜 Licencia
 
 Distribuido bajo licencia **MIT**. Ver [`LICENSE`](LICENSE).
-Copyright © 2026 [RubenMeju](https://github.com/RubenMeju) · versión actual: 0.6.0
+Copyright © 2026 [RubenMeju](https://github.com/RubenMeju) · versión actual: 0.6.1
 
 Ver también el [registro de cambios](CHANGELOG.md) y la [política de seguridad](SECURITY.md).
 
