@@ -1939,6 +1939,11 @@ class OcioTab(
         for attr in (
             "_scan_thread",
             "_music_thread",
+            "_music_build_thread",
+            "_music_cache_thread",
+            "_music_cover_thread",
+            "_music_persist_thread",
+            "_music_playlists_thread",
             "_copy_thread",
             "_copy_series_thread",
             "_move_thread",
@@ -2015,6 +2020,11 @@ class OcioTab(
         for attr in (
             "_scan_thread",
             "_music_thread",
+            "_music_build_thread",
+            "_music_cache_thread",
+            "_music_cover_thread",
+            "_music_persist_thread",
+            "_music_playlists_thread",
             "_copy_thread",
             "_copy_series_thread",
             "_move_thread",

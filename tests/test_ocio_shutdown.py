@@ -283,6 +283,10 @@ class OcioShutdownTests(unittest.TestCase):
                 tab.enqueue_media_paths([str(clip)])
                 self.assertEqual(len(registry.tracked), 1)
                 self.assertIsNotNone(tab._drop_expand_worker)
+                deadline = time.monotonic() + 5.0
+                while time.monotonic() < deadline and not tab._music_queue:
+                    _pump(2)
+                    time.sleep(0.01)
                 for _ in range(100):
                     worker = tab._drop_expand_worker
                     if worker is None or not worker.isRunning():
