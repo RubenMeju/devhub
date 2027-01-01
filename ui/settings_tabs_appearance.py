@@ -117,7 +117,7 @@ class AppearanceTabMixin(SettingsHostAttrs):
             from ui.theme import apply_theme
 
             app = QApplication.instance()
-            if app is not None:
+            if isinstance(app, QApplication):
                 apply_theme(app, theme, density)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/settings_tabs_appearance.py:_apply_appearance_live fallo ignorado: %r", exc)

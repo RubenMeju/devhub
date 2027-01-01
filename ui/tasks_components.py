@@ -244,7 +244,7 @@ class _SegmentedBar(QWidget):
     def paintEvent(self, event) -> None:  # noqa: N802 - Qt API
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        rect = self.rect()
+        rect = QRectF(self.rect())
         if rect.width() <= 0 or rect.height() <= 0:
             painter.end()
             return
@@ -411,9 +411,9 @@ class UsageMeter(QFrame):
             info.addStretch(1)
             layout.addLayout(info, 1)
         else:
-            layout = QVBoxLayout(self)
-            layout.setContentsMargins(14, 12, 14, 12)
-            layout.setSpacing(5)
+            v_layout = QVBoxLayout(self)
+            v_layout.setContentsMargins(14, 12, 14, 12)
+            v_layout.setSpacing(5)
             top = QHBoxLayout()
             top.setContentsMargins(0, 0, 0, 0)
             top.setSpacing(8)
@@ -425,14 +425,14 @@ class UsageMeter(QFrame):
             top.addWidget(self.name_label)
             top.addStretch(1)
             top.addWidget(self.percent_label)
-            layout.addLayout(top)
+            v_layout.addLayout(top)
             self.value_label.setObjectName("usageDetail")
-            layout.addWidget(self.value_label)
-            layout.addSpacing(2)
-            layout.addWidget(self.bar)
-            layout.addSpacing(2)
+            v_layout.addWidget(self.value_label)
+            v_layout.addSpacing(2)
+            v_layout.addWidget(self.bar)
+            v_layout.addSpacing(2)
             self.reset_label.setObjectName("usageReset")
-            layout.addWidget(self.reset_label)
+            v_layout.addWidget(self.reset_label)
 
     def _set_unavailable(self, reset_text: str) -> None:
         self.bar.set_segments(0, None, has_data=False)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 
-from PySide6.QtCore import QPoint, QRectF, Qt, Signal
+from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import (
     QFrame,
@@ -152,12 +152,14 @@ class Sparkline(QWidget):
                 for i, sample in enumerate(bucket):
                     x = offset + i * step
                     y = height - 2 - (sample / peak) * (height - 6)
-                    points.append(QPoint(float(x), float(y)))
+                    points.append(QPointF(x, y))
                 color = self._colors[idx]
                 if self._filled and idx == 0:
                     fill = QPolygonF(points)
-                    fill.append(QPoint(float(points[-1].x()), float(height)))
-                    fill.append(QPoint(float(points[0].x()), float(height)))
+                    last_pt = points.at(points.size() - 1)
+                    first_pt = points.at(0)
+                    fill.append(QPointF(float(last_pt.x()), float(height)))
+                    fill.append(QPointF(float(first_pt.x()), float(height)))
                     fill_color = QColor(color)
                     fill_color.setAlpha(36)
                     painter.setPen(Qt.PenStyle.NoPen)
@@ -310,8 +312,11 @@ class KpiCard(QFrame):
         self.value_label.setObjectName("dashKpiValue")
         layout.addWidget(self.value_label)
 
+        self.bar: QProgressBar | None
+        self.spark: Sparkline | None
+        self.circle: QWidget
         if bar:
-            self.spark: Sparkline | None = None
+            self.spark = None
             self.bar = QProgressBar()
             self.bar.setObjectName("dashKpiBar")
             self.bar.setRange(0, 100)

@@ -92,7 +92,7 @@ class PlayerSessionMixin(PlayerHostAttrs):
         try:
             timer = getattr(self, "_session_heartbeat_timer", None)
             if timer is None:
-                timer = QTimer(self)
+                timer = QTimer(self._qwidget())
                 timer.setInterval(SESSION_HEARTBEAT_MS)
                 try:
                     timer.setTimerType(Qt.TimerType.CoarseTimer)

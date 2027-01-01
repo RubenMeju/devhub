@@ -156,7 +156,7 @@ class UpdatesTabMixin(SettingsHostAttrs):
             logger.debug("ui/settings_tabs_updates.py:_save_update_check fallo ignorado: %r", exc)
             self.refresh()
             QMessageBox.warning(
-                self,
+                self._qwidget(),
                 "Ajustes",
                 "No se pudo guardar la preferencia de actualizaciones. "
                 "Se mantiene el último valor guardado.",

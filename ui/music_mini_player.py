@@ -270,6 +270,7 @@ class MusicMiniPlayer(QWidget):
     # Construcción
     # ------------------------------------------------------------------
     def _make_seek(self) -> QSlider:
+        slider: QSlider
         try:
             from ui.seek_slider import ClickSeekSlider
 

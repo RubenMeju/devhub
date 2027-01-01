@@ -99,8 +99,9 @@ class MoveLibraryDialog(QDialog):
         shows.sort(key=str.casefold)
         self.combo_show.addItems(shows)
         self.combo_show.setCurrentText(self._defaults.show)
-        if self.combo_show.lineEdit() is not None:
-            self.combo_show.lineEdit().setPlaceholderText("Nombre de la serie")
+        show_edit = self.combo_show.lineEdit()
+        if show_edit is not None:
+            show_edit.setPlaceholderText("Nombre de la serie")
         form.addRow("Serie:", self.combo_show)
 
         self.spin_season = QSpinBox()

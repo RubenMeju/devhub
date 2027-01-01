@@ -55,10 +55,10 @@ class LibraryGridWidget(QWidget):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
-        self.scroll = QScrollArea()
-        self.scroll.setWidgetResizable(True)
-        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._scroll = QScrollArea()
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
         self.container = QWidget()
         self.container.setStyleSheet(f"background-color: {BG};")
@@ -68,8 +68,8 @@ class LibraryGridWidget(QWidget):
         self.grid.setVerticalSpacing(20)
         self.grid.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
 
-        self.scroll.setWidget(self.container)
-        outer.addWidget(self.scroll, 1)
+        self._scroll.setWidget(self.container)
+        outer.addWidget(self._scroll, 1)
 
     def set_items(self, items: list[dict[str, Any]]) -> None:
         self._all_items = items
@@ -108,7 +108,7 @@ class LibraryGridWidget(QWidget):
         self._clear_grid()
         self._hide_empty_state()
 
-        columns = max(1, self.scroll.width() // (MediaCard.POSTER_WIDTH + 20))
+        columns = max(1, self._scroll.width() // (MediaCard.POSTER_WIDTH + 20))
         for index, item in enumerate(filtered):
             row = index // columns
             col = index % columns
@@ -152,7 +152,7 @@ class LibraryGridWidget(QWidget):
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
         super().resizeEvent(event)
         if self._all_items:
-            cols = max(1, self.scroll.width() // (MediaCard.POSTER_WIDTH + 20))
+            cols = max(1, self._scroll.width() // (MediaCard.POSTER_WIDTH + 20))
             if cols != self._last_columns:
                 self._apply_filter(self._last_term)
                 self._last_columns = cols

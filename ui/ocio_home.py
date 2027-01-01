@@ -231,16 +231,16 @@ class OcioHomeView(QWidget):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
-        self.scroll = QScrollArea()
-        self.scroll.setObjectName("ocioHomeScroll")
-        self.scroll.setWidgetResizable(True)
-        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.scroll.setStyleSheet(OCIO_HOME_QSS)
+        self._scroll = QScrollArea()
+        self._scroll.setObjectName("ocioHomeScroll")
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._scroll.setStyleSheet(OCIO_HOME_QSS)
         try:
             from PySide6.QtGui import QPalette as _QPalette
 
-            viewport = self.scroll.viewport()
+            viewport = self._scroll.viewport()
             viewport.setAutoFillBackground(True)
             palette = viewport.palette()
             base = QColor(OCIO_BG)
@@ -249,7 +249,7 @@ class OcioHomeView(QWidget):
             viewport.setPalette(palette)
         except RuntimeError:
             pass
-        outer.addWidget(self.scroll, 1)
+        outer.addWidget(self._scroll, 1)
 
         self.container = QWidget()
         self.container.setObjectName("ocioHomeContainer")
@@ -269,7 +269,7 @@ class OcioHomeView(QWidget):
         self.rows_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
         layout.addWidget(self.rows_container, 1)
 
-        self.scroll.setWidget(self.container)
+        self._scroll.setWidget(self.container)
 
     # ------------------------------------------------------------------
     # API pública

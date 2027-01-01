@@ -22,7 +22,7 @@ import logging
 from typing import Any
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QBoxLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 logger = logging.getLogger(__name__)
 
@@ -229,7 +229,9 @@ class PipVideoWindow(QWidget):
             lambda _=False: self.restore_requested.emit()
         )
         try:
-            self.handle.layout().insertWidget(1, self.btn_play)
+            handle_layout = self.handle.layout()
+            if isinstance(handle_layout, QBoxLayout):
+                handle_layout.insertWidget(1, self.btn_play)
         except Exception as exc:  # noqa: BLE001 - cosmético: nunca lanza
             logger.debug("ui/pip_window.py:PipVideoWindow fallo ignorado: %r", exc)
 

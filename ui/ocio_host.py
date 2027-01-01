@@ -10,11 +10,18 @@ implementaciones reales estan en ``OcioTab``/Qt/mixins).
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
+
+if TYPE_CHECKING:
+    from PySide6.QtWidgets import QWidget
 
 
 class OcioHostAttrs:
     """Contrato de host para los mixins (ver docstring del modulo)."""
+    def _qwidget(self) -> QWidget:
+        """Devuelve ``self`` tipado como QWidget (el host real lo es)."""
+        return cast("QWidget", self)
+
 
     scan_state_changed: Any
     _active_series_dialog: Any

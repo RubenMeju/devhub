@@ -117,12 +117,13 @@ def _detected_osd_flags():
 def _is_offscreen() -> bool:
     """True en tests offscreen: animaciones desactivadas (estado síncrono)."""
     try:
+        from PySide6.QtGui import QGuiApplication
         from PySide6.QtWidgets import QApplication
 
         app = QApplication.instance()
         if app is not None:
             try:
-                return str(app.platformName()).lower() == "offscreen"
+                return str(QGuiApplication.platformName() or "").lower() == "offscreen"
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/player_overlay.py:_is_offscreen fallo ignorado: %r", exc)
     except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
@@ -1319,9 +1320,9 @@ class CenterFlashOverlay(QWidget):
             self._hold_timer.timeout.connect(self._on_hold_tick)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/player_overlay.py:__init__ fallo ignorado: %r", exc)
-        self._pop_anim = None
-        self._fade_anim = None
-        self._grow_anim = None
+        self._pop_anim: QPropertyAnimation | None = None
+        self._fade_anim: QPropertyAnimation | None = None
+        self._grow_anim: QPropertyAnimation | None = None
 
     def _apply_style(self, playing: bool) -> None:
         try:

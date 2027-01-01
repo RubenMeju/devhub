@@ -133,6 +133,12 @@ class PlayerWidget(
     # mientras suena el actual; en el EOF musical se intercambian sin
     # recargar el backend. Los slots discriminan por emisor
     # (``_sender_is_active_player``): los eventos del libre se ignoran.
+    _player_active: QMediaPlayer | None
+    _audio_active: QAudioOutput | None
+    _player_twin: QMediaPlayer | None
+    _audio_twin: QAudioOutput | None
+    _gapless_next_provider: Any
+
     @property
     def _player(self):  # type: ignore[no-untyped-def]
         return getattr(self, "_player_active", None)

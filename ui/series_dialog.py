@@ -509,7 +509,7 @@ class SeriesDetailDialog(QDialog):
         # Limpia por si se reconstruye.
         while self.season_layout.count():
             item = self.season_layout.takeAt(0)
-            w = item.widget()
+            w = item.widget() if item is not None else None
             if w is not None:
                 w.deleteLater()
         self._season_buttons = {}
@@ -567,7 +567,7 @@ class SeriesDetailDialog(QDialog):
     def _rebuild_episode_list(self) -> None:
         while self.episodes_layout.count():
             item = self.episodes_layout.takeAt(0)
-            w = item.widget()
+            w = item.widget() if item is not None else None
             if w is not None:
                 try:
                     w.deleteLater()
@@ -841,8 +841,9 @@ class SeriesDetailDialog(QDialog):
         self.meta_label.setText(" · ".join(meta_parts))
 
         for i in reversed(range(self.genres_layout.count())):
-            w = self.genres_layout.itemAt(i).widget()
-            if w:
+            item = self.genres_layout.itemAt(i)
+            w = item.widget() if item is not None else None
+            if w is not None:
                 w.deleteLater()
         for g in details.get("genres", [])[:6]:
             chip = QLabel(g)

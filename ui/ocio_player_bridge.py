@@ -79,7 +79,7 @@ class OcioPlayerBridgeMixin(OcioHostAttrs):
                 item=item,
                 tmdb=tmdb,
                 tmdb_status=status,
-                parent=self,
+                parent=self._qwidget(),
                 worker_registry=getattr(self, "_worker_registry", None),
             )
             dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
@@ -118,7 +118,7 @@ class OcioPlayerBridgeMixin(OcioHostAttrs):
                     )
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/ocio_player_bridge.py:_on_card_clicked fallo ignorado: %r", exc)
-            QMessageBox.critical(self, "Error", f"No se pudo abrir la ficha: {exc}")
+            QMessageBox.critical(self._qwidget(), "Error", f"No se pudo abrir la ficha: {exc}")
         if pending_move:
             try:
                 handler = getattr(self, "_on_detail_move_to_library", None)
@@ -144,7 +144,7 @@ class OcioPlayerBridgeMixin(OcioHostAttrs):
                 item=item,
                 tmdb=None,
                 tmdb_status="ok",
-                parent=self,
+                parent=self._qwidget(),
                 worker_registry=getattr(self, "_worker_registry", None),
                 external_details=details,
             )
@@ -159,7 +159,7 @@ class OcioPlayerBridgeMixin(OcioHostAttrs):
                     pass
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/ocio_player_bridge.py:_open_external_detail fallo ignorado: %r", exc)
-            QMessageBox.critical(self, "Error", f"No se pudo abrir la ficha: {exc}")
+            QMessageBox.critical(self._qwidget(), "Error", f"No se pudo abrir la ficha: {exc}")
 
     def _open_series_dialog(self, show: dict[str, Any]) -> None:
         from ui.series_dialog import SeriesDetailDialog
@@ -178,7 +178,7 @@ class OcioPlayerBridgeMixin(OcioHostAttrs):
                 tmdb=tmdb,
                 tmdb_status=status,
                 watched_paths=self._watched_paths(),
-                parent=self,
+                parent=self._qwidget(),
                 worker_registry=getattr(self, "_worker_registry", None),
             )
             dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
@@ -219,7 +219,7 @@ class OcioPlayerBridgeMixin(OcioHostAttrs):
             # es una ventana top-level y queda por encima del velo.
             backdrop = None
             try:
-                host = win or self
+                host = win if isinstance(win, QWidget) else self._qwidget()
                 backdrop = QWidget(host)
                 backdrop.setObjectName("seriesDialogDim")
                 backdrop.setStyleSheet(
@@ -256,7 +256,7 @@ class OcioPlayerBridgeMixin(OcioHostAttrs):
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/ocio_player_bridge.py:_open_series_dialog fallo ignorado: %r", exc)
             self._active_series_dialog = None
-            QMessageBox.critical(self, "Error", f"No se pudo abrir la ficha: {exc}")
+            QMessageBox.critical(self._qwidget(), "Error", f"No se pudo abrir la ficha: {exc}")
 
     def _on_series_dialog_play(self, item: dict[str, Any]) -> None:
         """Ver en la ficha de serie: cierra el diálogo y reproduce tras el cierre.
@@ -384,7 +384,7 @@ class OcioPlayerBridgeMixin(OcioHostAttrs):
         if not file_path.is_file():
             try:
                 QMessageBox.information(
-                    self,
+                    self._qwidget(),
                     "Reproducir",
                     "El archivo ya no existe o fue eliminado de la biblioteca.",
                 )
@@ -412,7 +412,7 @@ class OcioPlayerBridgeMixin(OcioHostAttrs):
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/ocio_player_bridge.py:_play_item fallo ignorado: %r", exc)
                 try:
-                    QMessageBox.warning(self, "Reproductor", "No se pudo abrir el archivo.")
+                    QMessageBox.warning(self._qwidget(), "Reproductor", "No se pudo abrir el archivo.")
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                     logger.debug("ui/ocio_player_bridge.py:_play_item fallo ignorado: %r", exc)
                 return
@@ -555,7 +555,7 @@ class OcioPlayerBridgeMixin(OcioHostAttrs):
             try:
                 if getattr(self, "_player_volume_timer", None) is None:
                     self._player_volume_pending: int | None = None
-                    self._player_volume_timer = QTimer(self)
+                    self._player_volume_timer = QTimer(self._qwidget())
                     self._player_volume_timer.setSingleShot(True)
                     self._player_volume_timer.setInterval(_VOLUME_PERSIST_DEBOUNCE_MS)
                     self._player_volume_timer.timeout.connect(self._save_player_volume_pending)
@@ -785,7 +785,7 @@ class OcioPlayerBridgeMixin(OcioHostAttrs):
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/ocio_player_bridge.py:_open_in_player fallo ignorado: %r", exc)
             try:
-                QMessageBox.warning(self, "Reproductor", f"No se pudo abrir el archivo: {exc}")
+                QMessageBox.warning(self._qwidget(), "Reproductor", f"No se pudo abrir el archivo: {exc}")
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/ocio_player_bridge.py:_open_in_player fallo ignorado: %r", exc)
             return True
@@ -883,7 +883,7 @@ class OcioPlayerBridgeMixin(OcioHostAttrs):
 
     def _on_player_error(self, message: str) -> None:
         try:
-            QMessageBox.warning(self, "Reproductor", str(message))
+            QMessageBox.warning(self._qwidget(), "Reproductor", str(message))
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/ocio_player_bridge.py:_on_player_error fallo ignorado: %r", exc)
         try:
@@ -1458,7 +1458,7 @@ class OcioPlayerBridgeMixin(OcioHostAttrs):
         path = str(next_item.get("path") or "")
         if not path or not Path(path).is_file():
             QMessageBox.information(
-                self,
+                self._qwidget(),
                 "Siguiente episodio",
                 "El archivo del siguiente episodio ya no está disponible.",
             )

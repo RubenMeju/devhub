@@ -1496,7 +1496,7 @@ class OpencodeTab(QWidget):
         layout = self.detail_layout
         while layout.count():
             child = layout.takeAt(0)
-            widget = child.widget()
+            widget = child.widget() if child is not None else None
             if widget is not None:
                 widget.hide()
                 widget.setParent(None)

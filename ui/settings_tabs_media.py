@@ -525,7 +525,7 @@ class MediaTabMixin(SettingsHostAttrs):
             candidates = [backup_path]
         names = "\n".join(f"• {c.name}" for c in candidates)
         answer = QMessageBox.question(
-            self,
+            self._qwidget(),
             "Copia en texto claro",
             "Hay copias de seguridad con tu clave TMDB antigua "
             "EN TEXTO CLARO:\n\n"
@@ -545,7 +545,7 @@ class MediaTabMixin(SettingsHostAttrs):
                 failed.append(str(candidate))
         if failed:
             QMessageBox.warning(
-                self,
+                self._qwidget(),
                 "Migración TMDB",
                 "No se pudo borrar alguna copia en claro. "
                 "Bórrala(s) manualmente:\n" + "\n".join(failed),
@@ -563,7 +563,7 @@ class MediaTabMixin(SettingsHostAttrs):
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/settings_tabs_media.py:_on_migrate_legacy_key fallo ignorado: %r", exc)
             return
-        box = QMessageBox(self)
+        box = QMessageBox(self._qwidget())
         box.setIcon(QMessageBox.Icon.Warning)
         box.setWindowTitle("Migrar clave TMDB a la bóveda")
         box.setText("¿Migrar la clave antigua a la bóveda cifrada?")
@@ -585,14 +585,14 @@ class MediaTabMixin(SettingsHostAttrs):
             from core.tmdb_legacy_migration import migrate_legacy_key
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/settings_tabs_media.py:_on_migrate_legacy_key fallo ignorado: %r", exc)
-            QMessageBox.critical(self, "Migración", "No se pudo iniciar.")
+            QMessageBox.critical(self._qwidget(), "Migración", "No se pudo iniciar.")
             return
         try:
             result = migrate_legacy_key(self._vault, store, CONFIG_FILE)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/settings_tabs_media.py:_on_migrate_legacy_key fallo ignorado: %r", exc)
             QMessageBox.critical(
-                self, "Migración", "No se pudo completar. No se ha modificado nada."
+                self._qwidget(), "Migración", "No se pudo completar. No se ha modificado nada."
             )
             self.refresh_tmdb_status()
             return
@@ -635,14 +635,14 @@ class MediaTabMixin(SettingsHostAttrs):
                 backup_path = None
             if backup_path is not None:
                 QMessageBox.information(
-                    self,
+                    self._qwidget(),
                     "Migración completada",
                     f"Clave migrada a la bóveda.{resumed}{detail}{warn}",
                 )
                 self._offer_delete_plaintext_backups(backup_path)
             else:
                 QMessageBox.information(
-                    self,
+                    self._qwidget(),
                     "Migración completada",
                     f"Clave migrada a la bóveda.{resumed}{detail}{warn}",
                 )
@@ -652,20 +652,20 @@ class MediaTabMixin(SettingsHostAttrs):
         self.refresh_tmdb_status()
         if result.status is MigrationStatus.ALREADY_IN_VAULT:
             QMessageBox.warning(
-                self,
+                self._qwidget(),
                 "Migración",
                 "Ya existe una clave TMDB diferente en la bóveda. "
                 "No se ha modificado nada.",
             )
         elif result.status is MigrationStatus.VAULT_LOCKED:
-            QMessageBox.critical(self, "Migración", "La bóveda está bloqueada.")
+            QMessageBox.critical(self._qwidget(), "Migración", "La bóveda está bloqueada.")
         elif result.status is MigrationStatus.NO_LEGACY:
             QMessageBox.information(
-                self, "Migración", "No existe clave antigua en la configuración."
+                self._qwidget(), "Migración", "No existe clave antigua en la configuración."
             )
         elif result.status is MigrationStatus.CONCURRENCY_CONFLICT:
             QMessageBox.warning(
-                self,
+                self._qwidget(),
                 "Migración",
                 "Hay otra operación en curso o la configuración cambió. "
                 "No se ha modificado nada irreversible.",
@@ -680,7 +680,7 @@ class MediaTabMixin(SettingsHostAttrs):
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/settings_tabs_media.py:_on_migrate_legacy_key fallo ignorado: %r", exc)
             QMessageBox.critical(
-                self, "Migración", f"No se pudo completar.{extra}"
+                self._qwidget(), "Migración", f"No se pudo completar.{extra}"
             )
             if failed_backup is not None:
                 # La copia conserva la clave en claro también si la
@@ -694,7 +694,7 @@ class MediaTabMixin(SettingsHostAttrs):
     def _prompt_tmdb_key(self, is_replace: bool = False) -> str | None:
         """Pide la clave con entrada oculta. ``None`` si el usuario cancela."""
         dialog = TmdbKeyInputDialog(
-            self,
+            self._qwidget(),
             title="Sustituir clave TMDB" if is_replace else "Configurar clave TMDB",
         )
         if dialog.exec() != QDialog.DialogCode.Accepted:
@@ -716,13 +716,13 @@ class MediaTabMixin(SettingsHostAttrs):
             logger.debug("ui/settings_tabs_media.py:_on_tmdb_save fallo ignorado: %r", exc)
             self.refresh_tmdb_status()
             QMessageBox.critical(
-                self,
+                self._qwidget(),
                 "Clave TMDB",
                 "No se pudo consultar el estado de la bóveda.",
             )
             return
         if already:
-            box = QMessageBox(self)
+            box = QMessageBox(self._qwidget())
             box.setIcon(QMessageBox.Icon.Warning)
             box.setWindowTitle("Sustituir clave TMDB")
             box.setText("¿Sustituir la clave TMDB almacenada?")
@@ -749,14 +749,14 @@ class MediaTabMixin(SettingsHostAttrs):
         except VaultLockedError:
             self.refresh_tmdb_status()
             QMessageBox.critical(
-                self, "Clave TMDB", "La bóveda está bloqueada."
+                self._qwidget(), "Clave TMDB", "La bóveda está bloqueada."
             )
             return
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/settings_tabs_media.py:_on_tmdb_save fallo ignorado: %r", exc)
             self.refresh_tmdb_status()
             QMessageBox.critical(
-                self,
+                self._qwidget(),
                 "Clave TMDB",
                 "No se pudo guardar la clave en la bóveda. "
                 "Se conserva la clave anterior.",
@@ -773,7 +773,7 @@ class MediaTabMixin(SettingsHostAttrs):
         if store is None or not self._tmdb_is_unlocked():
             self.refresh_tmdb_status()
             return
-        box = QMessageBox(self)
+        box = QMessageBox(self._qwidget())
         box.setIcon(QMessageBox.Icon.Warning)
         box.setWindowTitle("Eliminar clave TMDB")
         box.setText("¿Eliminar la clave TMDB de la bóveda?")
@@ -797,14 +797,14 @@ class MediaTabMixin(SettingsHostAttrs):
         except VaultLockedError:
             self.refresh_tmdb_status()
             QMessageBox.critical(
-                self, "Clave TMDB", "La bóveda está bloqueada."
+                self._qwidget(), "Clave TMDB", "La bóveda está bloqueada."
             )
             return
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/settings_tabs_media.py:_on_tmdb_delete fallo ignorado: %r", exc)
             self.refresh_tmdb_status()
             QMessageBox.critical(
-                self,
+                self._qwidget(),
                 "Clave TMDB",
                 "No se pudo eliminar la clave de la bóveda.",
             )
@@ -822,7 +822,7 @@ class MediaTabMixin(SettingsHostAttrs):
     def _browse_movies(self) -> None:
         start = self.movies_edit.text().strip() or str(Path.home())
         folder = QFileDialog.getExistingDirectory(
-            self,
+            self._qwidget(),
             "Seleccionar carpeta de películas",
             start,
             QFileDialog.Option.ShowDirsOnly | QFileDialog.Option.DontResolveSymlinks,
@@ -836,7 +836,7 @@ class MediaTabMixin(SettingsHostAttrs):
     def _browse_series(self) -> None:
         start = self.series_edit.text().strip() or str(Path.home())
         folder = QFileDialog.getExistingDirectory(
-            self,
+            self._qwidget(),
             "Seleccionar carpeta de series",
             start,
             QFileDialog.Option.ShowDirsOnly | QFileDialog.Option.DontResolveSymlinks,
@@ -850,7 +850,7 @@ class MediaTabMixin(SettingsHostAttrs):
     def _browse_music(self) -> None:
         start = self.music_edit.text().strip() or str(Path.home())
         folder = QFileDialog.getExistingDirectory(
-            self,
+            self._qwidget(),
             "Seleccionar carpeta de música",
             start,
             QFileDialog.Option.ShowDirsOnly | QFileDialog.Option.DontResolveSymlinks,
@@ -932,7 +932,7 @@ class MediaTabMixin(SettingsHostAttrs):
         current = self._current_downloads()
         start = current[-1] if current else str(Path.home())
         folder = QFileDialog.getExistingDirectory(
-            self,
+            self._qwidget(),
             "Añadir carpeta de descargas",
             start,
             QFileDialog.Option.ShowDirsOnly | QFileDialog.Option.DontResolveSymlinks,
@@ -999,13 +999,13 @@ class MediaTabMixin(SettingsHostAttrs):
                         resolved = cand.resolve()
                     except OSError:
                         QMessageBox.warning(
-                            self, "Ajustes",
+                            self._qwidget(), "Ajustes",
                             "La carpeta indicada no es válida.",
                         )
                         return False
                     if resolved.is_symlink():
                         QMessageBox.warning(
-                            self, "Ajustes",
+                            self._qwidget(), "Ajustes",
                             "La carpeta no puede ser un enlace simbólico.",
                         )
                         return False
@@ -1018,7 +1018,7 @@ class MediaTabMixin(SettingsHostAttrs):
                         try:
                             resolved.relative_to(_root)
                             QMessageBox.warning(
-                                self, "Ajustes",
+                                self._qwidget(), "Ajustes",
                                 "La carpeta no puede estar dentro de "
                                 "la configuración o los datos de DevHub.",
                             )
@@ -1043,7 +1043,7 @@ class MediaTabMixin(SettingsHostAttrs):
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/settings_tabs_media.py:_save_media fallo ignorado: %r", exc)
             QMessageBox.warning(
-                self,
+                self._qwidget(),
                 "Ajustes",
                 "No se pudo guardar la preferencia. "
                 "Se mantiene el último valor guardado.",

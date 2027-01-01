@@ -582,7 +582,7 @@ class PlayerTracksMixin(PlayerHostAttrs):
         if timer is None:
             from PySide6.QtCore import QTimer
 
-            timer = QTimer(self)
+            timer = QTimer(self._qwidget())
             timer.setSingleShot(True)
             try:
                 timer.timeout.connect(self._on_sleep_timer_timeout)
@@ -1097,7 +1097,7 @@ class PlayerTracksMixin(PlayerHostAttrs):
 
     def _build_output_menu(self) -> QMenu:
         """Menú de salida de audio (fresco en cada apertura). Nunca lanza."""
-        menu = QMenu(self)
+        menu = QMenu(self._qwidget())
         try:
             menu.setStyleSheet(self._track_menu_style())
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
@@ -1116,7 +1116,7 @@ class PlayerTracksMixin(PlayerHostAttrs):
         cada apertura, vía los mismos helpers que el menú de pistas.
         Nunca lanza.
         """
-        menu = QMenu(self)
+        menu = QMenu(self._qwidget())
         try:
             menu.setStyleSheet(self._track_menu_style())
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
@@ -1233,7 +1233,7 @@ class PlayerTracksMixin(PlayerHostAttrs):
         inventa pistas: solo ``audioTracks()/subtitleTracks()`` y sus
         activos. Nunca toca reproducción, progreso ni historial.
         """
-        menu = QMenu(self)
+        menu = QMenu(self._qwidget())
         try:
             menu.setStyleSheet(self._track_menu_style())
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
@@ -1360,7 +1360,7 @@ class PlayerTracksMixin(PlayerHostAttrs):
             logger.debug("ui/player_tracks.py:_show_track_menu fallo ignorado: %r", exc)
             source = None
         if source is None:
-            source = getattr(self, "video_container", None) or self
+            source = getattr(self, "video_container", None) or self._qwidget()
         try:
             menu = self._build_track_menu()
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log

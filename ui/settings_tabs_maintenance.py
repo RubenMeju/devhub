@@ -163,7 +163,7 @@ class MaintenanceTabMixin(SettingsHostAttrs):
                 return
         except RuntimeError:
             pass
-        thread = _StorageInfoThread(config_dir, data_dir, parent=self)
+        thread = _StorageInfoThread(config_dir, data_dir, parent=self._qwidget())
         thread.done.connect(self._apply_storage_info)
         thread.finished.connect(self._on_storage_thread_finished)
         self._storage_thread = thread
@@ -281,7 +281,7 @@ class MaintenanceTabMixin(SettingsHostAttrs):
             return
         try:
             answer = QMessageBox.question(
-                self,
+                self._qwidget(),
                 "Limpiar caché TMDB",
                 "Se borrará:\n"
                 f"· {cache_file.name} "
@@ -402,7 +402,7 @@ class MaintenanceTabMixin(SettingsHostAttrs):
         more = f"\n· …y {len(orphans) - 10} más" if len(orphans) > 10 else ""
         try:
             answer = QMessageBox.question(
-                self,
+                self._qwidget(),
                 "Limpiar pósters huérfanos",
                 f"Se borrarán {len(orphans)} pósters sin referencia "
                 f"({storage_info.format_bytes(total)}):\n{shown}{more}\n\n"

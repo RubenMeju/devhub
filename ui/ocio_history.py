@@ -507,7 +507,7 @@ class OcioHistoryMixin(OcioHostAttrs):
         if duration is None or duration <= 0:
             try:
                 QMessageBox.information(
-                    self,
+                    self._qwidget(),
                     "Marcar como visto",
                     "Este contenido no tiene una duración conocida, "
                     "así que no se puede marcar como visto sin inventar datos.",
@@ -834,7 +834,7 @@ class OcioHistoryMixin(OcioHostAttrs):
         count = len(selected)
         try:
             answer = QMessageBox.question(
-                self,
+                self._qwidget(),
                 title,
                 f"¿Borrar {count} {'entrada' if count == 1 else 'entradas'} "
                 f"({noun})?\nPodrás deshacerlo durante unos segundos.",

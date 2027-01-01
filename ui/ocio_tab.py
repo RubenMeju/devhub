@@ -105,6 +105,9 @@ class OcioTab(
     parented but never shown.
     """
 
+    _toast: Any
+    _toast_timer: Any
+
     # (activo, texto de estado): la ventana principal lo usa para
     # señalizar el escaneo en la pestaña Ocio sin visitarla.
     scan_state_changed = Signal(bool, str)

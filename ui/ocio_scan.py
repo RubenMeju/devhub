@@ -83,7 +83,7 @@ class OcioScanMixin(OcioHostAttrs):
         current = self.movies_folder_label.text().replace("Películas: ", "").replace("—", "")
         start_dir = Path(current).expanduser() if current else Path.home()
         folder = QFileDialog.getExistingDirectory(
-            self,
+            self._qwidget(),
             "Seleccionar carpeta de películas",
             str(start_dir),
             QFileDialog.Option.ShowDirsOnly | QFileDialog.Option.DontResolveSymlinks,
@@ -104,7 +104,7 @@ class OcioScanMixin(OcioHostAttrs):
         current = self.series_folder_label.text().replace("Series: ", "").replace("—", "")
         start_dir = Path(current).expanduser() if current else Path.home()
         folder = QFileDialog.getExistingDirectory(
-            self,
+            self._qwidget(),
             "Seleccionar carpeta de series",
             str(start_dir),
             QFileDialog.Option.ShowDirsOnly | QFileDialog.Option.DontResolveSymlinks,
@@ -172,7 +172,7 @@ class OcioScanMixin(OcioHostAttrs):
             logger.debug("ui/ocio_scan.py:_save_media_config fallo ignorado: %r", exc)
         try:
             QMessageBox.warning(
-                self,
+                self._qwidget(),
                 "Carpeta multimedia",
                 "No se pudo guardar la carpeta. "
                 "Se mantiene el último valor guardado.",
@@ -389,7 +389,7 @@ class OcioScanMixin(OcioHostAttrs):
                     logger.debug("ui/ocio_scan.py:_scan_one fallo ignorado: %r", exc)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/ocio_scan.py:_scan_one fallo ignorado: %r", exc)
-        thread = MediaScanThread(self._media_manager, folder, kind=kind, parent=self)
+        thread = MediaScanThread(self._media_manager, folder, kind=kind, parent=self._qwidget())
         if not self._track_worker(thread):
             try:
                 thread.setParent(None)
@@ -435,7 +435,7 @@ class OcioScanMixin(OcioHostAttrs):
         try:
             from core.music_manager import MusicScanThread
 
-            thread = MusicScanThread(music_folder, parent=self)
+            thread = MusicScanThread(music_folder, parent=self._qwidget())
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/ocio_scan.py:_start_music_scan fallo ignorado: %r", exc)
             return False
@@ -660,7 +660,7 @@ class OcioScanMixin(OcioHostAttrs):
 
             thread = MusicBuildThread(
                 rows, folder, load_playlists=load_playlists, mode=mode,
-                parent=self)
+                parent=self._qwidget())
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback síncrono
             logger.debug("ui/ocio_scan.py:_start_music_build hilo fallo ignorado: %r", exc)
             return self._apply_music_sync(rows, folder, mode)
@@ -793,7 +793,7 @@ class OcioScanMixin(OcioHostAttrs):
                 _collect(getattr(self, "_music_artists", None) or [])
             from core.music_manager import MusicPersistThread
 
-            thread = MusicPersistThread(rows, folder, keep, parent=self)
+            thread = MusicPersistThread(rows, folder, keep, parent=self._qwidget())
             if self._track_worker(thread):
                 self._music_persist_thread = thread
                 try:
@@ -845,7 +845,7 @@ class OcioScanMixin(OcioHostAttrs):
             rows = list(getattr(self, "_music_items", None) or [])
             from core.music_manager import MusicPlaylistsThread
 
-            thread = MusicPlaylistsThread(folder, rows, parent=self)
+            thread = MusicPlaylistsThread(folder, rows, parent=self._qwidget())
             if not self._track_worker(thread):
                 try:
                     thread.setParent(None)
@@ -934,7 +934,7 @@ class OcioScanMixin(OcioHostAttrs):
                 self._music_cache_thread = None
             from core.music_manager import MusicCacheLoadThread
 
-            thread = MusicCacheLoadThread(folder, parent=self)
+            thread = MusicCacheLoadThread(folder, parent=self._qwidget())
             if not self._track_worker(thread):
                 try:
                     thread.setParent(None)

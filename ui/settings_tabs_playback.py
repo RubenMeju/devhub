@@ -728,7 +728,7 @@ class PlaybackTabMixin(SettingsHostAttrs):
             from ui.vault_dialogs import TmdbKeyInputDialog
 
             dialog = TmdbKeyInputDialog(
-                self,
+                self._qwidget(),
                 title="Configurar token de ListenBrainz",
                 field_label="Token de ListenBrainz",
                 placeholder="Pega aquí tu token de ListenBrainz",
@@ -748,14 +748,14 @@ class PlaybackTabMixin(SettingsHostAttrs):
             valid, detail = validate_listenbrainz_token(token)
             if not valid and "no reconoce" in detail:
                 QMessageBox.warning(
-                    self, "Scrobbling",
+                    self._qwidget(), "Scrobbling",
                     "ListenBrainz no reconoce este token; no se ha guardado.")
                 return
             store.set_token(token)
             self._scrobble_user = detail if valid else ""
             if not valid:
                 QMessageBox.information(
-                    self, "Scrobbling",
+                    self._qwidget(), "Scrobbling",
                     "Token guardado, pero no se pudo verificar ahora "
                     f"({detail}). Se reintentará al enviar.")
             self.refresh_scrobble_status()
@@ -765,7 +765,7 @@ class PlaybackTabMixin(SettingsHostAttrs):
                 "ignorado: %r", exc)
             try:
                 QMessageBox.warning(
-                    self, "Scrobbling",
+                    self._qwidget(), "Scrobbling",
                     "No se pudo guardar el token en la bóveda.")
             except Exception as exc:  # noqa: BLE001 - diálogo muerto: silencio
                 logger.debug("ui/settings_tabs_playback.py: fallo ignorado %r", exc)
@@ -777,7 +777,7 @@ class PlaybackTabMixin(SettingsHostAttrs):
             if store is None or not getattr(store, "is_available", False):
                 return
             answer = QMessageBox.question(
-                self, "Scrobbling",
+                self._qwidget(), "Scrobbling",
                 "¿Eliminar el token de ListenBrainz de la bóveda?\n"
                 "Dejará de enviarse lo que escuchas; tu historial en "
                 "ListenBrainz no se borra.",

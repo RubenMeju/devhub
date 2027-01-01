@@ -144,7 +144,7 @@ class PanelTabMixin(SettingsHostAttrs):
             logger.debug("ui/settings_tabs_panel.py:_on_monitor_interval_changed fallo ignorado: %r", exc)
             self.refresh()
             QMessageBox.warning(
-                self,
+                self._qwidget(),
                 "Ajustes",
                 "No se pudo guardar el intervalo del monitor. "
                 "Se mantiene el último valor guardado.",
@@ -348,7 +348,7 @@ class PanelTabMixin(SettingsHostAttrs):
             logger.debug("ui/settings_tabs_panel.py:_save_weather fallo ignorado: %r", exc)
             self.refresh()
             QMessageBox.warning(
-                self,
+                self._qwidget(),
                 "Ajustes",
                 "No se pudo guardar la preferencia meteorológica. "
                 "Se mantiene el último valor guardado.",
@@ -456,7 +456,7 @@ class PanelTabMixin(SettingsHostAttrs):
             self.weather_status.setText(f"Buscando «{query}»…")
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/settings_tabs_panel.py:_on_weather_search fallo ignorado: %r", exc)
-        thread = _PlaceSearchThread(query, self)
+        thread = _PlaceSearchThread(query, self._qwidget())
         try:
             thread.search_ok.connect(self._on_weather_search_ok)
             thread.search_failed.connect(self._on_weather_search_failed)
@@ -661,7 +661,7 @@ class PanelTabMixin(SettingsHostAttrs):
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/settings_tabs_panel.py:_save_network fallo ignorado: %r", exc)
             QMessageBox.warning(
-                self,
+                self._qwidget(),
                 "Ajustes",
                 "No se pudo guardar la preferencia de red. "
                 "Se mantiene el último valor guardado.",

@@ -890,7 +890,7 @@ class PlayerFullscreenMixin(PlayerHostAttrs):
             return False
         try:
             ov = QWidget(
-                self,
+                self._qwidget(),
                 Qt.WindowType.Tool
                 | Qt.WindowType.FramelessWindowHint
                 | Qt.WindowType.WindowDoesNotAcceptFocus,

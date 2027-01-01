@@ -161,7 +161,7 @@ class GeneralTabMixin(SettingsHostAttrs):
         try:
             from ui.shortcuts_help_dialog import show_shortcuts_help
 
-            show_shortcuts_help(self)
+            show_shortcuts_help(self._qwidget())
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/settings_tabs_general.py:_show_shortcuts_help fallo ignorado: %r", exc)
 
@@ -176,7 +176,7 @@ class GeneralTabMixin(SettingsHostAttrs):
             logger.debug("ui/settings_tabs_general.py:_on_close_to_tray_toggled fallo ignorado: %r", exc)
             self.refresh()
             QMessageBox.warning(
-                self,
+                self._qwidget(),
                 "Ajustes",
                 "No se pudo guardar la preferencia. "
                 "Se mantiene el último valor guardado.",
@@ -195,7 +195,7 @@ class GeneralTabMixin(SettingsHostAttrs):
         if not ok:
             self.refresh()
             QMessageBox.warning(
-                self, "Ajustes", "No se pudo cambiar el inicio automático."
+                self._qwidget(), "Ajustes", "No se pudo cambiar el inicio automático."
             )
             return
         # Espejo en config (best-effort, como la bandeja)
@@ -254,7 +254,7 @@ class GeneralTabMixin(SettingsHostAttrs):
             logger.debug("ui/settings_tabs_general.py:_save_notifications fallo ignorado: %r", exc)
             self.refresh()
             QMessageBox.warning(
-                self,
+                self._qwidget(),
                 "Ajustes",
                 "No se pudo guardar la preferencia. "
                 "Se mantiene el último valor guardado.",
@@ -304,7 +304,7 @@ class GeneralTabMixin(SettingsHostAttrs):
             logger.debug("ui/settings_tabs_general.py:_on_advanced_changed fallo ignorado: %r", exc)
             self.refresh()
             QMessageBox.warning(
-                self,
+                self._qwidget(),
                 "Ajustes",
                 "No se pudieron guardar las opciones avanzadas. "
                 "Se mantiene el último valor guardado.",
@@ -328,7 +328,7 @@ class GeneralTabMixin(SettingsHostAttrs):
         """
         try:
             answer = QMessageBox.question(
-                self,
+                self._qwidget(),
                 "Restablecer valores por defecto",
                 "Se restablecerán todas las preferencias:\n"
                 "· Carpetas de la biblioteca y descargas\n"
@@ -386,7 +386,7 @@ class GeneralTabMixin(SettingsHostAttrs):
             logger.debug("ui/settings_tabs_general.py:_on_reset_defaults fallo ignorado: %r", exc)
             self.refresh()
             QMessageBox.warning(
-                self,
+                self._qwidget(),
                 "Ajustes",
                 "No se pudieron restablecer los valores por defecto. "
                 "Se mantiene la configuración actual.",

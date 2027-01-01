@@ -919,10 +919,10 @@ class HistoryListWidget(QScrollArea):
 
         self.container = QWidget()
         self.container.setStyleSheet(f"background-color: {BG};")
-        self.layout = QVBoxLayout(self.container)
-        self.layout.setContentsMargins(0, 0, 0, 0)
-        self.layout.setSpacing(8)
-        self.layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self._content_layout = QVBoxLayout(self.container)
+        self._content_layout.setContentsMargins(0, 0, 0, 0)
+        self._content_layout.setSpacing(8)
+        self._content_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
         self.setWidget(self.container)
 
     def set_image_service(self, service: Any | None) -> None:
@@ -984,7 +984,7 @@ class HistoryListWidget(QScrollArea):
                 f"color: {TEXT_MUTED}; font-size: 14px; padding: 40px;"
             )
             self._cards.append(empty)  # type: ignore[arg-type]
-            self.layout.addWidget(empty)
+            self._content_layout.addWidget(empty)
             return
         last_bucket = ""
         for display in displays:
@@ -1003,7 +1003,7 @@ class HistoryListWidget(QScrollArea):
                         Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
                     )
                     self._headings.append(heading)
-                    self.layout.addWidget(heading)
+                    self._content_layout.addWidget(heading)
             card = HistoryCard(display, parent=self.container, image_service=self._image_service)
             card.play_requested.connect(self.play_requested.emit)
             card.next_requested.connect(self.next_requested.emit)
@@ -1012,13 +1012,13 @@ class HistoryListWidget(QScrollArea):
             card.delete_requested.connect(self.delete_requested.emit)
             card.expanded_toggled.connect(self._on_card_expanded)
             self._cards.append(card)
-            self.layout.addWidget(card)
+            self._content_layout.addWidget(card)
             try:
                 if str(card._entry.get("entry_id") or "") in self._expanded_ids:
                     card.set_expanded(True)
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/history_card.py:<módulo> fallo ignorado: %r", exc)
-        self.layout.addStretch(1)
+        self._content_layout.addStretch(1)
         if preserve_scroll and saved:
             def _restore(value=saved) -> None:
                 try:
@@ -1053,7 +1053,7 @@ class HistoryListWidget(QScrollArea):
     def _clear(self) -> None:
         for widget in self._cards:
             try:
-                self.layout.removeWidget(widget)
+                self._content_layout.removeWidget(widget)
             except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                 logger.debug("ui/history_card.py:_clear fallo ignorado: %r", exc)
             if isinstance(widget, HistoryCard):
@@ -1067,11 +1067,12 @@ class HistoryListWidget(QScrollArea):
                 logger.debug("ui/history_card.py:_clear fallo ignorado: %r", exc)
         self._cards.clear()
         self._headings.clear()
-        while self.layout.count():
-            child = self.layout.takeAt(0)
-            if child is not None and child.widget() is not None:
+        while self._content_layout.count():
+            child = self._content_layout.takeAt(0)
+            w = child.widget() if child is not None else None
+            if w is not None:
                 try:
-                    child.widget().deleteLater()
+                    w.deleteLater()
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
                     logger.debug("ui/history_card.py:_clear fallo ignorado: %r", exc)
 

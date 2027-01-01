@@ -502,11 +502,11 @@ class DashboardTab(QWidget):
             vertical.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/dashboard_tab.py:_build_ui fallo ignorado: %r", exc)
-        header = self.process_table.horizontalHeader()
-        header.setSectionResizeMode(COL_NAME, QHeaderView.ResizeMode.Stretch)
-        header.setHighlightSections(False)
+        horizontal_header = self.process_table.horizontalHeader()
+        horizontal_header.setSectionResizeMode(COL_NAME, QHeaderView.ResizeMode.Stretch)
+        horizontal_header.setHighlightSections(False)
         for _column, _width in ((COL_PID, 52), (COL_CPU, 68), (COL_MEMORY, 88)):
-            header.setSectionResizeMode(_column, QHeaderView.ResizeMode.Interactive)
+            horizontal_header.setSectionResizeMode(_column, QHeaderView.ResizeMode.Interactive)
             self.process_table.setColumnWidth(_column, _width)
         for _hidden in (
             COL_MEMORY_PCT,

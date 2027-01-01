@@ -622,8 +622,9 @@ class MediaDetailDialog(QDialog):
         self.meta_label.setText(" · ".join(meta_parts))
 
         for i in reversed(range(self.genres_layout.count())):
-            w = self.genres_layout.itemAt(i).widget()
-            if w:
+            item = self.genres_layout.itemAt(i)
+            w = item.widget() if item is not None else None
+            if w is not None:
                 w.deleteLater()
         for g in details.get("genres", [])[:6]:
             if not g:
@@ -695,8 +696,9 @@ class MediaDetailDialog(QDialog):
 
         # Genres
         for i in reversed(range(self.genres_layout.count())):
-            w = self.genres_layout.itemAt(i).widget()
-            if w:
+            item = self.genres_layout.itemAt(i)
+            w = item.widget() if item is not None else None
+            if w is not None:
                 w.deleteLater()
         for g in details.get("genres", [])[:6]:
             chip = QLabel(g)

@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from PySide6.QtCore import QEvent, Qt, QTimer, qWarning
+from PySide6.QtCore import QEvent, QRect, QSize, Qt, QTimer, qWarning
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QMainWindow,
@@ -178,8 +178,8 @@ class MainWindow(QMainWindow):
         # las pestañas (visibles en todas) y solo aparecen con música
         # en curso. El dueño del QMediaPlayer sigue siendo OcioTab.
         self._compact_mode = False
-        self._compact_prev_geometry = None
-        self._compact_prev_minimum = None
+        self._compact_prev_geometry: QRect | None = None
+        self._compact_prev_minimum: QSize | None = None
         self._compact_prev_maximized = False
         self._music_last_payload: dict = {}
         self._build_music_players(outer)
@@ -443,10 +443,6 @@ class MainWindow(QMainWindow):
                 shortcut = QShortcut(QKeySequence(sequence), self)
                 shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
                 shortcut.setAutoRepeat(False)
-                try:
-                    shortcut.setAccessibleName(f"Atajo {sequence}")
-                except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
-                    logger.debug("ui/main_window.py:_install_shortcuts fallo ignorado: %r", exc)
                 try:
                     shortcut.activated.connect(slot)
                 except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
@@ -1605,7 +1601,7 @@ class MainWindow(QMainWindow):
         from PySide6.QtWidgets import QApplication
 
         app = QApplication.instance()
-        if app is None:
+        if not isinstance(app, QApplication):
             return
         self._tray = attach_tray(self, app)
 

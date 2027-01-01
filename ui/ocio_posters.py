@@ -61,7 +61,7 @@ class OcioPostersMixin(OcioHostAttrs):
         """
         tmdb, status = self._tmdb_context_or_none()
         if tmdb is None and status != "missing":
-            QMessageBox.information(self, "Re-descargar póster", self._tmdb_status_message(status))
+            QMessageBox.information(self._qwidget(), "Re-descargar póster", self._tmdb_status_message(status))
             return
         # Sin clave TMDB (bóveda desbloqueada) se usan fuentes públicas sin
         # clave; con bóveda bloqueada se mantiene la puerta de seguridad.
@@ -73,7 +73,7 @@ class OcioPostersMixin(OcioHostAttrs):
             already_running = False
         if already_running:
             QMessageBox.information(
-                self,
+                self._qwidget(),
                 "Re-descargar póster",
                 "Ya hay una re-descarga de póster en curso.",
             )
@@ -83,7 +83,7 @@ class OcioPostersMixin(OcioHostAttrs):
             item,
             tmdb.snapshot if tmdb is not None else None,
             tmdb.store if tmdb is not None else None,
-            parent=self,
+            parent=self._qwidget(),
         )
         registry = getattr(self, "_worker_registry", None)
         if registry is not None:
@@ -93,7 +93,7 @@ class OcioPostersMixin(OcioHostAttrs):
                 accepted = False
             if not accepted:
                 QMessageBox.information(
-                    self,
+                    self._qwidget(),
                     "Re-descargar póster",
                     "La aplicación se está cerrando: no se inicia la descarga.",
                 )
@@ -137,9 +137,9 @@ class OcioPostersMixin(OcioHostAttrs):
         if "seasons" in item:
             if result.get("error"):
                 if result.get("stale"):
-                    QMessageBox.information(self, "Re-descargar póster", str(result["error"]))
+                    QMessageBox.information(self._qwidget(), "Re-descargar póster", str(result["error"]))
                 else:
-                    QMessageBox.warning(self, "Re-descargar póster", str(result["error"]))
+                    QMessageBox.warning(self._qwidget(), "Re-descargar póster", str(result["error"]))
                 return
             if result.get("downloaded"):
                 if isinstance(item, dict) and item.get("source") == "downloads":
@@ -198,15 +198,15 @@ class OcioPostersMixin(OcioHostAttrs):
                         )
                     self._active_series_dialog = None
                 QMessageBox.information(
-                    self, "Re-descargar póster", "Póster actualizado correctamente."
+                    self._qwidget(), "Re-descargar póster", "Póster actualizado correctamente."
                 )
             return
 
         if result.get("error"):
             if result.get("stale"):
-                QMessageBox.information(self, "Re-descargar póster", str(result["error"]))
+                QMessageBox.information(self._qwidget(), "Re-descargar póster", str(result["error"]))
             else:
-                QMessageBox.warning(self, "Re-descargar póster", str(result["error"]))
+                QMessageBox.warning(self._qwidget(), "Re-descargar póster", str(result["error"]))
             return
         if result.get("downloaded"):
             if isinstance(item, dict) and item.get("source") == "downloads":
@@ -246,7 +246,7 @@ class OcioPostersMixin(OcioHostAttrs):
             self._invalidate_home_posters([item.get("poster")])
             self._refresh_home()
             QMessageBox.information(
-                self, "Re-descargar póster", "Póster actualizado correctamente."
+                self._qwidget(), "Re-descargar póster", "Póster actualizado correctamente."
             )
 
     def _download_missing_posters(self) -> None:
@@ -266,7 +266,7 @@ class OcioPostersMixin(OcioHostAttrs):
 
         tmdb, status = self._tmdb_context_or_none()
         if tmdb is None and status != "missing":
-            QMessageBox.information(self, "Descarga de portadas", self._tmdb_status_message(status))
+            QMessageBox.information(self._qwidget(), "Descarga de portadas", self._tmdb_status_message(status))
             return
         # Sin clave TMDB se descarga con fuentes públicas sin clave; la
         # bóveda bloqueada sigue sin lanzar red (puerta de seguridad).
@@ -310,7 +310,7 @@ class OcioPostersMixin(OcioHostAttrs):
         music_count = len(music_missing)
 
         dialog = PosterDownloadDialog(
-            self,
+            self._qwidget(),
             movies_count=movies_count,
             series_count=series_count,
             downloads_count=downloads_count,
@@ -328,7 +328,7 @@ class OcioPostersMixin(OcioHostAttrs):
             and not selections.get("music")
         ):
             QMessageBox.warning(
-                self,
+                self._qwidget(),
                 "Descarga de portadas",
                 "Selecciona al menos una categoría (Películas, Series, Descargadas o Música).",
             )
@@ -546,7 +546,7 @@ class OcioPostersMixin(OcioHostAttrs):
             self.scan_label.setText(text)
         except Exception as exc:  # noqa: BLE001 - nunca lanza
             logger.debug("ui/ocio_posters.py: fallo ignorado %r", exc)
-        QMessageBox.information(self, "Descarga de portadas", text)
+        QMessageBox.information(self._qwidget(), "Descarga de portadas", text)
 
     def _is_poster_download_path(self, path: Any) -> bool:
         """True si ``path`` está bajo las carpetas de descarga del lote actual."""
@@ -659,7 +659,7 @@ class OcioPostersMixin(OcioHostAttrs):
                 logger.debug("ui/ocio_posters.py:_on_poster_completed fallo ignorado: %r", exc)
 
         if error and not cancelled and not stale:
-            QMessageBox.warning(self, "Descarga de portadas", str(error))
+            QMessageBox.warning(self._qwidget(), "Descarga de portadas", str(error))
             return
         # Fase 2C (H6): lote interrumpido u obsoleto: se conservan y
         # recargan los elementos ya completados; el mensaje informa de
@@ -753,25 +753,25 @@ class OcioPostersMixin(OcioHostAttrs):
 
         if downloaded_count > 0:
             QMessageBox.information(
-                self,
+                self._qwidget(),
                 "Descarga de portadas completada",
                 "\n".join(summary_parts),
             )
         elif already_count > 0 and not errors_count:
             QMessageBox.information(
-                self,
+                self._qwidget(),
                 "Descarga de portadas completada",
                 "\n".join(summary_parts),
             )
         elif errors_count and not downloaded_count and not already_count:
             QMessageBox.warning(
-                self,
+                self._qwidget(),
                 "Descarga de portadas",
                 "\n".join(summary_parts),
             )
         else:
             QMessageBox.information(
-                self,
+                self._qwidget(),
                 "Descarga de portadas completada",
                 "\n".join(summary_parts),
             )

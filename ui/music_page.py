@@ -699,6 +699,11 @@ class MusicPage(QWidget):
         except Exception:  # noqa: BLE001 - nunca lanza
             return []
 
+    def _emit_current(self, signal: Any, current: Any) -> None:
+        """Emite ``signal`` con una copia del elemento actual si existe."""
+        if current:
+            signal.emit(dict(current))
+
     def _emit_play_track(self, widget: Any, track: dict[str, Any]) -> None:
         """Emite ``play_track_requested``; desde «Canciones» adjunta la
         lista visible (filtrada/ordenada) como ``_queue_context`` para
@@ -707,12 +712,13 @@ class MusicPage(QWidget):
         try:
             payload = dict(track)
             if widget is getattr(self, "track_list", None) and self._view == "tracks":
-                visible = [
-                    dict(t) for t in self._tracks_of(widget)
-                    if isinstance(t, dict)
-                ]
-                if len(visible) > 1:
-                    payload["_queue_context"] = visible
+                if isinstance(widget, QListWidget):
+                    visible = [
+                        dict(t) for t in self._tracks_of(widget)
+                        if isinstance(t, dict)
+                    ]
+                    if len(visible) > 1:
+                        payload["_queue_context"] = visible
             self.play_track_requested.emit(payload)
         except Exception as exc:  # noqa: BLE001 - nunca lanza
             logger.debug("ui/music_page.py:_emit_play_track fallo ignorado: %r", exc)
@@ -892,24 +898,24 @@ class MusicPage(QWidget):
         actions.setSpacing(8)
         self._btn_artist_play = _accent_button("▶ Reproducir todo", "Reproduce todo el cantante en orden")
         self._btn_artist_play.clicked.connect(
-            lambda _=False: self._current_artist and self.play_artist_requested.emit(dict(self._current_artist))
+            lambda _=False: self._emit_current(self.play_artist_requested, self._current_artist)
         )
         actions.addWidget(self._btn_artist_play)
         self._btn_artist_enqueue = _ghost_button("+ Cola", "Añade todo a la cola")
         self._btn_artist_enqueue.clicked.connect(
-            lambda _=False: self._current_artist and self.enqueue_requested.emit(dict(self._current_artist))
+            lambda _=False: self._emit_current(self.enqueue_requested, self._current_artist)
         )
         actions.addWidget(self._btn_artist_enqueue)
         self._btn_playlist_rename = _ghost_button(
             "Renombrar lista", "Renombrar esta playlist en el disco")
         self._btn_playlist_rename.clicked.connect(
-            lambda _=False: self._current_artist and self.playlist_rename_requested.emit(dict(self._current_artist))
+            lambda _=False: self._emit_current(self.playlist_rename_requested, self._current_artist)
         )
         actions.addWidget(self._btn_playlist_rename)
         self._btn_playlist_delete = _ghost_button(
             "Borrar lista", "Borrar esta playlist del disco")
         self._btn_playlist_delete.clicked.connect(
-            lambda _=False: self._current_artist and self.playlist_delete_requested.emit(dict(self._current_artist))
+            lambda _=False: self._emit_current(self.playlist_delete_requested, self._current_artist)
         )
         actions.addWidget(self._btn_playlist_delete)
         actions.addStretch(1)
@@ -1083,12 +1089,12 @@ class MusicPage(QWidget):
         actions.setSpacing(8)
         self._btn_album_play = _accent_button("▶ Reproducir álbum", "Reproduce el álbum en orden")
         self._btn_album_play.clicked.connect(
-            lambda _=False: self._current_album and self.play_album_requested.emit(dict(self._current_album))
+            lambda _=False: self._emit_current(self.play_album_requested, self._current_album)
         )
         actions.addWidget(self._btn_album_play)
         self._btn_album_enqueue = _ghost_button("+ Cola", "Añade el álbum a la cola")
         self._btn_album_enqueue.clicked.connect(
-            lambda _=False: self._current_album and self.enqueue_requested.emit(dict(self._current_album))
+            lambda _=False: self._emit_current(self.enqueue_requested, self._current_album)
         )
         actions.addWidget(self._btn_album_enqueue)
         actions.addStretch(1)
@@ -1182,7 +1188,7 @@ class MusicPage(QWidget):
         try:
             while layout.count():
                 item = layout.takeAt(0)
-                widget = item.widget()
+                widget = item.widget() if item is not None else None
                 if widget is not None:
                     widget.deleteLater()
         except Exception as exc:  # noqa: BLE001 - nunca lanza

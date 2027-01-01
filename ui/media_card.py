@@ -119,7 +119,8 @@ class MediaCard(QFrame):
         self._click_timer = QTimer(self)
         self._click_timer.setSingleShot(True)
         try:
-            interval = QApplication.instance().doubleClickInterval() if QApplication.instance() else 300
+            app = QApplication.instance()
+            interval = app.doubleClickInterval() if isinstance(app, QApplication) else 300
         except Exception as exc:  # noqa: BLE001 - nunca lanza: fallback documentado + log
             logger.debug("ui/media_card.py:<módulo> fallo ignorado: %r", exc)
             interval = 300

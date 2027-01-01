@@ -319,12 +319,12 @@ class RailWidget(QFrame):
         head.addWidget(self.btn_right)
         outer.addLayout(head)
 
-        self.scroll = QScrollArea()
-        self.scroll.setObjectName("railScroll")
-        self.scroll.setWidgetResizable(False)
-        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self._scroll = QScrollArea()
+        self._scroll.setObjectName("railScroll")
+        self._scroll.setWidgetResizable(False)
+        self._scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         # Transparente: el fondo estrella del Inicio se ve entre tarjetas.
         # Solo autoFillBackground no basta: el viewport pinta el color
         # Base de la paleta; se fuerza transparente por paleta + hoja.
@@ -332,7 +332,7 @@ class RailWidget(QFrame):
             from PySide6.QtGui import QColor as _QColor
             from PySide6.QtGui import QPalette as _QPalette
 
-            viewport = self.scroll.viewport()
+            viewport = self._scroll.viewport()
             viewport.setAutoFillBackground(False)
             palette = viewport.palette()
             palette.setColor(_QPalette.ColorRole.Base, _QColor(0, 0, 0, 0))
@@ -365,16 +365,16 @@ class RailWidget(QFrame):
         )
         self.row_layout.addWidget(self._trail_spacer)
 
-        self.scroll.setWidget(self.container)
-        outer.addWidget(self.scroll)
+        self._scroll.setWidget(self.container)
+        outer.addWidget(self._scroll)
 
-        self.scroll.horizontalScrollBar().valueChanged.connect(lambda _v: self._layout_window())
+        self._scroll.horizontalScrollBar().valueChanged.connect(lambda _v: self._layout_window())
         # La altura del área debe abrazar la tarjeta: con
         # setWidgetResizable(False) el QScrollArea colapsa a su sizeHint
         # (~40px) y recorta las tarjetas. Se reajusta al contenido y a la
         # visibilidad de la barra horizontal.
         try:
-            self.scroll.horizontalScrollBar().rangeChanged.connect(
+            self._scroll.horizontalScrollBar().rangeChanged.connect(
                 lambda lo, hi: self._fit_height(need_bar=hi > lo)
             )
         except (RuntimeError, TypeError):
@@ -447,7 +447,7 @@ class RailWidget(QFrame):
             # el mismo contenido: conserva la posición de scroll en vez
             # de devolver al usuario al principio de la fila.
             try:
-                saved_value = int(self.scroll.horizontalScrollBar().value())
+                saved_value = int(self._scroll.horizontalScrollBar().value())
             except (RuntimeError, TypeError, ValueError):
                 saved_value = 0
         self._model = new_model
@@ -456,7 +456,7 @@ class RailWidget(QFrame):
         self._win_capacity = -1
         self._win_n = -1
         try:
-            self.scroll.horizontalScrollBar().setValue(saved_value if same_order else 0)
+            self._scroll.horizontalScrollBar().setValue(saved_value if same_order else 0)
         except RuntimeError:
             pass
         self._layout_window()
@@ -478,7 +478,7 @@ class RailWidget(QFrame):
 
     def _window_capacity(self) -> int:
         try:
-            viewport = max(1, self.scroll.viewport().width())
+            viewport = max(1, self._scroll.viewport().width())
         except RuntimeError:
             viewport = 800
         visible = max(1, viewport // self._item_stride() + 1)
@@ -520,7 +520,7 @@ class RailWidget(QFrame):
             self._update_arrows()
             return
         try:
-            value = self.scroll.horizontalScrollBar().value()
+            value = self._scroll.horizontalScrollBar().value()
         except RuntimeError:
             value = 0
         stride = self._item_stride()
@@ -585,7 +585,7 @@ class RailWidget(QFrame):
         base = self._card_content_height()
         extra = 0
         try:
-            bar = self.scroll.horizontalScrollBar()
+            bar = self._scroll.horizontalScrollBar()
             if need_bar is None:
                 try:
                     need_bar = int(bar.maximum()) > int(bar.minimum())
@@ -596,7 +596,7 @@ class RailWidget(QFrame):
         except RuntimeError:
             pass
         try:
-            self.scroll.setFixedHeight(max(1, base + extra))
+            self._scroll.setFixedHeight(max(1, base + extra))
         except RuntimeError:
             pass
 
@@ -604,28 +604,28 @@ class RailWidget(QFrame):
         stride = self._item_stride()
         total = n * stride
         card_h = self._card_content_height()
-        self.container.setFixedWidth(max(self.scroll.viewport().width(), total))
+        self.container.setFixedWidth(max(self._scroll.viewport().width(), total))
         self.container.setMinimumHeight(card_h)
         self._fit_height()
 
     def _scroll_left(self) -> None:
         try:
-            bar = self.scroll.horizontalScrollBar()
-            bar.setValue(bar.value() - max(1, self.scroll.viewport().width() - 100))
+            bar = self._scroll.horizontalScrollBar()
+            bar.setValue(bar.value() - max(1, self._scroll.viewport().width() - 100))
         except RuntimeError:
             pass
 
     def _scroll_right(self) -> None:
         try:
-            bar = self.scroll.horizontalScrollBar()
-            bar.setValue(bar.value() + max(1, self.scroll.viewport().width() - 100))
+            bar = self._scroll.horizontalScrollBar()
+            bar.setValue(bar.value() + max(1, self._scroll.viewport().width() - 100))
         except RuntimeError:
             pass
 
     def _update_arrows(self) -> None:
         """Deshabilita flechas en los extremos o si no hay desbordamiento."""
         try:
-            bar = self.scroll.horizontalScrollBar()
+            bar = self._scroll.horizontalScrollBar()
             lo = int(bar.minimum())
             hi = int(bar.maximum())
             value = int(bar.value())
@@ -732,10 +732,10 @@ class VirtualCardGrid(QWidget):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
-        self.scroll = QScrollArea()
-        self.scroll.setWidgetResizable(False)
-        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
-        outer.addWidget(self.scroll, 1)
+        self._scroll = QScrollArea()
+        self._scroll.setWidgetResizable(False)
+        self._scroll.setFrameShape(QFrame.Shape.NoFrame)
+        outer.addWidget(self._scroll, 1)
 
         self.container = QWidget()
         self.grid = QGridLayout(self.container)
@@ -743,7 +743,7 @@ class VirtualCardGrid(QWidget):
         self.grid.setHorizontalSpacing(SPACING)
         self.grid.setVerticalSpacing(self.ROW_SPACING)
         self.grid.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
-        self.scroll.setWidget(self.container)
+        self._scroll.setWidget(self.container)
 
         self._pool = _CardPool(
             self.container,
@@ -764,14 +764,14 @@ class VirtualCardGrid(QWidget):
         )
         self._top_spacer.setVisible(False)
 
-        self.scroll.verticalScrollBar().valueChanged.connect(lambda _v: self._schedule())
-        self.scroll.horizontalScrollBar().valueChanged.connect(lambda _v: self._schedule())
+        self._scroll.verticalScrollBar().valueChanged.connect(lambda _v: self._schedule())
+        self._scroll.horizontalScrollBar().valueChanged.connect(lambda _v: self._schedule())
         # El ancho del viewport solo es fiable cuando la página está
         # visible (en QStackedWidget oculto mide ~640px -> 2 columnas).
         # Reaccionar al resize real del viewport y al mostrarse corrige
         # las columnas sin esperar al primer scroll del usuario.
         try:
-            self.scroll.viewport().installEventFilter(self)
+            self._scroll.viewport().installEventFilter(self)
         except (RuntimeError, AttributeError):
             pass
         self._last_columns = 0
@@ -804,7 +804,7 @@ class VirtualCardGrid(QWidget):
             # del todo y cancelaba las cargas de la ventana visible
             # (carátulas que "desaparecen" solas, sin tocar nada).
             try:
-                saved_value = int(self.scroll.verticalScrollBar().value())
+                saved_value = int(self._scroll.verticalScrollBar().value())
             except (RuntimeError, TypeError, ValueError):
                 saved_value = 0
         self._model = new_model
@@ -813,7 +813,7 @@ class VirtualCardGrid(QWidget):
         self._last_n = -1
         self._last_columns = 0
         try:
-            self.scroll.verticalScrollBar().setValue(saved_value if same_order else 0)
+            self._scroll.verticalScrollBar().setValue(saved_value if same_order else 0)
         except RuntimeError:
             pass
         self._layout_window()
@@ -832,7 +832,7 @@ class VirtualCardGrid(QWidget):
     # ------------------------------------------------------------------
     def _columns(self) -> int:
         try:
-            viewport = max(1, self.scroll.viewport().width())
+            viewport = max(1, self._scroll.viewport().width())
         except RuntimeError:
             viewport = 800
         return max(1, viewport // (self._card_width + SPACING))
@@ -846,7 +846,7 @@ class VirtualCardGrid(QWidget):
         try:
             from PySide6.QtCore import QEvent
 
-            if watched is self.scroll.viewport() and event.type() == QEvent.Type.Resize:
+            if watched is self._scroll.viewport() and event.type() == QEvent.Type.Resize:
                 self._schedule()
         except (RuntimeError, AttributeError):
             pass
@@ -907,8 +907,8 @@ class VirtualCardGrid(QWidget):
         columns = self._columns()
         row_h = self._card_height() + self.ROW_SPACING
         try:
-            value = self.scroll.verticalScrollBar().value()
-            viewport_h = max(1, self.scroll.viewport().height())
+            value = self._scroll.verticalScrollBar().value()
+            viewport_h = max(1, self._scroll.viewport().height())
         except RuntimeError:
             value, viewport_h = 0, 600
         # Ventana visible estricta (sin prefetch) y ventana con prefetch.

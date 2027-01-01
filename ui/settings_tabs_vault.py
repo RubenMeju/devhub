@@ -188,7 +188,7 @@ class VaultTabMixin(SettingsHostAttrs):
             logger.debug("ui/settings_tabs_vault.py:_save_autolock fallo ignorado: %r", exc)
             self.refresh()
             QMessageBox.warning(
-                self,
+                self._qwidget(),
                 "Ajustes",
                 "No se pudo guardar la preferencia. "
                 "Se mantiene el último valor guardado.",
@@ -260,7 +260,7 @@ class VaultTabMixin(SettingsHostAttrs):
             logger.debug("ui/settings_tabs_vault.py:_save_backup fallo ignorado: %r", exc)
             self.refresh()
             QMessageBox.warning(
-                self,
+                self._qwidget(),
                 "Ajustes",
                 "No se pudo guardar la preferencia de copias. "
                 "Se mantiene el último valor guardado.",

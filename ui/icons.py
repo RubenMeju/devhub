@@ -73,7 +73,7 @@ def _tinted_pixmap(renderer: QSvgRenderer, color: str, size_px: int) -> QPixmap 
         painter = QPainter(tinted)
         try:
             painter.drawPixmap(0, 0, base)
-            painter.setCompositionMode(QPainter.CompositionMode_SourceIn)
+            painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
             painter.fillRect(tinted.rect(), QColor(color))
         finally:
             painter.end()
@@ -256,8 +256,9 @@ def set_play_pause_icon(
             btn.setText(text_playing if playing else text_paused)
         else:
             btn.setText("")
-        if tooltip_playing is not None or tooltip_paused is not None:
-            btn.setToolTip(tooltip_playing if playing else tooltip_paused)
+        tip = tooltip_playing if playing else tooltip_paused
+        if tip is not None:
+            btn.setToolTip(tip)
     except Exception as exc:  # noqa: BLE001 - nunca lanza
         logger.debug("ui/icons.py:set_play_pause_icon fallo ignorado: %r", exc)
 
@@ -281,9 +282,11 @@ def set_mute_icon(
             btn.setText(text_muted if muted else text_unmuted)
         else:
             btn.setText("")
-        if tooltip_muted is not None or tooltip_unmuted is not None:
-            btn.setToolTip(tooltip_muted if muted else tooltip_unmuted)
-        if accessible_muted is not None or accessible_unmuted is not None:
-            btn.setAccessibleName(accessible_muted if muted else accessible_unmuted)
+        tip = tooltip_muted if muted else tooltip_unmuted
+        if tip is not None:
+            btn.setToolTip(tip)
+        accessible_name = accessible_muted if muted else accessible_unmuted
+        if accessible_name is not None:
+            btn.setAccessibleName(accessible_name)
     except Exception as exc:  # noqa: BLE001 - nunca lanza
         logger.debug("ui/icons.py:set_mute_icon fallo ignorado: %r", exc)

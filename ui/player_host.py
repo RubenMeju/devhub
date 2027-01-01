@@ -10,11 +10,18 @@ implementaciones reales estan en ``PlayerWidget``/Qt/mixins).
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
+
+if TYPE_CHECKING:
+    from PySide6.QtWidgets import QWidget
 
 
 class PlayerHostAttrs:
     """Contrato de host para los mixins (ver docstring del modulo)."""
+    def _qwidget(self) -> QWidget:
+        """Devuelve ``self`` tipado como QWidget (el host real lo es)."""
+        return cast("QWidget", self)
+
 
     NEXT_SUGGEST_MS: Any
     _audio: Any
