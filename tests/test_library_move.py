@@ -153,7 +153,7 @@ class MoveLibraryDialogTests(unittest.TestCase):
             )
             self.assertIn(str(series), dlg.path_series.text())
             self.assertIn(str(movies), dlg.path_movie.text())
-            self.assertIn("Friends/T1", dlg.preview_label.text())
+            self.assertIn(str(series / "Friends" / "T1"), dlg.preview_label.text())
             self.assertFalse(dlg.series_box.isHidden())
             self.assertTrue(dlg.select_category("movie"))
             self.assertTrue(dlg.series_box.isHidden())
@@ -162,12 +162,12 @@ class MoveLibraryDialogTests(unittest.TestCase):
             self.assertFalse(dlg.series_box.isHidden())
             dlg.set_show("Otra Serie")
             dlg.set_season(4)
-            self.assertIn("Otra Serie/T4", dlg.preview_label.text())
+            self.assertIn(str(series / "Otra Serie" / "T4"), dlg.preview_label.text())
             data = dlg.selected_data()
             self.assertEqual(data["category"], "series")
             self.assertEqual(data["show"], "Otra Serie")
             self.assertEqual(data["season"], 4)
-            self.assertTrue(str(data["dest_dir"]).endswith("Series/Otra Serie/T4"))
+            self.assertEqual(Path(data["dest_dir"]), series / "Otra Serie" / "T4")
             self.assertEqual(data["episode_label"], "S04E02")
 
     def test_dialog_disables_unconfigured_folder_and_validates_show(self) -> None:
@@ -210,7 +210,10 @@ class MoveLibraryDialogTests(unittest.TestCase):
                 dlg2.selected_data()
             dlg2.set_show("Nueva Serie")
             self.assertTrue(dlg2._ok_button.isEnabled())
-            self.assertTrue(str(dlg2.selected_data()["dest_dir"]).endswith("Series/Nueva Serie/T1"))
+            self.assertEqual(
+                Path(dlg2.selected_data()["dest_dir"]),
+                root / "Series" / "Nueva Serie" / "T1",
+            )
 
 
 class MediaDetailMoveButtonTests(unittest.TestCase):

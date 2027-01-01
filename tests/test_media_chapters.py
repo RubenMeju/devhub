@@ -49,7 +49,7 @@ class LoadChaptersTests(unittest.TestCase):
         cmd = ffprobe_chapters_command("/usr/bin/ffprobe", "/tmp/x.mkv")
         self.assertIn("-show_chapters", cmd)
         self.assertIn("json", cmd)
-        self.assertEqual(cmd[-1], "/tmp/x.mkv")
+        self.assertEqual(cmd[-1], str(Path("/tmp/x.mkv").resolve()))
 
     def test_input_name_cannot_be_parsed_as_option(self) -> None:
         cmd = ffprobe_chapters_command("/usr/bin/ffprobe", "-raro.mkv")
@@ -67,7 +67,7 @@ class LoadChaptersTests(unittest.TestCase):
             "/tmp/peli.mkv", runner=runner, which=lambda n: "/usr/bin/ffprobe"
         )
         self.assertEqual(len(chapters), 3)
-        self.assertEqual(seen[0][-1], "/tmp/peli.mkv")
+        self.assertEqual(seen[0][-1], str(Path("/tmp/peli.mkv").resolve()))
 
     def test_no_ffprobe_no_chapters(self) -> None:
         def runner(cmd):  # type: ignore[no-untyped-def]

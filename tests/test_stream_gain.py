@@ -70,15 +70,18 @@ class StreamGainTests(unittest.TestCase):
         self.assertEqual(stream_ids_for_pid(SINKS_ES, CLIENTS, 1234), [])
 
     def test_apply_only_above_100_and_only_own_streams(self) -> None:
-        from core.stream_gain import apply_stream_gain
+        from unittest import mock
+
+        import core.stream_gain as sg
 
         runner = _FakeRunner()
         which = lambda name: "/usr/bin/pactl"  # noqa: E731
-        # <=100: Qt ya lo aplica; no debe tocar pactl.
-        self.assertFalse(apply_stream_gain(100, pid=4242, runner=runner, which=which))
-        self.assertEqual(runner.cmds, [])
-        # >100: solo el stream del pid propio.
-        self.assertTrue(apply_stream_gain(150, pid=4242, runner=runner, which=which))
+        with mock.patch.object(sg.sys, "platform", "linux"):
+            # <=100: Qt ya lo aplica; no debe tocar pactl.
+            self.assertFalse(sg.apply_stream_gain(100, pid=4242, runner=runner, which=which))
+            self.assertEqual(runner.cmds, [])
+            # >100: solo el stream del pid propio.
+            self.assertTrue(sg.apply_stream_gain(150, pid=4242, runner=runner, which=which))
         sets = [c for c in runner.cmds if c[1] == "set-sink-input-volume"]
         self.assertEqual(sets, [["/usr/bin/pactl", "set-sink-input-volume", "10", "150%"]])
 
@@ -126,17 +129,18 @@ class StreamGainTests(unittest.TestCase):
             return True
 
         with mock.patch.object(sg, "_apply_stream_percent", side_effect=blocking_apply):
-            t0 = time.monotonic()
-            sg.apply_stream_gain_async(120)
-            self.assertLess(time.monotonic() - t0, 0.5)
-            self.assertTrue(started.wait(timeout=2))
-            # Mientras el worker está ocupado, solo queda el último pedido.
-            sg.apply_stream_gain_async(150)
-            sg.apply_stream_gain_async(200)
-            release.set()
-            deadline = time.monotonic() + 2
-            while sg._async_busy and time.monotonic() < deadline:
-                time.sleep(0.01)
+            with mock.patch.object(sg.sys, "platform", "linux"):
+                t0 = time.monotonic()
+                sg.apply_stream_gain_async(120)
+                self.assertLess(time.monotonic() - t0, 0.5)
+                self.assertTrue(started.wait(timeout=2))
+                # Mientras el worker está ocupado, solo queda el último pedido.
+                sg.apply_stream_gain_async(150)
+                sg.apply_stream_gain_async(200)
+                release.set()
+                deadline = time.monotonic() + 2
+                while sg._async_busy and time.monotonic() < deadline:
+                    time.sleep(0.01)
         self.assertFalse(sg._async_busy)
         self.assertIsNone(sg._async_target)
         self.assertEqual(seen, [120, 200])
@@ -162,20 +166,22 @@ class StreamGainTests(unittest.TestCase):
             return True
 
         with mock.patch.object(sg, "_apply_stream_percent", side_effect=blocking_apply):
-            sg.apply_stream_gain_async(150)
-            self.assertTrue(started.wait(timeout=2))
-            # El usuario baja a 80 % mientras pactl aún aplica 150 %.
-            sg.apply_stream_gain_async(80)
-            release.set()
-            deadline = time.monotonic() + 2
-            while sg._async_busy and time.monotonic() < deadline:
-                time.sleep(0.01)
+            with mock.patch.object(sg.sys, "platform", "linux"):
+                sg.apply_stream_gain_async(150)
+                self.assertTrue(started.wait(timeout=2))
+                # El usuario baja a 80 % mientras pactl aún aplica 150 %.
+                sg.apply_stream_gain_async(80)
+                release.set()
+                deadline = time.monotonic() + 2
+                while sg._async_busy and time.monotonic() < deadline:
+                    time.sleep(0.01)
         self.assertFalse(sg._async_busy)
         self.assertEqual(seen, [150, 80])
         self.assertFalse(sg._async_boost_active)
         # Sin ganancia activa, un <=100 ya no arranca worker.
         with mock.patch.object(sg, "_apply_stream_percent") as apply_mock:
-            sg.apply_stream_gain_async(60)
+            with mock.patch.object(sg.sys, "platform", "linux"):
+                sg.apply_stream_gain_async(60)
         apply_mock.assert_not_called()
 
     def test_async_ignores_le_100_and_non_linux(self) -> None:

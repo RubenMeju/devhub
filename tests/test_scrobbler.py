@@ -210,32 +210,18 @@ class ValidateTokenTests(unittest.TestCase):
 class HookTests(unittest.TestCase):
     """Hooks del puente: begin/umbral/EOF sin red (scrobbler falso)."""
 
-    @classmethod
-    def setUpClass(cls) -> None:
-        import os
+    def _make_harness(self):
+        # Mixin puro (sin QWidget ni QApplication): evita construir y
+        # destruir un OcioTab completo solo para probar la lógica de
+        # scrobbling (en Windows el borrado diferido del tab era frágil).
+        from ui.ocio_player_bridge import OcioPlayerBridgeMixin
 
-        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        from PySide6.QtWidgets import QApplication
+        class _ScrobbleHarness(OcioPlayerBridgeMixin):
+            def __init__(self) -> None:
+                self._scrobbler = None
+                self._scrobble_state = None
 
-        cls._app = QApplication.instance() or QApplication([])
-
-    def _make_tab(self, tmp: str):
-        from core.media_manager import MediaManager
-        from ui.ocio_tab import OcioTab
-
-        root = Path(tmp)
-        media = {
-            "movies_folder": str(root / "pelis"),
-            "series_folder": str(root / "series"),
-            "download_folders": [str(root / "dl")],
-            "scan_on_startup": False,
-            "music_folder": tmp,
-        }
-        tab = OcioTab(config={"media": media})
-        tab._media_manager = MediaManager(str(root / "history.json"))
-        self.addCleanup(lambda: (tab.cleanup(), tab.deleteLater(),
-                                 self._app.processEvents()))
-        return tab
+        return _ScrobbleHarness()
 
     @staticmethod
     def _fake_scrobbler():
@@ -248,55 +234,53 @@ class HookTests(unittest.TestCase):
         return fake, calls
 
     def test_begin_and_threshold_submit_once(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            tab = self._make_tab(tmp)
-            fake, calls = self._fake_scrobbler()
-            tab._scrobbler = fake
-            item = {"path": "/m/tema.mp3", "kind": "music",
-                    "title": "Tema", "artist": "Artista",
-                    "duration_ms": 200000}
-            tab._scrobble_begin(item)
-            self.assertEqual(len(calls["now"]), 1)
-            # Antes del umbral: nada.
-            tab._scrobble_check_state(
-                {"kind": "music", "position_ms": 50000, "duration_ms": 200000})
-            self.assertEqual(calls["scrobbles"], [])
-            # Cruce del 50 %: un envío.
-            tab._scrobble_check_state(
-                {"kind": "music", "position_ms": 110000, "duration_ms": 200000})
-            self.assertEqual(len(calls["scrobbles"]), 1)
-            # Seguir avanzando no duplica.
-            tab._scrobble_check_state(
-                {"kind": "music", "position_ms": 180000, "duration_ms": 200000})
-            self.assertEqual(len(calls["scrobbles"]), 1)
+        harness = self._make_harness()
+        fake, calls = self._fake_scrobbler()
+        harness._scrobbler = fake
+        item = {"path": "/m/tema.mp3", "kind": "music",
+                "title": "Tema", "artist": "Artista",
+                "duration_ms": 200000}
+        harness._scrobble_begin(item)
+        self.assertEqual(len(calls["now"]), 1)
+        # Antes del umbral: nada.
+        harness._scrobble_check_state(
+            {"kind": "music", "position_ms": 50000, "duration_ms": 200000})
+        self.assertEqual(calls["scrobbles"], [])
+        # Cruce del 50 %: un envío.
+        harness._scrobble_check_state(
+            {"kind": "music", "position_ms": 110000, "duration_ms": 200000})
+        self.assertEqual(len(calls["scrobbles"]), 1)
+        # Seguir avanzando no duplica.
+        harness._scrobble_check_state(
+            {"kind": "music", "position_ms": 180000, "duration_ms": 200000})
+        self.assertEqual(len(calls["scrobbles"]), 1)
 
     def test_repeat_restart_and_eof_finish(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            tab = self._make_tab(tmp)
-            fake, calls = self._fake_scrobbler()
-            tab._scrobbler = fake
-            item = {"path": "/m/tema.mp3", "kind": "music",
-                    "title": "Tema", "artist": "Artista",
-                    "duration_ms": 200000}
-            tab._scrobble_begin(item)
-            tab._scrobble_check_state(
-                {"kind": "music", "position_ms": 150000, "duration_ms": 200000})
-            self.assertEqual(len(calls["scrobbles"]), 1)
-            # Repeat-one: la posición vuelve a ~0 -> la escucha cuenta de nuevo.
-            tab._scrobble_check_state(
-                {"kind": "music", "position_ms": 0, "duration_ms": 200000})
-            tab._scrobble_check_state(
-                {"kind": "music", "position_ms": 120000, "duration_ms": 200000})
-            self.assertEqual(len(calls["scrobbles"]), 2)
-            # EOF sin umbral previo (salto al final): cuenta al terminar.
-            tab._scrobble_begin(item)
-            tab._scrobble_maybe_finish(item)
-            self.assertEqual(len(calls["scrobbles"]), 3)
-            # Pista corta (<30 s): nunca cuenta.
-            short = dict(item, path="/m/corto.mp3", duration_ms=20000)
-            tab._scrobble_begin(short)
-            tab._scrobble_maybe_finish(short)
-            self.assertEqual(len(calls["scrobbles"]), 3)
+        harness = self._make_harness()
+        fake, calls = self._fake_scrobbler()
+        harness._scrobbler = fake
+        item = {"path": "/m/tema.mp3", "kind": "music",
+                "title": "Tema", "artist": "Artista",
+                "duration_ms": 200000}
+        harness._scrobble_begin(item)
+        harness._scrobble_check_state(
+            {"kind": "music", "position_ms": 150000, "duration_ms": 200000})
+        self.assertEqual(len(calls["scrobbles"]), 1)
+        # Repeat-one: la posición vuelve a ~0 -> la escucha cuenta de nuevo.
+        harness._scrobble_check_state(
+            {"kind": "music", "position_ms": 0, "duration_ms": 200000})
+        harness._scrobble_check_state(
+            {"kind": "music", "position_ms": 120000, "duration_ms": 200000})
+        self.assertEqual(len(calls["scrobbles"]), 2)
+        # EOF sin umbral previo (salto al final): cuenta al terminar.
+        harness._scrobble_begin(item)
+        harness._scrobble_maybe_finish(item)
+        self.assertEqual(len(calls["scrobbles"]), 3)
+        # Pista corta (<30 s): nunca cuenta.
+        short = dict(item, path="/m/corto.mp3", duration_ms=20000)
+        harness._scrobble_begin(short)
+        harness._scrobble_maybe_finish(short)
+        self.assertEqual(len(calls["scrobbles"]), 3)
 
 
 if __name__ == "__main__":

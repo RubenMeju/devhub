@@ -141,14 +141,16 @@ class PlatformUtilsTests(unittest.TestCase):
                 self.assertTrue(pu.open_path_in_explorer(tmp))
                 open_url.assert_called_once()
             with mock.patch("PySide6.QtGui.QDesktopServices.openUrl", return_value=False):
-                with mock.patch.object(pu, "launch_detached") as launch:
-                    self.assertTrue(pu.open_path_in_explorer(tmp))
-                    launch.assert_called_once()
+                with mock.patch.object(pu, "is_windows", return_value=False):
+                    with mock.patch.object(pu, "launch_detached") as launch:
+                        self.assertTrue(pu.open_path_in_explorer(tmp))
+                        launch.assert_called_once()
             with mock.patch(
                 "PySide6.QtGui.QDesktopServices.openUrl", side_effect=RuntimeError("sin qt")
             ):
-                with mock.patch.object(pu, "launch_detached", side_effect=OSError("boom")):
-                    self.assertFalse(pu.open_path_in_explorer(tmp))
+                with mock.patch.object(pu, "is_windows", return_value=False):
+                    with mock.patch.object(pu, "launch_detached", side_effect=OSError("boom")):
+                        self.assertFalse(pu.open_path_in_explorer(tmp))
 
     def test_set_windows_app_id_and_secure_windows_dispatch(self) -> None:
         pu.set_windows_app_id()  # no-op en Linux
@@ -160,7 +162,8 @@ class PlatformUtilsTests(unittest.TestCase):
                 self.assertEqual(pu.secure_vault_file(Path("/tmp/x")), (True, "acl"))
                 acl.assert_called_once()
         with mock.patch.object(Path, "chmod", side_effect=OSError("permiso")):
-            protected, message = pu.secure_vault_file(Path("/tmp/x"))
+            with mock.patch.object(pu, "is_windows", return_value=False):
+                protected, message = pu.secure_vault_file(Path("/tmp/x"))
         self.assertFalse(protected)
         self.assertIn("chmod", message)
 
