@@ -713,6 +713,31 @@ class TabLeavePipTests(unittest.TestCase):
                 self._teardown(window, widget)
 
 
+class PipButtonsResolutionTests(unittest.TestCase):
+    """⤢/✕ de la PiP deben resolver a OcioPipMixin, no a stubs del host.
+
+    Regresión: OcioHostAttrs declaraba métodos no-op con esos nombres y,
+    al ir antes en el MRO que OcioPipMixin, los botones de restaurar y
+    cerrar de la miniatura quedaban sin efecto (solo pausa funcionaba).
+    """
+
+    def test_ocio_tab_binds_real_pip_button_handlers(self) -> None:
+        from ui.ocio_host import OcioHostAttrs
+        from ui.ocio_pip import OcioPipMixin
+        from ui.ocio_tab import OcioTab
+
+        self.assertIs(
+            OcioTab._on_pip_restore_requested,
+            OcioPipMixin._on_pip_restore_requested,
+        )
+        self.assertIs(
+            OcioTab._on_pip_close_requested,
+            OcioPipMixin._on_pip_close_requested,
+        )
+        self.assertNotIn("_on_pip_restore_requested", OcioHostAttrs.__dict__)
+        self.assertNotIn("_on_pip_close_requested", OcioHostAttrs.__dict__)
+
+
 class PlayerPipConfigTests(unittest.TestCase):
     def test_sanitize_player_pip_defaults_on(self) -> None:
         from core.config import sanitize_player_pip
